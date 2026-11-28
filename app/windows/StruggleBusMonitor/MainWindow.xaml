@@ -861,9 +861,13 @@
                                         <ItemsControl.ItemTemplate>
                                             <DataTemplate>
                                                 <DockPanel Margin="0,0,0,6">
-                                                    <Button DockPanel.Dock="Right" Content="Remove" Tag="{Binding}" Style="{StaticResource BtnOutline}" Click="SignerRemove_Click" Margin="8,0,0,0"/>
-                                                    <Button DockPanel.Dock="Right" Content="Sign with this key" Tag="{Binding}" Style="{StaticResource BtnOutline}" Click="SignerUse_Click" Margin="12,0,0,0"/>
-                                                    <TextBlock Text="{Binding Fingerprint}" FontFamily="{StaticResource Mono}" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                                    <Button DockPanel.Dock="Right" Content="Remove" Tag="{Binding Signer}" Style="{StaticResource BtnOutline}" Click="SignerRemove_Click" Margin="8,0,0,0"/>
+                                                    <Button DockPanel.Dock="Right" Content="Sign with this key" Tag="{Binding Signer}" Style="{StaticResource BtnOutline}" Click="SignerUse_Click" Margin="12,0,0,0"/>
+                                                    <TextBlock VerticalAlignment="Center" TextTrimming="CharacterEllipsis">
+                                                        <Run Text="{Binding Name, Mode=OneWay}" FontWeight="SemiBold"/>
+                                                        <Run Text="  "/>
+                                                        <Run Text="{Binding Fingerprint, Mode=OneWay}" FontFamily="{StaticResource Mono}" FontSize="12"/>
+                                                    </TextBlock>
                                                 </DockPanel>
                                             </DataTemplate>
                                         </ItemsControl.ItemTemplate>

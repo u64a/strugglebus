@@ -49,8 +49,17 @@ public partial class MainWindow
     private SigningKey? KeyToUseHere()
     {
         var signers = FleetPublishLogic.Signers(HostSigners.Text);
-        var files = FleetSignLogic.KeyFilesHere(signers, _settings.SignerKeyFiles, _platform.PublicKeyFiles(), _platform.FileExists);
-        return FleetSignLogic.KeyToUse(signers, files, _settings.SigningKey, _platform.FileExists);
+        return FleetSignLogic.KeyToUse(signers, KeyFilesHere(signers), _settings.SigningKey, _platform.FileExists);
+    }
+
+    private IReadOnlyDictionary<string, string> KeyFilesHere(IReadOnlyList<SiteSigner> signers) =>
+        FleetSignLogic.KeyFilesHere(signers, _settings.SignerKeyFiles, _platform.PublicKeyFiles(), _platform.FileExists);
+
+    /// <summary>Lists the signers, each with the short name of its key file on this PC.</summary>
+    private void ShowSigners()
+    {
+        var signers = FleetPublishLogic.Signers(HostSigners.Text);
+        SignersList.ItemsSource = FleetSignLogic.Rows(signers, KeyFilesHere(signers));
     }
 
     /// <summary>
