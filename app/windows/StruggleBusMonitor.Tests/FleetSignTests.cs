@@ -99,6 +99,19 @@ public sealed class FleetSignLogicTests
         Assert.Empty(FleetSignLogic.KeyFilesHere(Held, new Dictionary<string, string>(), files, _ => false));
     }
 
+    /// <summary>The operator named the key when making it; the list says that name, not only a fingerprint.</summary>
+    [Fact]
+    public void ASignerIsListedByTheShortNameOfItsKeyFile()
+    {
+        Assert.Equal("spare", NewKeyLogic.NameOf(@"C:\u\.ssh\id_ed25519_sk_strugglebus_spare"));
+        Assert.Equal("id_ed25519_sk", NewKeyLogic.NameOf(@"C:\u\.ssh\id_ed25519_sk"));
+        Assert.Equal(NewKeyLogic.FilePrefix, NewKeyLogic.NameOf(NewKeyLogic.FilePrefix));
+
+        var rows = FleetSignLogic.Rows(Held, new Dictionary<string, string> { [Held[0].KeyBase64] = NewKeyLogic.FileName("A") });
+        Assert.Equal(["A", FleetSignLogic.NoKeyFileHere], rows.Select(row => row.Name));
+        Assert.Equal(Held, rows.Select(row => row.Signer));
+    }
+
     [Fact]
     public void TheKeyToSignWithIsTheChosenOneOrTheFirstWhoseFileIsHere()
     {
@@ -468,7 +481,10 @@ public sealed class FleetSignWindowTests(StaWindowAdminFixture sta)
                 StaWindowAdminScene.ClickAndWait(window.SignerAddButton);
             }
 
-            var signers = ((IEnumerable<SiteSigner>)window.SignersList.ItemsSource).ToList();
+            var rows = ((IEnumerable<SignerRow>)window.SignersList.ItemsSource).ToList();
+            var signers = rows.Select(row => row.Signer).ToList();
+            Assert.Equal(["id_sk_1", "id_sk_2"], rows.Select(row => row.Name));
+            Assert.Equal(signers[0].Fingerprint, rows[0].Fingerprint);
             Assert.Equal(Path.Combine(folder, "id_sk_1"), AppSettings.Load().SignerKeyFiles[signers[0].KeyBase64]);
             Assert.Contains($"signs the fleet with {signers[0].Fingerprint} (id_sk_1)", window.SigningKeyText.Text);
 

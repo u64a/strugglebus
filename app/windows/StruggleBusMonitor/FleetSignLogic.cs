@@ -84,6 +84,16 @@ internal static class FleetSignLogic
         }
     }
 
+    public const string NoKeyFileHere = "no key file on this PC";
+
+    /// <summary>
+    /// The signers as the operator is shown them: each by the short name of its key file on this
+    /// PC, beside the fingerprint. The name is a label only, taken from a file name; the
+    /// fingerprint is what identifies the key.
+    /// </summary>
+    public static IReadOnlyList<SignerRow> Rows(IReadOnlyList<SiteSigner> held, IReadOnlyDictionary<string, string> keyFiles) =>
+        held.Select(signer => new SignerRow(signer, keyFiles.TryGetValue(signer.KeyBase64, out var file) ? NewKeyLogic.NameOf(file) : NoKeyFileHere)).ToList();
+
     public static SigningKey? KeyToUse(IReadOnlyList<SiteSigner> held, IReadOnlyDictionary<string, string> keyFiles, string? chosen, Func<string, bool> exists)
     {
         var usable = held

@@ -34,7 +34,7 @@ public partial class MainWindow
         HostSigners.Text = SiteSignersStore.Load();
         ShowEarlierSigners();
         SignersSummary.Text = SiteSignersLogic.Summary(HostSigners.Text);
-        SignersList.ItemsSource = FleetPublishLogic.Signers(HostSigners.Text);
+        ShowSigners();
         ShowSigningKey();
         ShowFoundKeys();
         HostRemotes.Text = _settings.HostRemotes;

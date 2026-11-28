@@ -12,6 +12,12 @@ internal sealed record SiteSigner(string Line, string Principal, IReadOnlyList<s
         "SHA256:" + Convert.ToBase64String(SHA256.HashData(Convert.FromBase64String(KeyBase64))).TrimEnd('=');
 }
 
+/// <summary>One line of the signers list: the signer, and the name its key file on this PC gives it.</summary>
+internal sealed record SignerRow(SiteSigner Signer, string Name)
+{
+    public string Fingerprint => Signer.Fingerprint;
+}
+
 /// <summary>A fleet document and signature that passed every check the app can make without running a program.</summary>
 internal sealed record SignedFleet(byte[] Body, string Signature, long Serial, SiteSigner Signer);
 

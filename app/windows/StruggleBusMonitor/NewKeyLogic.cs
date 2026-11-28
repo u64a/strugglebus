@@ -32,6 +32,13 @@ internal static partial class NewKeyLogic
 
     public static string FileName(string name) => FilePrefix + name;
 
+    /// <summary>The short name the operator gave a key, read back from its file's name; any other file is called by its own name.</summary>
+    public static string NameOf(string keyFile)
+    {
+        var file = System.IO.Path.GetFileName(keyFile);
+        return file.StartsWith(FilePrefix, StringComparison.OrdinalIgnoreCase) && file.Length > FilePrefix.Length ? file[FilePrefix.Length..] : file;
+    }
+
     /// <summary>
     /// What ssh-keygen is asked: a key on the security key, kept on it (resident) so its file can
     /// be recovered from the key, needing the PIN as well as a touch for every signature, and no

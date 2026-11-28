@@ -134,7 +134,7 @@ public sealed class SiteSignersWindowTests(StaWindowAdminFixture sta)
         return path;
     }
 
-    private static List<SiteSigner> Listed(MainWindow window) => ((IEnumerable<SiteSigner>)window.SignersList.ItemsSource).ToList();
+    private static List<SiteSigner> Listed(MainWindow window) => ((IEnumerable<SignerRow>)window.SignersList.ItemsSource).Select(row => row.Signer).ToList();
 
     [Fact]
     public void AddingAHardwareKeyShowsItsFingerprintAsksWindowsHelloAndKeepsItProtected() => sta.Run(() =>

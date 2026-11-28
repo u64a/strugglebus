@@ -115,7 +115,7 @@ public partial class MainWindow
     internal void HostSigners_TextChanged(object sender, System.Windows.Controls.TextChangedEventArgs e)
     {
         SignersSummary.Text = SiteSignersLogic.Summary(HostSigners.Text);
-        SignersList.ItemsSource = FleetPublishLogic.Signers(HostSigners.Text);
+        ShowSigners();
         ShowSigningKey();
         ShowFoundKeys();
         ShowSetup();
