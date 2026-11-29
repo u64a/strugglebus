@@ -26,7 +26,7 @@ public sealed class FleetAllowListVectorTests
         [FleetRefusal.HostListed] = "host-listed", [FleetRefusal.SerialMismatch] = "serial-mismatch", [FleetRefusal.SerialAhead] = "serial-ahead",
         [FleetRefusal.UnsafeChar] = "unsafe-char", [FleetRefusal.BadValue] = "bad-value", [FleetRefusal.OutsideRemotes] = "outside-remotes",
         [FleetRefusal.NotListed] = "not-listed", [FleetRefusal.LastCoordinator] = "last-coordinator", [FleetRefusal.HandEdited] = "hand-edited",
-        [FleetRefusal.FleetExists] = "fleet-exists"
+        [FleetRefusal.FleetExists] = "fleet-exists", [FleetRefusal.Unchanged] = "unchanged"
     };
 
     private static string Vector(FleetRefusedException refusal) =>
@@ -68,6 +68,42 @@ public sealed class FleetAllowListVectorTests
 
         Assert.Equal(Read(result), Compose());
         if (entry.TryGetProperty("warnings", out var expected)) Assert.Equal(Texts(expected), warnings);
+    }
+
+    private static JsonElement Changes() => JsonDocument.Parse(Read("change.json")).RootElement;
+
+    public static TheoryData<string> ChangeCases() => new(Changes().GetProperty("cases").EnumerateArray().Select(entry => entry.GetProperty("name").GetString()!));
+
+    /// <summary>
+    /// Changing a coordinator (contracts/fleet/compose/change.json): the exact next document, or
+    /// the refusal. The worker host's tests read the same documents with the host's own reader,
+    /// so a host accepts exactly what the app would have a key sign.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(ChangeCases))]
+    public void EachSharedChangeCaseGivesItsExactBytesOrItsRefusal(string name)
+    {
+        var root = Changes();
+        var entry = root.GetProperty("cases").EnumerateArray().Single(candidate => candidate.GetProperty("name").GetString() == name);
+        var given = entry.GetProperty("values");
+        var values = new CoordinatorValues(
+            given.GetProperty("project").GetString()!, given.GetProperty("notes_repo").GetString()!, given.GetProperty("notes_channel").GetString()!, Texts(given.GetProperty("repos")));
+        var reported = entry.GetProperty("reported").EnumerateArray().Select(value => value.GetInt64()).ToList();
+        var result = entry.GetProperty("result").GetString()!;
+
+        (string Text, CoordinatorValues Old, IReadOnlyList<string> BroadPrefixes) Change() => FleetAllowList.Change(
+            Read(entry.GetProperty("current").GetString()!), entry.GetProperty("agent_name").GetString()!, values,
+            entry.GetProperty("bus_serial").GetInt64(), reported, Texts(root.GetProperty("remotes")));
+
+        if (result.StartsWith("refuse:", StringComparison.Ordinal))
+        {
+            Assert.Equal(result, Vector(Assert.Throws<FleetRefusedException>(() => Change())));
+            return;
+        }
+
+        var changed = Change();
+        Assert.Equal(Read(result), changed.Text);
+        Assert.Equal(Texts(entry.GetProperty("warnings")), changed.BroadPrefixes.Select(prefix => "broad-prefix:" + prefix));
     }
 
     public static TheoryData<string> StartCases() =>
