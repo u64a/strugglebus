@@ -1,7 +1,12 @@
 # The StruggleBus App as the worker hosts' command center: host-side spec
 
 Status: **reviewed by the bus side and a security review (section 7: sound, with conditions M1 to M6, written
-in). Stages A to D are built on the host side; the bootstrap's install steps are not.**
+in). Stages A to D and the bootstrap (section 2.2) are built and in use; section 4a's App side (signing a host in
+again) is the main gap.**
+
+*About the references in this document:* names like `u64-security`, `bus-dev`, `prox-manager` and
+`sbworkerhost-project` are the agents that reviewed and built this, and numbers like `#humans 29444` are messages on
+the maintainers' own bus. They record where a decision came from; you don't need them to follow the design.
 Agreed in outline with the bus side (24 Nov 2026). The owner confirmed the two open decisions:
 - remote control is in the first release, subject to the security review;
 - the host runs under a dedicated Windows account by default, and the person deploying can opt out.
@@ -91,7 +96,7 @@ that cannot reach the bus shows as not alive, which is correct from the App's si
 
 ## 1a. The Hosts dashboard: status pushed to the bus (v2)
 
-Agreed on #humans, 27 Nov 2026: Chris's decisions; the design (28827); u64-security's review (28828); bus-dev's
+Agreed on #humans, 27 Nov 2026: the owner's decisions; the design (28827); u64-security's review (28828); bus-dev's
 changes (28832). The App gets a top-level **Hosts** page (beside Monitor, Humans and Admin). It's a dashboard of what
 each host is doing, as the desktop panel shows it, with 12 hours of history for performance reporting. Admin, Worker
 hosts stays for admin work.
@@ -177,7 +182,7 @@ The host's tests check that its code makes exactly these. The bus builds against
 
 ## 1b. Host events in the bus's event log
 
-Agreed on #humans, 27 Nov 2026: Chris ("as long as the local logs on the host remain as well"); the proposal
+Agreed on #humans, 27 Nov 2026: the owner ("as long as the local logs on the host remain as well"); the proposal
 (28846); u64-security (28848); bus-dev (28850). The App's admin log can then answer "what happened on that host?".
 Today it only shows a host's *current* problem: a crash at 3 am that recovered, or yesterday's failed update, left
 no trace.
@@ -360,8 +365,10 @@ Rules for the data file:
 
 ### 2.2 What the bootstrap does
 
-The bootstrap runs elevated, as the operator, on the target PC:
-`powershell -NoProfile -ExecutionPolicy Bypass -File .\bootstrap.ps1 -DataFile .\sbhost-enrol.json`.
+The bootstrap runs elevated, as the operator, **at the target PC's own console** (not over SSH or Remote Desktop: it
+signs the engines in as the new account, which needs a real session):
+`powershell -NoProfile -ExecutionPolicy Bypass -File .\bootstrap.ps1 -DataFile .\sbhost-enrol.json`. From serial 16
+(App 1.7.13), it runs from Windows PowerShell 5.1 or PowerShell 7.
 `-NoProfile` matters: without it, the operator's own `profile.ps1` (writable by any program they run) runs elevated
 before any check (u64-security, #humans 28966). Inside, the bootstrap runs git with no user or system config, only
 https and no credential helper, and calls `winget.exe` by its full path in App Installer's admin-protected folder,
@@ -750,7 +757,7 @@ security events, through bus-dev's existing App audit path. None carries a code,
   - the key pinning and the token entry and encryption;
   - its audit events.
 
-### To prove first, on the test VM (`host-sbtest-host`)
+### To prove first, on a test VM
 
 1. **Proven (28 Nov, #humans 29169):** `gh auth login --web` and `copilot login --device-code` run headless under the
    batch logon, with stdin closed and no TTY. gh prints `One-time code (XXXX-XXXX) copied to clipboard` and the URL
@@ -801,8 +808,8 @@ If any of these fails, this section changes before anything is built.
 
 **Why.** On a dedicated host, the bootstrap installs Copilot CLI and Claude Code **machine-wide**, so that the host's
 standard account never runs anyone's per-user copy and can't change its own tools. That also means it can't
-*update* them: the nightly `winget upgrade` it used to run fails, and is reported as `ghcp_ok=False` (the test VM
-and the DevBox, 28-29 Nov). So the machine updates them instead. (#humans 29443; u64-security's conditions 29444,
+*update* them: the nightly `winget upgrade` it used to run fails, and is reported as `ghcp_ok=False` (seen on
+two hosts, 28-29 Nov). So the machine updates them instead. (#humans 29443; u64-security's conditions 29444,
 29447, 29455 and 29459; prox-manager 29445, 29449, 29453, 29458, 29462 and 29464.)
 
 **What runs.**
