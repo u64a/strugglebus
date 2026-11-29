@@ -11,7 +11,7 @@ sbworkerhost-project and u64-security.
 
 | Product | Built from | Published to | What holds it there | Status |
 |---|---|---|---|---|
-| Worker host | private `NZCypher819/strugglebus-worker-host` | the same private repository, as a signed file | hosts read `release.toml` there | **Moving now** |
+| Worker host | this repository, `worker-host/` | this repository, as a signed file (`worker-host/release.toml`) | hosts read `release.toml` here, from serial 8 (27 November 2026) | **Moved** |
 | Windows App | this repository, tag `windows/vX.Y.Z` | this repository's releases, on that tag, from 1.7.5 | Apps older than 1.7.5 check `NZCypher819/StruggleApp-Privacy` | **Moving now**, see step 2 |
 | Bus | private `NZCypher819/strugglebus` | `NZCypher819/strugglebus-releases` releases | the updaters have that repository built in | Planned, see step 3 |
 
@@ -78,13 +78,13 @@ One product at a time, least risky first. Each move is the same three steps:
 2. releases at the new place from then on;
 3. the old repository kept, read-only, until nothing points at it.
 
-### 1. Worker host (in progress, sbworkerhost-project)
+### 1. Worker host (done)
 
 Its release is a signed file in the tree, not a GitHub Release, so it needs no tags here.
 
-- [ ] Public pull request adding `worker-host/release.toml` and `.sig` (serial 8). Owner signs and merges.
-- [ ] Private pull request, the last release there (serial 7) with `moved_to = u64a/strugglebus:worker-host`. Owner signs and merges.
-- [ ] Both hosts go 6 to 7 from the private repository, then 7 to 8 from this one, which proves the new address.
+- [x] Public pull request adding `worker-host/release.toml` and `.sig` (serial 8, pull request 24, 27 November 2026). Owner signed and merged.
+- [x] The last release in the former private repository (serial 7), with `moved_to = u64a/strugglebus:worker-host`. Owner signed and merged.
+- [x] Hosts went 6 to 7 from the former private repository, then 7 to 8 from this one, which proved the new address. Every release since (to serial 17, 29 November 2026) has come from here.
 - [ ] One host's `[remotes]` narrowed from all of GitHub to the owners its coordinators use (u64-security).
 
 Afterwards the private repository stays only for `fleet.toml`, until hosts read the fleet from the bus.
