@@ -101,6 +101,77 @@ internal static class SshKeygen
         return exit == 0 && File.Exists(publicFile) ? publicFile : throw new SshSigningException(said);
     }
 
+    /// <summary>
+    /// Reads back every resident key on the security key that is plugged in, and puts the ones
+    /// this app made into <paramref name="sshFolder"/> under the app's own names. Windows asks for
+    /// the PIN. The tool writes into a new empty folder, never into .ssh, and that folder is removed
+    /// with whatever is left in it, whatever happens. Nothing in .ssh is ever overwritten. Throws
+    /// <see cref="SshSigningException"/> with what the tool said when it read nothing.
+    /// </summary>
+    public static Task<IReadOnlyList<RestoredKey>> RestoreKeysAsync(string tool, string sshFolder, TimeSpan patience) =>
+        RestoreKeysAsync(sshFolder, (arguments, folder) => RunToEndAsync(tool, arguments, patience, folder));
+
+    internal static async Task<IReadOnlyList<RestoredKey>> RestoreKeysAsync(string sshFolder, Func<string[], string, Task<(int Exit, string Said)>> run)
+    {
+        var folder = Directory.CreateTempSubdirectory("strugglebus-restore-").FullName;
+        try
+        {
+            var (exit, said) = await run([.. RestoreKeyLogic.Arguments], folder);
+            if (exit != 0) throw new SshSigningException(said);
+            Directory.CreateDirectory(sshFolder);
+            return Directory.EnumerateFiles(folder, "*.pub", SearchOption.TopDirectoryOnly)
+                .Order(StringComparer.OrdinalIgnoreCase)
+                .Select(publicFile => RestorePair(publicFile, sshFolder))
+                .ToList();
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    /// <summary>Moves one pair the tool wrote into .ssh, when it is the app's and its name is free.</summary>
+    private static RestoredKey RestorePair(string publicFile, string sshFolder)
+    {
+        var toolName = Path.GetFileNameWithoutExtension(publicFile);
+        if (!toolName.StartsWith(RestoreKeyLogic.ToolPrefix, StringComparison.Ordinal)) return new(toolName, RestoreResult.NotThisApp);
+        var name = toolName[RestoreKeyLogic.ToolPrefix.Length..];
+        if (PairProblem(name, publicFile) is { } problem) return new(name, problem);
+
+        var keyFile = Path.Combine(sshFolder, NewKeyLogic.FileName(name));
+        if (File.Exists(keyFile) || File.Exists(keyFile + ".pub"))
+        {
+            return new(name, HardwareLineOrNull(keyFile + ".pub") == HardwareLineOrNull(publicFile) ? RestoreResult.AlreadyHere : RestoreResult.NameTaken);
+        }
+
+        // File.Move never replaces a file, so a name taken since the check above fails rather than overwrites.
+        File.Move(publicFile[..^".pub".Length], keyFile);
+        File.Move(publicFile, keyFile + ".pub");
+        return new(name, RestoreResult.Restored);
+    }
+
+    /// <summary>Why a pair with the app's application is not restored, or null when it can be.</summary>
+    private static RestoreResult? PairProblem(string name, string publicFile)
+    {
+        if (NewKeyLogic.NameProblem(name) is not null) return RestoreResult.BadName;
+        if (HardwareLineOrNull(publicFile) is null) return RestoreResult.NotAHardwareKey;
+        return File.Exists(publicFile[..^".pub".Length]) ? null : RestoreResult.NoKeyFile;
+    }
+
+    /// <summary>The signer line for a hardware key's public file, or null when there is no such file or it is not one.</summary>
+    private static string? HardwareLineOrNull(string publicFile)
+    {
+        if (!File.Exists(publicFile) || new FileInfo(publicFile).Length > SshSignature.MaxLength) return null;
+        try
+        {
+            return SiteSignersLogic.LineFor(File.ReadAllText(publicFile));
+        }
+        catch (InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
     /// <summary>Where the new key's file will go. Throws, in words, for a name that cannot be used or is already taken.</summary>
     private static string UnusedKeyFile(string folder, string name)
     {
