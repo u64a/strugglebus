@@ -193,6 +193,107 @@ def test_each_allow_list_case_gives_its_expected_bytes_or_refusal(case):
         assert doc.serial == case["bus_serial"] + 1
 
 
+# --- changing a coordinator in place (change.json; the owner, 30 Nov 2026; bus-dev 29758/29763, u64-security 29762) ----
+
+CHANGEABLE = ("project", "notes_repo", "notes_channel", "repos")
+KEY_LINE_RE = re.compile(r"^(project|notes_repo|notes_channel|repos)\s*=")
+
+
+def _value_text(key: str, value) -> str:
+    return ("[" + ", ".join(f'"{r}"' for r in value) + "]") if key == "repos" else f'"{value}"'
+
+
+def _check_change_values(v: dict, remotes: list[str]) -> None:
+    for name in ("notes_repo", "repos"):
+        values = v[name] if isinstance(v[name], list) else [v[name]]
+        if any(UNSAFE & set(x) for x in values):
+            raise Refused(f"unsafe-char:{name}")
+    checks = {"project": fleet.PROJECT_RE.fullmatch(v["project"]), "notes_repo": urls.repo_url(v["notes_repo"]),
+              "notes_channel": fleet.CHANNEL_RE.fullmatch(v["notes_channel"]),
+              "repos": v["repos"] and all(urls.prefix_ok(r) for r in v["repos"])}
+    for name in CHANGEABLE:
+        if not checks[name]:
+            raise Refused(f"bad-value:{name}")
+    if not all(any(_within(r, remote) for remote in remotes) for r in v["repos"]):
+        raise Refused("outside-remotes:repos")
+    if not any(_within(v["notes_repo"], remote) for remote in remotes):
+        raise Refused("outside-remotes:notes_repo")
+
+
+def _coordinator_block(lines: list[str], agent_name: str) -> tuple[int, int] | None:
+    """(first body line, end) of the [[coordinator]] whose agent_name is this, headers read outside strings only."""
+    headers, in_string = [], False
+    for i, ln in enumerate(lines):
+        if not in_string and HEADER_RE.match(ln):
+            headers.append(i)
+        if ln.count('"""') % 2:
+            in_string = not in_string
+    for n, h in enumerate(headers):
+        end = headers[n + 1] if n + 1 < len(headers) else len(lines)
+        if lines[h] == "[[coordinator]]" and \
+                f'agent_name = "{agent_name}"' in [re.sub(r"\s+=\s+", " = ", ln) for ln in lines[h + 1:end]]:
+            return h + 1, end
+    return None
+
+
+def compose_change(text: str, agent_name: str, v: dict, bus_serial: int, reported: list[int], remotes: list[str]):
+    """The next fleet with one coordinator's four changeable keys set, and only the lines of those whose value
+    changes rewritten; every other byte kept (a worker_rules text that looks like keys included). Or Refused."""
+    _check_change_values(v, remotes)
+    raw = _read_strict(text)
+    current = next((c for c in raw.get("coordinator", []) if c.get("agent_name") == agent_name), None)
+    lines = text.split("\n")
+    where = _coordinator_block(lines, agent_name) if current else None
+    if where is None:
+        raise Refused("not-listed")
+    start, end = where
+    body_end = end
+    while body_end > start and not lines[body_end - 1].strip():
+        body_end -= 1
+    if any(not ln.strip() or ln.lstrip().startswith("#") for ln in lines[start:body_end]):
+        raise Refused("hand-edited")
+    if all(current.get(k) == v[k] for k in CHANGEABLE):
+        raise Refused("unchanged")
+    serial = _serial(raw, bus_serial, reported)
+    in_string = False
+    for i in range(start, body_end):
+        m = None if in_string else KEY_LINE_RE.match(lines[i])
+        if m and current.get(m.group(1)) != v[m.group(1)]:
+            lines[i] = f"{m.group(1):<14} = {_value_text(m.group(1), v[m.group(1)])}"
+        if lines[i].count('"""') % 2:
+            in_string = not in_string
+    warnings = [f"broad-prefix:{r}" for r in v["repos"] if r.endswith("/")]
+    return SERIAL_LINE.sub(f"serial = {serial}\n", "\n".join(lines), count=1), warnings
+
+
+CHANGE = json.loads(read("change.json"))
+
+
+@pytest.mark.parametrize("case", CHANGE["cases"], ids=lambda c: c["name"])
+def test_each_change_case_gives_its_expected_bytes_or_refusal_and_the_host_reads_it_as_meant(case):
+    text = read(case["current"]).decode("utf-8")
+    warnings = []
+    try:
+        got, warnings = compose_change(text, case["agent_name"], case["values"], case["bus_serial"], case["reported"],
+                                       CHANGE["remotes"])
+    except Refused as e:
+        got = f"refuse:{e}"
+    if case["result"].startswith("refuse:"):
+        assert got == case["result"]
+        return
+    assert got.encode("utf-8") == read(case["result"])
+    assert warnings == case.get("warnings", [])
+    doc = fleet.parse(got.encode("utf-8"))   # the host's own reader
+    assert doc.serial == case["bus_serial"] + 1
+    entry = next(c for c in doc.coordinators if c.agent_name == case["agent_name"])
+    assert (entry.project, entry.notes_repo, entry.notes_channel, list(entry.repos)) == \
+        tuple(case["values"][k] for k in ("project", "notes_repo", "notes_channel")) + (case["values"]["repos"],)
+    before = fleet.parse(text.encode("utf-8"))
+    was = next(c for c in before.coordinators if c.agent_name == case["agent_name"])
+    assert (entry.agent_id, entry.default_engine, entry.repo_instructions, entry.worker_rules) == \
+        (was.agent_id, was.default_engine, was.repo_instructions, was.worker_rules)   # and nothing else moved
+
+
 # --- starting a fleet in the App (start.json; bus-dev 29301, u64-security 29299/29303) ----------------------------------
 
 from workerhost import config  # noqa: E402  (OWNER_RE: the schema's owner pattern)

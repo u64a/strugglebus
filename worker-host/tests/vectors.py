@@ -19,6 +19,10 @@ PINNED = {
     "fleet/compose/add-coordinator-after.toml": "fa5d47f91a4607fe580d2eb9a51f55b4ad5fb660e9ddfba8063735fa2788866d",
     "fleet/compose/add-coordinator-broad-after.toml": "2a92205d16792f8d1fba65e081ed21b4c6d12f2c4a99d150091454089fd71558",
     "fleet/compose/add-coordinator-no-engine-after.toml": "037e9a8d27a20fac831209451cc79fa4c68f8257499392e1c1db124f2986f28e",
+    "fleet/compose/change-after.toml": "e0afa12eb033249c4dba5b47d002b3edfdbabc6fc9e52ada75660cd77c1db15b",  # gitleaks:allow
+    "fleet/compose/change-rules-after.toml": "4bd85400329579159405b57a3a1c0ad32d69137b431c502aa67a1153cb2d47bb",  # gitleaks:allow
+    "fleet/compose/change-rules-before.toml": "3c58bfc555233fdf4110c13606dd8188ae74647f9937b54339d98d6f385839aa",  # gitleaks:allow
+    "fleet/compose/change.json": "a58eab616c15b6b45c3c9d8cf60110831b7b901124d254c92b57fdd6e057cecd",  # gitleaks:allow
     "fleet/compose/coordinators.json": "0f8a822ee18842b7e8ccea5d766e92161cb26a03a09056a2c30faf9a2f0f998e",
     "fleet/compose/hand-edited.toml": "ba9da1b1bfeed4b05274d5eaeaf6a7e5b1726263484f1475f91b3aa6c350d4ce",
     "fleet/compose/not-a-fleet.json": "6120834a486958d06f8165caddf424478052036cfed75e0729717d3bf5949a8b",
