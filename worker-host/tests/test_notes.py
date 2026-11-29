@@ -174,6 +174,33 @@ def test_worker_env_carries_the_task_seq_and_the_coordinator_pin(tmp_path):
     assert not launcher.NOTES_ENV & set(bare)  # never inherited from the host's own environment
 
 
+def test_every_worker_runs_the_installed_copilot_never_a_copy_cached_in_the_profile(tmp_path):
+    """Found on the test VM, 29 Nov: Copilot's launcher runs a newer copy it keeps in the account's own profile, which
+    the account can change; COPILOT_AUTO_UPDATE=false makes it run the installed, checked one (#humans 29597-29606)."""
+    base = {"PATH": "x", "COPILOT_AUTO_UPDATE": "true"}
+    env = launcher.worker_env(base, bus_ca="ca", bus_url="u", store=tmp_path, temp=tmp_path, gh_exe="gh",
+                              wait_timeout=1)
+    assert env["COPILOT_AUTO_UPDATE"] == "false"  # whatever the host's own environment said
+
+
+def test_the_hosts_own_copilot_calls_run_the_installed_copilot(monkeypatch):
+    from workerhost import ghcp
+
+    seen = {}
+
+    def fake_run(cmd, **k):
+        seen.update(k)
+
+        class R:
+            returncode, stdout, stderr = 0, b"GitHub Copilot CLI 1.0.115.\n", b""
+        return R()
+
+    monkeypatch.setenv("COPILOT_AUTO_UPDATE", "true")
+    monkeypatch.setattr(ghcp.subprocess, "run", fake_run)
+    assert ghcp.version("copilot.exe") == "1.0.115"
+    assert seen["env"]["COPILOT_AUTO_UPDATE"] == "false"
+
+
 @pytest.mark.parametrize("resume", [False, True])
 def test_host_start_records_the_task_seq_and_passes_it_to_the_worker(tmp_path, monkeypatch, resume):
     from workerhost import host as host_mod

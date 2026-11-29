@@ -151,13 +151,89 @@ def test_winget_is_called_by_full_path_with_fixed_ids_at_machine_scope():
 def test_the_publisher_is_checked_before_the_permission_reset_and_a_failure_restores():
     upgrade = _function(TEXT, "Update-OneEngine")
     assert upgrade.index("Invoke-Robocopy $dir $backup") < upgrade.index("Invoke-Winget $winget $upArgs")
-    assert upgrade.index("Get-EngineProblem $engine") < upgrade.index("Assert-WingetRootSafe") < upgrade.index("/reset")
-    check = upgrade[upgrade.index("if ($problem)"):upgrade.index("Assert-WingetRootSafe")]
+    installed = upgrade[upgrade.index("Invoke-Winget $winget $upArgs"):]   # after the install
+    assert installed.index("Get-EngineProblem $engine") < installed.index("Reset-PackageAcl $engine $dir")
+    reset = _function(TEXT, "Reset-PackageAcl")
+    assert reset.index("Assert-WingetRootSafe") < reset.index("/reset") < reset.index("Test-UsersCanRun")
+    check = installed[installed.index("if ($problem)"):installed.index("Reset-PackageAcl $engine $dir")]
     assert "Restore-Engine $engine $dir" in check and "return $r" in check
     restore = _function(TEXT, "Restore-Engine")
-    assert restore.index("Invoke-Robocopy $backup $dir") < restore.index("Get-EngineProblem $engine")  # checked again
+    # checked again, then made runnable by the hosts (the test VM, 29 Nov: a restore kept SYSTEM-only permissions)
+    assert (restore.index("Invoke-Robocopy $backup $dir") < restore.index("Get-EngineProblem $engine")
+            < restore.index("Reset-PackageAcl $engine $dir"))
+    repair = _function(TEXT, "Repair-AfterInterruption")
+    assert "Reset-PackageAcl $e $dir" in repair  # recovery checks the permissions too, not only the signature
+    # and a CURRENT tool the hosts can't run is fixed, but only once it is checked as the pinned publisher's
+    current = upgrade[upgrade.index("if (-not (Test-Newer $latest $r.before))"):upgrade.index("$backup = Join-Path $Here")]
+    assert current.index("Test-UsersCanRun") < current.index("Get-EngineProblem $engine") < current.index("Reset-PackageAcl")
     # unsafe from the first touch until checked, so an error in between leaves the marker
     assert upgrade.index("$r.safe = $false") < upgrade.index("Invoke-Winget $winget $upArgs") < upgrade.index("$r.safe = $true")
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_the_version_is_the_verified_programs_own_not_the_registrys(shell, tmp_path):
+    """u64-security 29620: the test VM (29 Nov) had HKLM at 1.0.117 after a restore put 1.0.116 back, so the next run
+    would have called it current. The version now comes from the file the signature check reads."""
+    whoami = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "whoami.exe")
+    links = tmp_path / "Links"
+    links.mkdir()
+    shutil.copy2(whoami, links / "tool.exe")
+    got = run("ConvertTo-Json @((Get-FileToolVersion '2.1.332.0'), (Get-FileToolVersion '1.0.116'), "
+              "(Get-FileToolVersion '10.0.26100.1'), (Get-FileToolVersion 'not a version'), "
+              f"(& {{ $WingetLinks = '{links}'; Get-ToolVersion @{{ exe = 'tool.exe' }} }}), "
+              f"(& {{ $WingetLinks = '{links}'; Get-ToolVersion @{{ exe = 'missing.exe' }} }}))", shell)
+    # the copy's own (System32's is read through its language resources, which the copy doesn't have)
+    file_version = subprocess.run([shell, "-NoProfile", "-Command",
+                                   f"(Get-Item '{links / 'tool.exe'}').VersionInfo.ProductVersion"],
+                                  capture_output=True, text=True).stdout.strip()
+    assert got[:4] == ["2.1.332", "1.0.116", "10.0.26100.1", None]
+    assert got[4] == re.sub(r"^(\d+\.\d+\.\d+)\.0$", r"\1", file_version) and got[5] is None
+    upgrade = _function(TEXT, "Update-OneEngine")
+    assert "$r.before = Get-ToolVersion $engine" in upgrade and "$r.after = Get-ToolVersion $engine" in upgrade
+    assert "Get-InstalledVersion $engine.id" in upgrade  # kept, as the cross-check reported beside it
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_a_program_counts_as_runnable_only_if_standard_users_may_read_and_run_it(shell, tmp_path):
+    """SYSTEM can always read a file, so a signature check run as SYSTEM can't tell; this does."""
+    exe = tmp_path / "tool.exe"
+    exe.write_bytes(b"MZ")
+    users = "New-Object Security.Principal.SecurityIdentifier('S-1-5-32-545')"
+    acl = ("$i = Get-Item -LiteralPath '{p}'; $a = if ($PSVersionTable.PSVersion.Major -ge 6) "
+           "{{ [IO.FileSystemAclExtensions]::GetAccessControl($i) }} else {{ $i.GetAccessControl() }}; ").format(p=exe)
+    save = ("if ($PSVersionTable.PSVersion.Major -ge 6) { [IO.FileSystemAclExtensions]::SetAccessControl($i, $a) } "
+            "else { $i.SetAccessControl($a) }; ")
+    got = run(acl + "$a.SetAccessRuleProtection($true, $false); "
+              "foreach ($r in @($a.GetAccessRules($true, $false, [Security.Principal.SecurityIdentifier]))) "
+              "{ if (@('S-1-5-32-545', 'S-1-5-11', 'S-1-1-0') -contains $r.IdentityReference.Value) { [void]$a.RemoveAccessRuleAll($r) } }; "
+              "$a.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule("
+              "[Security.Principal.WindowsIdentity]::GetCurrent().User, 'FullControl', 'Allow'))); " + save +
+              f"$none = Test-UsersCanRun '{exe}'; " +
+              acl + f"$a.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule(({users}), 'ReadAndExecute', 'Allow'))); " + save +
+              f"$allowed = Test-UsersCanRun '{exe}'; " +
+              acl + f"$a.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule(({users}), 'ExecuteFile', 'Deny'))); " + save +
+              f"$denied = Test-UsersCanRun '{exe}'; "
+              f"ConvertTo-Json @($none, $allowed, $denied, (Test-UsersCanRun '{tmp_path / 'missing.exe'}'))", shell)
+    assert got == [False, True, False, False]
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_recovery_reports_a_verified_tool_the_hosts_cant_run(shell, tmp_path):
+    """The test VM, 29 Nov: a tool signed by the pinned publisher, but with permissions only SYSTEM can use, passed a
+    check that read only the signature. Recovery now resets the permissions and checks a standard user can run it."""
+    whoami = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "whoami.exe")
+    pkgs, here = tmp_path / "Packages", tmp_path / "engine-update"
+    pkg = pkgs / "Test.Tool_x"
+    pkg.mkdir(parents=True)
+    here.mkdir()
+    shutil.copy2(whoami, pkg / "tool.exe")
+    # the folder inherits from the user's own temp folder, which grants Users nothing: a reset leaves it unrunnable
+    got = run(f"$WingetPackages = '{pkgs}'; $WingetLinks = '{pkg}'; $Here = '{here}'; $Marker = '{here / 'updating.json'}'; "
+              "$InstallerProcesses = @('no-such-process-xyz'); "
+              "$Engines = @(@{ tool = 'ghcp'; id = 'Test.Tool'; exe = 'tool.exe'; org = 'Microsoft Corporation' }); "
+              "function Get-InstalledVersion([string]$id) { '1.0.0' }; function Assert-WingetRootSafe { }; "
+              "$rec = Repair-AfterInterruption; ConvertTo-Json -Depth 4 @($rec.safe, $rec.results[0].outcome, $rec.results[0].reason)", shell)
+    assert got == [True, "failed", "not-runnable-by-users"]  # verified (safe), but reported: the hosts can't use it
 
 
 def test_admission_closes_first_and_only_a_safely_finished_run_reopens_it():
@@ -304,6 +380,7 @@ def test_recovery_restores_a_broken_tool_from_its_backup_and_checks_it(shell, tm
               "$InstallerProcesses = @('no-such-process-xyz'); "
               "$Engines = @(@{ tool = 'ghcp'; id = 'Test.Tool'; exe = 'tool.exe'; org = 'Microsoft Corporation' }); "
               "function Get-InstalledVersion([string]$id) { '1.0.0' }; "
+              "function Reset-PackageAcl($engine, [string]$dir) { $null }; "   # its own tests: above and below
               "$rec = Repair-AfterInterruption; ConvertTo-Json -Depth 4 @($rec.safe, $rec.results[0].outcome, $rec.results[0].reason)", shell)
     assert got == [True, "failed", "restored-after-signature-invalid"]
     assert (pkg / "tool.exe").read_bytes() == (here / "backup" / "Test.Tool" / "tool.exe").read_bytes()

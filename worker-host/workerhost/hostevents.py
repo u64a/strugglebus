@@ -12,6 +12,7 @@ Writing an event never raises: it runs inside the logger, which runs inside erro
 """
 from __future__ import annotations
 
+import calendar
 import json
 import os
 import re
@@ -185,10 +186,10 @@ class Queue:
         except Exception:  # noqa: BLE001 - an event must never turn into a host crash
             pass
 
-    def first(self, agent: str) -> list[dict]:
-        """The oldest events that fit one call (MAX_EVENTS, MAX_BYTES)."""
+    def first(self, agent: str, limit: int = MAX_EVENTS) -> list[dict]:
+        """The oldest events that fit one call (at most `limit`, MAX_EVENTS, MAX_BYTES)."""
         out = []
-        for e in self.load()[:MAX_EVENTS]:
+        for e in self.load()[:min(limit, MAX_EVENTS)]:
             if len(json.dumps(body(agent, out + [e]), separators=(",", ":")).encode()) > MAX_BYTES:
                 break
             out.append(e)
@@ -199,6 +200,90 @@ class Queue:
             self._save([e for e in self.load() if e.get("id") not in ids])
         except Exception:  # noqa: BLE001
             pass
+
+    def prepend(self, events: list[dict]) -> None:
+        """Put events back at the front (parked ones, offered again), oldest first, without duplicates."""
+        try:
+            have = self.load()
+            ids = {e.get("id") for e in have}
+            self._save([e for e in events if e.get("id") not in ids] + have)
+        except Exception:  # noqa: BLE001
+            pass
+
+
+# --- events the bus refused ------------------------------------------------------------------------------------
+
+PARK_FILE = "host-events-parked.json"
+PARK_MAX = 100                 # events kept
+PARK_MAX_AGE = 30 * 86400      # seconds an event is kept
+PARK_RETRY = 86400             # offered again at least this often, and whenever the bus comes back
+# Kept longest when the park is full: what security most needs to see (u64-security, #humans 29589).
+# sign-in-failed: its reason unexpected-prompt is a device-code phishing signal (u64-security 29648).
+SECURITY = frozenset({"tool-update-failed", "update-failed", "update-rolled-back", "release-redirect-refused", "fatal",
+                      "sign-in-failed"})
+
+
+class Park:
+    """Events the bus refused one at a time (400 or 413): an older bus that doesn't know the type yet, most often. They
+    are kept, not deleted (u64-security, #humans 29584/29589): bounded by count and age, offered again when the bus
+    comes back (an upgrade restarts it) and at least daily, and counted in the status (the warning events-refused).
+    When full, the oldest event that isn't a SECURITY type goes first, so a publisher-mismatch is the last to go."""
+
+    def __init__(self, state_dir: Path):
+        self.path = Path(state_dir) / PARK_FILE
+
+    def load(self) -> list[dict]:
+        try:
+            data = json.loads(self.path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return []
+        return [p for p in data if isinstance(p, dict) and isinstance(p.get("event"), dict)
+                and isinstance(p.get("parked_at"), (int, float))] if isinstance(data, list) else []
+
+    def _save(self, parked: list[dict]) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(parked, separators=(",", ":")), encoding="utf-8")
+        os.replace(tmp, self.path)
+
+    def count(self) -> int:
+        return len(self.load())
+
+    def add(self, event: dict, now: float) -> list[str]:
+        """Park one event. Returns the types of any events dropped to make room, or for age, for the host to log."""
+        try:
+            parked, dropped = self._pruned(self.load(), now)
+            parked.append({"event": event, "parked_at": now})
+            while len(parked) > PARK_MAX:
+                i = next((i for i, p in enumerate(parked) if p["event"].get("type") not in SECURITY), 0)
+                dropped.append(str(parked.pop(i)["event"].get("type")))
+            self._save(parked)
+            return dropped
+        except Exception:  # noqa: BLE001 - an event must never turn into a host crash
+            return []
+
+    def take_all(self, now: float) -> tuple[list[dict], list[str]]:
+        """Every parked event still in date, to offer again (oldest first), and the types of those too old to keep."""
+        try:
+            parked, dropped = self._pruned(self.load(), now)
+            self._save([])
+            return [p["event"] for p in parked], dropped
+        except Exception:  # noqa: BLE001
+            return [], []
+
+    @staticmethod
+    def _pruned(parked: list[dict], now: float) -> tuple[list[dict], list[str]]:
+        # Age from the event's own time, so one offered again and refused again doesn't start over.
+        old = [now - _event_time(p) > PARK_MAX_AGE for p in parked]
+        return ([p for p, o in zip(parked, old) if not o],
+                [str(p["event"].get("type")) for p, o in zip(parked, old) if o])
+
+
+def _event_time(p: dict) -> float:
+    try:
+        return float(calendar.timegm(time.strptime(p["event"]["at"], "%Y-%m-%dT%H:%M:%SZ")))
+    except (KeyError, TypeError, ValueError):
+        return float(p["parked_at"])
 
 
 # --- log lines -> events ---------------------------------------------------------------------------------------

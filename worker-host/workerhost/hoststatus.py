@@ -40,7 +40,8 @@ PROBLEMS = {  # code -> the one plain sentence the App shows
     "disk-low": "Disk space on the workers' drive is below the safe limit.",
     "memory-high": "Committed memory is above the safe limit; no new tasks until it drops.",
 }
-WARNINGS = ("not-dedicated", "isolation-weak", "claude-token-old")  # the last: rotate it (section 4a, 335 days)
+WARNINGS = ("not-dedicated", "isolation-weak", "claude-token-old",  # claude-token-old: rotate it (section 4a, 335 days)
+            "events-refused")  # events the bus refused are kept (hostevents.Park) until a bus takes them
 # v2: how each task this host process has ended so far ended (state.TERMINAL), always all seven, in this order.
 TASK_OUTCOMES = ("finished", "failed", "timed-out", "interrupted", "refused", "yielded", "cancelled")
 # v2 fields the bus returns to an admin (operator grant) only (u64-security, #humans 28828; bus-dev 28832): the

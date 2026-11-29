@@ -235,6 +235,11 @@ class Host:
         self.problem_checked, self.problem_code = 0.0, None
         self.events_at, self.events_after = 0.0, 0.0
         self.events_refused: int | None = None
+        # Events the bus refused (hostevents.Park): kept, offered again at start, when the bus comes back, and daily.
+        self.events_park = hostevents.Park(self.cfg.state_dir)
+        self.events_single = 0            # this many next calls carry one event each (after a refused call)
+        self.events_bus_seen: str | None = None
+        self.events_reoffered_at = 0.0
         self.game_paused = False
         self.pressure_posted = False
         self.maintenance = False
@@ -1548,7 +1553,8 @@ class Host:
             engine_update_interrupted=self.dedicated() and engineupdate.marker_interrupted(),
             last_command=self.st.data.get("last_command"),
             release_source=self.release_where.label(), release_unreachable=self.release_unreachable,
-            release_redirect_refused=bool(self.release_where.refused), **self.dashboard_facts())
+            release_redirect_refused=bool(self.release_where.refused),
+            extra_warnings=["events-refused"] if self.events_park.count() else [], **self.dashboard_facts())
 
     def dashboard_facts(self) -> dict:
         """The v2-only facts (section 1a): what the desktop panel shows, never a task id, path or repository name."""
@@ -1707,16 +1713,20 @@ class Host:
 
     def push_events_if_due(self) -> None:
         """Send queued host events (section 1b) to the bus, up to 20 a call, at most every 5 s. The queue is on disk,
-        so nothing is lost while the bus is away. A 400 means the batch can never be stored (a contract mismatch):
-        it is dropped and logged, so it can't block the queue. 403 or 404 (an older bus, or not marked as a host
-        yet): kept, retried hourly. 429: a minute."""
+        so nothing is lost while the bus is away. A 400 or 413 means the bus can't store the call (an older bus that
+        doesn't know a type, most often), and one such event refuses the whole call: so the same events go again ONE
+        AT A TIME, and only one the bus refuses on its own is set aside, PARKED (hostevents.Park), never deleted
+        (u64-security, #humans 29584/29589). 403 or 404 (an older bus, or not marked as a host yet): kept, retried
+        hourly. 429: a minute."""
         queue = getattr(self.log, "events", None)
         call = getattr(self.bus, "call", None)
         now = time.time()
         if queue is None or call is None or now < self.events_after or now - self.events_at < EVENTS_MIN_GAP:
             return
-        batch = queue.first(self.cfg.host_agent)
+        self.reoffer_parked_events_if_due(queue, now)
+        batch = queue.first(self.cfg.host_agent, 1 if self.events_single else hostevents.MAX_EVENTS)
         if not batch:
+            self.events_single = 0
             return
         self.events_at = now
         try:
@@ -1727,9 +1737,16 @@ class Host:
         if code in (200, 201, 204):
             queue.remove({e["id"] for e in batch})
             self.events_refused = None
+            self.events_single = max(0, self.events_single - 1)
+        elif code in (400, 413) and len(batch) > 1:
+            self.events_single = len(batch)   # the same events again, one at a time: nothing is set aside yet
+            self.log("host-events-split", status=code, events=len(batch))
         elif code in (400, 413):
-            queue.remove({e["id"] for e in batch})
-            self.log("host-events-dropped", status=code, events=len(batch))
+            queue.remove({batch[0]["id"]})
+            self.log("host-events-parked", status=code, type=batch[0]["type"])
+            for t in self.events_park.add(batch[0], now):
+                self.log("host-events-park-dropped", type=t)
+            self.events_single = max(0, self.events_single - 1)
         elif code == 429:
             self.events_after = now + 60
         else:
@@ -1737,6 +1754,22 @@ class Host:
                 self.log("host-events-refused", status=code)
                 self.events_refused = code
             self.events_after = now + STATUS_PUSH_BACKOFF
+
+    def reoffer_parked_events_if_due(self, queue, now: float) -> None:
+        """Parked events go back to the front of the queue, one at a time, when the bus has come back since they were
+        parked (an upgrade restarts it, and the new bus may know them) and at least every PARK_RETRY."""
+        back = self.bus_state == "ok" and self.events_bus_seen == "down"
+        self.events_bus_seen = self.bus_state
+        if not back and now - self.events_reoffered_at < hostevents.PARK_RETRY:
+            return
+        self.events_reoffered_at = now
+        events, too_old = self.events_park.take_all(now)
+        for t in too_old:
+            self.log("host-events-park-dropped", type=t)
+        if events:
+            queue.prepend(events)
+            self.events_single = max(self.events_single, len(events))
+            self.log("host-events-reoffered", events=len(events))
 
     def status_if_changed(self) -> None:
         """Post the status at once when something the App shows changes (state, warnings, problem, update, engines'
@@ -1775,7 +1808,15 @@ class Host:
             return
         self.engine_checked = now
         result = engineupdate.read_result()
-        if result is None or result["written_at"] <= self.st.data.get("engine_result_at", 0):
+        seen = self.st.data.get("engine_result_at")
+        if seen is None:
+            # The first look at the machine's updater (a new host, or one just upgraded to code that reads it): a result
+            # already there is history, not news. Only runs that finish from now on are reported. On the test VM (29 Nov)
+            # a result left from before was replayed as a new failure and took the host's only engine offline.
+            self.st.data["engine_result_at"] = result["written_at"] if result else 0
+            self.st.save()
+            return
+        if result is None or result["written_at"] <= seen:
             return
         self.st.data["engine_result_at"] = result["written_at"]
         self.st.save()
@@ -1785,9 +1826,22 @@ class Host:
             elif r["outcome"] == "failed":
                 self.log("tool-update-failed", tool=r["tool"], reason=r["reason"])
             if r["tool"] == "ghcp" and r["outcome"] in ("updated", "current", "failed"):
-                self.ghcp_ok = r["outcome"] != "failed"
-                if r["outcome"] == "updated":
-                    self.ghcp_version = ghcp.version(self.cfg.copilot_exe) or self.ghcp_version
+                self.ghcp_ok, self.ghcp_version = self.ghcp_after_machine_update(r)
+
+    def ghcp_after_machine_update(self, r: dict) -> tuple[bool, str | None]:
+        """Copilot's state after one finished run of the machine's updater: (usable, version).
+
+        A finished run ("done": the only kind read_result returns) left every tool checked, or restored from its backup
+        and checked. A tool it couldn't vouch for leaves the marker in place, which keeps admission closed. So a failed
+        update means the old, verified program is still there: keep working on it, as long as THIS account can run it
+        (u64-security 29593, prox-manager 29594). Taking the host offline for a failure that changed nothing would be
+        an outage with no security gain. restore-failed never appears in a finished run; it is refused anyway."""
+        if r["outcome"] == "failed" and r["reason"] == "restore-failed":
+            return False, self.ghcp_version
+        if r["outcome"] == "current":
+            return True, self.ghcp_version
+        version = ghcp.version(self.cfg.copilot_exe)   # run as the host's own standard account
+        return version is not None, version or self.ghcp_version
 
     def ghcp_tick(self, now: float) -> None:
         """The agent programs' updates, once a loop. A dedicated host only reads the machine's updater

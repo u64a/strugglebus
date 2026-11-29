@@ -266,7 +266,7 @@ def pushing(tmp_path, monkeypatch):
         if isinstance(answer["code"], Exception):
             raise answer["code"]
         pushes.append((method, path, body))
-        return answer["code"], None
+        return (answer["code"](body) if callable(answer["code"]) else answer["code"]), None
 
     bus.call = call
     h.log = lambda event, **k: logged.append((event, k))
@@ -425,12 +425,80 @@ def test_a_bus_without_the_route_keeps_the_events_and_tries_hourly(events_host):
     assert len(event_calls(pushes)) == 2 and h.log.events.load() == [] and h.events_refused is None
 
 
-def test_a_batch_the_bus_can_never_store_is_dropped_not_retried_forever(events_host):
+def an_older_bus(body):
+    """A bus that doesn't know tool-update-failed yet: one in a call refuses the whole call (400)."""
+    return 400 if any(e["type"] == "tool-update-failed" for e in body["events"]) else 201
+
+
+def push(h, clock, times=1):
+    for _ in range(times):
+        clock["t"] += 5
+        h.push_events_if_due()
+
+
+def test_a_refused_call_goes_again_one_at_a_time_and_only_the_refused_event_is_parked(events_host):
+    """u64-security, #humans 29584: one event an older bus doesn't know must not take the good ones with it."""
     h, pushes, answer, clock = events_host
     h.log("pressure")
-    answer["code"] = 400
-    h.push_events_if_due()
-    assert h.log.events.load() == []
+    h.log("tool-update-failed", tool="ghcp", reason="publisher-mismatch")
+    h.log("task-refused", reason="memory-high")
+    answer["code"] = an_older_bus
+    push(h, clock)
+    assert len(h.log.events.load()) == 3 and h.events_park.count() == 0  # refused as a call: nothing set aside yet
+    push(h, clock, 3)
+    sent = [[e["type"] for e in b["events"]] for b in event_calls(pushes)]
+    assert sent == [["pressure", "tool-update-failed", "task-refused"], ["pressure"], ["tool-update-failed"],
+                    ["task-refused"]]
+    assert h.log.events.load() == [] and h.events_single == 0
+    (parked,) = h.events_park.load()
+    assert parked["event"]["type"] == "tool-update-failed" and parked["event"]["reason"] == "publisher-mismatch"
+    assert "events-refused" in hoststatus.warnings_of(h.status_facts())
+
+
+def test_parked_events_are_offered_again_when_the_bus_comes_back_and_daily(events_host):
+    h, pushes, answer, clock = events_host
+    h.log("tool-update-failed", tool="ghcp", reason="publisher-mismatch")
+    answer["code"] = an_older_bus
+    push(h, clock)
+    assert h.events_park.count() == 1
+    push(h, clock, 3)
+    assert len(event_calls(pushes)) == 1  # parked: not offered again on every call
+    h.bus_state = "down"   # the bus is upgraded: it restarts...
+    push(h, clock)
+    answer["code"] = 201   # ...and the new one knows the type
+    h.bus_state = "ok"
+    push(h, clock)
+    assert event_calls(pushes)[-1]["events"][0]["type"] == "tool-update-failed"
+    assert h.events_park.count() == 0 and "events-refused" not in hoststatus.warnings_of(h.status_facts())
+    h.log("tool-update-failed", tool="claude", reason="publisher-mismatch")
+    answer["code"] = an_older_bus
+    push(h, clock)
+    calls = len(event_calls(pushes))
+    clock["t"] += hostevents_mod().PARK_RETRY
+    answer["code"] = 201
+    push(h, clock)
+    assert len(event_calls(pushes)) == calls + 1 and h.events_park.count() == 0  # and at least daily
+
+
+def hostevents_mod():
+    from workerhost import hostevents
+
+    return hostevents
+
+
+def test_the_park_is_bounded_by_count_and_age_and_keeps_security_events_longest(tmp_path):
+    he = hostevents_mod()
+    park = he.Park(tmp_path)
+    now = 1_800_000_000.0
+    mismatch = he.make("tool-update-failed", at=now, code="ghcp", reason="publisher-mismatch")
+    assert park.add(mismatch, now) == []
+    dropped = []
+    for i in range(he.PARK_MAX):
+        dropped += park.add(he.make("pressure", at=now + i), now + i)
+    assert len(park.load()) == he.PARK_MAX and dropped == ["pressure"]  # full: a non-security event went first
+    assert park.load()[0]["event"]["type"] == "tool-update-failed"
+    events, too_old = park.take_all(now + he.PARK_MAX_AGE + he.PARK_MAX + 1)
+    assert events == [] and len(too_old) == he.PARK_MAX and park.count() == 0  # and nothing outlives the age limit
 
 
 def test_a_change_of_problem_is_raised_and_cleared_once(events_host):

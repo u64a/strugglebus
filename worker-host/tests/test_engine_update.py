@@ -100,10 +100,95 @@ def test_a_dedicated_host_takes_no_task_while_the_machine_updates_its_tools(dedi
     assert not h.machine_updating_engines() and h.reported_state() != "maintenance"
 
 
+def tick(h):
+    h.engine_checked = 0.0
+    h.engine_update_tick()
+
+
+def test_a_result_already_there_at_the_first_look_is_history_not_news(dedicated, monkeypatch):
+    """The test VM, 29 Nov: a host upgraded to code that reads the updater replayed an old failure as new, and the
+    failure took its only engine offline. Now the first look only notes what is there."""
+    from workerhost import ghcp
+
+    h, folder, logged = dedicated
+    monkeypatch.setattr(ghcp, "version", lambda exe, run=None: None)  # would make Copilot unusable, if it were read
+    result(folder, written_at=100, results=[{"tool": "ghcp", "outcome": "failed", "reason": "winget-failed"}])
+    tick(h)
+    assert logged == [] and h.ghcp_ok is None and h.st.data["engine_result_at"] == 100
+    tick(h)
+    assert logged == []  # and never later either
+    result(folder, written_at=200, results=[{"tool": "ghcp", "outcome": "current", "before": "1.0.116",
+                                              "after": "1.0.116", "reason": None}])
+    tick(h)
+    assert h.ghcp_ok is True  # a run that finishes after the first look is read
+
+
+def test_a_run_that_finishes_while_a_known_host_is_down_is_still_reported(dedicated):
+    """prox-manager 29596: only a host's FIRST look is history. What it has seen is in its state on disk, so a host
+    that restarts (an update, a crash, a reboot) still reports a run that finished while it was down."""
+    from conftest import HOST_A, FakeVault, SharedBus
+    from workerhost.host import Host
+
+    h, folder, logged = dedicated
+    result(folder, written_at=100, results=[{"tool": "ghcp", "outcome": "failed", "reason": "winget-failed"}])
+    tick(h)
+    assert logged == []  # the first look: history
+    # The host stops; the updater finishes a run; the host starts again from the same home.
+    result(folder, written_at=200, results=[{"tool": "ghcp", "outcome": "failed", "reason": "publisher-mismatch"}])
+    again = Host(h.cfg, bus=SharedBus().client(HOST_A), vault=FakeVault())
+    again.pins = h.pins
+    seen = []
+    again.log = lambda event, **k: seen.append((event, k))
+    tick(again)
+    assert seen == [("tool-update-failed", {"tool": "ghcp", "reason": "publisher-mismatch"})]
+    tick(again)
+    assert len(seen) == 1  # and only once
+    third = Host(h.cfg, bus=SharedBus().client(HOST_A), vault=FakeVault())
+    third.log = lambda event, **k: seen.append((event, k))
+    tick(third)
+    assert len(seen) == 1  # a restart after it was reported doesn't report it again
+
+
+def test_the_first_look_with_no_result_yet_reports_the_first_run(dedicated):
+    h, folder, logged = dedicated
+    tick(h)
+    assert h.st.data["engine_result_at"] == 0 and logged == []
+    result(folder, written_at=50)
+    tick(h)
+    assert ("tool-updated", {"tool": "ghcp", "version": "1.0.118", "previous": "1.0.116"}) in logged
+
+
+def test_a_failed_update_keeps_copilot_only_if_this_account_can_run_it(dedicated, monkeypatch):
+    """u64-security 29593, prox-manager 29594: a finished run left the old program checked or restored, so a failure
+    is no reason to go offline, but only if the host's own account can still run it."""
+    from workerhost import ghcp
+
+    h, folder, logged = dedicated
+    tick(h)
+    result(folder, written_at=200, results=[{"tool": "ghcp", "outcome": "failed", "reason": "publisher-mismatch"}])
+    tick(h)
+    assert ("tool-update-failed", {"tool": "ghcp", "reason": "publisher-mismatch"}) in logged
+    assert h.ghcp_ok is True and h.ghcp_version == "1.0.118"  # restored, checked, and it runs as this account
+    monkeypatch.setattr(ghcp, "version", lambda exe, run=None: None)
+    result(folder, written_at=300, results=[{"tool": "ghcp", "outcome": "failed", "reason": "winget-failed"}])
+    tick(h)
+    assert h.ghcp_ok is False  # it doesn't run as this account: no Copilot work
+    monkeypatch.setattr(ghcp, "version", lambda exe, run=None: "1.0.118")
+    result(folder, written_at=400, results=[{"tool": "ghcp", "outcome": "failed", "reason": "restore-failed"}])
+    tick(h)
+    assert h.ghcp_ok is False  # never in a finished run, and refused anyway
+    result(folder, written_at=500, results=[{"tool": "ghcp", "outcome": "updated", "before": "1.0.116",
+                                              "after": "1.0.118", "reason": None}])
+    monkeypatch.setattr(ghcp, "version", lambda exe, run=None: None)
+    tick(h)
+    assert h.ghcp_ok is False  # updated, but it doesn't run as this account
+
+
 def test_each_new_outcome_is_logged_once_and_sets_copilots_state(dedicated, tmp_path):
     h, folder, logged = dedicated
+    tick(h)  # the first look: no result yet
     result(folder, written_at=200)
-    h.engine_update_tick()
+    tick(h)
     assert ("tool-updated", {"tool": "ghcp", "version": "1.0.118", "previous": "1.0.116"}) in logged
     assert ("tool-update-failed", {"tool": "claude", "reason": "publisher-mismatch"}) in logged
     assert h.ghcp_ok is True and h.ghcp_version == "1.0.118"
@@ -114,7 +199,8 @@ def test_each_new_outcome_is_logged_once_and_sets_copilots_state(dedicated, tmp_
     result(folder, written_at=300, results=[{"tool": "ghcp", "outcome": "failed", "reason": "winget-failed"}])
     h.engine_checked = 0.0
     h.engine_update_tick()
-    assert logged == [("tool-update-failed", {"tool": "ghcp", "reason": "winget-failed"})] and h.ghcp_ok is False
+    # a failed update left the old program in place, and it runs as this account: keep working on it
+    assert logged == [("tool-update-failed", {"tool": "ghcp", "reason": "winget-failed"})] and h.ghcp_ok is True
 
 
 def test_the_window_runs_the_hosts_own_update_only_on_a_shared_account(dedicated, monkeypatch):

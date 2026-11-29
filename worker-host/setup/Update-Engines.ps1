@@ -94,10 +94,28 @@ function Test-Newer([string]$candidate, [string]$installed) {
 
 function Get-InstalledVersion([string]$id) {
     # The version winget recorded at install, in HKLM's uninstall entry: only administrators and SYSTEM can write it.
+    # A CROSS-CHECK only: a restore puts the old files back but not this entry (the test VM, 29 Nov: HKLM 1.0.117, the
+    # restored program 1.0.116), so it can say a tool is current when it isn't.
     $key = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\$($id)_Microsoft.Winget.Source_8wekyb3d8bbwe"
     $v = (Get-ItemProperty -LiteralPath $key -ErrorAction SilentlyContinue).DisplayVersion
     if ("$v" -match $ToolVersionRe) { return "$v" }
     return $null
+}
+
+function Get-FileToolVersion([string]$productVersion) {
+    # Pure: a program's own product version as a tool version (2.1.332.0 -> 2.1.332: a fourth part of 0 is Windows'
+    # padding), or $null.
+    $v = "$productVersion".Trim() -replace '^(\d+\.\d+\.\d+)\.0$', '$1'
+    if ($v -match $ToolVersionRe) { return $v }
+    return $null
+}
+
+function Get-ToolVersion($engine) {
+    # The version of the program as it is now: the product version of the file the link points to, the same file the
+    # signature check reads (u64-security, #humans 29620). HKLM's entry is only compared with it (Get-InstalledVersion).
+    $target = Get-LinkTarget (Join-Path $WingetLinks $engine.exe)
+    if (-not $target -or -not (Test-Path -LiteralPath $target -PathType Leaf)) { return $null }
+    return Get-FileToolVersion (Get-Item -LiteralPath $target).VersionInfo.ProductVersion
 }
 
 function Get-BusyHosts([string]$hostRoot, [double]$nowEpoch, [int]$freshSeconds = $BusyFreshSeconds) {
@@ -242,6 +260,35 @@ function Invoke-Robocopy([string]$from, [string]$to) {
     return ($LASTEXITCODE -lt 8)
 }
 
+function Test-UsersCanRun([string]$file) {
+    # Can a standard user read and run this program? An allow entry for Users, Authenticated Users or Everyone with
+    # read-and-execute, and no deny for them. Checked because SYSTEM can always read a file: a signature check alone,
+    # run as SYSTEM, passed a program the hosts couldn't start (the test VM, 29 Nov: a restore kept winget's
+    # SYSTEM-only permissions, and the host lost Copilot). .NET directly, as Assert-WingetRootSafe, in 5.1 and 7.
+    if (-not $file -or -not (Test-Path -LiteralPath $file -PathType Leaf)) { return $false }
+    $info = Get-Item -LiteralPath $file
+    $acl = if ($PSVersionTable.PSVersion.Major -ge 6) { [IO.FileSystemAclExtensions]::GetAccessControl($info) } else { $info.GetAccessControl() }
+    $need = [int][Security.AccessControl.FileSystemRights]'ReadAndExecute'
+    $users, $ok = @('S-1-5-32-545', 'S-1-5-11', 'S-1-1-0'), $false
+    foreach ($r in $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
+        if ($users -notcontains $r.IdentityReference.Value) { continue }
+        if ($r.AccessControlType -eq 'Deny' -and ([int]$r.FileSystemRights -band $need)) { return $false }
+        if ($r.AccessControlType -eq 'Allow' -and (([int]$r.FileSystemRights -band $need) -eq $need)) { $ok = $true }
+    }
+    return $ok
+}
+
+function Reset-PackageAcl($engine, [string]$dir) {
+    # A package folder winget (as SYSTEM) or a restore just wrote: back to what it inherits from the winget root (Users
+    # read and run), the root checked first (u64-security, #humans 29070); then the program checked runnable by a
+    # standard user. $null, or why not, as a host event reason.
+    Assert-WingetRootSafe
+    & (Join-Path $env:SystemRoot 'System32\icacls.exe') $dir /reset /T /C /Q | Out-Null
+    if ($LASTEXITCODE -ne 0) { return 'acl-reset-failed' }
+    if (-not (Test-UsersCanRun (Get-LinkTarget (Join-Path $WingetLinks $engine.exe)))) { return 'not-runnable-by-users' }
+    return $null
+}
+
 function Set-Marker([string]$phase) {
     # The marker is also the heartbeat: rewritten at least every $BeatSeconds while a run is alive. Hosts stay closed
     # while it exists, and call it interrupted when it is older than their limit (engineupdate.STALE_SECONDS).
@@ -285,12 +332,15 @@ function Get-EngineProblem($engine) {
 }
 
 function Restore-Engine($engine, [string]$dir) {
-    # The package folder back from the copy taken before this run touched it, then checked again. $null when the
-    # restored tool passes; otherwise why not.
+    # The package folder back from the copy taken before this run touched it, then checked again: the pinned
+    # publisher's, and runnable by the hosts' standard accounts (robocopy keeps the permissions winget left, which
+    # can be SYSTEM-only). $null when the restored tool passes; otherwise why not.
     $backup = Join-Path $Here ('backup\' + $engine.id)
     if (-not (Test-Path -LiteralPath $backup)) { return 'no-backup' }
     if (-not (Invoke-Robocopy $backup $dir)) { return 'restore-failed' }
-    return Get-EngineProblem $engine
+    $problem = Get-EngineProblem $engine
+    if ($problem) { return $problem }
+    return Reset-PackageAcl $engine $dir
 }
 
 function Update-OneEngine($engine, [string]$winget) {
@@ -300,13 +350,24 @@ function Update-OneEngine($engine, [string]$winget) {
     $link = Join-Path $WingetLinks $engine.exe
     $dir = Get-PackageDir (Get-LinkTarget $link)
     if (-not $dir -or -not (Test-Path -LiteralPath $dir)) { $r.outcome = 'not-installed'; return $r }
-    $r.before = Get-InstalledVersion $engine.id
+    $r.before = Get-ToolVersion $engine
     if (-not $r.before) { $r.reason = 'version-unreadable'; return $r }
     $showArgs = @('show', '--id', $engine.id, '--exact', '--source', 'winget', '--disable-interactivity', '--accept-source-agreements')
     $show = Invoke-Winget $winget $showArgs 120
     $latest = Get-ShowVersion $show.out
     if (-not $latest) { $r.reason = 'source-unreadable'; return $r }
-    if (-not (Test-Newer $latest $r.before)) { $r.outcome = 'current'; $r.after = $r.before; return $r }
+    if (-not (Test-Newer $latest $r.before)) {
+        $r.outcome, $r.after = 'current', $r.before
+        # Current, but can the hosts run it? An install winget left SYSTEM-only (by an administrator, the bootstrap, or a
+        # run that died before its reset: the test VM, 29 Nov) would otherwise stay unusable night after night. Only
+        # the pinned publisher's program gets its permissions reset; any other is reported and left alone.
+        if (-not (Test-UsersCanRun (Get-LinkTarget $link))) {
+            $problem = Get-EngineProblem $engine
+            $r.reason = if ($problem) { $problem } else { Reset-PackageAcl $engine $dir }
+            if ($r.reason) { $r.outcome = 'failed' }
+        }
+        return $r
+    }
     $backup = Join-Path $Here ('backup\' + $engine.id)
     if (-not (Invoke-Robocopy $dir $backup)) { $r.reason = 'backup-failed'; return $r }
     # From here the tool may change: it is safe again only once checked, or restored and checked.
@@ -324,16 +385,17 @@ function Update-OneEngine($engine, [string]$winget) {
         # Condition 2: never leave an unverified program in place. Put the old package back, exactly, and check it.
         $after = Restore-Engine $engine $dir
         $r.reason, $r.safe = $(if ($after) { 'restore-failed' } else { $problem }), (-not $after)
+        # What is in place now, and what winget recorded (which a restore leaves at the refused version).
+        $r.after, $r.registry = (Get-ToolVersion $engine), (Get-InstalledVersion $engine.id)
         if ($r.safe) { $script:Touching = $null }
         return $r
     }
-    Assert-WingetRootSafe
-    $icacls = Join-Path $env:SystemRoot 'System32\icacls.exe'
-    & $icacls $dir /reset /T /C /Q | Out-Null
+    $aclProblem = Reset-PackageAcl $engine $dir
     $r.safe = $true   # checked: the pinned publisher's program, whatever its version
     $script:Touching = $null
-    if ($LASTEXITCODE -ne 0) { $r.reason = 'acl-reset-failed'; return $r }
-    $r.after = Get-InstalledVersion $engine.id
+    if ($aclProblem) { $r.reason = $aclProblem; return $r }
+    $r.after = Get-ToolVersion $engine
+    $r.registry = Get-InstalledVersion $engine.id   # a cross-check, reported beside it
     if ($run.timedOut) { $r.reason = 'winget-timeout'; return $r }
     if ($run.code -ne 0 -or -not $r.after -or $r.after -eq $r.before) { $r.reason = 'winget-failed'; return $r }
     $r.outcome = 'updated'
@@ -356,7 +418,12 @@ function Repair-AfterInterruption {
                 $after = Restore-Engine $e $dir
                 $r.outcome, $r.reason, $r.safe = 'failed', $(if ($after) { 'restore-failed' } else { "restored-after-$problem" }), (-not $after)
             }
-            $r.before = $r.after = Get-InstalledVersion $e.id
+            elseif ($aclProblem = Reset-PackageAcl $e $dir) {
+                # The pinned publisher's, but a run that died may have left winget's SYSTEM-only permissions on it.
+                $r.outcome, $r.reason = 'failed', $aclProblem
+            }
+            $r.before = $r.after = Get-ToolVersion $e
+            $r.registry = Get-InstalledVersion $e.id
             $r
         })
     return @{ safe = -not ($results | Where-Object { -not $_.safe }); results = $results }
@@ -376,7 +443,7 @@ function Read-LastResult {
 function New-Result([string]$state, $results, $busy = @(), [string]$mode = 'update') {
     return @{ v = 1; day = (Get-Date).ToString('yyyy-MM-dd'); state = $state; mode = $mode; busy = @($busy)
               written_at = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
-              results = @($results | ForEach-Object { @{ tool = $_.tool; outcome = $_.outcome; before = $_.before; after = $_.after; reason = $_.reason } }) }
+              results = @($results | ForEach-Object { @{ tool = $_.tool; outcome = $_.outcome; before = $_.before; after = $_.after; reason = $_.reason; registry = $_.registry } }) }
 }
 
 if ($MyInvocation.InvocationName -eq '.') { return }
