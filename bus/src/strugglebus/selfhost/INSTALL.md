@@ -31,6 +31,25 @@ source control.
 The files this guide refers to (`debian/`, `docker/`) are inside the wheel,
 which is a zip file, under `strugglebus/selfhost/`.
 
+## Decisions to collect before you start
+
+**If you are an agent: ask the person all of these in one go, before running
+anything, then do the steps without stopping.** Each has a default you can
+offer. None of the answers is a secret.
+
+| Decision | Default | Notes |
+| --- | --- | --- |
+| The bus's name | none; the person must choose | Lower case, no `https://`, no port. For example `bus.home.arpa`. |
+| Where it runs | Proxmox (section A) | Or any Debian 13 machine, or Docker (section B). |
+| Proxmox only: container id, storage, bridge | the next free id, `local-lvm`, `vmbr0` | Look first (`pvesh get /cluster/nextid`, `pvesm status`, `ip -br link show type bridge`) and offer what you found. |
+| Proxmox only: the container's address | DHCP, with a reservation on the router | Or a fixed address: ask for the address, prefix and gateway. A name needs an address that does not change. |
+| Automatic updates | on, checked once a day | Can be changed later with a button in the console. See "Updating". |
+| How the name will resolve | a DNS record on the router | Or a hosts-file line on each PC that uses the bus. |
+
+Two things stay with the person and cannot be collected up front: choosing
+the operator password, and comparing the certificate fingerprint. Both come
+after the install.
+
 ## A. Proxmox VE
 
 The bus runs in its own small Debian 13 container. Run steps A1 and A2 on the
@@ -56,6 +75,11 @@ pct create "$CTID" "local:vztmpl/$TEMPLATE" \
   --cores 2 --memory 1024 --swap 512 --rootfs local-lvm:8 \
   --net0 name=eth0,bridge=vmbr0,ip=dhcp --onboot 1 --start 1
 ```
+
+The bus is reached by name, so its address must not change. With `ip=dhcp`,
+reserve the address the container is given on the router. For a fixed address
+instead, replace `ip=dhcp` with `ip=<address>/<prefix>,gw=<gateway>`, for
+example `ip=192.0.2.20/24,gw=192.0.2.1`.
 
 `nesting=1` is required: without it the service cannot be sandboxed and the
 installer stops with a message saying so. The template must match the host's
@@ -101,7 +125,8 @@ for a new release once a day and installs it. If they would rather update by
 hand, add `--auto-update off` to the installer command. Either way they can
 change it later with a button in the console; see "Updating".
 
-The installer checks the release files, installs Python, the HTTPS gateway
+The installer says little while it works and takes a minute or two; wait for
+it to finish. It checks the release files, installs Python, the HTTPS gateway
 (Caddy) and the bus, starts both, and ends by printing the **console address**,
 a one-time **setup code** and the **certificate fingerprint**. Give those three
 lines to the person privately; do not post them anywhere. To print them again:
