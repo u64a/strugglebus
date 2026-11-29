@@ -37,7 +37,7 @@ public partial class MainWindow
         ShowSigners();
         ShowSigningKey();
         ShowFoundKeys();
-        HostRemotes.Text = _settings.HostRemotes;
+        HostRemotes.Text = AddHostLogic.AddressText(_settings.HostRemotes);
         HostFleetGit.IsChecked = _settings.HostFleetSource == "git";
         HostFleetEither.IsChecked = _settings.HostFleetSource == "either";
         UpdateEnrollmentForm();
@@ -84,7 +84,7 @@ public partial class MainWindow
 
     private AddHostForm ReadAddHostForm() => new(
         HostName.Text, HostEngineClaude.IsChecked == true, HostEngineCopilot.IsChecked == true,
-        HostDedicated.IsChecked == true, HostSigners.Text, HostRemotes.Text, SelectedFleetSource, HostReason.Text.Trim());
+        HostDedicated.IsChecked == true, HostSigners.Text, AddHostLogic.AddressText(HostRemotes.Text), SelectedFleetSource, HostReason.Text.Trim());
 
     internal async void HostCreate_Click(object sender, RoutedEventArgs e) => await RunBusy(CreateHostFileAsync, sender);
 

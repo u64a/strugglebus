@@ -49,6 +49,12 @@ internal static class AddHostLogic
     public static IReadOnlyList<string> Lines(string text) =>
         text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
 
+    /// <summary>Repository addresses typed one to a line, each in lower case: the app writes every address so.</summary>
+    public static IReadOnlyList<string> Addresses(string text) => Lines(text).Select(FleetAllowList.Typed).ToList();
+
+    /// <summary>The same lines as text, for a box that shows the operator what will be written.</summary>
+    public static string AddressText(string text) => string.Join(Environment.NewLine, Addresses(text));
+
     /// <summary>The chosen engines. Claude Code comes first, so it is the default when both are chosen.</summary>
     public static IReadOnlyList<string> Engines(bool claude, bool copilot)
     {

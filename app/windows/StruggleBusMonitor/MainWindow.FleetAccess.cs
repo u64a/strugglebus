@@ -197,6 +197,8 @@ public partial class MainWindow
 
     private void KeepRemotes()
     {
+        // What is typed is shown as it will be written: in lower case.
+        if (AddHostLogic.AddressText(HostRemotes.Text) is var written && written != HostRemotes.Text) HostRemotes.Text = written;
         if (_settings.HostRemotes == HostRemotes.Text) return;
         _settings.HostRemotes = HostRemotes.Text;
         ShowSetup();
@@ -270,7 +272,7 @@ public partial class MainWindow
     private IReadOnlyList<string> RemotesForAccess()
     {
         if (!_api.HasOperatorGrant()) throw new InvalidOperationException(AdminFlow.GrantNeeded);
-        var remotes = AddHostLogic.Lines(HostRemotes.Text);
+        var remotes = AddHostLogic.Addresses(HostRemotes.Text);
         if (remotes.Count == 0) throw new InvalidOperationException(FleetAccessLogic.NoRemotes);
         KeepRemotes();
         return remotes;

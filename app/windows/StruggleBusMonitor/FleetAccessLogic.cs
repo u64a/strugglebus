@@ -152,7 +152,7 @@ internal static class FleetAccessLogic
 
     /// <summary>The four values the form holds, as they would be written. The agent chosen plays no part: a change keeps the agent.</summary>
     public static CoordinatorValues Values(AccessForm form) =>
-        new(form.Project.Trim(), form.NotesRepo.Trim(), form.NotesChannel.Trim(), AddHostLogic.Lines(form.Repos));
+        new(form.Project.Trim(), FleetAllowList.Typed(form.NotesRepo.Trim()), form.NotesChannel.Trim(), AddHostLogic.Addresses(form.Repos));
 
     /// <summary>The form filled with a coordinator's values, to change them.</summary>
     public static AccessForm FormFor(FleetEntryRow row) =>
@@ -175,7 +175,9 @@ internal static class FleetAccessLogic
     /// </summary>
     public static string ChangeText(string agentName, CoordinatorValues old, CoordinatorValues next, int hosts, IReadOnlyList<string> broad)
     {
-        var removed = old.Repos.Where(repo => !next.Repos.Contains(repo, StringComparer.Ordinal)).ToList();
+        // Compared as the hosts compare them, so a location respelled in other capitals is not called taken away.
+        var kept = next.Repos.Select(FleetAllowList.Fold).ToHashSet(StringComparer.Ordinal);
+        var removed = old.Repos.Where(repo => !kept.Contains(FleetAllowList.Fold(repo))).ToList();
         return string.Join("\n",
         [
             $"Change what {agentName} may work in?",
