@@ -174,6 +174,35 @@ function Get-SystemWinget {
     return $exe
 }
 
+function Get-ArchiveSettingsText([string]$current) {
+    # Pure: SYSTEM's winget settings with installBehavior.archiveExtractionMethod = "tar", keeping anything else.
+    # As SYSTEM, winget's default extractor fails on a zip portable (0x8A15005C, Copilot; the test VM, 29 Nov); tar
+    # works (proved there the same night: 1.0.116 -> 1.0.117, the pinned publisher's signature).
+    $s = $null
+    if ("$current".Trim()) { try { $s = $current | ConvertFrom-Json } catch { $s = $null } }
+    if (-not $s) { $s = New-Object PSObject }
+    if (-not $s.PSObject.Properties['installBehavior']) { $s | Add-Member -NotePropertyName installBehavior -NotePropertyValue (New-Object PSObject) }
+    if ($s.installBehavior.PSObject.Properties['archiveExtractionMethod']) { $s.installBehavior.archiveExtractionMethod = 'tar' }
+    else { $s.installBehavior | Add-Member -NotePropertyName archiveExtractionMethod -NotePropertyValue 'tar' }
+    return ($s | ConvertTo-Json -Depth 8)
+}
+
+function Set-WingetArchiveTar([string]$winget) {
+    # The file is SYSTEM's own (its profile, SYSTEM-only), never anything the host account can reach (u64-security,
+    # #humans 29447): where `winget settings export` says it reads it, and refused anywhere outside that profile.
+    $profileDir = Join-Path $env:SystemRoot 'System32\config\systemprofile'
+    $export = (& $winget settings export 2>&1) -join ''
+    $file = $null
+    try { $file = [IO.Path]::GetFullPath(($export | ConvertFrom-Json).userSettingsFile) } catch { throw 'winget-settings-unreadable' }
+    if (-not $file.StartsWith($profileDir + '\', [StringComparison]::OrdinalIgnoreCase)) { throw 'winget-settings-outside-system' }
+    $current = if (Test-Path -LiteralPath $file) { [IO.File]::ReadAllText($file) } else { '' }
+    $wanted = Get-ArchiveSettingsText $current
+    if ($current -ne $wanted) {
+        New-Item -ItemType Directory -Force -Path (Split-Path $file) | Out-Null
+        [IO.File]::WriteAllText($file, $wanted, [Text.UTF8Encoding]::new($false))
+    }
+}
+
 function Get-LinkTarget([string]$link) {
     $item = Get-Item -LiteralPath $link -ErrorAction SilentlyContinue
     if (-not $item) { return $null }
@@ -377,6 +406,7 @@ $results = @()
 $script:Touching = $null
 try {
     $winget = Get-SystemWinget
+    Set-WingetArchiveTar $winget
     foreach ($e in $Engines) {
         Set-Marker 'updating'
         $results += Update-OneEngine $e $winget

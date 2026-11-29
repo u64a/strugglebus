@@ -204,6 +204,29 @@ def test_a_start_outside_the_window_with_no_interrupted_marker_does_nothing(shel
     assert list(here.iterdir()) == []  # wrote nothing
 
 
+@pytest.mark.parametrize("shell", SHELLS)
+def test_systems_winget_extracts_with_tar_keeping_its_other_settings(shell, tmp_path):
+    cases = {"empty": "", "other": '{"visual": {"progressBar": "rainbow"}}',
+             "already": '{"installBehavior": {"archiveExtractionMethod": "shellApi", "preferences": {"scope": "machine"}}}',
+             "broken": "{not json"}
+    for name, text in cases.items():
+        (tmp_path / f"{name}.json").write_text(text, encoding="utf-8")
+    got = run("ConvertTo-Json @(" + ", ".join(
+        f"(Get-ArchiveSettingsText ([IO.File]::ReadAllText('{tmp_path / (n + '.json')}')))" for n in cases) + ")", shell)
+    parsed = [json.loads(t) for t in got]
+    assert all(p["installBehavior"]["archiveExtractionMethod"] == "tar" for p in parsed)
+    assert parsed[1]["visual"] == {"progressBar": "rainbow"}  # kept
+    assert parsed[2]["installBehavior"]["preferences"] == {"scope": "machine"}  # kept
+
+
+def test_the_settings_file_is_systems_own_and_set_before_any_install():
+    tar = _function(TEXT, "Set-WingetArchiveTar")
+    assert "System32\\config\\systemprofile" in tar and "'winget-settings-outside-system'" in tar
+    assert "settings export" in tar  # where winget itself says it reads them, not a guess
+    main = TEXT[TEXT.index("if ($MyInvocation.InvocationName -eq '.') { return }"):]
+    assert main.index("Set-WingetArchiveTar $winget") < main.index("Update-OneEngine $e $winget")
+
+
 def test_recovery_waits_for_installers_and_checks_every_tool():
     rec = _function(TEXT, "Repair-AfterInterruption")
     assert "Get-Process -Name $InstallerProcesses" in rec and "safe = $false" in rec  # still installing: later
