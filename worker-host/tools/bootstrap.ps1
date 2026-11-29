@@ -97,9 +97,11 @@ function Test-SbData($data, [switch]$SingleSigner) {
     $remotes = @($data.remotes)
     if ($remotes.Count -lt 1 -or @($remotes | Where-Object { $_ -isnot [string] -or $_ -cnotmatch $Patterns.remote }).Count) { $bad.Add('remotes') }
     $signers = @($data.signers)
+    # One hardware key is the minimum; a second means losing one doesn't lock the owner out (Chris, 30 Nov 2026,
+    # #humans 29691; "App should only enforce 1", 29 Nov). -SingleSigner, which once allowed one, is still accepted
+    # and changes nothing, so an older App's instructions keep working.
     if (@($signers | Where-Object { $_ -isnot [string] -or $_ -cnotmatch $Patterns.signer }).Count) { $bad.Add('signers') }
-    elseif ($signers.Count -lt 2 -and -not $SingleSigner) { $bad.Add('signers: at least two (or -SingleSigner, for testing)') }
-    elseif ($signers.Count -lt 1) { $bad.Add('signers') }
+    elseif ($signers.Count -lt 1) { $bad.Add('signers: at least one') }
     return , $bad.ToArray()
 }
 
