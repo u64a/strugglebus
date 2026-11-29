@@ -1,5 +1,8 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
+using System.Security.AccessControl;
+using System.Security.Principal;
 
 namespace StruggleBusMonitor;
 
@@ -103,26 +106,29 @@ internal static class SshKeygen
 
     /// <summary>
     /// Reads back every resident key on the security key that is plugged in, and puts the ones
-    /// this app made into <paramref name="sshFolder"/> under the app's own names. Windows asks for
-    /// the PIN. The tool writes into a new empty folder, never into .ssh, and that folder is removed
-    /// with whatever is left in it, whatever happens. Nothing in .ssh is ever overwritten. Throws
-    /// <see cref="SshSigningException"/> with what the tool said when it read nothing.
+    /// this app made into <paramref name="sshFolder"/> under the app's own names. On Windows this
+    /// needs administrator rights, so the tool is started elevated, in a console of its own where
+    /// the operator types the PIN; the app never sees it. The tool writes into a new empty folder
+    /// under <paramref name="workParent"/>, never into .ssh, and that folder is removed with
+    /// whatever is left in it, whatever happens. Nothing in .ssh is ever overwritten. Throws
+    /// <see cref="InvalidOperationException"/>, in words, when nothing could be read.
     /// </summary>
-    public static Task<IReadOnlyList<RestoredKey>> RestoreKeysAsync(string tool, string sshFolder, TimeSpan patience) =>
-        RestoreKeysAsync(sshFolder, (arguments, folder) => RunToEndAsync(tool, arguments, patience, folder));
+    public static Task<IReadOnlyList<RestoredKey>> RestoreKeysAsync(string tool, string sshFolder, string workParent) =>
+        RestoreKeysAsync(sshFolder, workParent, folder => RunToExitAsync(ElevatedStart(tool, folder)));
 
-    internal static async Task<IReadOnlyList<RestoredKey>> RestoreKeysAsync(string sshFolder, Func<string[], string, Task<(int Exit, string Said)>> run)
+    internal static async Task<IReadOnlyList<RestoredKey>> RestoreKeysAsync(string sshFolder, string workParent, Func<string, Task<int>> run)
     {
-        var folder = Directory.CreateTempSubdirectory("strugglebus-restore-").FullName;
+        var folder = NewOwnFolder(workParent);
         try
         {
-            var (exit, said) = await run([.. RestoreKeyLogic.Arguments], folder);
-            if (exit != 0) throw new SshSigningException(said);
+            RequireUntouched(folder, empty: true);
+            var exit = await RunOrRefused(run, folder);
+            if (exit != 0) throw new InvalidOperationException(RestoreKeyLogic.Failed(exit));
+            // The folder is all the elevated tool may touch: it is checked again before anything in it is read.
+            RequireUntouched(folder, empty: false);
+            var others = DeleteOtherServices(folder);
             Directory.CreateDirectory(sshFolder);
-            return Directory.EnumerateFiles(folder, "*.pub", SearchOption.TopDirectoryOnly)
-                .Order(StringComparer.OrdinalIgnoreCase)
-                .Select(publicFile => RestorePair(publicFile, sshFolder))
-                .ToList();
+            return [.. others, .. PublicFiles(folder).Select(publicFile => TakePair(publicFile, sshFolder))];
         }
         finally
         {
@@ -130,12 +136,142 @@ internal static class SshKeygen
         }
     }
 
-    /// <summary>Moves one pair the tool wrote into .ssh, when it is the app's and its name is free.</summary>
+    /// <summary>
+    /// A folder made now with a random name, reached through no link, that only the operator,
+    /// Windows itself and administrators may use, and that inherits nothing.
+    /// </summary>
+    private static string NewOwnFolder(string parent)
+    {
+        Directory.CreateDirectory(parent);
+        if (UnderALink(parent)) throw new InvalidOperationException(RestoreKeyLogic.FolderUnderALink);
+        var folder = new DirectoryInfo(Path.Combine(parent, "restore-" + Guid.NewGuid().ToString("N")));
+        folder.Create(OwnOnly());
+        return folder.FullName;
+    }
+
+    private static DirectorySecurity OwnOnly()
+    {
+        var security = new DirectorySecurity();
+        security.SetOwner(CurrentUser());
+        security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
+        foreach (var person in OwnPeople())
+        {
+            security.AddAccessRule(new FileSystemAccessRule(person, FileSystemRights.FullControl, InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
+        }
+
+        return security;
+    }
+
+    private static SecurityIdentifier CurrentUser()
+    {
+        using var me = WindowsIdentity.GetCurrent();
+        return me.User!;
+    }
+
+    /// <summary>Who may use the folder: the same three as in a Windows profile. The elevated tool runs as an administrator.</summary>
+    private static List<SecurityIdentifier> OwnPeople() =>
+        [CurrentUser(), new(WellKnownSidType.LocalSystemSid, null), new(WellKnownSidType.BuiltinAdministratorsSid, null)];
+
+    /// <summary>Nothing is read from a folder that was changed: a link in or above it, other permissions, or anything but plain files.</summary>
+    private static void RequireUntouched(string folder, bool empty)
+    {
+        if (!Untouched(folder) || (empty && Directory.EnumerateFileSystemEntries(folder).Any())) throw new InvalidOperationException(RestoreKeyLogic.FolderChanged);
+    }
+
+    private static bool Untouched(string folder) =>
+        !UnderALink(folder) && IsOwnOnly(new DirectoryInfo(folder).GetAccessControl()) && !Directory.EnumerateFileSystemEntries(folder).Any(IsLinkOrFolder);
+
+    private static bool UnderALink(string path)
+    {
+        for (var folder = new DirectoryInfo(path); folder is not null; folder = folder.Parent)
+        {
+            if (folder.Attributes.HasFlag(FileAttributes.ReparsePoint)) return true;
+        }
+
+        return false;
+    }
+
+    private static bool IsOwnOnly(DirectorySecurity security)
+    {
+        var people = OwnPeople();
+        var rules = security.GetAccessRules(includeExplicit: true, includeInherited: true, typeof(SecurityIdentifier)).Cast<FileSystemAccessRule>();
+        return security.AreAccessRulesProtected
+            && CurrentUser().Equals(security.GetOwner(typeof(SecurityIdentifier)))
+            && rules.All(rule => !rule.IsInherited && rule.AccessControlType == AccessControlType.Allow && rule.IdentityReference is SecurityIdentifier person && people.Contains(person));
+    }
+
+    private static bool IsLinkOrFolder(string entry) => (File.GetAttributes(entry) & (FileAttributes.ReparsePoint | FileAttributes.Directory)) != 0;
+
+    /// <summary>
+    /// The tool writes every resident key on the security key, other services' too. Those do not
+    /// belong on this disk, so they are deleted at once, unread; only how many is kept.
+    /// </summary>
+    private static List<RestoredKey> DeleteOtherServices(string folder)
+    {
+        var others = Directory.GetFiles(folder).Where(file => !Path.GetFileName(file).StartsWith(RestoreKeyLogic.ToolPrefix, StringComparison.Ordinal)).ToList();
+        others.ForEach(File.Delete);
+        return [.. others.Where(IsPublicFile).Select(file => new RestoredKey(Path.GetFileNameWithoutExtension(file), RestoreResult.NotThisApp))];
+    }
+
+    /// <summary>"*.pub" alone would also match ".pubx" on Windows, so the ending is checked again.</summary>
+    private static IEnumerable<string> PublicFiles(string folder) =>
+        Directory.GetFiles(folder, "*.pub").Where(IsPublicFile).Order(StringComparer.OrdinalIgnoreCase);
+
+    private static bool IsPublicFile(string file) => file.EndsWith(".pub", StringComparison.Ordinal);
+
+    private static string KeyFileOf(string publicFile) => publicFile[..^".pub".Length];
+
+    /// <summary>Deals with one pair, then deletes the tool's copy of it at once, whatever became of it.</summary>
+    private static RestoredKey TakePair(string publicFile, string sshFolder)
+    {
+        try
+        {
+            return RestorePair(publicFile, sshFolder);
+        }
+        finally
+        {
+            File.Delete(publicFile);
+            File.Delete(KeyFileOf(publicFile));
+        }
+    }
+
+    /// <summary>The tool's exit code; a "no" to the Windows permission prompt is said in words.</summary>
+    private static async Task<int> RunOrRefused(Func<string, Task<int>> run, string folder)
+    {
+        try
+        {
+            return await run(folder);
+        }
+        catch (Win32Exception refused) when (refused.NativeErrorCode == RestoreKeyLogic.PromptRefused)
+        {
+            throw new InvalidOperationException(RestoreKeyLogic.Refused);
+        }
+    }
+
+    /// <summary>
+    /// How the tool is started to read keys back: by full path, elevated through Windows' own
+    /// permission prompt, in a visible console for the PIN, with the new folder as its working
+    /// directory. Never through a shell and never through PATH.
+    /// </summary>
+    internal static ProcessStartInfo ElevatedStart(string tool, string folder) => new(tool, RestoreKeyLogic.Arguments)
+    {
+        UseShellExecute = true,
+        Verb = "runas",
+        WorkingDirectory = folder
+    };
+
+    /// <summary>Starts the process and waits for it. An elevated console cannot be read or stopped from here; the operator closes it.</summary>
+    internal static async Task<int> RunToExitAsync(ProcessStartInfo start)
+    {
+        using var process = Process.Start(start)!;
+        await process.WaitForExitAsync();
+        return process.ExitCode;
+    }
+
+    /// <summary>Copies one of this app's pairs into .ssh, when it passes every check and its name is free.</summary>
     private static RestoredKey RestorePair(string publicFile, string sshFolder)
     {
-        var toolName = Path.GetFileNameWithoutExtension(publicFile);
-        if (!toolName.StartsWith(RestoreKeyLogic.ToolPrefix, StringComparison.Ordinal)) return new(toolName, RestoreResult.NotThisApp);
-        var name = toolName[RestoreKeyLogic.ToolPrefix.Length..];
+        var name = Path.GetFileNameWithoutExtension(publicFile)[RestoreKeyLogic.ToolPrefix.Length..];
         if (PairProblem(name, publicFile) is { } problem) return new(name, problem);
 
         var keyFile = Path.Combine(sshFolder, NewKeyLogic.FileName(name));
@@ -144,18 +280,46 @@ internal static class SshKeygen
             return new(name, HardwareLineOrNull(keyFile + ".pub") == HardwareLineOrNull(publicFile) ? RestoreResult.AlreadyHere : RestoreResult.NameTaken);
         }
 
-        // File.Move never replaces a file, so a name taken since the check above fails rather than overwrites.
-        File.Move(publicFile[..^".pub".Length], keyFile);
-        File.Move(publicFile, keyFile + ".pub");
-        return new(name, RestoreResult.Restored);
+        return new(name, CopyIn(publicFile, keyFile));
     }
 
-    /// <summary>Why a pair with the app's application is not restored, or null when it can be.</summary>
+    /// <summary>Why one of this app's pairs is not restored, or null when it can be.</summary>
     private static RestoreResult? PairProblem(string name, string publicFile)
     {
         if (NewKeyLogic.NameProblem(name) is not null) return RestoreResult.BadName;
         if (HardwareLineOrNull(publicFile) is null) return RestoreResult.NotAHardwareKey;
-        return File.Exists(publicFile[..^".pub".Length]) ? null : RestoreResult.NoKeyFile;
+        // A file name could be another application's that ends in "_<name>"; the key itself says which it is.
+        if (RestoreKeyLogic.ApplicationOf(File.ReadAllText(publicFile)) != NewKeyLogic.Application) return RestoreResult.NotThisApp;
+        return File.Exists(KeyFileOf(publicFile)) ? null : RestoreResult.NoKeyFile;
+    }
+
+    /// <summary>
+    /// New files, written by the app: they take .ssh's own permissions and are the operator's,
+    /// where moved ones would keep what the elevated tool gave them. CreateNew, so a name taken
+    /// since the check fails rather than overwrites.
+    /// </summary>
+    private static RestoreResult CopyIn(string publicFile, string keyFile)
+    {
+        byte[] handle, publicKey;
+        try
+        {
+            handle = File.ReadAllBytes(KeyFileOf(publicFile));
+            publicKey = File.ReadAllBytes(publicFile);
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return RestoreResult.Unreadable;
+        }
+
+        WriteNew(keyFile, handle);
+        WriteNew(keyFile + ".pub", publicKey);
+        return RestoreResult.Restored;
+    }
+
+    private static void WriteNew(string path, byte[] bytes)
+    {
+        using var file = new FileStream(path, FileMode.CreateNew, FileAccess.Write);
+        file.Write(bytes);
     }
 
     /// <summary>The signer line for a hardware key's public file, or null when there is no such file or it is not one.</summary>
