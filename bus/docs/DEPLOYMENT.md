@@ -1,5 +1,11 @@
 # Deployment
 
+> **This is the original site's own deployment, not how a new site installs.** It describes an
+> Ansible-managed Proxmox container, and names from that network appear throughout: `bus.lan`,
+> `bus.u64.lan`, `ca.u64.lan` and the repository `NZCypher819/strugglebus`, where the bus was
+> developed and released up to 0.2.73. To install a bus of your own, use the
+> [install guide](../src/strugglebus/selfhost/INSTALL.md); it needs none of this.
+
 Strugglebus runs as a trusted, LAN-only service in an unprivileged Debian 13
 LXC. Caddy is the only network-facing process; it terminates HTTPS with its
 internal CA by default or the separately activated dedicated LAN CA, and proxies
