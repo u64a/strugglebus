@@ -44,9 +44,15 @@ Nothing on the bus can stop, update or reconfigure the host, beyond `cancel` (be
 - **What a worker may clone** is fenced twice: by the host's own allowed remotes, and by each coordinator's signed
   `repos`.
 - **The host's own Windows account** (made by the installer) is a standard user. It can't sign in at the keyboard
-  or remotely, can't administer the PC, and can't change the agent programs it runs: they're installed machine-wide,
-  and **the machine** updates them (a SYSTEM task, in the nightly window). The installer checks that nothing this
-  account can change runs as anyone else.
+  or remotely, can't administer the PC, and can't change programs installed for the whole PC. The agent programs are
+  installed machine-wide, and **the machine** updates them (a SYSTEM task, in the nightly window). The installer
+  checks that nothing this account can change runs as anyone else.
+- **What the account does NOT separate: one task from the next.** Every task on a host runs as that one account and
+  shares its profile, so a task that turns hostile could change what later tasks run, including other coordinators'
+  tasks for other repositories. For example, Copilot CLI's machine-wide program is a launcher that runs a copy kept
+  in the account's own profile, which the account can change (found 29 Nov 2026; checks for it are being added). So
+  **only authorise coordinators on one host that you'd trust with each other's work.** Separating tasks from each
+  other (a fresh profile per task, or per coordinator) is a design decision still to make.
 - **Self-update** takes only releases signed with the project's hardware keys. It checks the code's hash, tests it
   before switching, and rolls back a release that keeps failing.
 - **Workers have unrestricted shells** (the agents need them). That's why the host has its own account, away from

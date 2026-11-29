@@ -162,6 +162,10 @@ task the hosts**:
 The app says, in plain words, that this agent will be able to have **all** your hosts run code in those
 repositories.
 
+**Authorise only coordinators you'd trust with each other's work.** Every task on a host runs as the host's one
+account and shares its profile, so a task could change what later tasks there run, whoever gave them. The account
+keeps the agents away from you and the rest of the PC, not from each other's tasks.
+
 A coordinator then reads [the coordinator guide](../worker-host/docs/coordinator-guide.md) to learn how to give work
 to the hosts.
 

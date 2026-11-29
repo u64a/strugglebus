@@ -37,7 +37,10 @@ gaming, saves work in progress if something stops it, and updates itself in a ni
 
 **What keeps it safe.** An AI agent with a shell can do a lot, so a host is built to contain it.
 - **Its own Windows account.** A host runs under a dedicated standard account that can't sign in, isn't an
-  administrator, and can't change the programs it runs.
+  administrator, and can't change programs installed for the whole PC. That keeps the agents away from you and the
+  rest of the PC. **It doesn't keep one task from the next:** every task on a host runs as that one account and
+  shares its profile, so a task could change what later tasks run. Only authorise coordinators you'd trust with each
+  other's work.
 - **Only the agents you name.** It takes tasks only from the coordinators your fleet list names, and only for the
   repositories you allow. You sign that list with your hardware security key (a YubiKey), so a stolen password or
   token can't add to it.
