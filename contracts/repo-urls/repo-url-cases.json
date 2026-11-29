@@ -1,0 +1,169 @@
+{
+  "v": 1,
+  "about": "Repository addresses: what is accepted, its one folded form, and whether it sits under a prefix. Owner and repository names compare without regard to case (the owner, 30 Nov 2026), under u64-security's conditions (#humans 29733): ASCII only and no percent-encoding, refused before folding; an ASCII-only fold; https exactly; no user, port, query, fragment, . or ..; whole path segments. The App checks what the operator types against these; the worker host checks fleets and tasks against them.",
+  "canonical": [
+    {
+      "url": "https://github.com/NZCypher819/Darkstar.git",
+      "canonical": "https://github.com/nzcypher819/darkstar"
+    },
+    {
+      "url": "https://github.com/nzcypher819/darkstar",
+      "canonical": "https://github.com/nzcypher819/darkstar"
+    },
+    {
+      "url": "https://github.com/U64A/StruggleBus-Notes",
+      "canonical": "https://github.com/u64a/strugglebus-notes"
+    },
+    {
+      "url": "https://git.example.lan/Alice/X",
+      "canonical": "https://git.example.lan/alice/x"
+    },
+    {
+      "url": "https://github.com/nzcypher\u212a19/x",
+      "canonical": null,
+      "why": "KELVIN SIGN: Unicode folding would make it a k"
+    },
+    {
+      "url": "https://github.com/\u0130nc/x",
+      "canonical": null,
+      "why": "capital I with a dot: Unicode folding would make it an i"
+    },
+    {
+      "url": "https://github.com/nzcypher819/r\u00e9po",
+      "canonical": null,
+      "why": "not ASCII"
+    },
+    {
+      "url": "https://github.c\u043em/nzcypher819/x",
+      "canonical": null,
+      "why": "a Cyrillic o in the host"
+    },
+    {
+      "url": "https://github.com/nzcypher%38%31%39/x",
+      "canonical": null,
+      "why": "percent-encoding"
+    },
+    {
+      "url": "https://github.com/nzcypher819/x%2Fy",
+      "canonical": null,
+      "why": "percent-encoding"
+    },
+    {
+      "url": "HTTPS://github.com/nzcypher819/x",
+      "canonical": null,
+      "why": "the scheme exactly"
+    },
+    {
+      "url": "http://github.com/nzcypher819/x",
+      "canonical": null,
+      "why": "https only"
+    },
+    {
+      "url": "https://GitHub.com/nzcypher819/x",
+      "canonical": null,
+      "why": "the host lower-case"
+    },
+    {
+      "url": "https://user@github.com/nzcypher819/x",
+      "canonical": null,
+      "why": "no user"
+    },
+    {
+      "url": "https://github.com:443/nzcypher819/x",
+      "canonical": null,
+      "why": "no port"
+    },
+    {
+      "url": "https://github.com/nzcypher819/x?ref=main",
+      "canonical": null,
+      "why": "no query"
+    },
+    {
+      "url": "https://github.com/nzcypher819/x#frag",
+      "canonical": null,
+      "why": "no fragment"
+    },
+    {
+      "url": "https://github.com/nzcypher819/./x",
+      "canonical": null,
+      "why": "a . segment"
+    },
+    {
+      "url": "https://github.com/nzcypher819/../x",
+      "canonical": null,
+      "why": "a .. segment"
+    },
+    {
+      "url": "https://github.com/nzcypher819/a/b",
+      "canonical": null,
+      "why": "not exactly owner/repo"
+    }
+  ],
+  "under": [
+    {
+      "url": "https://github.com/Acme-Labs/Thing",
+      "prefix": "https://github.com/acme-labs/",
+      "ok": true
+    },
+    {
+      "url": "https://github.com/acme-labs/thing",
+      "prefix": "https://github.com/ACME-LABS/",
+      "ok": true
+    },
+    {
+      "url": "https://github.com/NZCypher819/x",
+      "prefix": "https://github.com/nzcypher819/",
+      "ok": true
+    },
+    {
+      "url": "https://github.com/nzcypher819/x",
+      "prefix": "https://github.com/NZCypher819/",
+      "ok": true
+    },
+    {
+      "url": "https://github.com/acme-labs/Thing.GIT",
+      "prefix": "https://github.com/ACME-labs/thing",
+      "ok": true
+    },
+    {
+      "url": "https://github.com/acme-labs/thing",
+      "prefix": "https://github.com/",
+      "ok": true
+    },
+    {
+      "url": "https://github.com/Acme-Labs-Evil/thing",
+      "prefix": "https://github.com/acme-labs/",
+      "ok": false
+    },
+    {
+      "url": "https://github.com/acme-labs-evil/thing",
+      "prefix": "https://github.com/ACME-LABS/",
+      "ok": false
+    },
+    {
+      "url": "https://github.com/ACME-labs/thing",
+      "prefix": "https://github.com/acme-labs/other",
+      "ok": false
+    },
+    {
+      "url": "https://git.example.lan/alice/x",
+      "prefix": "https://github.com/",
+      "ok": false
+    },
+    {
+      "url": "https://github.com/nzcypher\u212a19/x",
+      "prefix": "https://github.com/nzcypher819/",
+      "ok": false
+    },
+    {
+      "url": "https://github.com/nzcypher819/x",
+      "prefix": "https://github.com/nzcypher\u212a19/",
+      "ok": false
+    },
+    {
+      "url": "https://github.com/nzcypher819/x",
+      "prefix": "https://github.com/nzcypher%38%31%39/",
+      "ok": false
+    }
+  ]
+}

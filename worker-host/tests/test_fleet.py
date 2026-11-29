@@ -161,6 +161,17 @@ def test_unknown_keys_are_ignored_and_listed_so_a_newer_file_does_not_stop_an_ol
     ("https://github.com/acme-labs/a/b", "https://github.com/acme-labs/", False),
     ("ext::sh -c calc", "https://github.com/acme-labs/", False),
     ("file:///c:/x/y", "https://github.com/acme-labs/", False),
+    # Owner and repository without regard to case (Chris, 30 Nov 2026), and still whole segments only (29733 #3)
+    ("https://github.com/Acme-Labs/Thing", "https://github.com/acme-labs/", True),
+    ("https://github.com/acme-labs/thing", "https://github.com/ACME-LABS/", True),
+    ("https://github.com/NZCypher819/x", "https://github.com/nzcypher819/", True),
+    ("https://github.com/nzcypher819/x", "https://github.com/NZCypher819/", True),
+    ("https://github.com/acme-labs/Thing.GIT", "https://github.com/ACME-labs/thing", True),
+    ("https://github.com/Acme-Labs-Evil/thing", "https://github.com/acme-labs/", False),
+    ("https://github.com/acme-labs-evil/thing", "https://github.com/ACME-LABS/", False),
+    ("https://github.com/ACME-labs/thing", "https://github.com/acme-labs/other", False),
+    ("https://github.com/Acme-Labs/..", "https://github.com/acme-labs/", False),
+    ("https://github.com/Acme-Labs/a/b", "https://github.com/acme-labs/", False),
 ])
 def test_repository_urls_match_whole_segments_only(url, prefix, ok):
     assert fleet.url_matches(url, prefix) is ok
