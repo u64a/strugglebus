@@ -54,13 +54,8 @@ A release is refused when:
 ## The keys
 
 The owner's three hardware keys are fixed in `fetch_release.py` as `RELEASE_KEYS`. That file is
-installed root-owned, and the bus's service user cannot write it. Their fingerprints:
-
-```
-SHA256:xh5bC1DWKRzjLykESi8D5Qha6izhRNwkMJUyVMC2q2A
-SHA256:I621GOi+pKy3XIbahS6mmqKCn7pVnQaubqPigdMTzus
-SHA256:3bgt5AEYlZ4vvVtI9aVzPOTqBgwqyf0IYLEmNta9FpM
-```
+installed root-owned, and the bus's service user cannot write it. To see their fingerprints, put
+those three lines in a file and run `ssh-keygen -lf <file>`.
 
 A different set of keys reaches a bus only in a release signed by one of these. To change them,
 change `RELEASE_KEYS` and the fingerprints in `tests/test_release_signature.py` in a reviewed
