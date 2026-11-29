@@ -74,8 +74,8 @@ The design and its security review are in [`worker-host/docs/`](worker-host/docs
 **What you need:**
 - a machine that stays on, for the bus (Proxmox or any Docker host; 1 GB of memory is plenty);
 - a Windows PC for the app (Windows 10, version 1809, or newer);
-- **two hardware security keys** that support FIDO2 with a PIN, such as YubiKeys: the app asks for two before you can
-  add a host, so losing one doesn't lock you out. A third, kept somewhere safe, is better still.
+- **a hardware security key** that supports FIDO2 with a PIN, such as a YubiKey. One is enough. A second, kept
+  somewhere safe, means that losing one doesn't lock you out.
 - for a worker host: a Windows 11 PC, and a GitHub account plus a Claude or GitHub Copilot subscription for its
   agents.
 

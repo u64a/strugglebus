@@ -41,7 +41,8 @@ Ask the operator for these, and note the answers (none of them are secret):
 2. **The bus's name on their network,** for example `bus.home.arpa`: lower case, with no `https://` and no port.
    Every PC that uses the bus must resolve it.
 3. **Whether they want worker hosts,** and which PCs (Windows 11 only).
-4. **Whether they have two security keys.** The app needs two before a host can be added. Each needs a PIN set, and
+4. **How many security keys they have.** One is enough; a second means that losing one doesn't lock them out, so
+   say so and let them choose. Each needs a PIN set, and
    must support ed25519 (YubiKey 5, firmware 5.2.3 or later).
 
 ## 1. The bus

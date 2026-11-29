@@ -23,7 +23,7 @@ Windows shows the publisher as "Open Source Developer Christopher Cunningham". I
 else, do not run it.
 
 **What you need:** Windows 10 (version 1809) or newer, a StruggleBus on your network, and Windows Hello set
-up (a PIN is enough). Worker hosts also need two hardware security keys (YubiKeys) and the Windows
+up (a PIN is enough). Worker hosts also need a hardware security key (a YubiKey; one is enough) and the Windows
 OpenSSH Client, which Windows 11 has built in.
 
 Use the Setup program, not the Portable ZIP: a copy that was not installed with Setup does not
@@ -91,7 +91,7 @@ is done and a button that goes to the right tab. It goes away when all six are d
 ![Admin, with the Set up this site card](../../docs/images/app-admin-setup.png)
 
 1. Enrol this PC
-2. Register two hardware keys
+2. Register a hardware key
 3. Say where the site's repositories are
 4. Start the site's fleet
 5. Add your first worker host
@@ -114,8 +114,9 @@ prepares each change and asks the key to sign it; it holds no key and never sees
 - **Keys you already have.** Hardware keys whose public files are in `.ssh` are listed with an
   **Add this key** button. **Choose a key file from somewhere else** takes any other `.pub` file.
 - **Adding or removing a key** shows its fingerprint and needs Windows Hello. Only a hardware key
-  (`sk-ssh-ed25519`) is accepted. A site keeps at least two, so that losing one does not lock it
-  out; the app refuses to go below two.
+  (`sk-ssh-ed25519`) is accepted. One key is enough, and the app never
+  removes the last one. With only one, it says what that costs: if the key is lost or broken, nothing
+  about the fleet or the hosts can be changed until each host is given a new key at its own keyboard.
 - **The list** shows each key by its short name, then its fingerprint. **Sign with this key**
   chooses which one the app asks.
 
