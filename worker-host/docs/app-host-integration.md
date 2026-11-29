@@ -370,8 +370,9 @@ Rules for the data file:
   - **signers:** OpenSSH allowed_signers lines with a principal, a `namespaces=` limited to the two site namespaces,
     and a known key type;
   - **remotes:** the site-file prefix rule.
-- **Signers:** at least two, unless the bootstrap is run with `-SingleSigner` (testing only; the App says so). A site
-  key can never get the `strugglebus-release` namespace. The bootstrap refuses one that tries.
+- **Signers:** at least one; a second means losing one doesn't lock the owner out (Chris, 30 Nov 2026). The old
+  `-SingleSigner` switch is still accepted and changes nothing. A site key can never get the `strugglebus-release`
+  namespace. The bootstrap refuses one that tries.
 
 ### 2.2 What the bootstrap does
 
@@ -520,7 +521,7 @@ The App shows the same signer fingerprints the bootstrap prints, so a check by e
   host reports. The bus refuses a write that does not go up, and hosts refuse one that is not above their last.
 - **Second signer:**
   - the App pins a YubiKey's allowed_signers line, pasted by the operator, and puts it in every script. The bootstrap
-    refuses fewer than two signers (2.1).
+    needs at least one signer (2.1); a second is recommended.
   - The App signs with its Hello key only. The YubiKey signs with this repository's CLI (`tools/sign-config.ps1`).
   - The App's publish accepts a document and signature made elsewhere and publishes them unchanged, so the YubiKey
     is a real fallback if the Hello key's PC is lost.

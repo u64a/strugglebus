@@ -104,15 +104,17 @@ def test_anything_but_the_canonical_form_is_refused(raw, why, tmp_path):
     ({"fleet_source": "anywhere"}, "fleet_source"),
     ({"remotes": ["https://github.com/a/b/"]}, "remotes"),
     ({"signers": [s.replace("strugglebus-fleet", "strugglebus-release") for s in GOOD["signers"]]}, "signers"),
-    ({"signers": GOOD["signers"][:1]}, "signers: at least two"),
+    ({"signers": []}, "signers: at least one"),
 ])
 def test_each_bad_value_is_named(over, field, tmp_path):
     got = read(with_(**over), tmp_path)
     assert "error" in got and field in got["error"]
 
 
-def test_one_signer_only_with_the_testing_switch_and_a_blank_code_is_fine(tmp_path):
-    assert "ok" in read(with_(signers=GOOD["signers"][:1]), tmp_path, single=True)
+def test_one_signer_is_enough_and_a_blank_code_is_fine(tmp_path):
+    """Chris, 30 Nov 2026 (#humans 29691): one hardware key is the minimum; two is nice to have."""
+    assert "ok" in read(with_(signers=GOOD["signers"][:1]), tmp_path)
+    assert "ok" in read(with_(signers=GOOD["signers"][:1]), tmp_path, single=True)  # the old switch: accepted, no change
     assert "ok" in read(with_(enrol_code=""), tmp_path)  # blanked after redeeming
 
 
