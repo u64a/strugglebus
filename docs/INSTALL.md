@@ -99,6 +99,12 @@ In the app, **Admin > Who may task the hosts**:
 
 You can skip this until you want agents to do coding tasks.
 
+> **For now, use App 1.7.14's installer on a test PC only.** From App 1.7.14, the host installer also registers the
+> machine's task that updates the agent programs (`StrugglebusEngineUpdate`, run as SYSTEM). Its final proofs, on a
+> test PC with a signed build, are still under way. Until this note is removed, install new hosts with **App 1.7.13**
+> or earlier on a PC you rely on, or use 1.7.14 on a test PC. Updating the app itself, or a host you already have, is
+> unaffected.
+
 **In the app, Admin > Add a host:**
 1. Name the PC, and choose its agent programs: **Claude Code**, **GitHub Copilot CLI**, or both.
 2. Say where the host may work: for example, your GitHub organisation (`https://github.com/your-org/`). A host is
