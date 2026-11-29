@@ -374,6 +374,8 @@ function Update-OneEngine($engine, [string]$winget) {
         # Condition 2: never leave an unverified program in place. Put the old package back, exactly, and check it.
         $after = Restore-Engine $engine $dir
         $r.reason, $r.safe = $(if ($after) { 'restore-failed' } else { $problem }), (-not $after)
+        # What is in place now, and what winget recorded (which a restore leaves at the refused version).
+        $r.after, $r.registry = (Get-ToolVersion $engine), (Get-InstalledVersion $engine.id)
         if ($r.safe) { $script:Touching = $null }
         return $r
     }
