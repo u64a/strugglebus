@@ -75,15 +75,33 @@ The installer adds Python, Git, PowerShell 7, the GitHub CLI and the agent progr
 
 ## Day to day
 
-Most of this is in the Windows app's **Hosts** page. On the PC itself, as an administrator, run `wh` with the
-host's own Python and home:
+Most of this is in the Windows app's **Hosts** page.
+
+**On the PC itself, never run the host's own code as an administrator.** Its home belongs to the host's account,
+by design, and the agents it runs can act as that account. So whatever is in the home may have been changed, and an
+administrator running `wh.py` from there would hand that account administrator rights. As an administrator, only
+**read** the host's files, and **drop** the small instruction files it acts on. Both are data, never code.
 
 ```powershell
 $t = Get-ScheduledTask -TaskName 'StrugglebusWorkerHost*' | Select-Object -First 1
 $hostHome = [regex]::Match($t.Actions[0].Arguments, '--home "([^"]+)"').Groups[1].Value
-function wh { & $t.Actions[0].Execute (Join-Path $hostHome 'app\wh.py') --home $hostHome @args }
-wh status
+
+# What it is doing: the line `wh status` would print.
+(Get-Content (Join-Path $hostHome 'state\status.json') -Raw | ConvertFrom-Json).heartbeat_line
+
+# Tell it to pause, resume or drain: a file the host reads, acts on, and deletes.
+function Send-HostControl([ValidateSet('pause', 'resume', 'drain', 'status')][string]$cmd) {
+    $name = '{0:D20}-{1}.json' -f [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds(), [guid]::NewGuid().ToString('n').Substring(0, 8)
+    $dir = Join-Path $hostHome 'state\control'
+    New-Item -ItemType Directory -Force $dir | Out-Null
+    [IO.File]::WriteAllText((Join-Path $dir $name), "{`"cmd`": `"$cmd`", `"args`": {}}")
+}
+Send-HostControl pause
 ```
+
+The table below is the `wh` command line. Use it as written on a host installed **by hand** under your own account.
+On a host with its own account, use the snippet above for the same commands (`pause`, `resume`, `drain`), and Task
+Scheduler (`Start-ScheduledTask` / `Stop-ScheduledTask`) to start and stop it.
 
 | You want | Type | What happens |
 |---|---|---|
@@ -123,7 +141,7 @@ minutes), but never one you stopped.
    accepts it.
 2. **On the bus:** retire its agent (Admin, Agents).
 3. **On the PC**, as an administrator:
-   1. `wh drain`, and wait for `wh status` to say the host isn't running.
+   1. Drain it (`Send-HostControl drain`, above), and wait until its task is no longer `Running`.
    2. Remove its scheduled task.
    3. Remove the account the installer made, recorded in `C:\ProgramData\strugglebus\host-account-<account>.json`,
       and its profile. The profile may need a restart first.

@@ -71,8 +71,8 @@ The design and its security review are in [`worker-host/docs/`](worker-host/docs
 **What you need:**
 - a machine that stays on, for the bus (Proxmox or any Docker host; 1 GB of memory is plenty);
 - a Windows PC for the app (Windows 10, version 1809, or newer);
-- **at least one hardware security key** that supports FIDO2 with a PIN, such as a YubiKey. Two or more are better,
-  so losing one doesn't lock you out.
+- **two hardware security keys** that support FIDO2 with a PIN, such as YubiKeys: the app asks for two before you can
+  add a host, so losing one doesn't lock you out. A third, kept somewhere safe, is better still.
 - for a worker host: a Windows 11 PC, and a GitHub account plus a Claude or GitHub Copilot subscription for its
   agents.
 
@@ -83,7 +83,8 @@ Hello), and how to check each one.
 ## Why you can trust an update
 
 Every part updates itself, but **publishing a release is not enough to run code.** An installed copy accepts an
-update only if it carries a signature made with a hardware key that GitHub doesn't hold.
+update only if it carries a signature GitHub can't make: the owner's hardware keys for the bus and the worker host,
+and the project's code-signing certificate for the app.
 
 | Part | Where releases are published | What an installed copy checks before updating |
 |---|---|---|

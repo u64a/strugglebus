@@ -12,11 +12,14 @@ do**. Read the whole guide before you start.
    passwords, one-time codes or private keys. That covers every chat, bus message, file under source control, and
    your own transcript. If one appears in a command's output, don't repeat it.
 3. **Never weaken a check.** Don't turn off certificate checking, skip a signature or hash check, pass `--insecure`
-   or `-k`, answer "yes" to an SSH host-key prompt for the operator, or expose the bus to the internet. If a check
+   or `-k`, answer "yes" to an SSH host-key prompt for the operator, or expose the bus to the internet. (One exception, and only as written: the bus guide fetches the bus's public root once with
+   `curl --insecure`, and trusts it only after the person compares its fingerprint. See section 1.) If a check
    fails, **stop** and tell the operator what failed, word for word.
-4. **Verify before you run.** Before running anything you downloaded, check its signature or hash as this guide
-   shows. Keep downloads in a folder of their own.
-5. **Ask when unsure.** A wrong guess here can give an agent the run of someone's PC. Stopping costs a few minutes.
+4. **Verify before you run.** Before running anything you downloaded, check its signature *and signer*, or its hash,
+   as this guide shows. Keep downloads in a folder of their own.
+5. **Never run anything from a worker host's own folder as an administrator.** It belongs to the host's account,
+   which the agents it runs can act as. Read its files as data; never execute them elevated.
+6. **Ask when unsure.** A wrong guess here can give an agent the run of someone's PC. Stopping costs a few minutes.
 
 ### Only the operator does these
 
@@ -38,8 +41,8 @@ Ask the operator for these, and note the answers (none of them are secret):
 2. **The bus's name on their network,** for example `bus.home.arpa`: lower case, with no `https://` and no port.
    Every PC that uses the bus must resolve it.
 3. **Whether they want worker hosts,** and which PCs (Windows 11 only).
-4. **How many security keys they have.** One works; two or more are better. Each needs a PIN set and must support
-   ed25519 (YubiKey 5, firmware 5.2.3 or later).
+4. **Whether they have two security keys.** The app needs two before a host can be added. Each needs a PIN set, and
+   must support ed25519 (YubiKey 5, firmware 5.2.3 or later).
 
 ## 1. The bus
 
@@ -93,12 +96,13 @@ Invoke-WebRequest $asset.browser_download_url -OutFile $setup
 
 # Check who signed it BEFORE running it.
 $signature = Get-AuthenticodeSignature $setup
-$signature.Status                      # must be: Valid
-$signature.SignerCertificate.Subject   # must start: CN=Open Source Developer Christopher Cunningham
+$signature.Status -eq 'Valid' -and
+    $signature.SignerCertificate.Subject -like 'CN=Open Source Developer Christopher Cunningham,*'   # must be: True
 $release.tag_name                      # note it: step 4 checks the host installer against this same release
 ```
 
-**Stop** if the status isn't `Valid`, or the subject is anyone else. Otherwise run `& $setup`. It installs for the
+**Stop** if that isn't `True`: an unsigned file, or one signed by anyone else (any code-signing certificate makes
+a "Valid" signature; the project's is the one that counts). Otherwise run `& $setup`. It installs for the
 current Windows account, without an administrator prompt.
 
 **Check:** `Test-Path "$env:LOCALAPPDATA\NZCypher819.StruggleBusMonitor\current\StruggleBusMonitor.exe"` is `True`.
@@ -139,10 +143,10 @@ Installer** from the Microsoft Store.
 worker-host release signed at the app's own release pins its exact hash:
 
 ```powershell
-# The installer the app saved (the path the operator gives you), and the app's release tag from step 2
-# (the app's Settings page has an About card with its version: the tag is windows/v<version>).
+# The installer the app saved (the path the operator gives you), and the tag of THE APP THAT SAVED IT: from step 2,
+# or the app's Settings page, whose About card shows its version (the tag is windows/v<that version>).
 $file = 'C:\Install\bootstrap.ps1'
-$tag  = 'windows/v1.7.13'
+$tag  = 'windows/v1.7.14'   # an example: use the app's own version, or a different one gives a false "doesn't match"
 $text = [IO.File]::ReadAllText($file)
 $body = $text.Substring(0, [regex]::Match($text, "\r?\n# SIG # Begin signature block").Index)
 $have = -join ([Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($body)) |
@@ -150,12 +154,13 @@ $have = -join ([Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encodi
 $toml = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String(
     (gh api "repos/u64a/strugglebus/contents/worker-host/release.toml?ref=$tag" --jq .content)))
 $pin  = [regex]::Match($toml, '(?m)^bootstrap_sha256 = "([0-9a-f]{64})"').Groups[1].Value
-"installer signature: $((Get-AuthenticodeSignature $file).Status)"
+$s    = Get-AuthenticodeSignature $file
+"signed by the project: $($s.Status -eq 'Valid' -and $s.SignerCertificate.Subject -like 'CN=Open Source Developer Christopher Cunningham,*')"
 "matches the signed release: $($pin -and $have -eq $pin)"
 ```
 
-**Check:** the signature is `Valid`, and `matches the signed release` is `True`. If either isn't, **don't run it.**
-Tell the operator, and check the tag matches the app they're running.
+**Check:** both lines say `True`. If either doesn't, **don't run it.** Tell the operator, and check the tag is the
+app's own.
 
 ### The install (the operator, at the PC)
 
@@ -191,19 +196,26 @@ What they'll see, in order:
 Note the confirmation code the installer printed, then tell the operator to go to **Admin > Worker hosts** in the
 app and press **Check the code and add to the fleet**, comparing that code.
 
-When they've done it, check the host is working. On the host PC, as an administrator:
+When they've done it, check the host is working. The **Hosts** page in the app shows it. On the host PC, as an
+administrator, you can also **read** what the host reports. This runs nothing of the host's; see the rule below.
 
 ```powershell
-# The host's scheduled task, and its own status (it changes nothing).
+# The host's scheduled task, and the status the host writes (read as data: nothing of the host's is run).
 Get-ScheduledTask -TaskName 'StrugglebusWorkerHost*' | Format-Table TaskName, State
 $t = Get-ScheduledTask -TaskName 'StrugglebusWorkerHost*' | Select-Object -First 1
 $hostHome = [regex]::Match($t.Actions[0].Arguments, '--home "([^"]+)"').Groups[1].Value
-& $t.Actions[0].Execute (Join-Path $hostHome 'app\wh.py') --home $hostHome status
+$status = Get-Content (Join-Path $hostHome 'state\status.json') -Raw | ConvertFrom-Json
+$status.heartbeat_line
 ```
 
-**Check:** the task is `Running`. The status shows `state=idle` (or `running`), `bus=ok`, the engines it was
-installed with (`engines=claude*,ghcp` or similar), and a `fleet:` line that lists this host. **Before** the
-operator adds it, `needs-fleet` is normal.
+**Check:** the task is `Running`. The line shows `state=idle` (or `running`), `bus=ok`, and the engines it was
+installed with (`engines=claude*,ghcp` or similar). **Before** the operator adds the host to the fleet,
+`needs-fleet` is normal.
+
+**Never run anything from a host's own folder as an administrator.** That folder belongs to the host's account, by
+design. Anything running as that account (the agents it runs) can change what's in it, so an administrator running
+the host's `wh.py` would hand that account the administrator's rights. Read its files as data, as above, and use the
+app for everything else.
 
 ## 5. Joining an agent (including yourself)
 

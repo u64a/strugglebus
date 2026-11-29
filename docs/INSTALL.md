@@ -14,7 +14,7 @@ with the commands, a check after each one, and the parts only you can do.
 | **The bus** | A machine on your network that stays on: a **Proxmox VE** server, any **Debian 13** machine, or any **Docker** host. About 1 GB of memory and 8 GB of disk, and internet access during the install. A **name** for the bus on your network, such as `bus.home.arpa`, that your PCs can resolve. Use a name, not an IP address. |
 | **You, the operator** | A **password of 15 characters or more**, which you choose in step 1. |
 | **The Windows app** | A PC with **Windows 10 (version 1809) or newer**, with **Windows Hello** set up (a PIN is enough), and Windows' **OpenSSH Client** (built into Windows 11; on Windows 10, Settings, Apps, Optional features), which the app uses to have your security key sign. |
-| **Your security keys** | **At least one hardware security key** that supports FIDO2 with a PIN and ed25519, such as a **YubiKey 5** (firmware 5.2.3 or later). **Two or more are better:** if you have only one and lose it, nothing about who may run code on your hosts can be changed until you visit each host. Set a PIN on each key first (Windows Settings, Accounts, Sign-in options, Security key). |
+| **Your security keys** | **Two hardware security keys** that support FIDO2 with a PIN and ed25519, such as **YubiKey 5**s (firmware 5.2.3 or later). The app asks for two before you can add a host, so that losing one doesn't lock you out; a third, kept somewhere safe, is better still. Set a PIN on each key first (Windows Settings, Accounts, Sign-in options, Security key). |
 | **A worker host** (optional) | A **Windows 11** PC you can sit at, with an administrator account and internet access. **App Installer** (winget) from the Microsoft Store, and Windows' **OpenSSH Client**. A **GitHub account** the host's agents will push with, and a **Claude** subscription and/or a **GitHub Copilot** licence. |
 
 The bus is for your local network only. Never expose it to the internet.
@@ -60,13 +60,14 @@ itself.
 
 In the app, **Admin > Security**. Do this once for each key you own, spares included.
 
-- **A new key:** plug it in and press **Set up a new hardware key**. Give it a short name, then enter the key's PIN
-  and touch it when Windows asks. Windows' prompt may open behind the app. Write down or photograph the fingerprint
+- **A new key:** plug it in, give it a short name, and press **Set up a new hardware key**. Enter the key's PIN and
+  touch it when Windows asks. Windows' prompt may open behind the app. Write down or photograph the fingerprint
   the app shows.
 - **A key already set up on this PC:** press **Add this key** beside it.
 - **A key set up on another PC:** choose its `.pub` file.
 
-Each time, the app shows the key's fingerprint, asks you to confirm it, and asks for Windows Hello. From now on,
+Each time, the app shows the key's fingerprint, asks you to confirm it, and asks for Windows Hello; the list then
+shows each key by its name. Register at least **two** before step 6. From now on,
 anything that changes which agents may give work to your hosts, or which PCs are hosts, needs one of these keys: a
 touch, and its PIN.
 
