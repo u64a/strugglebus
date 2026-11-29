@@ -143,15 +143,30 @@ internal static partial class FleetAllowList
 
     private static void CheckRemotes(CoordinatorEntry entry, IReadOnlyList<string> remotes)
     {
-        if (entry.Repos.Any(repo => !remotes.Any(remote => Within(repo, remote))))
+        if (entry.Repos.FirstOrDefault(repo => !remotes.Any(remote => Within(repo, remote))) is { } outside)
         {
-            throw Refused(FleetRefusal.OutsideRemotes, "A repository location is outside the locations this site allows its hosts to work in.", "repos");
+            throw Refused(FleetRefusal.OutsideRemotes, OutsideText("The repository location", outside, remotes), "repos");
         }
 
         if (!remotes.Any(remote => Within(entry.NotesRepo, remote)))
         {
-            throw Refused(FleetRefusal.OutsideRemotes, "The notes repository is outside the locations this site allows its hosts to work in.", "notes_repo");
+            throw Refused(FleetRefusal.OutsideRemotes, OutsideText("The notes repository", entry.NotesRepo, remotes), "notes_repo");
         }
+    }
+
+    /// <summary>
+    /// Why an address was refused, naming it and the site's locations. Hosts compare addresses
+    /// letter for letter, so an address that differs from a location only in capitals is refused
+    /// too; the operator is told how the site spells it rather than left to guess.
+    /// </summary>
+    internal static string OutsideText(string what, string address, IReadOnlyList<string> remotes)
+    {
+        var allowed = remotes.Count == 0 ? "none are set" : string.Join(", ", remotes);
+        var said = $"{what} {address} is outside the locations this site allows its hosts to work in ({allowed}).";
+        var spelled = remotes.FirstOrDefault(remote => address.StartsWith(remote, StringComparison.OrdinalIgnoreCase));
+        return spelled is null
+            ? said + " Use an address inside one of those. The site's locations are set on Admin, Add a host."
+            : said + $" Capital letters matter to the hosts: write it as the site does, {spelled}{address[spelled.Length..]}";
     }
 
     /// <summary>The first field, in the order they are written, whose value the hosts would refuse.</summary>
