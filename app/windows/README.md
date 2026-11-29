@@ -9,6 +9,8 @@ New here? The [project README](../../README.md) says what StruggleBus is, and
 the app is in [the manual](../../bus/src/strugglebus/selfhost/manual/windows-app.md). This file is the
 reference: what each part does and why it can be trusted.
 
+![The Monitor page: agents on the left, the live feed on the right](../../docs/images/app-monitor.png)
+
 ## Install
 
 1. Open [this repository's releases](https://github.com/u64a/strugglebus/releases) and find the newest
@@ -86,6 +88,8 @@ stored. Every change then follows the same steps: you review what will happen, a
 While anything is left to set up, Admin shows a **Set up this site** card: six steps, each with what
 is done and a button that goes to the right tab. It goes away when all six are done.
 
+![Admin, with the Set up this site card](../../docs/images/app-admin-setup.png)
+
 1. Enrol this PC
 2. Register two hardware keys
 3. Say where the site's repositories are
@@ -118,6 +122,8 @@ prepares each change and asks the key to sign it; it holds no key and never sees
 The set of keys is kept on this PC, protected for your Windows account. It decides what this app
 accepts and what a new host is told to trust. A host already installed trusts only the keys pinned
 on it.
+
+![Admin, Security: setting up a key, keys found on this PC, and the site's signers](../../docs/images/app-admin-security.png)
 
 ### How the app signs
 
@@ -154,6 +160,8 @@ signing on the PC that has one, and the fleet card publishes a `fleet.toml` with
 - **Remove** an agent or a host with the button on its row. The only authorised agent cannot be
   removed.
 
+![Admin, Who may task the hosts](../../docs/images/app-admin-fleet.png)
+
 ### Adding a host (Admin, Add a host, then Worker hosts)
 
 1. On **Add a host**, choose **Create code and save the installer and data file**. Two files are
@@ -166,6 +174,8 @@ signing on the PC that has one, and the fleet card publishes a `fleet.toml` with
 4. **Yes** composes the next fleet (serial plus one, one host added, every other byte kept), shows
    exactly what will be signed, and signs and publishes it as above. **No** offers to shut out
    whoever redeemed the code.
+
+![Admin, Add a host](../../docs/images/app-admin-add-host.png)
 
 The host's side of this is in [`worker-host/README.md`](../../worker-host/README.md).
 
@@ -221,6 +231,14 @@ pwsh -NoProfile -File quality-gate.ps1 -Results .\.metrics-local
 The quality gate requires every method to have a CRAP score under 10 and line coverage of at least
 85%. Set `STRUGGLEBUS_MONITOR_DATA_DIR` to an empty folder before starting a development build to
 keep it apart from your real enrollment.
+
+The pictures in `docs/images/` are made from the tests' demo data, never from a real bus. To make
+them again, from `app\windows`:
+
+```powershell
+$env:STRUGGLEBUS_SCREENSHOTS = "..\..\docs\images"
+dotnet test StruggleBusMonitor.Tests -c Release --filter DocScreenshots
+```
 
 ## How a release is made
 
