@@ -123,6 +123,32 @@ def test_a_result_already_there_at_the_first_look_is_history_not_news(dedicated,
     assert h.ghcp_ok is True  # a run that finishes after the first look is read
 
 
+def test_a_run_that_finishes_while_a_known_host_is_down_is_still_reported(dedicated):
+    """prox-manager 29596: only a host's FIRST look is history. What it has seen is in its state on disk, so a host
+    that restarts (an update, a crash, a reboot) still reports a run that finished while it was down."""
+    from conftest import HOST_A, FakeVault, SharedBus
+    from workerhost.host import Host
+
+    h, folder, logged = dedicated
+    result(folder, written_at=100, results=[{"tool": "ghcp", "outcome": "failed", "reason": "winget-failed"}])
+    tick(h)
+    assert logged == []  # the first look: history
+    # The host stops; the updater finishes a run; the host starts again from the same home.
+    result(folder, written_at=200, results=[{"tool": "ghcp", "outcome": "failed", "reason": "publisher-mismatch"}])
+    again = Host(h.cfg, bus=SharedBus().client(HOST_A), vault=FakeVault())
+    again.pins = h.pins
+    seen = []
+    again.log = lambda event, **k: seen.append((event, k))
+    tick(again)
+    assert seen == [("tool-update-failed", {"tool": "ghcp", "reason": "publisher-mismatch"})]
+    tick(again)
+    assert len(seen) == 1  # and only once
+    third = Host(h.cfg, bus=SharedBus().client(HOST_A), vault=FakeVault())
+    third.log = lambda event, **k: seen.append((event, k))
+    tick(third)
+    assert len(seen) == 1  # a restart after it was reported doesn't report it again
+
+
 def test_the_first_look_with_no_result_yet_reports_the_first_run(dedicated):
     h, folder, logged = dedicated
     tick(h)
