@@ -109,11 +109,11 @@ While anything is left to set up, the Admin page shows a **Set up this site**
 card with six steps and a button for each:
 
 1. **Enrol this PC.** Done when the app is connected to your bus.
-2. **Register two hardware keys.** On **Security**, plug a YubiKey in, give
+2. **Register a hardware key.** On **Security**, plug a YubiKey in, give
    the key a short name and choose **Set up a new hardware key**. Windows asks
-   for the YubiKey's PIN and a touch. Do it again with a second YubiKey: a
-   site keeps two, so that losing one does not lock you out. Write each
-   fingerprint down.
+   for the YubiKey's PIN and a touch. One key is enough. A second YubiKey,
+   set up the same way, means that losing one does not lock you out. Write
+   each fingerprint down.
 3. **Say where the site's repositories are.** On **Add a host**.
 4. **Start the site's fleet.** On **Who may task the hosts**.
 5. **Add your first worker host.** On **Add a host**, choose **Create code and

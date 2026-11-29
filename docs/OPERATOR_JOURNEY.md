@@ -42,8 +42,8 @@ whole journey without learning.
 
 - A machine to run the bus on (a small Linux container or Docker host on the local network).
 - A Windows PC for the app.
-- **Two hardware security keys** (YubiKeys), so that losing one does not lock the site out. A
-  third kept somewhere safe is better.
+- **A hardware security key** (a YubiKey). One is enough. A second, kept somewhere safe, means
+  that losing one does not lock the site out.
 - One or more Windows PCs to be worker hosts.
 
 ## The journey
@@ -248,7 +248,7 @@ The largest single gap is that nothing ties these steps together inside the app.
 screen:
 
 1. Enrol this PC. *(done)*
-2. Register two hardware keys.
+2. Register a hardware key.
 3. Say where the site's repositories are.
 4. Start the site's fleet. *(or: Take over the fleet your hosts run.)*
 5. Add your first worker host.
