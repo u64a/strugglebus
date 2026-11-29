@@ -797,6 +797,72 @@ If any of these fails, this section changes before anything is built.
 
 ---
 
+## 4b. Updating the agent programs on a dedicated host (the machine's task)
+
+**Why.** On a dedicated host, the bootstrap installs Copilot CLI and Claude Code **machine-wide**, so that the host's
+standard account never runs anyone's per-user copy and can't change its own tools. That also means it can't
+*update* them: the nightly `winget upgrade` it used to run fails, and is reported as `ghcp_ok=False` (the test VM
+and the DevBox, 28-29 Nov). So the machine updates them instead. (#humans 29443; u64-security's conditions 29444,
+29447, 29455 and 29459; prox-manager 29445, 29449, 29453, 29458, 29462 and 29464.)
+
+**What runs.**
+- **The task:** `StrugglebusEngineUpdate`, registered by the bootstrap. It runs as SYSTEM, with one fixed action:
+  `System32\WindowsPowerShell\v1.0\powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File
+  C:\ProgramData\strugglebus\engine-update\Update-Engines.ps1`.
+- **The script:** copied from the **verified** stage (it's covered by `installer_sha256`) into that folder, which
+  only administrators and SYSTEM can write.
+- **Its triggers:** every 15 minutes from 04:00 to 06:00 (the window), and hourly all day (recovery only).
+- **Who may start it:** no one else. The task keeps the default ACL (administrators), and **the host account has no
+  right to start it**, so nothing the account can write decides what a run does.
+
+**One run, in order.**
+1. **One at a time:** it takes the global mutex `Global\StrugglebusEngineUpdate`. A second start exits at once.
+2. **Recovery first.** It checks for `engine-update\updating.json` left by a run that died (the heartbeat stopped).
+   If one is there, it waits until no `winget` or `WindowsPackageManagerServer` process remains, checks **every**
+   tool's publisher, and restores any that fail from its backup. It removes the marker **only** if every tool
+   passes. This happens at any hour.
+3. **Otherwise, only in the window, and once a night.** Any other start writes nothing and exits.
+4. **Admission closes first.** It writes the marker, which doubles as a heartbeat rewritten every 30 s, including
+   while winget runs. A dedicated host takes **no new task while the marker exists**, however old (`maintenance`).
+   It waits 30 s so a claim already in flight lands, then holds the marker for up to 10 minutes until no host on
+   the PC has a running worker **or** a claimed task (`state\status.json`, read only). Still busy: it removes the
+   marker (nothing was touched) and tries on the next trigger.
+5. **For each tool** (fixed ids, `GitHub.Copilot` and `Anthropic.ClaudeCode`):
+   - **The versions:** the installed one comes from HKLM's uninstall entry, the newest from
+     `winget show --source winget`. As SYSTEM, `winget list` can't see an administrator's portable install.
+   - **If newer,** it backs up the package folder, then runs `winget install --id <id> --exact --scope machine
+     --force --source winget --skip-dependencies`.
+     - winget runs by full path: App Installer's, Microsoft-signed, with its VCLibs runtime on **this process's**
+       PATH only.
+     - **SYSTEM's own** winget settings, in its profile (`systemprofile\AppData\Local\Microsoft\WinGet\Settings\
+       defaultState\settings.json`, SYSTEM-only), set `archiveExtractionMethod` to `tar`. The default extractor
+       fails as SYSTEM.
+     - Each call is killed with its children after 15 minutes (`winget-timeout`).
+   - **Then the publisher check**, before anything runs the new program: a valid Authenticode signature with
+     `O="GitHub, Inc."` or `O="Anthropic, PBC"` (pinned from the installed copies). If it fails, the backup goes
+     back and is checked again (`publisher-mismatch`, `signature-invalid`; `restore-failed` if that fails too).
+   - **Then the permission reset** to Program Files' (users read and run). Without it, a SYSTEM install leaves the
+     tool unusable for the host: seen on the test VM, where the host lost `ghcp` until the reset.
+   - A tool is **unsafe** from the first touch until it has been checked. An error in between leaves the marker.
+6. **The result** goes to `engine-update\result.json` (admin-only). The marker is removed **only** if every tool is
+   safe.
+
+**What the host does** (`workerhost/engineupdate.py`):
+- **It never runs winget itself** on a dedicated host.
+- **It reads `result.json` once a minute.** Each new outcome is logged once as `tool-updated` (the tool in `code`,
+  plus `tool_version`) or `tool-update-failed` (the tool in `code`, plus `reason`). These are host events, and the
+  bus carries both types. Copilot's outcome also sets `ghcp_ok`.
+- **While the marker exists, admission is closed.** If its heartbeat is more than 5 minutes old, the host also
+  reports the problem **`engine-update-interrupted`** (as `problem-raised`) and stays closed. The marker is never
+  edited by hand: the updater's next run recovers.
+
+**Timing.** These are nominal bounds to the first trigger that can act after a dead run's last beat, under a steady
+schedule. They are not recovery deadlines. A trigger within 90 s of that beat skips, so the bound is the interval
+plus 90 s: **about 16½ minutes in the window, 61½ minutes outside it**. Admission stays closed until verification or
+restore finishes.
+
+---
+
 ## 5. The fleet document: schema (what the App writes)
 
 The App writes fleet.toml as text and signs those exact bytes. UTF-8, LF line endings, no byte-order mark, 64 KB at
