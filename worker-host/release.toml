@@ -1,15 +1,15 @@
-serial = 17
+serial = 18
 
 # release.toml: the worker-host code hosts install, signed by a pinned key (release.toml.sig, namespace
 # strugglebus-release). Made by tools/make-release.py; signed and merged with tools/sign-config.ps1 -Pr <n>.
 # Hosts announce it at check_at (01:00) and apply it in their maintenance window (03:00): docs/design.md 10a.
 
-version = "2026.11.29.2"
-commit = "770225f065f89b9a63f2a203fe096385f3916169"
-tree_sha256 = "18d5e92c9c2ddb798b12cc4abf872da41ac305bbe7c5ae5b201e01c00fb61fd3"
+version = "2026.11.30"
+commit = "cc30ba7f91144b330fae3287987da53ff2b5f293"
+tree_sha256 = "00ea8f22a324f069a625611fa3c30181b70a352d30d7e625a49046f72c05d02f"
 needs_install = false
-notes = "Dedicated hosts: the machine updates Copilot CLI and Claude Code (a SYSTEM task the bootstrap registers; admission closed while it works, fail closed). Inert on a host until that task is installed."
-installer_sha256 = "1c1a194f3a0b91f849a2441a704871c7040f55c9f61a07b9b33611a5efd602b4"
+notes = "Engine updater fixes: an old result is history at first look; Copilot kept after a failed update if the host's account can run it; refused events parked; Copilot runs its installed version; restored tools made runnable; versions from the verified file."
+installer_sha256 = "e076796e78971361a28040b104abffc792104b151a2ce9d3bad05cee2c961390"
 bootstrap_sha256 = "c23cc4b1041491637145c789afec56c742d7796351ede555fa4d2f8b1ba8937b"
 authenticode_thumbprints = ["3FF059FA28ED74ACB229CBA2E670CEA565015238"]
 
