@@ -20,7 +20,7 @@ reference: what each part does and why it can be trusted.
 Windows shows the publisher as "Open Source Developer Christopher Cunningham". If it shows anything
 else, do not run it.
 
-**What you need:** Windows 10 (19041) or newer, a StruggleBus on your network, and Windows Hello set
+**What you need:** Windows 10 (version 1809) or newer, a StruggleBus on your network, and Windows Hello set
 up (a PIN is enough). Worker hosts also need two hardware security keys (YubiKeys) and the Windows
 OpenSSH Client, which Windows 11 has built in.
 
