@@ -174,7 +174,11 @@ public partial class MainWindow
         }
     }
 
-    internal void AccessAgent_Click(object sender, RoutedEventArgs e) => ChooseAccessAgent(TagOf<AgentChoice>(sender));
+    internal void AccessAgent_Click(object sender, RoutedEventArgs e)
+    {
+        EndAccessChange();
+        ChooseAccessAgent(TagOf<AgentChoice>(sender));
+    }
 
     internal void AccessAgentSearch_TextChanged(object sender, System.Windows.Controls.TextChangedEventArgs e) => ShowAccessMatches();
 
@@ -202,13 +206,96 @@ public partial class MainWindow
     private void ChooseAccessAgent(AgentChoice? agent)
     {
         _accessAgent = agent;
-        AccessAgentText.Text = agent is null ? "No agent chosen yet." : "Chosen:  " + agent.Identity;
+        AccessAgentText.Text = AccessAgentWords(agent);
+    }
+
+    /// <summary>While a change is being made the form is about that coordinator, whichever agent was chosen before.</summary>
+    private string AccessAgentWords(AgentChoice? agent)
+    {
+        if (_accessChanging is { } row) return FleetAccessLogic.Changing(row.Name);
+        return agent is null ? "No agent chosen yet." : "Chosen:  " + agent.Identity;
     }
 
     private AccessForm ReadAccessForm() => new(
         _accessAgent, AccessProject.Text, AccessNotesRepo.Text, AccessNotesChannel.Text, AccessRepos.Text);
 
-    internal async void AccessAuthorise_Click(object sender, RoutedEventArgs e) => await RunBusy(AuthoriseAgentAsync, sender);
+    private void ShowAccessForm(AccessForm form)
+    {
+        AccessProject.Text = form.Project;
+        AccessNotesRepo.Text = form.NotesRepo;
+        AccessNotesChannel.Text = form.NotesChannel;
+        AccessRepos.Text = form.Repos;
+        ChooseAccessAgent(form.Agent);
+    }
+
+    /// <summary>The coordinator whose values the form is changing, or null while it authorises a new one.</summary>
+    private FleetEntryRow? _accessChanging;
+
+    /// <summary>What the form held before Change filled it, put back when the change ends.</summary>
+    private AccessForm? _accessBeforeChange;
+
+    internal void FleetEntryChange_Click(object sender, RoutedEventArgs e)
+    {
+        if (TagOf<FleetEntryRow>(sender) is { CanChange: true } row) StartAccessChange(row);
+    }
+
+    /// <summary>Fills the form with the coordinator's values from the fleet last read, and makes its button sign a change.</summary>
+    private void StartAccessChange(FleetEntryRow row)
+    {
+        _accessBeforeChange ??= ReadAccessForm();
+        _accessChanging = row;
+        ShowAccessForm(FleetAccessLogic.FormFor(row));
+        AccessAuthoriseButton.Content = FleetAccessLogic.ChangeButton;
+        AccessChangeCancelButton.Visibility = Visibility.Visible;
+    }
+
+    internal void AccessChangeCancel_Click(object sender, RoutedEventArgs e) => EndAccessChange();
+
+    /// <summary>Puts the form back as it was before Change, ready to authorise an agent again.</summary>
+    private void EndAccessChange()
+    {
+        if (_accessBeforeChange is not { } before) return;
+        _accessChanging = null;
+        _accessBeforeChange = null;
+        ShowAccessForm(before);
+        AccessAuthoriseButton.Content = FleetAccessLogic.AuthoriseButton;
+        AccessChangeCancelButton.Visibility = Visibility.Collapsed;
+    }
+
+    internal async void AccessAuthorise_Click(object sender, RoutedEventArgs e) => await RunBusy(AuthoriseOrChangeAsync, sender);
+
+    private Task AuthoriseOrChangeAsync() => _accessChanging is { } row ? ChangeAgentAsync(row) : AuthoriseAgentAsync();
+
+    /// <summary>The site's repository locations, kept; refused in words when there is no operator access or no location.</summary>
+    private IReadOnlyList<string> RemotesForAccess()
+    {
+        if (!_api.HasOperatorGrant()) throw new InvalidOperationException(AdminFlow.GrantNeeded);
+        var remotes = AddHostLogic.Lines(HostRemotes.Text);
+        if (remotes.Count == 0) throw new InvalidOperationException(FleetAccessLogic.NoRemotes);
+        KeepRemotes();
+        return remotes;
+    }
+
+    /// <summary>
+    /// Changes a coordinator in one signed fleet change, the same way as authorising one: the
+    /// values are checked, the fleet on the bus is read and verified, the old values are taken
+    /// from that fleet, not from the screen, and the operator is told what changes before
+    /// anything is signed.
+    /// </summary>
+    private async Task ChangeAgentAsync(FleetEntryRow row)
+    {
+        var remotes = RemotesForAccess();
+        var values = FleetAccessLogic.Values(ReadAccessForm());
+        var change = await ComposeChangeAsync(current =>
+        {
+            var (next, old, broad) = FleetAllowList.Change(current.Text, row.Name, values, current.BusSerial, ReportedFleetSerials(), remotes);
+            var hosts = FleetCompose.Agents(current.Text).Count(listed => listed.Kind == "host");
+            return (next, FleetAccessLogic.ChangeText(row.Name, old, values, hosts, broad));
+        });
+        if (!_platform.Confirm(this, change.Question, FleetAccessLogic.ChangeCaption)) return;
+        await FinishChangeAsync(change, FleetAccessLogic.Changes(row.Name));
+        EndAccessChange();
+    }
 
     /// <summary>
     /// Every check on the values comes first, then the fleet on the bus is read and verified, then
@@ -217,10 +304,7 @@ public partial class MainWindow
     /// </summary>
     private async Task AuthoriseAgentAsync()
     {
-        if (!_api.HasOperatorGrant()) throw new InvalidOperationException(AdminFlow.GrantNeeded);
-        var remotes = AddHostLogic.Lines(HostRemotes.Text);
-        if (remotes.Count == 0) throw new InvalidOperationException(FleetAccessLogic.NoRemotes);
-        KeepRemotes();
+        var remotes = RemotesForAccess();
         var entry = FleetAccessLogic.Entry(ReadAccessForm());
         var agent = _accessAgent!;
 

@@ -113,6 +113,61 @@ public sealed class FleetAccessLogicTests
     }
 
     [Fact]
+    public void ACoordinatorsRowCarriesItsValuesAndOnlyItCanBeChanged()
+    {
+        var read = FleetCompose.Agents(
+            "serial = 1\n[[coordinator]]\nagent_name = \"coord-docs\"\nproject = \"docs\"\nnotes_repo = \"https://github.com/acme/n\"\nnotes_channel = \"docs-notes\"\nrepos = [\"https://github.com/acme/a\", \"https://github.com/acme/b\"]\n[[host]]\nagent_name = \"host-a-host\"\n");
+
+        var rows = FleetAccessLogic.Rows(read);
+
+        Assert.Equal([true, false], rows.Select(row => row.CanChange));
+        Assert.Equal(("docs", "https://github.com/acme/n", "docs-notes"), (rows[0].Project, rows[0].NotesRepo, rows[0].NotesChannel));
+        var form = FleetAccessLogic.FormFor(rows[0]);
+        Assert.Null(form.Agent);
+        Assert.Equal("https://github.com/acme/a" + Environment.NewLine + "https://github.com/acme/b", form.Repos);
+        var values = FleetAccessLogic.Values(form with { Project = " docs " });
+        Assert.Equal(("docs", "https://github.com/acme/n", "docs-notes"), (values.Project, values.NotesRepo, values.NotesChannel));
+        Assert.Equal(rows[0].Repos, values.Repos);
+        Assert.Equal("changes what coord-docs may work in", FleetAccessLogic.Changes("coord-docs"));
+        Assert.StartsWith("Changing what coord-docs may work in.", FleetAccessLogic.Changing("coord-docs"));
+    }
+
+    private static readonly CoordinatorValues Before = new("docs", "https://github.com/acme/notes", "docs-notes", ["https://github.com/acme/handbook", "https://github.com/acme/old"]);
+
+    [Fact]
+    public void TheQuestionBeforeAChangeSaysWhatChangesOldThenNewAndWarnsAsAuthorisingDoes()
+    {
+        var after = new CoordinatorValues("handbook", "https://github.com/acme/notes2", "docs-chat", ["https://github.com/acme/handbook", "https://github.com/acme/"]);
+
+        var text = FleetAccessLogic.ChangeText("coord-docs", Before, after, 2, ["https://github.com/acme/"]);
+
+        Assert.StartsWith("Change what coord-docs may work in?\n\n", text);
+        Assert.Contains("Project: from docs to handbook.", text);
+        Assert.Contains("Notes repository: from https://github.com/acme/notes to https://github.com/acme/notes2.", text);
+        Assert.Contains("Notes channel: from docs-notes to docs-chat.", text);
+        Assert.Contains("before the change:\n  https://github.com/acme/handbook\n  https://github.com/acme/old\n", text);
+        Assert.Contains("After the change, coord-docs will be able to have ALL 2 worker hosts in the fleet run agent workers, which run code, in:\n  https://github.com/acme/handbook\n", text);
+        Assert.Contains("  https://github.com/acme/   <<< WARNING: every repository under this, now and later", text);
+        Assert.Contains("Taken away: https://github.com/acme/old.", text);
+        Assert.EndsWith(FleetAccessLogic.NotInstant, text);
+    }
+
+    [Fact]
+    public void AChangeThatTakesNoLocationAwaySaysOnlyWhatChanges()
+    {
+        var text = FleetAccessLogic.ChangeText("coord-docs", Before, Before with { NotesChannel = "docs-chat" }, 1, []);
+
+        Assert.Contains("Notes channel: from docs-notes to docs-chat.", text);
+        Assert.DoesNotContain("Project:", text);
+        Assert.DoesNotContain("Notes repository:", text);
+        Assert.DoesNotContain("before the change", text);
+        Assert.Contains("ALL 1 worker host in the fleet", text);
+        Assert.DoesNotContain("WARNING", text);
+        Assert.DoesNotContain(FleetAccessLogic.NotInstant, text);
+        Assert.Contains("Taken away", FleetAccessLogic.ChangeText("coord-docs", Before, Before with { Repos = ["https://github.com/acme/handbook"] }, 1, []));
+    }
+
+    [Fact]
     public void ARefusalIsNeverADeadEnd()
     {
         Assert.EndsWith("Or ask for help on #humans.", FleetAccessLogic.RefusalText(new FleetRefusedException(FleetRefusal.HandEdited, "Hand edited.")));
@@ -353,6 +408,102 @@ public sealed class FleetAccessWindowTests(StaWindowAdminFixture sta)
         Wait(edited);
         Assert.EndsWith("Or ask for help on #humans.", edited.Notice);
         Assert.Empty(edited.Platform.Signed);
+    });
+
+    private static FleetEntryRow RowOf(StaWindowAdminScene scene, string name) =>
+        ((IEnumerable<FleetEntryRow>)scene.Window.FleetEntriesList.ItemsSource).Single(entry => entry.Name == name);
+
+    [Fact]
+    public void ChangingACoordinatorFillsTheFormAndEndsInOneSignedPublishedFleet() => sta.Run(() =>
+    {
+        using var scene = Open("two-each.toml", 7);
+        var window = scene.Window;
+
+        window.FleetEntryChange_Click(new Button { Tag = RowOf(scene, "coord-docs") }, new RoutedEventArgs());
+
+        Assert.Equal(("docs", "https://github.com/acme/docs-notes", "docs-notes", "https://github.com/acme/handbook"),
+            (window.AccessProject.Text, window.AccessNotesRepo.Text, window.AccessNotesChannel.Text, window.AccessRepos.Text));
+        Assert.Equal(FleetAccessLogic.ChangeButton, window.AccessAuthoriseButton.Content);
+        Assert.Equal(Visibility.Visible, window.AccessChangeCancelButton.Visibility);
+        Assert.StartsWith("Changing what coord-docs may work in.", window.AccessAgentText.Text);
+
+        window.AccessNotesChannel.Text = "docs-chat";
+        window.AccessRepos.Text = "https://github.com/acme/handbook\nhttps://github.com/acme/wiki";
+        StaWindowAdminScene.ClickAndWait(window.AccessAuthoriseButton);
+        Wait(scene);
+
+        Assert.Equal([FleetAccessLogic.ChangeCaption, "Sign the fleet"], scene.Platform.Confirmations.Select(asked => asked.Item2));
+        var question = scene.Platform.Confirmations[0].Item1;
+        Assert.Contains("Notes channel: from docs-notes to docs-chat.", question);
+        Assert.Contains("before the change:\n  https://github.com/acme/handbook\n", question);
+        Assert.Contains("ALL 2 worker hosts in the fleet", question);
+        Assert.Contains("  https://github.com/acme/wiki", question);
+        Assert.Contains("Change:   changes what coord-docs may work in", scene.Platform.Confirmations[1].Item1);
+
+        var expected = Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(Vector("two-each.toml"))
+            .Replace("serial = 7\n", "serial = 8\n")
+            .Replace("notes_channel  = \"docs-notes\"\n", "notes_channel  = \"docs-chat\"\n")
+            .Replace("repos          = [\"https://github.com/acme/handbook\"]\n", "repos          = [\"https://github.com/acme/handbook\", \"https://github.com/acme/wiki\"]\n"));
+        Assert.Equal(expected, Assert.Single(scene.Platform.Signed).Document);
+        Assert.Equal("strugglebus-fleet", scene.Platform.Signed[0].Purpose);
+        Assert.Equal(Convert.ToBase64String(expected), Published(scene).GetProperty("body").GetString());
+        Assert.Equal(8, Published(scene).GetProperty("serial").GetInt64());
+        Assert.Contains(FleetPublishLogic.HelloPrompt(8), scene.Platform.HelloPrompts);
+        Assert.StartsWith("Published fleet serial 8 at ", window.FleetResult.Text);
+
+        // The form is back to authorising.
+        Assert.Equal(FleetAccessLogic.AuthoriseButton, window.AccessAuthoriseButton.Content);
+        Assert.Equal(Visibility.Collapsed, window.AccessChangeCancelButton.Visibility);
+        Assert.StartsWith("No agent chosen", window.AccessAgentText.Text);
+    });
+
+    [Fact]
+    public void CancellingAChangePutsTheFormBackAndSayingNoOrChangingNothingSignsNothing() => sta.Run(() =>
+    {
+        using var scene = Open("before.toml", 5);
+        var window = scene.Window;
+        FillDocs(window);
+
+        // A host's row and anything that is not a row change nothing.
+        window.FleetEntryChange_Click(new Button { Tag = RowOf(scene, "host-office1-host") }, new RoutedEventArgs());
+        window.FleetEntryChange_Click(new Button { Tag = "not a row" }, new RoutedEventArgs());
+        Assert.Equal("docs", window.AccessProject.Text);
+
+        window.FleetEntryChange_Click(new Button { Tag = RowOf(scene, "coord-main") }, new RoutedEventArgs());
+        Assert.Equal(("app", "https://github.com/acme/"), (window.AccessProject.Text, window.AccessRepos.Text));
+
+        // The only coordinator can be changed; saying no keeps the change open and signs nothing.
+        scene.Platform.ConfirmAnswer = false;
+        window.AccessRepos.Text = "https://github.com/acme/app";
+        StaWindowAdminScene.ClickAndWait(window.AccessAuthoriseButton);
+        Assert.Contains("Taken away: https://github.com/acme/.", Assert.Single(scene.Platform.Confirmations).Item1);
+        Assert.Equal(FleetAccessLogic.ChangeButton, window.AccessAuthoriseButton.Content);
+
+        // Reloading keeps the change open.
+        StaWindowAdminScene.ClickAndWait(window.FleetAccessReload);
+        Assert.StartsWith("Changing what coord-main may work in.", window.AccessAgentText.Text);
+
+        window.AccessRepos.Text = "https://github.com/acme/";
+        StaWindowAdminScene.ClickAndWait(window.AccessAuthoriseButton);
+        Assert.StartsWith("Nothing was changed.", scene.Notice);
+
+        window.AccessChangeCancel_Click(window.AccessChangeCancelButton, new RoutedEventArgs());
+        Assert.Equal(("docs", "https://github.com/acme/docs-notes", "docs-notes", "https://github.com/acme/handbook"),
+            (window.AccessProject.Text, window.AccessNotesRepo.Text, window.AccessNotesChannel.Text, window.AccessRepos.Text));
+        Assert.StartsWith("Chosen:  coord-docs", window.AccessAgentText.Text);
+        Assert.Equal(FleetAccessLogic.AuthoriseButton, window.AccessAuthoriseButton.Content);
+        Assert.Equal(Visibility.Collapsed, window.AccessChangeCancelButton.Visibility);
+        window.AccessChangeCancel_Click(window.AccessChangeCancelButton, new RoutedEventArgs());
+
+        // Choosing an agent to authorise ends a change too.
+        window.FleetEntryChange_Click(new Button { Tag = RowOf(scene, "coord-main") }, new RoutedEventArgs());
+        var choice = ((IEnumerable<AgentChoice>)window.AccessAgentsList.ItemsSource).Single();
+        window.AccessAgent_Click(new Button { Tag = choice }, new RoutedEventArgs());
+        Assert.Equal(FleetAccessLogic.AuthoriseButton, window.AccessAuthoriseButton.Content);
+        Assert.Equal("docs", window.AccessProject.Text);
+
+        Assert.Empty(scene.Platform.Signed);
+        Assert.Empty(scene.Bus.RequestsTo(PublishRoute));
     });
 
     [Fact]

@@ -7,6 +7,16 @@ public sealed class FleetEntryRow
     public required string Name { get; init; }
     public string KindLabel => Kind == "coordinator" ? "MAY TASK THE HOSTS" : "WORKER HOST";
     public string RemoveLabel => Kind == "coordinator" ? "Take this away" : "Remove from the fleet";
+
+    /// <summary>Only a coordinator's entry can be changed here; a host's is its name and id, which never change.</summary>
+    public bool CanChange => Kind == "coordinator";
+
+    // What the fleet the app last read gives the coordinator, to fill the form with. The change itself
+    // reads and verifies the fleet on the bus again, so nothing signed is built from these.
+    public string Project { get; init; } = string.Empty;
+    public string NotesRepo { get; init; } = string.Empty;
+    public string NotesChannel { get; init; } = string.Empty;
+    public IReadOnlyList<string> Repos { get; init; } = [];
 }
 
 /// <summary>An agent the operator could authorise, with what the bus knows about it.</summary>
@@ -121,14 +131,86 @@ internal static class FleetAccessLogic
     }
 
     public static IReadOnlyList<FleetEntryRow> Rows(IEnumerable<FleetAgent> fleet) =>
-        fleet.Where(agent => agent.Name is not null).Select(agent => new FleetEntryRow { Kind = agent.Kind, Name = agent.Name! }).ToList();
+        fleet.Where(agent => agent.Name is not null).Select(Row).ToList();
+
+    private static FleetEntryRow Row(FleetAgent agent)
+    {
+        var values = CoordinatorValues.Of(agent);
+        return new FleetEntryRow
+        {
+            Kind = agent.Kind, Name = agent.Name!, Project = values.Project, NotesRepo = values.NotesRepo, NotesChannel = values.NotesChannel, Repos = values.Repos
+        };
+    }
 
     /// <summary>The fleet entry the form describes. Throws, in words, when no agent is chosen.</summary>
     public static CoordinatorEntry Entry(AccessForm form)
     {
         var agent = form.Agent ?? throw new InvalidOperationException(ChooseAgent);
-        return new CoordinatorEntry(
-            agent.Name, agent.Id, form.Project.Trim(), form.NotesRepo.Trim(), form.NotesChannel.Trim(), AddHostLogic.Lines(form.Repos));
+        var values = Values(form);
+        return new CoordinatorEntry(agent.Name, agent.Id, values.Project, values.NotesRepo, values.NotesChannel, values.Repos);
+    }
+
+    /// <summary>The four values the form holds, as they would be written. The agent chosen plays no part: a change keeps the agent.</summary>
+    public static CoordinatorValues Values(AccessForm form) =>
+        new(form.Project.Trim(), form.NotesRepo.Trim(), form.NotesChannel.Trim(), AddHostLogic.Lines(form.Repos));
+
+    /// <summary>The form filled with a coordinator's values, to change them.</summary>
+    public static AccessForm FormFor(FleetEntryRow row) =>
+        new(null, row.Project, row.NotesRepo, row.NotesChannel, string.Join(Environment.NewLine, row.Repos));
+
+    public const string ChangeCaption = "Change what an agent may work in";
+    public const string AuthoriseButton = "Authorise this agent to task the hosts";
+    public const string ChangeButton = "Sign the change";
+
+    public static string Changing(string agentName) =>
+        $"Changing what {agentName} may work in. Edit the values below, then sign the change, or cancel to leave {agentName} as it is.";
+
+    public static string Changes(string agentName) => $"changes what {agentName} may work in";
+
+    /// <summary>
+    /// What the operator reads before changing a coordinator: each value that changes, as it was
+    /// and as it will be; that the agent can have every host run code in the repositories it will
+    /// have; any location that covers more than one; and, when a location is taken away, that it
+    /// is not taken away at once.
+    /// </summary>
+    public static string ChangeText(string agentName, CoordinatorValues old, CoordinatorValues next, int hosts, IReadOnlyList<string> broad)
+    {
+        var removed = old.Repos.Where(repo => !next.Repos.Contains(repo, StringComparer.Ordinal)).ToList();
+        return string.Join("\n",
+        [
+            $"Change what {agentName} may work in?",
+            "",
+            .. Differences(old, next),
+            "",
+            $"After the change, {agentName} will be able to have ALL {hosts} worker host{(hosts == 1 ? "" : "s")} in the fleet run agent workers, which run code, in:",
+            .. Located(next.Repos, broad),
+            "",
+            "Only give repositories to an agent you set up and whose instructions you control.",
+            .. Removed(removed)
+        ]);
+    }
+
+    /// <summary>Each of the four that changes, the old value first. Repositories are listed in full both times.</summary>
+    private static IEnumerable<string> Differences(CoordinatorValues old, CoordinatorValues next)
+    {
+        if (old.Project != next.Project) yield return $"Project: from {old.Project} to {next.Project}.";
+        if (old.NotesRepo != next.NotesRepo) yield return $"Notes repository: from {old.NotesRepo} to {next.NotesRepo}.";
+        if (old.NotesChannel != next.NotesChannel) yield return $"Notes channel: from {old.NotesChannel} to {next.NotesChannel}.";
+        if (old.Repos.SequenceEqual(next.Repos, StringComparer.Ordinal)) yield break;
+        yield return "Repositories it may have the hosts work in, before the change:";
+        foreach (var repo in old.Repos) yield return "  " + repo;
+    }
+
+    private static IEnumerable<string> Located(IReadOnlyList<string> repos, IReadOnlyList<string> broad) =>
+        repos.Select(repo => "  " + repo + (broad.Contains(repo) ? "   <<< WARNING: every repository under this, now and later" : string.Empty));
+
+    /// <summary>Taking a location away changes what hosts accept from their next check; the levers that act at once are named.</summary>
+    private static IEnumerable<string> Removed(IReadOnlyList<string> removed)
+    {
+        if (removed.Count == 0) yield break;
+        yield return "";
+        yield return $"Taken away: {string.Join(", ", removed)}.";
+        yield return NotInstant;
     }
 
     /// <summary>What the operator reads before authorising: who, on how many hosts, where, and what "broad" means.</summary>
@@ -139,7 +221,7 @@ internal static class FleetAccessLogic
         $"On the bus:  {agent.Identity}",
         "",
         $"{entry.AgentName} will be able to have ALL {hosts} worker host{(hosts == 1 ? "" : "s")} in the fleet run agent workers, which run code, in:",
-        .. entry.Repos.Select(repo => "  " + repo + (broad.Contains(repo) ? "   <<< WARNING: every repository under this, now and later" : string.Empty)),
+        .. Located(entry.Repos, broad),
         "",
         $"Project: {entry.Project}.  Briefs are read from {entry.NotesRepo}, channel {entry.NotesChannel}.",
         "Which agent program a worker uses is chosen by each task, or by the host: it is not part of this.",

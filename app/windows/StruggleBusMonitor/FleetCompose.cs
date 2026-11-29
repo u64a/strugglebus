@@ -27,7 +27,12 @@ internal enum FleetRefusal
     /// <summary>The table to remove has a blank line or a comment inside it, so its end is not certain.</summary>
     HandEdited,
     /// <summary>A fleet cannot be started from nothing: the bus holds one, or a host reports that it runs one.</summary>
-    FleetExists
+    FleetExists,
+    /// <summary>
+    /// A change to a coordinator that changes nothing. Only the app changes a coordinator in
+    /// place, so the shared vectors have no name for this one.
+    /// </summary>
+    Unchanged
 }
 
 internal sealed class FleetRefusedException(FleetRefusal reason, string message, string? field = null) : InvalidOperationException(message)
@@ -38,8 +43,25 @@ internal sealed class FleetRefusedException(FleetRefusal reason, string message,
     public string? Field { get; } = field;
 }
 
+/// <summary>
+/// One key of a table as the strict reader found it: the line it is on (counting from 0 in the
+/// document split at each "\n"), its text when it is one plain text, and its items when it is one
+/// list of texts. A multi-line text, a number, true or false has neither.
+/// </summary>
+internal sealed record FleetValue(int Line, string? Text, IReadOnlyList<string>? Items);
+
 /// <summary>One coordinator or host as the fleet document lists it.</summary>
-internal sealed record FleetAgent(string Kind, string? Name, string? Id);
+internal sealed record FleetAgent(string Kind, string? Name, string? Id)
+{
+    /// <summary>Every key the table holds, by name. Empty when the agent was made elsewhere than by the reader.</summary>
+    public IReadOnlyDictionary<string, FleetValue> Values { get; init; } = new Dictionary<string, FleetValue>();
+
+    /// <summary>A key's plain text, or empty when the table has none.</summary>
+    public string TextOf(string key) => Values.GetValueOrDefault(key)?.Text ?? string.Empty;
+
+    /// <summary>A key's list of texts, or none when the table has none.</summary>
+    public IReadOnlyList<string> ItemsOf(string key) => Values.GetValueOrDefault(key)?.Items ?? [];
+}
 
 /// <summary>
 /// Step 10 of Add a host: the next fleet document, made from the current one by adding one host
@@ -71,7 +93,8 @@ internal static partial class FleetCompose
     [GeneratedRegex(@"\A(?<key>[a-z_]+)[ \t]*=[ \t]*(?<value>.*)\z")]
     private static partial Regex KeyValue();
 
-    [GeneratedRegex(@"\A(""(?<text>[^""\\]*)""|[0-9]{1,15}|true|false|\[[ \t]*(""[^""\\]*""([ \t]*,[ \t]*""[^""\\]*"")*[ \t]*,?)?[ \t]*\])[ \t]*(#.*)?\z")]
+    // The "item" groups only capture a list's texts; they do not change what is accepted.
+    [GeneratedRegex(@"\A(""(?<text>[^""\\]*)""|[0-9]{1,15}|true|false|(?<list>\[)[ \t]*(""(?<item>[^""\\]*)""([ \t]*,[ \t]*""(?<item>[^""\\]*)"")*[ \t]*,?)?[ \t]*\])[ \t]*(#.*)?\z")]
     private static partial Regex Value();
 
     [GeneratedRegex(@"\A[a-z0-9][a-z0-9-]{0,57}-host\z")]
@@ -135,11 +158,13 @@ internal static partial class FleetCompose
     /// <summary>One table of the document while it is being read: which keys it may hold and which it has.</summary>
     private sealed class Table(string kind, string[] allowed)
     {
-        private readonly Dictionary<string, string?> _values = [];
+        private readonly Dictionary<string, FleetValue> _values = [];
 
         /// <summary>The table as an agent, or nothing for the top of the document.</summary>
         public IEnumerable<FleetAgent> Agent() =>
-            kind == "top" ? [] : [new FleetAgent(kind, _values.GetValueOrDefault("agent_name"), _values.GetValueOrDefault("agent_id"))];
+            kind == "top" ? [] : [new FleetAgent(kind, TextOrNull("agent_name"), TextOrNull("agent_id")) { Values = _values }];
+
+        private string? TextOrNull(string key) => _values.GetValueOrDefault(key)?.Text;
 
         /// <summary>Reads one "key = value" starting at <paramref name="index"/>; returns the last line it used.</summary>
         public int Read(string line, string[] lines, int index)
@@ -155,7 +180,7 @@ internal static partial class FleetCompose
             var value = pair.Groups["value"].Value;
             if (value.StartsWith(MultiLine, StringComparison.Ordinal))
             {
-                _values[key] = null;
+                _values[key] = new FleetValue(index, null, null);
                 return EndOfMultiLine(value[MultiLine.Length..], lines, index);
             }
 
@@ -164,12 +189,14 @@ internal static partial class FleetCompose
         }
     }
 
-    /// <summary>A value on one line: its text when it is a plain text, null for a number, true or false, or a list.</summary>
-    private static string? OneLineValue(string key, string value, int index)
+    /// <summary>A value on one line: its text when it is a plain text, its items when it is a list, neither for a number, true or false.</summary>
+    private static FleetValue OneLineValue(string key, string value, int index)
     {
         var read = Value().Match(value);
         if (!read.Success) throw Refused(FleetRefusal.UnknownKey, $"The app cannot read the value of {key} on line {index + 1} of the current fleet.");
-        return read.Groups["text"].Success ? read.Groups["text"].Value : null;
+        var text = read.Groups["text"].Success ? read.Groups["text"].Value : null;
+        var items = read.Groups["list"].Success ? read.Groups["item"].Captures.Select(item => item.Value).ToList() : null;
+        return new FleetValue(index, text, items);
     }
 
     /// <summary>The line a multi-line text closes on. Only a comment may follow the closing quotes.</summary>

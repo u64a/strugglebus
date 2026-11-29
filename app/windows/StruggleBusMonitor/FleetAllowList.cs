@@ -11,6 +11,15 @@ namespace StruggleBusMonitor;
 internal sealed record CoordinatorEntry(
     string AgentName, string AgentId, string Project, string NotesRepo, string NotesChannel, IReadOnlyList<string> Repos, string? DefaultEngine = null);
 
+/// <summary>The four things about a coordinator the app can change: what it works on, where its briefs live, and where it may have hosts work.</summary>
+internal sealed record CoordinatorValues(string Project, string NotesRepo, string NotesChannel, IReadOnlyList<string> Repos)
+{
+    /// <summary>The coordinator's values as the strict reader found them; a key it lacks reads as empty.</summary>
+    public static CoordinatorValues Of(FleetAgent agent) =>
+        new(agent.TextOf("project"), agent.TextOf("notes_repo"), agent.TextOf("notes_channel"), agent.ItemsOf("repos"));
+
+}
+
 /// <summary>
 /// The fleet's allow list, changed one entry at a time: authorise an agent to task the hosts,
 /// take that away, or remove a host. Each gives the next document's exact text, with the serial
@@ -203,13 +212,21 @@ internal static partial class FleetAllowList
     {
         List<(string Key, string Value)> pairs =
         [
-            ("agent_name", Quoted(entry.AgentName)), ("agent_id", Quoted(entry.AgentId)), ("project", Quoted(entry.Project)),
-            ("notes_repo", Quoted(entry.NotesRepo)), ("notes_channel", Quoted(entry.NotesChannel)),
-            ("repos", "[" + string.Join(", ", entry.Repos.Select(Quoted)) + "]")
+            ("agent_name", Quoted(entry.AgentName)), ("agent_id", Quoted(entry.AgentId)),
+            .. Written(new CoordinatorValues(entry.Project, entry.NotesRepo, entry.NotesChannel, entry.Repos))
         ];
         if (entry.DefaultEngine is { } engine) pairs.Add(("default_engine", Quoted(engine)));
-        return "\n[[coordinator]]\n" + string.Concat(pairs.Select(pair => $"{pair.Key,-14} = {pair.Value}\n"));
+        return "\n[[coordinator]]\n" + string.Concat(pairs.Select(pair => KeyLine(pair.Key, pair.Value) + "\n"));
     }
+
+    /// <summary>The four values a coordinator can be changed in, as they are written, in the order they are written.</summary>
+    private static IEnumerable<(string Key, string Value)> Written(CoordinatorValues values) =>
+    [
+        ("project", Quoted(values.Project)), ("notes_repo", Quoted(values.NotesRepo)), ("notes_channel", Quoted(values.NotesChannel)),
+        ("repos", "[" + string.Join(", ", values.Repos.Select(Quoted)) + "]")
+    ];
+
+    private static string KeyLine(string key, string value) => $"{key,-14} = {value}";
 
     private static string Quoted(string value) => $"\"{value}\"";
 
@@ -277,7 +294,7 @@ internal static partial class FleetAllowList
     private static int StartOf(string[] lines, int header) => header > 0 && lines[header - 1].Trim().Length == 0 ? header - 1 : header;
 
     /// <summary>Where the named table starts and how many lines of body it has, or null when it is not there.</summary>
-    private static (int Header, int Length)? BlockOf(string[] lines, string kind, string agentName)
+    private static (int Header, int Length)? BlockOf(string[] lines, string kind, string agentName, string byHand = "Remove it by hand")
     {
         var headers = Enumerable.Range(0, lines.Length).Where(index => Header().IsMatch(lines[index])).ToList();
         for (var number = 0; number < headers.Count; number++)
@@ -286,7 +303,7 @@ internal static partial class FleetAllowList
             if (lines[header] != $"[[{kind}]]") continue;
             var body = Body(lines, header, number + 1 < headers.Count ? headers[number + 1] : lines.Length);
             if (!Names(body, agentName)) continue;
-            RequireUntouched(body, agentName);
+            RequireUntouched(body, agentName, byHand);
             return (header, body.Count);
         }
 
@@ -296,11 +313,11 @@ internal static partial class FleetAllowList
     private static bool Names(List<string> body, string agentName) =>
         body.Select(line => EqualsSign().Replace(line, " = ")).Contains($"agent_name = \"{agentName}\"");
 
-    private static void RequireUntouched(List<string> body, string agentName)
+    private static void RequireUntouched(List<string> body, string agentName, string byHand)
     {
         if (body.Any(line => line.Trim().Length == 0 || line.TrimStart().StartsWith('#')))
         {
-            throw Refused(FleetRefusal.HandEdited, $"The table for {agentName} has a blank line or a comment inside it, so the app cannot be sure where it ends. Remove it by hand and sign the fleet with sign-config.ps1.");
+            throw Refused(FleetRefusal.HandEdited, $"The table for {agentName} has a blank line or a comment inside it, so the app cannot be sure where it ends. {byHand} and sign the fleet with sign-config.ps1.");
         }
     }
 
@@ -311,4 +328,59 @@ internal static partial class FleetAllowList
         while (body.Count > 0 && body[^1].Trim().Length == 0) body.RemoveAt(body.Count - 1);
         return body;
     }
+
+    // ---- Changing a coordinator -------------------------------------------------------------------
+
+    /// <summary>
+    /// The next document with one coordinator's project, notes repository, notes channel and
+    /// repository locations changed where its table stands. Of the table, only the lines of those
+    /// four whose value changes differ, each rewritten as <see cref="Block"/> writes it; the
+    /// agent's name and id, its instructions and any key the app does not model keep every byte.
+    /// The new values are checked as <see cref="Add"/> checks them. Also gives the values the
+    /// agent had, for the question before signing, and the new locations that cover more than one
+    /// repository. Changing the only coordinator is allowed: it is never left without authority.
+    /// </summary>
+    public static (string Text, CoordinatorValues Old, IReadOnlyList<string> BroadPrefixes) Change(
+        string current, string agentName, CoordinatorValues values, long busSerial, IEnumerable<long> reported, IReadOnlyList<string> remotes)
+    {
+        var agent = CoordinatorNamed(ReadStrict(current), agentName);
+        CheckEntry(new CoordinatorEntry(agentName, agent.Id ?? string.Empty, values.Project, values.NotesRepo, values.NotesChannel, values.Repos), remotes);
+        var lines = current.Split('\n');
+        var block = BlockOf(lines, "coordinator", agentName, "Change it by hand") ?? throw NotListed(agentName);
+        var old = CoordinatorValues.Of(agent);
+        var was = Written(old).ToDictionary(pair => pair.Key, pair => pair.Value);
+        // Every one of the four must be a key line of the table, even one that is not changing: a
+        // table without one is not the shape the app writes, and the app does not guess at it.
+        var lineOf = Written(values).ToDictionary(pair => pair.Key, pair => LineOf(agent, block, pair.Key));
+        var changed = Written(values).Where(pair => pair.Value != was[pair.Key]).ToList();
+        if (changed.Count == 0) throw Refused(FleetRefusal.Unchanged, $"Nothing was changed. The values in the form are the ones {agentName} already has.");
+        FleetCompose.CheckSerials(FleetCompose.SerialOf(current), busSerial, reported);
+
+        foreach (var (key, value) in changed) lines[lineOf[key]] = KeyLine(key, value);
+        return (FleetCompose.WithSerial(string.Join("\n", lines), busSerial + 1), old, values.Repos.Where(repo => repo.EndsWith('/')).ToList());
+    }
+
+    private static FleetRefusedException NotListed(string agentName) =>
+        Refused(FleetRefusal.NotListed, $"The fleet does not list an agent named {agentName} that may task the hosts.");
+
+    private static FleetAgent CoordinatorNamed(IReadOnlyList<FleetAgent> agents, string agentName) =>
+        agents.FirstOrDefault(agent => agent.Kind == "coordinator" && agent.Name == agentName) ?? throw NotListed(agentName);
+
+    /// <summary>
+    /// The line a key of the agent's table is on, as the strict reader found it, so a line inside
+    /// a multi-line text is never taken for a key. A key that is missing, is not written on one
+    /// line, or is not inside the table the app found by its name is refused rather than guessed at.
+    /// </summary>
+    private static int LineOf(FleetAgent agent, (int Header, int Length) block, string key)
+    {
+        if (agent.Values.GetValueOrDefault(key) is { } found && OnOneLine(found, key) && Inside(block, found.Line)) return found.Line;
+        throw Refused(
+            FleetRefusal.HandEdited,
+            $"The table for {agent.Name} has no {key} line the app can change, so the app will not guess where to put one. Change it by hand and sign the fleet with sign-config.ps1.",
+            key);
+    }
+
+    private static bool OnOneLine(FleetValue value, string key) => key == "repos" ? value.Items is not null : value.Text is not null;
+
+    private static bool Inside((int Header, int Length) block, int line) => line > block.Header && line <= block.Header + block.Length;
 }

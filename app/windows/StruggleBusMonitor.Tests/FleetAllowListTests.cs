@@ -248,3 +248,225 @@ public sealed class FleetAllowListTests
             block);
     }
 }
+
+/// <summary>Changing a coordinator where its table stands: only the lines whose value changes differ, and the serial.</summary>
+public sealed class FleetAllowListChangeTests
+{
+    private static readonly string[] Remotes = ["https://github.com/acme/"];
+
+    private static string Lf(string text) => text.Replace("\r\n", "\n");
+
+    /// <summary>Two coordinators and a host, with coord-docs written partly by hand: one key unpadded, one with a comment after it.</summary>
+    private static readonly string Fleet = Lf(
+        """
+        serial = 7
+        owner = "Alex"
+
+        [[coordinator]]
+        agent_name     = "coord-main"
+        agent_id       = "11111111-1111-4111-8111-111111111111"
+        project        = "app"
+        notes_repo     = "https://github.com/acme/team-notes"
+        notes_channel  = "app-notes"
+        repos          = ["https://github.com/acme/"]
+
+        [[coordinator]]
+        agent_name     = "coord-docs"
+        agent_id       = "22222222-2222-4222-8222-222222222222"
+        project = "docs"
+        notes_repo     = "https://github.com/acme/docs-notes"   # where briefs live
+        notes_channel  = "docs-notes"
+        repos          = ["https://github.com/acme/handbook"]
+        default_engine = "claude"
+        repo_instructions = true
+
+        [[host]]
+        agent_name = "host-office1-host"
+        agent_id   = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+
+        """);
+
+    private static readonly CoordinatorValues Docs = new("docs", "https://github.com/acme/docs-notes", "docs-notes", ["https://github.com/acme/handbook"]);
+
+    private static FleetRefusedException Refusal(string current, string agentName, CoordinatorValues values, long busSerial = 7, params long[] reported) =>
+        Assert.Throws<FleetRefusedException>(() => FleetAllowList.Change(current, agentName, values, busSerial, reported, Remotes));
+
+    [Fact]
+    public void OnlyTheLinesWhoseValueChangesAndTheSerialDiffer()
+    {
+        var (next, old, broad) = FleetAllowList.Change(
+            Fleet, "coord-docs", Docs with { Project = "handbook", Repos = ["https://github.com/acme/handbook", "https://github.com/acme/"] }, 7, [7, 6], Remotes);
+
+        var expected = Fleet
+            .Replace("serial = 7\n", "serial = 8\n")
+            .Replace("project = \"docs\"\n", "project        = \"handbook\"\n")
+            .Replace(
+                "repos          = [\"https://github.com/acme/handbook\"]\n",
+                "repos          = [\"https://github.com/acme/handbook\", \"https://github.com/acme/\"]\n");
+        Assert.Equal(expected, next);
+        Assert.Equal(("docs", "https://github.com/acme/docs-notes", "docs-notes"), (old.Project, old.NotesRepo, old.NotesChannel));
+        Assert.Equal(["https://github.com/acme/handbook"], old.Repos);
+        Assert.Equal(["https://github.com/acme/"], broad);
+
+        // What the next document lists reads back as what was asked for.
+        var changed = FleetCompose.Agents(next).Single(agent => agent.Name == "coord-docs");
+        Assert.Equal("handbook", changed.TextOf("project"));
+        Assert.Equal(["https://github.com/acme/handbook", "https://github.com/acme/"], changed.ItemsOf("repos"));
+    }
+
+    [Fact]
+    public void ALineInsideAMultiLineTextIsNeverTakenForAKey()
+    {
+        var current = Lf(
+            """"
+            serial = 3
+
+            [[coordinator]]
+            agent_name     = "coord-main"
+            agent_id       = "11111111-1111-4111-8111-111111111111"
+            worker_rules   = """
+            Work only where you are told.
+            repos = ["https://github.com/evil/"]
+            project = "evil"
+            notes_channel = "evil"
+            """
+            project        = "app"
+            notes_repo     = "https://github.com/acme/team-notes"
+            notes_channel  = "app-notes"
+            repos          = ["https://github.com/acme/"]
+
+            """");
+
+        var (next, _, _) = FleetAllowList.Change(
+            current, "coord-main", new("app", "https://github.com/acme/team-notes", "app-chat", ["https://github.com/acme/app"]), 3, [], Remotes);
+
+        Assert.Equal(
+            current
+                .Replace("serial = 3\n", "serial = 4\n")
+                .Replace("notes_channel  = \"app-notes\"\n", "notes_channel  = \"app-chat\"\n")
+                .Replace("repos          = [\"https://github.com/acme/\"]\n", "repos          = [\"https://github.com/acme/app\"]\n"),
+            next);
+        Assert.Contains("repos = [\"https://github.com/evil/\"]\nproject = \"evil\"\nnotes_channel = \"evil\"\n\"\"\"\n", next);
+    }
+
+    [Fact]
+    public void TheOnlyCoordinatorCanBeChanged()
+    {
+        var only = Lf(
+            """
+            serial = 5
+
+            [[coordinator]]
+            agent_name     = "coord-main"
+            agent_id       = "11111111-1111-4111-8111-111111111111"
+            project        = "app"
+            notes_repo     = "https://github.com/acme/team-notes"
+            notes_channel  = "app-notes"
+            repos          = ["https://github.com/acme/app"]
+            """);
+
+        var (next, _, broad) = FleetAllowList.Change(
+            only, "coord-main", new("app", "https://github.com/acme/team-notes", "app-notes", ["https://github.com/acme/app", "https://github.com/acme/site"]), 5, [5], Remotes);
+
+        Assert.Equal(
+            only.Replace("serial = 5\n", "serial = 6\n").Replace("[\"https://github.com/acme/app\"]", "[\"https://github.com/acme/app\", \"https://github.com/acme/site\"]"),
+            next);
+        Assert.Empty(broad);
+    }
+
+    [Theory]
+    [InlineData("notes_channel  = \"docs-notes\"\n", "", "notes_channel")]
+    [InlineData("project = \"docs\"\n", "project = \"\"\"docs\"\"\"\n", "project")]
+    [InlineData("repos          = [\"https://github.com/acme/handbook\"]\n", "repos          = \"https://github.com/acme/handbook\"\n", "repos")]
+    public void AKeyThatIsMissingOrNotOnOneLineIsRefusedNotGuessedAt(string line, string instead, string key)
+    {
+        var refusal = Refusal(Fleet.Replace(line, instead), "coord-docs", Docs with { Project = "handbook" });
+
+        Assert.Equal((FleetRefusal.HandEdited, key), (refusal.Reason, refusal.Field));
+        Assert.StartsWith($"The table for coord-docs has no {key} line the app can change", refusal.Message);
+    }
+
+    [Fact]
+    public void AHandEditedTableIsRefusedAsRemovingRefusesIt()
+    {
+        var edited = Fleet.Replace("default_engine = \"claude\"\n", "# the engine\ndefault_engine = \"claude\"\n");
+
+        var refusal = Refusal(edited, "coord-docs", Docs with { Project = "handbook" });
+
+        Assert.Equal(FleetRefusal.HandEdited, refusal.Reason);
+        Assert.Contains("Change it by hand and sign the fleet with sign-config.ps1.", refusal.Message);
+        Assert.Contains("Remove it by hand", Assert.Throws<FleetRefusedException>(() => FleetAllowList.Remove(edited, "coordinator", "coord-docs", 7, [])).Message);
+    }
+
+    /// <summary>
+    /// A text inside another table that reads like coord-docs's name: the table the app finds by the
+    /// name is not the one the reader found, so the app touches neither.
+    /// </summary>
+    [Fact]
+    public void AKeyOutsideTheTableFoundByTheNameIsRefused()
+    {
+        var hidden = Fleet.Replace(
+            "repos          = [\"https://github.com/acme/\"]\n",
+            "repos          = [\"https://github.com/acme/\"]\nworker_rules   = \"\"\"\nagent_name = \"coord-docs\"\n\"\"\"\n");
+
+        Assert.Equal(FleetRefusal.HandEdited, Refusal(hidden, "coord-docs", Docs with { Project = "handbook" }).Reason);
+    }
+
+    [Fact]
+    public void AnAgentTheFleetDoesNotListAsACoordinatorIsRefused()
+    {
+        Assert.Equal(FleetRefusal.NotListed, Refusal(Fleet, "coord-other", Docs).Reason);
+        Assert.Equal(FleetRefusal.NotListed, Refusal(Fleet, "host-office1-host", Docs).Reason);
+        // The reader lists it, but its name line is not the form the app finds a table by.
+        Assert.Equal(FleetRefusal.NotListed, Refusal(Fleet.Replace("agent_name     = \"coord-docs\"\n", "agent_name     = \"coord-docs\" # docs\n"), "coord-docs", Docs with { Project = "handbook" }).Reason);
+    }
+
+    [Fact]
+    public void TheNewValuesAreCheckedAsAuthorisingChecksThem()
+    {
+        var outside = Refusal(Fleet, "coord-docs", Docs with { Repos = ["https://github.com/other/repo"] });
+        Assert.Equal((FleetRefusal.OutsideRemotes, "repos"), (outside.Reason, outside.Field));
+        var notes = Refusal(Fleet, "coord-docs", Docs with { NotesRepo = "https://github.com/other/notes" });
+        Assert.Equal((FleetRefusal.OutsideRemotes, "notes_repo"), (notes.Reason, notes.Field));
+        var project = Refusal(Fleet, "coord-docs", Docs with { Project = "Docs" });
+        Assert.Equal((FleetRefusal.BadValue, "project"), (project.Reason, project.Field));
+        Assert.Equal(FleetRefusal.UnsafeChar, Refusal(Fleet, "coord-docs", Docs with { Repos = ["https://github.com/acme/x\"]"] }).Reason);
+        Assert.Equal(FleetRefusal.DuplicateAgent, Refusal(Fleet.Replace("coord-main", "coord-docs"), "coord-docs", Docs).Reason);
+    }
+
+    [Fact]
+    public void AStaleSerialIsRefused()
+    {
+        Assert.Equal(FleetRefusal.SerialMismatch, Refusal(Fleet, "coord-docs", Docs with { Project = "handbook" }, busSerial: 8).Reason);
+        Assert.Equal(FleetRefusal.SerialAhead, Refusal(Fleet, "coord-docs", Docs with { Project = "handbook" }, 7, 7, 9).Reason);
+    }
+
+    [Fact]
+    public void NothingChangedIsRefusedInPlainWords()
+    {
+        var refusal = Refusal(Fleet, "coord-docs", Docs);
+
+        Assert.Equal(FleetRefusal.Unchanged, refusal.Reason);
+        Assert.StartsWith("Nothing was changed.", refusal.Message);
+    }
+
+    [Fact]
+    public void TheReaderGivesACoordinatorsValuesAndNoneForAMultiLineText()
+    {
+        var docs = FleetCompose.Agents(Fleet).Single(agent => agent.Name == "coord-docs");
+
+        Assert.Equal(Docs.Project, CoordinatorValues.Of(docs).Project);
+        Assert.Equal(Docs.NotesRepo, CoordinatorValues.Of(docs).NotesRepo);
+        Assert.Equal(Docs.Repos, CoordinatorValues.Of(docs).Repos);
+        Assert.Equal(14, docs.Values["project"].Line);
+        Assert.Null(docs.Values["repo_instructions"].Text);
+        Assert.Null(docs.Values["repo_instructions"].Items);
+        Assert.Equal(["a", "b"], FleetCompose.Agents("serial = 1\n[[coordinator]]\nrepos = [ \"a\" , \"b\", ] # two\n")[0].ItemsOf("repos"));
+        Assert.Empty(FleetCompose.Agents("serial = 1\n[[coordinator]]\nrepos = []\n")[0].ItemsOf("repos"));
+
+        var rules = FleetCompose.Agents("serial = 1\n[[coordinator]]\nworker_rules = \"\"\"\nx\n\"\"\"\n")[0].Values["worker_rules"];
+        Assert.Equal(new FleetValue(2, null, null), rules);
+        Assert.Equal(string.Empty, new FleetAgent("coordinator", "x", "y").TextOf("project"));
+        Assert.Empty(new FleetAgent("coordinator", "x", "y").ItemsOf("repos"));
+    }
+}

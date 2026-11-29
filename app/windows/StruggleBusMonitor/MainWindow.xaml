@@ -776,7 +776,8 @@
                                         <ItemsControl.ItemTemplate>
                                             <DataTemplate>
                                                 <DockPanel Margin="0,0,0,6">
-                                                    <Button DockPanel.Dock="Right" Content="{Binding RemoveLabel}" Tag="{Binding}" Style="{StaticResource BtnOutline}" Click="FleetEntryRemove_Click" Margin="12,0,0,0"/>
+                                                    <Button DockPanel.Dock="Right" Content="{Binding RemoveLabel}" Tag="{Binding}" Style="{StaticResource BtnOutline}" Click="FleetEntryRemove_Click" Margin="8,0,0,0"/>
+                                                    <Button DockPanel.Dock="Right" Content="Change" Tag="{Binding}" Style="{StaticResource BtnOutline}" Click="FleetEntryChange_Click" Visibility="{Binding CanChange, Converter={StaticResource BoolToVisibility}}" Margin="12,0,0,0"/>
                                                     <TextBlock VerticalAlignment="Center" TextTrimming="CharacterEllipsis">
                                                         <Run Text="{Binding Name, Mode=OneWay}" FontFamily="{StaticResource Mono}"/>
                                                         <Run Text="  "/>
@@ -812,7 +813,10 @@
                                     <TextBox x:Name="AccessNotesRepo" FontFamily="{StaticResource Mono}" Tag="https://github.com/your-org/notes"/>
                                     <TextBlock Text="Notes channel on the bus" Style="{StaticResource FieldLabel}"/>
                                     <TextBox x:Name="AccessNotesChannel" FontFamily="{StaticResource Mono}" Tag="for example docs-notes"/>
-                                    <Button x:Name="AccessAuthoriseButton" Content="Authorise this agent to task the hosts" Style="{StaticResource Btn}" Click="AccessAuthorise_Click" HorizontalAlignment="Left" Margin="0,16,0,0"/>
+                                    <StackPanel Orientation="Horizontal" Margin="0,16,0,0">
+                                        <Button x:Name="AccessAuthoriseButton" Content="Authorise this agent to task the hosts" Style="{StaticResource Btn}" Click="AccessAuthorise_Click"/>
+                                        <Button x:Name="AccessChangeCancelButton" Content="Cancel the change" Style="{StaticResource BtnOutline}" Click="AccessChangeCancel_Click" Visibility="Collapsed" Margin="8,0,0,0"/>
+                                    </StackPanel>
                                 </StackPanel>
                             </Border>
 
