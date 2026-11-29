@@ -124,20 +124,15 @@ public sealed class FleetAllowListVectorTests
         else Assert.Equal(Read(result), Start());
     }
 
-    /// <summary>What the owner met: an owner typed in lower case, refused with no word of why.</summary>
+    /// <summary>A refusal names the address and what the site allows, instead of saying only that it is outside.</summary>
     [Fact]
-    public void ARefusedLocationIsNamedWithTheSitesOwnAndCapitalsAreExplained()
+    public void ARefusedLocationIsNamedWithTheSitesOwn()
     {
         string[] site = ["https://github.com/NZCypher819/", "https://github.com/u64a/"];
 
-        var capitals = FleetAllowList.OutsideText("The repository location", "https://github.com/nzcypher819/", site);
-        Assert.StartsWith("The repository location https://github.com/nzcypher819/ is outside the locations this site allows its hosts to work in (https://github.com/NZCypher819/, https://github.com/u64a/).", capitals);
-        Assert.EndsWith("Capital letters matter to the hosts: write it as the site does, https://github.com/NZCypher819/", capitals);
-        Assert.EndsWith("write it as the site does, https://github.com/NZCypher819/notes", FleetAllowList.OutsideText("The notes repository", "https://github.com/nzcypher819/notes", site));
-
         var elsewhere = FleetAllowList.OutsideText("The repository location", "https://github.com/acme/", site);
+        Assert.StartsWith("The repository location https://github.com/acme/ is outside the locations this site allows its hosts to work in (https://github.com/NZCypher819/, https://github.com/u64a/).", elsewhere);
         Assert.EndsWith("Use an address inside one of those. The site's locations are set on Admin, Add a host.", elsewhere);
-        Assert.DoesNotContain("Capital", elsewhere);
         Assert.Contains("(none are set)", FleetAllowList.OutsideText("The notes repository", "https://github.com/acme/n", []));
     }
 

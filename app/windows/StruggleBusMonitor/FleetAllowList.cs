@@ -65,18 +65,47 @@ internal static partial class FleetAllowList
     private static FleetRefusedException Refused(FleetRefusal reason, string message, string? field = null) => new(reason, message, field);
 
     // ---- Repository addresses, as the hosts read them --------------------------------------------
+    //
+    // Owner and repository names compare without regard to case (the owner, 30 Nov 2026: "those
+    // URLs should always convert to lowercase"; GitHub resolves them so), under the security
+    // reviewer's conditions: ASCII only and no percent-encoding, refused before any folding; a
+    // fold of A to Z and nothing else, never Unicode case folding (a Kelvin sign or a dotted I
+    // would fold into an ASCII letter); and every other rule exactly as strict. Both sides are
+    // folded when compared, and a signed fleet's bytes are never rewritten. The cases are shared
+    // with the worker host: contracts/repo-urls/repo-url-cases.json.
 
-    /// <summary>The host and path segments of a plain https address, or null. No user, port, query or fragment.</summary>
+    /// <summary>A to Z made a to z, and nothing else changed.</summary>
+    internal static string Fold(string text) =>
+        string.Create(text.Length, text, (folded, from) =>
+        {
+            for (var index = 0; index < from.Length; index++) folded[index] = from[index] is >= 'A' and <= 'Z' ? (char)(from[index] + 32) : from[index];
+        });
+
+    /// <summary>
+    /// An address as the operator typed it, in lower case, which is how the app writes every
+    /// address it puts in a fleet or gives a new host. An address with a character outside ASCII
+    /// is left as typed, so that the check refuses it as it stands.
+    /// </summary>
+    internal static string Typed(string address) => address.All(char.IsAscii) ? Fold(address) : address;
+
+    /// <summary>The host and path segments of a plain https address, or null. ASCII only, no percent-encoding, user, port, query or fragment.</summary>
     internal static (string Host, string[] Segments)? Split(string url)
     {
-        if (url.Any(char.IsControl) || HttpsUrl().Match(url) is not { Success: true } match) return null;
+        if (!PlainAscii(url) || HttpsUrl().Match(url) is not { Success: true } match) return null;
         return (match.Groups["host"].Value, match.Groups["path"].Value[1..].Split('/'));
     }
+
+    /// <summary>Printable ASCII with no percent sign: checked before anything is folded or compared.</summary>
+    private static bool PlainAscii(string url) => url.All(letter => letter is > ' ' and < (char)127 and not '%');
+
+    /// <summary>The one form of a repository's address, https://host/owner/repo in lower case with no ".git", or null when it breaks a rule.</summary>
+    internal static string? Canonical(string url) =>
+        Repository(url) is { } found ? $"https://{found.Host}/{found.Owner}/{found.Repo}" : null;
 
     private static bool SegmentsOk(IEnumerable<string> segments) =>
         segments.All(segment => Segment().IsMatch(segment) && segment is not "." and not "..");
 
-    /// <summary>Host, owner and repository of exactly https://host/owner/repo, with ".git" allowed at the end.</summary>
+    /// <summary>Host, owner and repository of exactly https://host/owner/repo, with ".git" allowed at the end. Owner and repository are folded.</summary>
     internal static (string Host, string Owner, string Repo)? Repository(string url)
     {
         return Split(url) is { Segments.Length: 2 } parts ? RepositoryOf(parts.Host, parts.Segments) : null;
@@ -85,8 +114,8 @@ internal static partial class FleetAllowList
     private static (string Host, string Owner, string Repo)? RepositoryOf(string host, string[] segments)
     {
         if (!SegmentsOk(segments)) return null;
-        var repo = WithoutGit(segments[1]);
-        return IsName(repo) ? (host, segments[0], repo) : null;
+        var repo = WithoutGit(Fold(segments[1]));
+        return IsName(repo) ? (host, Fold(segments[0]), repo) : null;
     }
 
     private static string WithoutGit(string name) => name.EndsWith(".git", StringComparison.Ordinal) ? name[..^4] : name;
@@ -119,7 +148,7 @@ internal static partial class FleetAllowList
     {
         if (prefix.Host != target.Host) return false;
         var owner = prefix.Segments[..^1];
-        return owner.Length == 0 || owner[0] == target.Owner;
+        return owner.Length == 0 || Fold(owner[0]) == target.Owner;
     }
 
     /// <summary>Whether a repository or a prefix lies inside one allowed location, never wider than it.</summary>
@@ -127,10 +156,10 @@ internal static partial class FleetAllowList
     {
         if (!url.EndsWith('/')) return Matches(url, remote);
         if (Split(url) is not { } inner || Split(remote) is not { } outer || inner.Host != outer.Host) return false;
-        return StartsWith(Path(inner.Segments), Path(outer.Segments));
+        return StartsWith(Path(inner.Segments), Path(outer.Segments));   // both folded, in Path
     }
 
-    private static string[] Path(string[] segments) => segments.Where(segment => segment.Length > 0).ToArray();
+    private static string[] Path(string[] segments) => segments.Where(segment => segment.Length > 0).Select(Fold).ToArray();
 
     private static bool StartsWith(string[] path, string[] start) => path.Length >= start.Length && path[..start.Length].SequenceEqual(start);
 
@@ -163,19 +192,12 @@ internal static partial class FleetAllowList
         }
     }
 
-    /// <summary>
-    /// Why an address was refused, naming it and the site's locations. Hosts compare addresses
-    /// letter for letter, so an address that differs from a location only in capitals is refused
-    /// too; the operator is told how the site spells it rather than left to guess.
-    /// </summary>
+    /// <summary>Why an address was refused, naming it and the site's locations, and where those are set.</summary>
     internal static string OutsideText(string what, string address, IReadOnlyList<string> remotes)
     {
         var allowed = remotes.Count == 0 ? "none are set" : string.Join(", ", remotes);
-        var said = $"{what} {address} is outside the locations this site allows its hosts to work in ({allowed}).";
-        var spelled = remotes.FirstOrDefault(remote => address.StartsWith(remote, StringComparison.OrdinalIgnoreCase));
-        return spelled is null
-            ? said + " Use an address inside one of those. The site's locations are set on Admin, Add a host."
-            : said + $" Capital letters matter to the hosts: write it as the site does, {spelled}{address[spelled.Length..]}";
+        return $"{what} {address} is outside the locations this site allows its hosts to work in ({allowed}). " +
+            "Use an address inside one of those. The site's locations are set on Admin, Add a host.";
     }
 
     /// <summary>The first field, in the order they are written, whose value the hosts would refuse.</summary>
