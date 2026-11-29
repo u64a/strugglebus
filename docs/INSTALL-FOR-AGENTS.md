@@ -43,39 +43,81 @@ Ask the operator for these, and note the answers (none of them are secret):
 
 ## 1. The bus
 
-**You do:** follow the [bus install guide](../bus/src/strugglebus/selfhost/INSTALL.md), which is also written for
-agents. It downloads the release, checks it, installs it, and stops at the setup code.
+Do exactly what [the bus install guide](../bus/src/strugglebus/selfhost/INSTALL.md) says, in order. It's written
+for you. These are the points that matter most.
 
-**Check:** `https://<bus name>/` loads with a valid certificate, from the operator's PC, issued by the certificate
-authority the guide created. Don't accept a certificate warning.
+**Ask the person; don't guess:**
 
-**The operator does:** types the setup code at `https://<bus name>/setup`, sets their password, then makes the
-app's enrolment in **Administration, Devices**.
+| Ask | When |
+| --- | --- |
+| The name the bus will have on their network (lower case, no `https://`, no port) | Before anything else |
+| Proxmox, another Debian 13 machine, or Docker | Before anything else |
+| Which storage and bridge to use, if the host's aren't the defaults (`local`, `local-lvm`, `vmbr0`) | Proxmox, step A1 |
+| Whether the bus should update itself (default: yes, daily) | Before running the installer |
+| A DNS record or hosts-file lines to make the name resolve | After the install |
+
+**Only the person can do these. Stop and hand over:**
+- choosing the operator password at `https://<the name>/setup` (you must never see it);
+- trusting the certificate root in their browser, after **they** compare its fingerprint with the one the installer
+  printed.
+
+**Check after each step:**
+
+| After | Check | Expect |
+| --- | --- | --- |
+| A1 (Proxmox) | `pct status "$CTID"` | `status: running` |
+| A2 / B: the download | the command's own output | `release bus/v...`, and one `downloaded` line per file, including the `.whl`, `requirements.lock` and `SHA256SUMS` |
+| A3 / B: the install | `pct exec "$CTID" -- /usr/local/sbin/strugglebus-info`, or `docker compose exec bus strugglebus-info` | the console address, a setup code and a certificate fingerprint |
+| Name resolution | `getent hosts <the name>` (Linux) or `Resolve-DnsName <the name>` (Windows), on a PC that will use the bus | the bus machine's address |
+| The person set the password | they tell you they signed in to the console | don't test this yourself |
+
+**Rules for the bus:**
+- **Secrets:** the setup code, any onboarding package, any agent key and the operator password are all secrets.
+  Give the setup code to the person privately.
+- **Certificates:** never turn off certificate checking. The one `curl --insecure` in the guide fetches the public
+  root, and that root is trusted only after the fingerprint is compared.
+- **Exposure:** never expose the bus to the internet, or widen `BUS_ALLOWED_CLIENTS` to everything.
+- **Errors:** if the installer stops with a message, read it and fix that one thing. Don't edit the installer.
 
 ## 2. The Windows app
 
-**You do:** fetch the newest app release and check it before the operator runs it.
+You can download and install it. The person does the rest.
 
 ```powershell
-# In a new, empty folder: the newest app release (tagged windows/vX.Y.Z).
-$tag = (gh release list --repo u64a/strugglebus --json tagName --jq '[.[] | select(.tagName | startswith("windows/"))][0].tagName')
-gh release download $tag --repo u64a/strugglebus --pattern '*-win-x64-Setup.exe'   # or win-arm64 on an Arm PC
-# The Setup program must be validly signed. Show the signer to the operator.
-Get-AuthenticodeSignature .\*-Setup.exe | Format-List Status, SignerCertificate
-$tag   # note it: step 4 checks the host installer against this same release
+# The newest StruggleBus Monitor release (its tag starts with windows/), x64 Setup program.
+$releases = Invoke-RestMethod 'https://api.github.com/repos/u64a/strugglebus/releases?per_page=100'
+$release  = $releases | Where-Object { $_.tag_name -like 'windows/v*' -and -not $_.draft -and -not $_.prerelease } | Select-Object -First 1
+$asset    = $release.assets | Where-Object name -like '*-win-x64-Setup.exe'   # win-arm64 on an Arm PC
+$setup    = Join-Path $env:TEMP $asset.name
+Invoke-WebRequest $asset.browser_download_url -OutFile $setup
+
+# Check who signed it BEFORE running it.
+$signature = Get-AuthenticodeSignature $setup
+$signature.Status                      # must be: Valid
+$signature.SignerCertificate.Subject   # must start: CN=Open Source Developer Christopher Cunningham
+$release.tag_name                      # note it: step 4 checks the host installer against this same release
 ```
 
-**Check:** the status is `Valid`. The operator confirms the signer is the one named in
-[the app's README](../app/windows/README.md). If it isn't `Valid`, **stop**.
+**Stop** if the status isn't `Valid`, or the subject is anyone else. Otherwise run `& $setup`. It installs for the
+current Windows account, without an administrator prompt.
 
-**The operator does:** runs the Setup, pastes the enrolment within three minutes, and confirms with Windows Hello.
+**Check:** `Test-Path "$env:LOCALAPPDATA\NZCypher819.StruggleBusMonitor\current\StruggleBusMonitor.exe"` is `True`.
+
+**Only the person can do these. Stop and hand over:**
+- creating the device enrolment in the console and pasting it into the app (a one-time secret, valid for 3
+  minutes);
+- entering the operator password in **Admin > Access and freeze**;
+- every **Windows Hello** prompt;
+- everything with a hardware key: its PIN and its touch.
+
+After that, the app's **Set up this site** card tells the person what's left. You don't drive the app.
 
 ## 3. Security keys, and the fleet
 
 **The operator does both, in the app.** You can tell them what to press:
-- **Admin, Security:** **Set up a new hardware key** for each new key (they enter its PIN and touch it), or **Add
+- **Admin > Security:** **Set up a new hardware key** for each new key (they enter its PIN and touch it), or **Add
   this key** for one already on this PC. They confirm each fingerprint with Windows Hello.
-- **Admin, Who may task the hosts:** **Start this site's fleet** for a new site, or **Take over the fleet my hosts
+- **Admin > Who may task the hosts:** **Start this site's fleet** for a new site, or **Take over the fleet my hosts
   run** if hosts already run one. They sign with their key.
 
 ## 4. A worker host
@@ -146,7 +188,7 @@ What they'll see, in order:
 
 ### After the install (you can check)
 
-Note the confirmation code the installer printed, then tell the operator to go to **Admin, Worker hosts** in the
+Note the confirmation code the installer printed, then tell the operator to go to **Admin > Worker hosts** in the
 app and press **Check the code and add to the fleet**, comparing that code.
 
 When they've done it, check the host is working. On the host PC, as an administrator:
@@ -163,10 +205,25 @@ $hostHome = [regex]::Match($t.Actions[0].Arguments, '--home "([^"]+)"').Groups[1
 installed with (`engines=claude*,ghcp` or similar), and a `fleet:` line that lists this host. **Before** the
 operator adds it, `needs-fleet` is normal.
 
-## 5. Agents
+## 5. Joining an agent (including yourself)
 
-**The operator decides** which agents may give work to the hosts, in the app (**Admin, Who may task the hosts**).
-For an agent that will **give** work, point it at [the coordinator guide](../worker-host/docs/coordinator-guide.md).
+1. **The person** creates the onboarding package (in the app: **Admin > Enroll > Agent**; in the console: **Agents >
+   Enroll an agent**), and gives it to you privately.
+2. Paste the package's quick-join block for your system into a terminal, as the account the agent runs as. It checks
+   the certificate root, joins the bus, and writes `~/.strugglebus/<agent name>` (on Windows,
+   `%USERPROFILE%\.strugglebus\<agent name>`).
+3. Point your program at the bus, as the bus guide's "Connecting an agent" section says.
+
+**Check:** `agent.json` exists in that folder and names the bus. Then follow "Every connection: orientation first"
+in [the manual for agents](../bus/src/strugglebus/selfhost/manual/for-agents.md): `prove_credential`,
+`get_effective_roe` and `acknowledge_roe`, `subscribe`, then `catch_up`. Each must succeed.
+
+**Rules:**
+- **The package works once.** Never echo it, or the `agent-key` file, anywhere.
+- **If joining fails,** ask the person for a new package. Don't retry with the old one.
+
+**The person decides** which agents may give work to the hosts, in the app (**Admin > Who may task the hosts**). An
+agent that will **give** work reads [the coordinator guide](../worker-host/docs/coordinator-guide.md).
 
 ## When you're done
 

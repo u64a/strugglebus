@@ -8,7 +8,7 @@ and opens a pull request; a person decides whether to merge it.
 
 Windows 11 only. Python 3.13 (3.12 still works), standard library only.
 
-- **Install a host:** use the Windows app; see [docs/INSTALL.md](../docs/INSTALL.md#5-add-a-worker-host). With an AI
+- **Install a host:** use the Windows app; see [docs/INSTALL.md](../docs/INSTALL.md#6-add-a-worker-host). With an AI
   agent helping: [docs/INSTALL-FOR-AGENTS.md](../docs/INSTALL-FOR-AGENTS.md#4-a-worker-host).
 - How it works: [`docs/design.md`](docs/design.md). How the app and a host fit together:
   [`docs/app-host-integration.md`](docs/app-host-integration.md).
@@ -56,7 +56,7 @@ Nothing on the bus can stop, update or reconfigure the host, beyond `cancel` (be
 
 **Use the Windows app** (**Admin, Add a host**). It saves a signed installer and a data file; you run the installer
 once, as administrator, at the new PC's own keyboard. It installs everything, makes the host's account, enrols it,
-and signs its agent programs in. Step by step: [docs/INSTALL.md](../docs/INSTALL.md#5-add-a-worker-host). About
+and signs its agent programs in. Step by step: [docs/INSTALL.md](../docs/INSTALL.md#6-add-a-worker-host). About
 fifteen minutes.
 
 What the PC needs first:

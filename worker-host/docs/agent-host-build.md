@@ -1,5 +1,13 @@
 # Agent host build: `setup.ps1` for a fresh Windows machine
 
+> **Installing a worker host today? You want [docs/INSTALL.md](../../docs/INSTALL.md), not this document.** The
+> Windows App's **Add a host** gives you a signed installer (`tools/bootstrap.ps1`) that does the whole install
+> on a Windows 11 PC. This document is about building a *dedicated machine* (USB install, debloat, Windows Update
+> policy, remote access), and parts of it are a plan that wasn't built as written. Where it describes running
+> `bootstrap.ps1` by `irm | iex` with `setup.ps1`, adding a host to the fleet by pull request, or a `fleet.toml` in
+> a repository as the only way, that is **not** how it works today. The built installer must be run at the PC's own
+> console, not over SSH.
+
 Status: partly built. The install USB (section 5), debloat (6.1), power and Windows Update policy (6.2), remote
 access (6.3), OpenBao (6.4), the multi-project host (7), the engines (7.6), the restart rule (9.2) and self-update
 (9.4) are built. `setup.ps1`, `bootstrap.ps1`, `baseline.toml` and the remaining steps are design. This document is

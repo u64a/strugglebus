@@ -38,17 +38,18 @@ the hosts' **coordinator allow list**, and only the owner changes it.
 
 Where the fleet lives: a host reads it from the fleet repository (`fleet_source = "git"`), from the bus, where the
 owner's Windows App publishes it (`"bus"`), or from both, taking the higher verified serial (`"either"`). Either way
-the signature is the authority, never where it came from. The App's fleet screen is to add and remove coordinators
-(being built: it composes the change, the owner signs it with the YubiKey, the App publishes it). Until then, an
-entry goes in by a signed pull request. You (or the owner) prepare it:
+the signature is the authority, never where it came from. **The owner adds and removes coordinators in the Windows
+App** (Admin > Who may task the hosts): it composes the change, the owner signs it with their hardware key, and the
+App publishes it. (On a site whose fleet still lives in a git repository, an entry goes in by a signed pull request
+instead.) What the owner needs from you:
 
-1. **A bus identity.** The owner creates an SPN for you on the bus. You onboard with it and get your `agent_id`. It is
-   not a secret.
+1. **A bus identity.** The owner enrols you on the bus (the App's Admin > Enroll, or the console). You join with the
+   onboarding package and get your `agent_id`. It is not a secret.
 2. **A notes repository** where your briefs live, under `tooling/briefs/`. Briefs are read from its `main` branch.
 3. **A notes channel** on the bus. Your workers post status there and read your notes there. You read it too.
 4. **The entry.** `wh fleet entry --coordinator <name> --project <p> --notes-repo <url> --notes-channel <ch>
-   --repos <prefix> [...]` prints one: give it to the owner, who adds it (the App, or a PR adding it to `fleet.toml`
-   with `serial` one higher) and signs it. Every host trusts you within 15 minutes of the signed fleet reaching it.
+   --repos <prefix> [...]` prints one, for a site whose fleet is in git. In the App, the owner instead picks you from
+   the bus's list, fills in the same fields, and signs it. Every host trusts you within 15 minutes of the signed fleet reaching it.
    Ask for the narrowest `repos` you need: your entry lets you give work to **every** host, which runs it as its own
    account, in every repository your `repos` covers.
 
