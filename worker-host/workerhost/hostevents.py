@@ -218,7 +218,9 @@ PARK_MAX = 100                 # events kept
 PARK_MAX_AGE = 30 * 86400      # seconds an event is kept
 PARK_RETRY = 86400             # offered again at least this often, and whenever the bus comes back
 # Kept longest when the park is full: what security most needs to see (u64-security, #humans 29589).
-SECURITY = frozenset({"tool-update-failed", "update-failed", "update-rolled-back", "release-redirect-refused", "fatal"})
+# sign-in-failed: its reason unexpected-prompt is a device-code phishing signal (u64-security 29648).
+SECURITY = frozenset({"tool-update-failed", "update-failed", "update-rolled-back", "release-redirect-refused", "fatal",
+                      "sign-in-failed"})
 
 
 class Park:
