@@ -483,7 +483,12 @@ pass these rules (`workerhost/urls.py`), or it is refused with `reason: shape, f
 - the scheme is `https`;
 - the host is lower-case, with no user name, password, port, query or fragment;
 - the path is exactly `/<owner>/<repo>` with an optional `.git`;
-- names match `[A-Za-z0-9_.-]+` and are not `.` or `..`.
+- names match `[A-Za-z0-9_.-]+` and are not `.` or `..`;
+- the whole address is ASCII, with no percent-encoding, and starts with exactly `https://`;
+- **owner and repository names compare without regard to case** (the owner, 30 Nov 2026: "those URLs should always
+  convert to lowercase"), using an ASCII-only fold. The fence, a coordinator's signed `repos` and `notes_repo`, and
+  a task's `repo` are all compared folded; the folded form is the one cloned; a signed fleet is never rewritten
+  (u64-security, #humans 29733).
 
 ssh, `file:`, `ext::` and every other transport are refused. Prefix matching compares whole path segments, so
 `https://github.com/acme/` does not match `https://github.com/acme-evil/`. A new organisation means editing
