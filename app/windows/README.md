@@ -158,6 +158,10 @@ signing on the PC that has one, and the fleet card publishes a `fleet.toml` with
   notes live. Before anything is signed the app says in words that the agent will be able to have
   ALL the fleet's hosts run code in those repositories, and that taking the authority away later is
   not instant, naming what is (block or retire the agent, or freeze agent access).
+- **Change** an authorised agent's project, repositories or notes with the button on its row: the
+  form fills with what it has now, and **Sign the change** makes one signed fleet change in which
+  only those lines and the serial differ. The only authorised agent can be changed too. The
+  question before signing says what changes, old then new.
 - **Remove** an agent or a host with the button on its row. The only authorised agent cannot be
   removed.
 

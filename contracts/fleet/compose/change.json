@@ -1,0 +1,319 @@
+{
+ "_about": "Changing a coordinator in place (the owner, 30 Nov 2026; bus-dev #humans 29758, sbworkerhost-project 29761, u64-security 29762): the Windows App changes one coordinator's project, notes repository, notes channel and repository locations as ONE signed fleet change. Of that coordinator's table only the lines of those four keys whose value changes are rewritten, as the App writes them (the key padded to 14, ' = ', the value); the serial goes up by one; every other byte is kept, including agent_name, agent_id, default_engine, repo_instructions and worker_rules. The agent's name and id cannot be changed: a case names the agent and gives the four values. Each case gives the current document, the agent, the four values, the bus's serial, the serials hosts report, and the result: the exact bytes, or the refusal. The result documents were written by hand from the current ones, not by either side's code. The App composes; the worker host's tests parse every result with the host's own reader and check the entry reads as the case says. 'unchanged' is this operation's own refusal: the values are the ones the agent already has.",
+ "remotes": [
+  "https://github.com/acme/"
+ ],
+ "cases": [
+  {
+   "name": "change-the-channel-and-the-repositories",
+   "current": "before.toml",
+   "agent_name": "coord-main",
+   "bus_serial": 5,
+   "reported": [
+    5
+   ],
+   "values": {
+    "project": "app",
+    "notes_repo": "https://github.com/acme/team-notes",
+    "notes_channel": "app-work",
+    "repos": [
+     "https://github.com/acme/app",
+     "https://github.com/acme/handbook"
+    ]
+   },
+   "result": "change-after.toml",
+   "warnings": []
+  },
+  {
+   "name": "change-keeps-the-rules-the-engine-and-every-other-byte",
+   "current": "change-rules-before.toml",
+   "agent_name": "coord-main",
+   "bus_serial": 9,
+   "reported": [
+    9
+   ],
+   "values": {
+    "project": "app-two",
+    "notes_repo": "https://github.com/acme/app-notes",
+    "notes_channel": "app-notes",
+    "repos": [
+     "https://github.com/acme/"
+    ]
+   },
+   "result": "change-rules-after.toml",
+   "warnings": [
+    "broad-prefix:https://github.com/acme/"
+   ]
+  },
+  {
+   "name": "change-the-only-coordinator",
+   "current": "before.toml",
+   "agent_name": "coord-main",
+   "bus_serial": 5,
+   "reported": [
+    5
+   ],
+   "values": {
+    "project": "app",
+    "notes_repo": "https://github.com/acme/team-notes",
+    "notes_channel": "app-work",
+    "repos": [
+     "https://github.com/acme/app",
+     "https://github.com/acme/handbook"
+    ]
+   },
+   "result": "change-after.toml",
+   "warnings": []
+  },
+  {
+   "name": "change-one-not-listed",
+   "current": "before.toml",
+   "agent_name": "coord-nobody",
+   "bus_serial": 5,
+   "reported": [
+    5
+   ],
+   "values": {
+    "project": "other",
+    "notes_repo": "https://github.com/acme/team-notes",
+    "notes_channel": "app-notes",
+    "repos": [
+     "https://github.com/acme/"
+    ]
+   },
+   "result": "refuse:not-listed"
+  },
+  {
+   "name": "change-a-host-by-its-name",
+   "current": "before.toml",
+   "agent_name": "host-office1-host",
+   "bus_serial": 5,
+   "reported": [
+    5
+   ],
+   "values": {
+    "project": "other",
+    "notes_repo": "https://github.com/acme/team-notes",
+    "notes_channel": "app-notes",
+    "repos": [
+     "https://github.com/acme/"
+    ]
+   },
+   "result": "refuse:not-listed"
+  },
+  {
+   "name": "change-to-a-repos-prefix-outside-the-remotes",
+   "current": "before.toml",
+   "agent_name": "coord-main",
+   "bus_serial": 5,
+   "reported": [
+    5
+   ],
+   "values": {
+    "project": "app",
+    "notes_repo": "https://github.com/acme/team-notes",
+    "notes_channel": "app-notes",
+    "repos": [
+     "https://github.com/other/x"
+    ]
+   },
+   "result": "refuse:outside-remotes:repos"
+  },
+  {
+   "name": "change-to-the-bare-remote-itself",
+   "current": "before.toml",
+   "agent_name": "coord-main",
+   "bus_serial": 5,
+   "reported": [
+    5
+   ],
+   "values": {
+    "project": "app",
+    "notes_repo": "https://github.com/acme/team-notes",
+    "notes_channel": "app-notes",
+    "repos": [
+     "https://github.com/"
+    ]
+   },
+   "result": "refuse:outside-remotes:repos"
+  },
+  {
+   "name": "change-to-a-notes-repo-outside-the-remotes",
+   "current": "before.toml",
+   "agent_name": "coord-main",
+   "bus_serial": 5,
+   "reported": [
+    5
+   ],
+   "values": {
+    "project": "app",
+    "notes_repo": "https://github.com/other/notes",
+    "notes_channel": "app-notes",
+    "repos": [
+     "https://github.com/acme/"
+    ]
+   },
+   "result": "refuse:outside-remotes:notes_repo"
+  },
+  {
+   "name": "change-with-a-quote-in-repos",
+   "current": "before.toml",
+   "agent_name": "coord-main",
+   "bus_serial": 5,
+   "reported": [
+    5
+   ],
+   "values": {
+    "project": "app",
+    "notes_repo": "https://github.com/acme/team-notes",
+    "notes_channel": "app-notes",
+    "repos": [
+     "https://github.com/acme/a\"b"
+    ]
+   },
+   "result": "refuse:unsafe-char:repos"
+  },
+  {
+   "name": "change-with-a-newline-in-the-notes-repo",
+   "current": "before.toml",
+   "agent_name": "coord-main",
+   "bus_serial": 5,
+   "reported": [
+    5
+   ],
+   "values": {
+    "project": "app",
+    "notes_repo": "https://github.com/acme/n\nrepos = []",
+    "notes_channel": "app-notes",
+    "repos": [
+     "https://github.com/acme/"
+    ]
+   },
+   "result": "refuse:unsafe-char:notes_repo"
+  },
+  {
+   "name": "change-to-a-bad-project",
+   "current": "before.toml",
+   "agent_name": "coord-main",
+   "bus_serial": 5,
+   "reported": [
+    5
+   ],
+   "values": {
+    "project": "Not A Project",
+    "notes_repo": "https://github.com/acme/team-notes",
+    "notes_channel": "app-notes",
+    "repos": [
+     "https://github.com/acme/"
+    ]
+   },
+   "result": "refuse:bad-value:project"
+  },
+  {
+   "name": "change-to-a-bad-channel",
+   "current": "before.toml",
+   "agent_name": "coord-main",
+   "bus_serial": 5,
+   "reported": [
+    5
+   ],
+   "values": {
+    "project": "app",
+    "notes_repo": "https://github.com/acme/team-notes",
+    "notes_channel": "no spaces",
+    "repos": [
+     "https://github.com/acme/"
+    ]
+   },
+   "result": "refuse:bad-value:notes_channel"
+  },
+  {
+   "name": "change-to-no-repos",
+   "current": "before.toml",
+   "agent_name": "coord-main",
+   "bus_serial": 5,
+   "reported": [
+    5
+   ],
+   "values": {
+    "project": "app",
+    "notes_repo": "https://github.com/acme/team-notes",
+    "notes_channel": "app-notes",
+    "repos": []
+   },
+   "result": "refuse:bad-value:repos"
+  },
+  {
+   "name": "change-nothing",
+   "current": "before.toml",
+   "agent_name": "coord-main",
+   "bus_serial": 5,
+   "reported": [
+    5
+   ],
+   "values": {
+    "project": "app",
+    "notes_repo": "https://github.com/acme/team-notes",
+    "notes_channel": "app-notes",
+    "repos": [
+     "https://github.com/acme/"
+    ]
+   },
+   "result": "refuse:unchanged"
+  },
+  {
+   "name": "change-a-hand-edited-block",
+   "current": "hand-edited.toml",
+   "agent_name": "coord-docs",
+   "bus_serial": 7,
+   "reported": [
+    7
+   ],
+   "values": {
+    "project": "docs",
+    "notes_repo": "https://github.com/acme/docs-notes",
+    "notes_channel": "docs-work",
+    "repos": [
+     "https://github.com/acme/handbook"
+    ]
+   },
+   "result": "refuse:hand-edited"
+  },
+  {
+   "name": "change-when-a-host-reports-a-higher-serial",
+   "current": "before.toml",
+   "agent_name": "coord-main",
+   "bus_serial": 5,
+   "reported": [
+    6
+   ],
+   "values": {
+    "project": "app",
+    "notes_repo": "https://github.com/acme/team-notes",
+    "notes_channel": "app-work",
+    "repos": [
+     "https://github.com/acme/"
+    ]
+   },
+   "result": "refuse:serial-ahead"
+  },
+  {
+   "name": "change-when-the-bus-holds-another-serial",
+   "current": "before.toml",
+   "agent_name": "coord-main",
+   "bus_serial": 4,
+   "reported": [
+    4
+   ],
+   "values": {
+    "project": "app",
+    "notes_repo": "https://github.com/acme/team-notes",
+    "notes_channel": "app-work",
+    "repos": [
+     "https://github.com/acme/"
+    ]
+   },
+   "result": "refuse:serial-mismatch"
+  }
+ ]
+}
