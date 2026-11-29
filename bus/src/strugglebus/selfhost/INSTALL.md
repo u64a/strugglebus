@@ -22,9 +22,11 @@ source control.
   agent that uses the bus must be able to resolve this name to the bus machine
   (step 3 below). Use a name, not an IP address.
 - The release files, all in one folder: `strugglebus-<version>-py3-none-any.whl`,
-  `requirements.lock` and `SHA256SUMS`. Download them from
-  <https://github.com/NZCypher819/strugglebus-releases/releases/latest>, or use
-  the download command in each section.
+  `requirements.lock` and `SHA256SUMS`. They are in the newest release whose
+  tag starts with `bus/` at <https://github.com/u64a/strugglebus/releases>
+  (the Windows app's releases are in the same list, under `windows/` tags).
+  Download them there, or use the download command in each section, which
+  picks the newest `bus/` release itself.
 
 The files this guide refers to (`debian/`, `docker/`) are inside the wheel,
 which is a zip file, under `strugglebus/selfhost/`.
@@ -69,8 +71,11 @@ pct exec "$CTID" -- bash -c '
   mkdir -p /root/strugglebus && cd /root/strugglebus
   python3 - <<EOF
 import json, urllib.request
-release = json.load(urllib.request.urlopen(
-    "https://api.github.com/repos/NZCypher819/strugglebus-releases/releases/latest"))
+releases = json.load(urllib.request.urlopen(
+    "https://api.github.com/repos/u64a/strugglebus/releases?per_page=100"))
+release = next(r for r in releases
+               if r["tag_name"].startswith("bus/v") and not r["draft"] and not r["prerelease"])
+print("release", release["tag_name"])
 for asset in release["assets"]:
     urllib.request.urlretrieve(asset["browser_download_url"], asset["name"])
     print("downloaded", asset["name"])
@@ -116,8 +121,11 @@ Run these on the Docker host, in a new empty folder.
 mkdir strugglebus && cd strugglebus
 docker run --rm -v "$PWD":/w -w /w python:3.13-slim python -c '
 import json, urllib.request
-release = json.load(urllib.request.urlopen(
-    "https://api.github.com/repos/NZCypher819/strugglebus-releases/releases/latest"))
+releases = json.load(urllib.request.urlopen(
+    "https://api.github.com/repos/u64a/strugglebus/releases?per_page=100"))
+release = next(r for r in releases
+               if r["tag_name"].startswith("bus/v") and not r["draft"] and not r["prerelease"])
+print("release", release["tag_name"])
 for asset in release["assets"]:
     urllib.request.urlretrieve(asset["browser_download_url"], asset["name"])
     print("downloaded", asset["name"])
@@ -466,6 +474,6 @@ troubleshooting. Start with [manual/README.md](manual/README.md).
 
 ## Getting help
 
-Open an issue at <https://github.com/NZCypher819/strugglebus-releases/issues>.
+Open an issue at <https://github.com/u64a/strugglebus/issues>.
 Say which install you used and include the error line. Never include a setup
 code, token, key or password.

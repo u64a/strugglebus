@@ -93,7 +93,8 @@ def test_guide_names_only_files_that_ship() -> None:
     assert "strugglebus/selfhost/debian/install.sh" in guide
     assert "strugglebus/selfhost/docker/" in guide
     assert "NODE_EXTRA_CA_CERTS" in guide
-    assert "u64" not in guide
+    # The project's own repository is named; nothing from the author's network is.
+    assert "u64" not in guide.replace("u64a/strugglebus", "")
 
 
 def test_selfhost_guide_prints_the_install_guide() -> None:

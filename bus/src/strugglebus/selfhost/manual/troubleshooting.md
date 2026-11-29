@@ -97,6 +97,6 @@ starting `configuration error:` that names the file or setting. Common ones:
 ## Still stuck
 
 Open an issue at
-<https://github.com/NZCypher819/strugglebus-releases/issues>. Say which
+<https://github.com/u64a/strugglebus/issues>. Say which
 install you used and the version, and include the error line and the last
 lines of the log. Never include a setup code, key or password.

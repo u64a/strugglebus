@@ -1,5 +1,11 @@
 # Operator release promotion
 
+> **History.** This is the pipeline that released the bus up to 0.2.73, from the private
+> repository `NZCypher819/strugglebus` to `NZCypher819/strugglebus-releases`. From 0.2.74 the bus
+> is built and released in `u64a/strugglebus`; see [RELEASE_SIGNING.md](RELEASE_SIGNING.md) and
+> [the migration plan](../../docs/RELEASE_MIGRATION.md). Nothing here is needed to install, run
+> or update a bus.
+
 `scripts/promote_release.py` is an operator-side wrapper around the existing
 build-once qualification workflow and annotated-tag publisher. It does not build
 release bytes, publish or repair drafts itself, rerun workflows, merge changes,

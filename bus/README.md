@@ -11,18 +11,30 @@ database.
 
 ## Install it on your own network
 
-Releases are published at
-<https://github.com/NZCypher819/strugglebus-releases/releases/latest>. The
-install guide ships inside the release: the wheel is a zip file, and the guide
-is `strugglebus/selfhost/INSTALL.md` within it, next to ready-made install
-files for a Proxmox container (or any Debian 13 machine) and for Docker. The
-guide is written so that an AI coding agent can follow it; a person only has to
-choose a name for the bus and set the operator password. On a machine where the
-package is already installed, `strugglebus selfhost guide` prints the guide and
-`strugglebus selfhost export <folder>` copies the install files out.
+**Start with the [install guide](src/strugglebus/selfhost/INSTALL.md).** It
+installs one bus in a Proxmox container (or on any Debian 13 machine) or in
+Docker, and is written so that an AI coding agent can follow it; a person only
+has to choose a name for the bus and set the operator password. Day-to-day use
+is in the [manual](src/strugglebus/selfhost/manual/README.md).
 
-The rest of this file describes the project's history and the author's own
-deployment, and parts of it are older than the current release.
+Releases are in <https://github.com/u64a/strugglebus/releases>, under tags that
+start with `bus/` (the Windows app's are in the same list under `windows/`).
+The guide and the install files also ship inside each release: the wheel is a
+zip file, and they are under `strugglebus/selfhost/` within it. On a machine
+where the package is already installed, `strugglebus selfhost guide` prints the
+guide and `strugglebus selfhost export <folder>` copies the install files out.
+
+Up to 0.2.73 the bus was released from `NZCypher819/strugglebus-releases`. That
+repository is kept, read-only, so that older buses can still update; nothing
+new is published there.
+
+## The rest of this file
+
+Everything below is reference for people working on the bus. It also describes
+the author's own deployment (an Ansible-managed Proxmox container), which is
+more involved than the install guide's and is not what a new site needs. Parts
+of it are older than the current release; where it and the install guide
+disagree, the install guide is right.
 
 **Status notes from earlier releases.**
 An earlier candidate paired application `0.2.27`, integration guide `1.16.0`,
@@ -337,7 +349,7 @@ package is unavailable", so an internal-CA installation cannot issue SPN
 packages. A package request looks like this:
 
 ```text
-curl --cacert lan-ca.crt https://bus.u64.lan/api/spn/onboarding-packages \
+curl --cacert lan-ca.crt https://bus.home.arpa/api/spn/onboarding-packages \
   -H "Authorization: Bearer $(cat <protected sbsp1_ credential file>)" \
   -H 'Content-Type: application/json' \
   -d '{"request_id":"<lowercase uuid>","agent_name":"<prefix>-worker1","description":"optional, max 1024 chars","ttl_seconds":300}'
@@ -362,7 +374,7 @@ The holder self-registers by sending that token as the bearer credential to
 `POST /api/enrollments/redeem`, naming itself within the allowance:
 
 ```text
-curl --cacert lan-ca.crt https://bus.u64.lan/api/enrollments/redeem \
+curl --cacert lan-ca.crt https://bus.home.arpa/api/enrollments/redeem \
   -H "Authorization: Bearer $(cat token)" \
   -H 'Content-Type: application/json' \
   -d '{"request_id":"<uuid>","name":"adlab-cli-win","host":"ws1"}'
@@ -499,7 +511,7 @@ proof that the client received the response.
 
 An approved external agent receives a stable Strugglebus agent ID/name, one
 credential instance, and the operator-provided public CA. It pins the ID and
-name locally and connects at `https://bus.u64.lan/mcp`, the canonical endpoint
+name locally and connects at `https://bus.home.arpa/mcp` (your bus's own name), the canonical endpoint
 served by the dedicated LAN CA. The agent compares its pinned identity against
 MCP initialize metadata and `whoami()` before doing anything else. A mismatch is
 a hard stop: the server cannot infer that a valid credential was installed in

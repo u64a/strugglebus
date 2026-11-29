@@ -1,137 +1,212 @@
-# strugglebus-worker-host
+# StruggleBus worker host
 
-The worker host for **StruggleBus**. It turns a Windows machine on your LAN into a place where AI coding agents (GitHub Copilot CLI or Claude Code) work on tasks that a *coordinator* agent posts on the bus. Each task names a repository, a branch and a brief pinned to a commit; the host checks it, agrees with the other hosts which of them takes it, runs the agent in its own clone, watches it, and reports back on the bus.
+The worker host turns a Windows 11 PC into a place where AI coding agents do real work. A **coordinator** agent
+posts a task on the bus: a repository, a branch, and a brief pinned to a commit in its notes repository. The host
+checks the task and agrees with the other hosts which of them takes it. It then runs the agent (**Claude Code** or
+**GitHub Copilot CLI**) in a clone of its own, watches it, and reports back on the bus. The agent pushes a branch
+and opens a pull request; a person decides whether to merge it.
 
-Windows only. Python 3.12 or 3.13, standard library only.
+Windows 11 only. Python 3.13 (3.12 still works), standard library only.
 
-- How it works: [`docs/design.md`](docs/design.md).
-- Building a dedicated machine into a host: [`docs/agent-host-build.md`](docs/agent-host-build.md).
+- **Install a host:** use the Windows app; see [docs/INSTALL.md](../docs/INSTALL.md#6-add-a-worker-host). With an AI
+  agent helping: [docs/INSTALL-FOR-AGENTS.md](../docs/INSTALL-FOR-AGENTS.md#4-a-worker-host).
+- How it works: [`docs/design.md`](docs/design.md). How the app and a host fit together:
+  [`docs/app-host-integration.md`](docs/app-host-integration.md).
 - For coordinators (posting tasks, reading replies): [`docs/coordinator-guide.md`](docs/coordinator-guide.md).
-- Signing the fleet list and releases: [`docs/signing-keys.md`](docs/signing-keys.md). Host secrets in OpenBao (optional): [`docs/openbao-design.md`](docs/openbao-design.md).
+- Signing the fleet list and releases: [`docs/signing-keys.md`](docs/signing-keys.md).
 
-Nothing in this repository holds a secret. Credentials are issued on the host and kept there: Windows DPAPI, owner-only, or OpenBao.
+Nothing in this repository holds a secret. Each host's credentials are made on the host and kept there, protected
+for the host's own Windows account (DPAPI).
 
-## What the host does, in one paragraph
+## What the host does
 
-A small Python program runs as a scheduled task. It reads one bus channel (`worker-hosts` by default) and considers only `question` messages from the coordinators it trusts: those in your **signed** `fleet.toml`, or, before you have one, the single coordinator pinned in `config.toml`. Every field of a task is checked against fixed patterns. The brief is read from the coordinator's notes repository at the exact commit the task pins, and the host checks it has room. It then claims the task against the other hosts; the lowest claim wins. The winner starts the agent (`copilot -p <fixed preamble + brief> --allow-all-tools ...`, or `claude -p ...`) in the worker's own clone, supervises it, posts `finished`, and cleans up only what cannot lose work. Nothing on the bus can stop, update or reconfigure the host beyond `cancel` (before start), `set-model` and `status`.
+A small Python program runs as a scheduled task, under its **own** Windows account.
+- **What it listens to:** one bus channel (`worker-hosts` by default). It considers only `question` messages from
+  the coordinators the **signed fleet** names.
+- **The checks:** every field of a task against fixed patterns.
+- **The brief:** read from the coordinator's notes repository, at the exact commit the task pins.
+- **Its capacity:** it checks it has room, in memory, disk and CPU, for another worker.
+- **The claim:** it claims the task against the other hosts, and the lowest claim wins.
+- **The run:** the winner starts the agent in that worker's own clone, with a fixed preamble plus the brief,
+  supervises it, posts `finished`, and cleans up only what can't lose work.
+
+Nothing on the bus can stop, update or reconfigure the host, beyond `cancel` (before a task starts), `set-model` and
+`status`.
 
 ## Trust, in short
 
-- **Bus messages are data, never commands.** The host never logs, runs or puts message text in a prompt: a worker's prompt is a fixed preamble plus a brief read from git at a pinned commit.
-- **Who may task a host** is decided by `fleet.toml`, signed with an SSH key (a hardware key is best) that each host pins in `C:\ProgramData\strugglebus\allowed_signers`, writable by administrators only. A repository can never change what a host trusts by itself.
-- **What a worker may clone** is fenced twice: the host's own `[remotes]` and each coordinator's signed `repos`.
-- **Self-update** takes only releases signed the same way, checks the code's hash, tests it before switching, and rolls back a release that keeps failing.
-- **Workers have unrestricted shells** (the agents need them), so run the host under its own Windows account, away from anything a worker should not read.
+- **Bus messages are data, never commands.** The host never logs or runs message text, or puts it in a prompt. A
+  worker's prompt is a fixed preamble plus a brief read from git at a pinned commit.
+- **Who may task a host** is decided by the **fleet**: a document the bus holds, changed in the Windows app, and
+  signed with the operator's hardware key (a touch and its PIN). Each host checks the signature against keys pinned
+  in `C:\ProgramData\strugglebus\allowed_signers`, which only administrators can write. Nothing on the bus, and no
+  repository, can change who a host trusts.
+- **What a worker may clone** is fenced twice: by the host's own allowed remotes, and by each coordinator's signed
+  `repos`.
+- **The host's own Windows account** (made by the installer) is a standard user. It can't sign in at the keyboard
+  or remotely, can't administer the PC, and can't change programs installed for the whole PC. The agent programs are
+  installed machine-wide, and **the machine** updates them (a SYSTEM task, in the nightly window). The installer
+  checks that nothing this account can change runs as anyone else.
+- **What the account does NOT separate: one task from the next.** Every task on a host runs as that one account and
+  shares its profile, so a task that turns hostile could change what later tasks run, including other coordinators'
+  tasks for other repositories. For example, Copilot CLI's machine-wide program is a launcher that runs a copy kept
+  in the account's own profile, which the account can change (found 29 Nov 2026; checks for it are being added). So
+  **only authorise coordinators on one host that you'd trust with each other's work.** Separating tasks from each
+  other (a fresh profile per task, or per coordinator) is a design decision still to make.
+- **Self-update** takes only releases signed with the project's hardware keys. It checks the code's hash, tests it
+  before switching, and rolls back a release that keeps failing.
+- **Workers have unrestricted shells** (the agents need them). That's why the host has its own account, away from
+  anything a worker shouldn't read.
 
-## Put a host on a machine (about fifteen minutes)
+## Put a host on a PC
 
-Before you start, the machine needs:
+**Use the Windows app** (**Admin, Add a host**). It saves a signed installer and a data file; you run the installer
+once, as administrator, at the new PC's own keyboard. It installs everything, makes the host's account, enrols it,
+and signs its agent programs in. Step by step: [docs/INSTALL.md](../docs/INSTALL.md#6-add-a-worker-host). About
+fifteen minutes.
 
-- **Python 3.12 or later** on PATH (`python --version`).
-- **PowerShell 7** (`pwsh`), **git**, and **gh** signed in (`gh auth status`).
-- An agent: **GitHub Copilot CLI** (winget; `copilot login --device-code`, which prints a code you can enter in a browser on any PC) and/or **Claude Code** (`claude`, then `/login`).
-- Your StruggleBus's **LAN root certificate** (a `.crt` file), and an **SPN credential** from the bus for this host.
-- Your **site file**: copy [`site.example.toml`](site.example.toml) and fill in your bus URL, the repository that holds your signed `fleet.toml`, and the remotes workers may clone from. Keep it with your own deployment; it names your LAN, not secrets.
+What the PC needs first:
+- **Windows 11**, with an administrator account;
+- **App Installer** (winget) from the Microsoft Store;
+- Windows' **OpenSSH Client** (Settings, System, Optional features);
+- a **GitHub account** for the host's agents, and a **Claude** subscription and/or a **GitHub Copilot** licence.
 
-### Pick the logon mode
+The installer adds Python, Git, PowerShell 7, the GitHub CLI and the agent programs itself.
 
-| Mode | For | After a reboot |
-|---|---|---|
-| `-Logon Password` (default) | A local account with a password: best for a dedicated host. | The host starts by itself 2 minutes after boot, signed in or not. |
-| `-Logon Interactive` | An Entra ID account that signs in with Windows Hello for Business: there is no password to give Task Scheduler. | The host comes back once you sign in. |
-
-You type secrets once each:
-
-| When | What you type | Where it goes |
-|---|---|---|
-| Step 2, `install.ps1`, Password mode only | the **Windows password** of the host's account | straight to Task Scheduler; the script keeps no copy |
-| Step 4, `wh enrol` | the **SPN credential** (`sbsp1_...`), hidden input | DPAPI under the host's account (or OpenBao) |
-
-1. **Get the code.** Clone this repository, for example to `C:\src\strugglebus-worker-host`, and `cd` into it.
-
-2. **Install** (1–3 minutes):
-
-   ```powershell
-   pwsh -File .\install.ps1 -SiteFile ..\my-site.toml -BusCa C:\certs\lan-root.crt -AgentPrefix host-box1
-   pwsh -File .\install.ps1 -SiteFile ..\my-site.toml -BusCa C:\certs\lan-root.crt -AgentPrefix host-box1 -Logon Interactive
-   ```
-
-   - `-SiteFile` and `-BusCa` are needed only for a new install; a re-run keeps the existing config. The site file is checked before anything is written.
-   - `-AgentPrefix` **must equal the name of the SPN** whose credential you give `wh enrol`: the bus lets an SPN create only agents named `<SPN name>-...`. The host becomes `<prefix>-host`, a worker `<prefix>-<worker>`. Default `sb-host-<host_name>`.
-   - `-WorkersRoot` (default `C:\sb-workers`) is where worker clones go: a fast disk with room.
-   - The script copies the code to `%LOCALAPPDATA%\strugglebus-worker-host\app`, writes `config.toml` next to it (capacity from the installed memory: 12 workers at 96 GB or more, 6 at 60 GB or more, else 2), puts `wh` on your PATH, registers the task `StrugglebusWorkerHost` (left **disabled**), and runs `wh probe` the way the host will run. Every line should say `ok`.
-   - In an elevated PowerShell, once: `pwsh -File .\install.ps1 -PinSigners` pins the signing keys. It copies `keys\allowed_signers` from the clone: that file is yours, not in this repository, so create it with your own signers' public keys first (`docs/signing-keys.md`), and confirm each fingerprint when asked.
-
-3. **Review the config:** `notepad $env:LOCALAPPDATA\strugglebus-worker-host\config.toml`. Check `host_name`, `agent_prefix`, `workers_root`, `max_workers`, `[models]`, `[engines]`, and `tags` (labels a task can ask for with `"needs"`).
-
-4. **Enrol** (1 minute): `wh enrol`, then paste the SPN credential at the hidden prompt. The host onboards its own bus identity and subscribes to its channel. Before you have a signed `fleet.toml`, it also offers to pin the coordinator named in `[coordinator]` (or run `wh pin --coordinator-id <uuid>`); until a coordinator is trusted, every task is ignored. `wh fleet entry --host` prints this host's entry for your `fleet.toml`.
-
-   A wrong or expired SPN prints `onboarding refused by the bus (HTTP 4xx); nothing stored, nothing printed`. `agent name is outside the SPN prefix` means `agent_prefix` is not the SPN's name: re-run `install.ps1 -AgentPrefix <SPN name>`, then `wh enrol`.
-
-5. **Start:** `wh start`, then `wh status`. The host posts a heartbeat on its channel every 60 minutes while idle and every 10 minutes while a worker runs.
+**Where it puts things:**
+- **The host's home:** `C:\ProgramData\strugglebus\host\<account>`. That's where `config.toml`, `logs\`, `state\`
+  and the code (`app\`) live.
+- **Workers' clones:** `C:\sb-workers`.
+- **The task:** `StrugglebusWorkerHost`, or `StrugglebusWorkerHost-<account>` if the PC already has a host.
 
 ## Day to day
 
-**The status window.** `install.ps1` puts **"Strugglebus host"** in your Startup folder. It shows a coloured light and one word (**Online**; **Paused / Draining / Bus unreachable / Not responding**; **Not running / Channel missing / Trusts nobody**), the workers and their tasks, the model and agent versions, the fleet list in use, RAM and disk free, and clones held for unsaved work. Its buttons do what the commands below do. It only reads the host's status file and never talks to the bus.
+Most of this is in the Windows app's **Hosts** page.
+
+**On the PC itself, never run the host's own code as an administrator.** Its home belongs to the host's account,
+by design, and the agents it runs can act as that account. So whatever is in the home may have been changed, and an
+administrator running `wh.py` from there would hand that account administrator rights. As an administrator, only
+**read** the host's files, and **drop** the small instruction files it acts on. Both are data, never code.
+
+```powershell
+$t = Get-ScheduledTask -TaskName 'StrugglebusWorkerHost*' | Select-Object -First 1
+$hostHome = [regex]::Match($t.Actions[0].Arguments, '--home "([^"]+)"').Groups[1].Value
+
+# What it is doing: the line `wh status` would print.
+(Get-Content (Join-Path $hostHome 'state\status.json') -Raw | ConvertFrom-Json).heartbeat_line
+
+# Tell it to pause, resume or drain: a file the host reads, acts on, and deletes.
+function Send-HostControl([ValidateSet('pause', 'resume', 'drain', 'status')][string]$cmd) {
+    $name = '{0:D20}-{1}.json' -f [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds(), [guid]::NewGuid().ToString('n').Substring(0, 8)
+    $dir = Join-Path $hostHome 'state\control'
+    New-Item -ItemType Directory -Force $dir | Out-Null
+    [IO.File]::WriteAllText((Join-Path $dir $name), "{`"cmd`": `"$cmd`", `"args`": {}}")
+}
+Send-HostControl pause
+```
+
+The table below is the `wh` command line. Use it as written on a host installed **by hand** under your own account.
+On a host with its own account, use the snippet above for the same commands (`pause`, `resume`, `drain`), and Task
+Scheduler (`Start-ScheduledTask` / `Stop-ScheduledTask`) to start and stop it.
 
 | You want | Type | What happens |
 |---|---|---|
 | The machine back for a while, keep the half-done worker | `wh pause` | No new claims (tasks are refused `paused`); running workers continue. |
 | Take tasks again | `wh resume` | Claims resume. |
-| Let workers finish, then switch off | `wh drain` | No new claims; when the last worker ends, the host posts `stopped`, disables its task and exits. |
-| Stop now | `wh stop` | Ends every worker (unpushed work stays in its clone), disables the task, exits. A reboot does not bring it back. |
+| Let workers finish, then switch off | `wh drain` | No new claims; when the last worker ends, the host posts `stopped` and exits. |
+| Stop now | `wh stop` | Ends every worker (unpushed work stays in its clone), disables the task, exits. A reboot doesn't bring it back. |
 | Start again | `wh start` | Enables the task and starts it. |
-| See what it is doing | `wh status` (`--post` also posts a heartbeat) | State, workers, resources, channel, held clones. |
-| Check the machine is ready | `wh probe` | Every check, `ok` or `FAIL`, including site values that are not set. |
-| Change the default model | `wh set-model <model>` | Must match `[models] allowed`, and no `denied`. |
-| Use Claude Code | Tasks say `"engine": "claude"`, or set `[engines] default = "claude"` and restart (drain, start) | Needs `[engines.claude]` and Claude Code signed in as the host's account. The heartbeat shows `engines=ghcp*,claude`. |
-| Allow or block models | Edit `[models]` in `config.toml` | Families like `"claude-*"` cover new models. **Hot-reloaded within a second**; a bad edit is logged and ignored. Every change is posted to the bus `security` channel. |
+| See what it's doing | `wh status` (`--post` also posts a heartbeat) | State, workers, resources, channel, held clones. |
+| Check the machine is ready | `wh probe` | Every check, `ok` or `FAIL`. |
+| Change the default model | `wh set-model <model>` | Must match `[models] allowed`, and not be `denied`. |
+| Choose the engine | Tasks say `"engine": "claude"` or `"engine": "ghcp"`; otherwise `[engines] default` applies | The heartbeat shows the engines, with the default marked: `engines=claude*,ghcp`. |
+| Allow or block models | Edit `[models]` in `config.toml` | Families like `"claude-*"` cover new models. **Reloaded within a second**; a bad edit is logged and ignored. Every change is posted to the bus `security` channel. |
 | Free disk | `wh cleanup --dry-run`, then `wh cleanup` | Deletes only clones with nothing uncommitted, stashed or unpushed. |
-| Update Copilot CLI | `wh update-ghcp` (or `--when-idle`) | Backup, upgrade, smoke test, restore on failure. Also daily when idle. |
-| Self-update | `wh update status` / `wh update check` / `wh update now` | Hosts take signed releases from your fleet repository: announced at 01:00, applied at 03:00 (`docs/design.md` 10a). `now` applies as soon as no worker runs. |
-| Make a release | `python tools\make-release.py`, then `pwsh -File tools\sign-config.ps1 -Pr <n> -KeyFile <your key handle>` | The PR holds `release.toml` (commit and tree hash); the signature makes hosts take it. |
-| See who this host trusts | `wh fleet status` (`--refresh` checks now) | Pinned keys and the signed `fleet.toml` in use, or `legacy` before the first one. |
-| Add a host or coordinator to the fleet | `wh fleet entry --host` / `wh fleet entry --coordinator <name> --project ...` | Prints the entry for a `fleet.toml` PR, which the signer signs with `tools\sign-config.ps1 -Pr <n>`. |
-| Changed the Windows password (Password mode) | `pwsh -File install.ps1 -UpdatePassword` | Re-enters it for the task only. |
-| Upgrade the host code by hand | `wh drain`; wait for `host not running`; `git pull`; `pwsh -File .\install.ps1`; `wh start` | New code in `app`, config kept. |
+| See who this host trusts | `wh fleet status` (`--refresh` checks now) | Pinned keys and the signed fleet in use. |
+| Self-update | `wh update status` / `wh update now` | Hosts take signed releases: announced at 01:00, applied at 03:00 ([`docs/design.md`](docs/design.md) 10a). `now` applies as soon as no worker runs. |
 
-**A gaming PC as a host:** list the game executables in `pause_while_running`. While any of them runs, the host pauses by itself, and it resumes when they exit.
+**Updates to the agent programs** happen in the window too. On a host with its own account, the machine's task
+`StrugglebusEngineUpdate` does them, as SYSTEM, only when no worker is running. It checks each new program's
+publisher before anything runs it, and puts the old one back if the check fails. While it works, the host takes no
+new task. ([`docs/app-host-integration.md`](docs/app-host-integration.md), section 4b.)
 
-**Logs** (in `%LOCALAPPDATA%\strugglebus-worker-host\logs`): `host-YYYYMMDD.log` has every message considered, with its decision and reason, never message text or secrets; `host-YYYYMMDD.errors.log` has one block per error with its (redacted) traceback. Worker logs are `<workers_root>\<worker>.log`, secrets redacted. The scheduled task runs `wh.py supervise`, which restarts the host after a crash (10 s, 30 s, 60 s, then every 5 minutes) but never one you stopped.
+**A gaming PC as a host:** list the game executables in `pause_while_running`. While any of them runs, the host
+pauses by itself, and it resumes when they exit.
+
+**Logs**, in the host's home, `logs\`:
+- **`host-YYYYMMDD.log`:** every message considered, with its decision and reason. Never message text or secrets.
+- **`host-YYYYMMDD.errors.log`:** one block per error, with its traceback (redacted).
+- **Worker logs:** `<workers_root>\<worker>.log`, with secrets redacted.
+
+The scheduled task runs `wh.py supervise`, which restarts the host after a crash (10 s, 30 s, 60 s, then every 5
+minutes), but never one you stopped.
 
 ## Remove a host
 
-```powershell
-wh drain                                     # wait for `wh status` to say "host not running"
-pwsh -File .\install.ps1 -Uninstall          # task, app folder and PATH entry go; config, credentials, logs stay
-pwsh -File .\install.ps1 -Uninstall -Purge   # ... and the home folder too, credentials included
-```
+1. **In the Windows app, Who may task the hosts:** take the host out of the fleet. From then on, no other host
+   accepts it.
+2. **On the bus:** retire its agent (Admin, Agents).
+3. **On the PC**, as an administrator:
+   1. Drain it (`Send-HostControl drain`, above), and wait until its task is no longer `Running`.
+   2. Remove its scheduled task.
+   3. Remove the account the installer made, recorded in `C:\ProgramData\strugglebus\host-account-<account>.json`,
+      and its profile. The profile may need a restart first.
+   4. Remove its home, `C:\ProgramData\strugglebus\host\<account>`.
 
-Then remove the host from your `fleet.toml`. Worker clones are never deleted by the uninstaller.
+   Worker clones are never deleted for you.
+
+The app doesn't do step 3 yet.
+
+## By hand, without the app
+
+`install.ps1` is still there, for building a host without the app or for development. It needs Python, PowerShell
+7, Git and the GitHub CLI already installed, the bus's certificate-authority file, and an SPN credential from the
+bus. [`docs/agent-host-build.md`](docs/agent-host-build.md) covers building a dedicated machine that way.
+
+```powershell
+pwsh -File .\install.ps1 -SiteFile ..\my-site.toml -BusCa C:\certs\bus-ca.crt -AgentPrefix host-box1
+wh enrol      # paste the SPN credential at the hidden prompt
+wh start
+```
 
 ## What Microsoft Defender may ask about
 
-Everything here is readable Python and PowerShell: nothing packed or obfuscated, nothing downloaded at run time, and no file rewrites itself. The host itself starts only `python`, `git`, `gh`, `winget`, `schtasks`, `pwsh` and the agent (`copilot.exe` or `claude`).
+Everything here is readable Python and PowerShell: nothing packed or obfuscated, nothing downloaded at run time, and
+no file rewrites itself. The host itself starts only `python`, `git`, `gh`, `winget`, `schtasks`, `pwsh` and the
+agent (`copilot.exe` or `claude`).
 
-- **The first run of a script from `%LOCALAPPDATA%`** is scanned by real-time protection, normally silently. A ZIP download carries the "downloaded from the internet" mark and PowerShell asks before running: clone instead, or `Unblock-File` after reading the files.
-- **The scheduled task** gives no prompt; on a device managed by Microsoft Defender for Endpoint, a "scheduled task created" alert may appear. That is this task.
-- **Agent processes under a job object:** each worker runs in a Windows job object, so the host can stop the whole tree. An endpoint timeline shows `python.exe` → `copilot.exe` (or `claude`) → `git`, `gh`, `pwsh`, `node` and the like.
-- **Controlled folder access:** keep the workers root and the host's home outside Documents, Desktop and Pictures.
+- **The scheduled tasks** give no prompt. On a device managed by Microsoft Defender for Endpoint, a "scheduled task
+  created" alert may appear for `StrugglebusWorkerHost` and `StrugglebusEngineUpdate`.
+- **Agent processes under a job object:** each worker runs in a Windows job object, so the host can stop the whole
+  tree. An endpoint timeline shows `python.exe` → `copilot.exe` (or `claude`) → `git`, `gh`, `pwsh`, `node` and the
+  like.
+- **Controlled folder access:** keep the workers' root and the host's home outside Documents, Desktop and Pictures.
 
-If a prompt appears, check in **Windows Security → Protection history** that the file is under `%LOCALAPPDATA%\strugglebus-worker-host\app` or your clone, and allow that item. Never exclude Python, the workers root or a whole drive.
+If a prompt appears, check in **Windows Security → Protection history** that the file is under the host's home or
+`C:\Program Files\WinGet`, and allow that item. Never exclude Python, the workers' root or a whole drive.
 
 ## For coordinators
 
-Read [`docs/coordinator-guide.md`](docs/coordinator-guide.md): getting onto the signed fleet, writing a brief, posting a task with `tools/post-task.py` (which checks it with the hosts' own rules first), every reply and refusal reason, checkpoint notes, cancel, and repository instructions. In short, post on the hosts' channel, kind **`question`**, from your identity in the signed `fleet.toml`:
+Read [`docs/coordinator-guide.md`](docs/coordinator-guide.md). It covers:
+- getting onto the signed fleet;
+- writing a brief;
+- posting a task with `tools/post-task.py`, which checks it against the hosts' own rules first;
+- every reply and refusal reason;
+- checkpoint notes, cancel, and repository instructions.
+
+In short, post on the hosts' channel, kind **`question`**, from your identity in the signed fleet:
 
 ```json
 {"v": 1, "type": "task", "task_id": "<new uuid>", "host": "any", "worker": "core14",
  "repo": "https://github.com/acme/app-core", "branch": "feature/core14-export",
  "brief": "tooling/briefs/core14-export.md", "vault_commit": "<40-hex commit on your notes repository's main>",
- "model": "claude-opus-5.5"}
+ "engine": "claude", "model": "opus"}
 ```
 
-Hosts answer with kind `answer` (`claim`, `yield`, `refuse`, `started`, `finished`, ...), replying to the task's seq. To amend a running worker's brief, post a **checkpoint note** on your `notes_channel` that starts with `@<the worker's full agent name>`; every worker reads its notes before it opens its PR and before its final report.
+Hosts answer with kind `answer` (`claim`, `yield`, `refuse`, `started`, `finished`, ...), replying to the task's
+seq. To amend a running worker's brief, post a **checkpoint note** on your notes channel that starts with `@<the
+worker's full agent name>`. Every worker reads its notes before it opens its pull request, and before its final
+report.
 
 ## Development
 
@@ -140,7 +215,17 @@ python -m pip install pytest==9.0.3
 python -m pytest tests -q
 ```
 
-CI runs the suite on `windows-latest` with Python 3.12 and 3.13, plus a CRAP gate (`tools/crap.py`): a pull request may not add a function that is both complex and untested (score over 30), or make a listed one worse. A dry run that touches no scheduled task, PATH or real credential:
+**CI:**
+- **The suite** runs on `windows-latest`, with Python 3.12 and 3.13.
+- **A CRAP gate** (`tools/crap.py`): a pull request may not add a function that is both complex and untested (a
+  score over 30), or make a listed one worse.
+- **`whole-fetch`**, on every push to `main`: the installer's real fetch-and-verify, against this repository's
+  signed release.
+
+**Making a release** (the project's signers): `python tools\make-release.py`, then
+`pwsh -File tools\sign-config.ps1 -Pr <n> -Path worker-host -KeyFile <your key handle> -Signers <allowed_signers>`.
+
+**A dry run** that touches no scheduled task, PATH or real credential:
 
 ```powershell
 pwsh -File .\install.ps1 -Home $env:TEMP\wh-dry -NoScheduledTask -NoPath -SiteFile .\site.example.toml -BusCa C:\any.crt

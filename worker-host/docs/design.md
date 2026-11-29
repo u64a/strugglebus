@@ -2,6 +2,12 @@
 
 Status: built and in use; Windows only. Code comments cite this document by section number.
 
+**Installing a host today** is done from the Windows App (Admin > Add a host), with `tools/bootstrap.ps1`: see
+[docs/INSTALL.md](../../docs/INSTALL.md) and [app-host-integration.md](app-host-integration.md) section 2.2. It makes
+the host its own Windows account, takes the signed fleet from the bus, and registers the machine's engine updater
+(section 4b there). This document describes how a host works once installed; where it mentions `install.ps1`, a site
+file or a fleet repository, that is the by-hand route, which still works.
+
 ## 1. What it is
 
 A small, long-running program on each LAN machine (a *host*). It does what a hand-run worker script does (clone a
@@ -20,7 +26,7 @@ passed to a shell, or placed in a prompt.
 
 | Piece | What it is |
 |---|---|
-| `workerhost` (Python 3.12, standard library only) | The host loop: poll the bus, validate, check resources, claim, launch, supervise, clean up, heartbeat. |
+| `workerhost` (Python 3.13, or 3.12, standard library only) | The host loop: poll the bus, validate, check resources, claim, launch, supervise, clean up, heartbeat. |
 | `wh.cmd` | The one command the owner types: `wh start`, `wh stop`, `wh drain`, `wh status`, ... (section 7). |
 | Bus client (in this repo) | A port of the bus's `bus.py` client that reads credentials from DPAPI-protected files (or `SB_BUS_TOKEN`). Workers call it as `post <agent> <channel> <kind> <text>`. |
 | Credential store | `%LOCALAPPDATA%\strugglebus-worker-host\creds\`: one DPAPI blob per identity, ACL owner-only. With OpenBao, the secrets live there instead (section 12). |

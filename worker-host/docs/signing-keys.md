@@ -1,5 +1,16 @@
 # Signing keys: the hardware keys that control the fleet
 
+> **Today, with the Windows App** (for a site's operator):
+> - **Registering your keys:** Admin > Security, with **Set up a new hardware key**, **Add this key**, or a `.pub`
+>   file. See [docs/INSTALL.md](../../docs/INSTALL.md#3-register-your-security-keys).
+> - **Signing fleet changes:** done in the App. Your key is asked for a touch and its PIN; there's no
+>   `sign-config.ps1`, and no pull request.
+> - **A new host** pins your registered keys from the App's data file when it's installed.
+>
+> The rest of this document is the runbook for **the project's release signers** (`release.toml`, with
+> `tools/sign-config.ps1`), and for hosts installed by hand, which pin keys with `install.ps1 -PinSigners`. A host's
+> pinned keys can only be changed by an administrator on that PC (section 7).
+
 Hosts check SSH signatures on `fleet.toml` and `release.toml`. `tools/sign-config.ps1` signs and merges a change.
 `install.ps1 -PinSigners` pins the keys on a host (section 7; a later `setup.ps1 -Only signers` will replace it).
 Steps marked **(verify)** have not been tried on real hardware yet.

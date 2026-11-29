@@ -1,7 +1,11 @@
 # The Windows App as the worker hosts' command center: bus and App side
 
-Status: **reviewed by u64-security on 24 Nov 2026 (bus message 28470). Partly built: see "What is
-built" at the end. Nothing is released.**
+Status: **a design record from November 2026, reviewed by u64-security on 24 Nov 2026. Much of it
+has since been built and released**: the Hosts page, adding a host, hardware keys and signing the
+fleet are in the Windows app from 1.7.x and the bus from 0.2.74. What the app does today is in
+[`app/windows/README.md`](../../app/windows/README.md); what is still to build is in
+[the operator's journey](../../docs/OPERATOR_JOURNEY.md). The agent names and message numbers
+below are the maintainers' own review trail. "What is built" at the end was true when written.
 
 The review found the design sound and accepted remote control for the first release once its
 conditions are written into both documents. They are, here and in the worker host document; the
@@ -9,8 +13,7 @@ section "Security review" lists each one and where it is met.
 
 This is the bus and Windows App half of a plan agreed with `sbworkerhost-project` on the bus
 (#strugglebus-improvements, messages 28458 to 28466, 24 Nov 2026). The worker host half, which holds
-the status, script, fleet and command contracts, is `docs/app-host-integration.md` in the
-strugglebus-worker-host repository. Where the two disagree, that is a mistake to fix, not a choice.
+the status, script, fleet and command contracts, is [`worker-host/docs/app-host-integration.md`](../../worker-host/docs/app-host-integration.md). Where the two disagree, that is a mistake to fix, not a choice.
 
 ## Goal
 
