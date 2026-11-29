@@ -191,15 +191,21 @@ internal static class FleetAccessLogic
     }
 
     /// <summary>Each of the four that changes, the old value first. Repositories are listed in full both times.</summary>
-    private static IEnumerable<string> Differences(CoordinatorValues old, CoordinatorValues next)
-    {
-        if (old.Project != next.Project) yield return $"Project: from {old.Project} to {next.Project}.";
-        if (old.NotesRepo != next.NotesRepo) yield return $"Notes repository: from {old.NotesRepo} to {next.NotesRepo}.";
-        if (old.NotesChannel != next.NotesChannel) yield return $"Notes channel: from {old.NotesChannel} to {next.NotesChannel}.";
-        if (old.Repos.SequenceEqual(next.Repos, StringComparer.Ordinal)) yield break;
-        yield return "Repositories it may have the hosts work in, before the change:";
-        foreach (var repo in old.Repos) yield return "  " + repo;
-    }
+    private static IEnumerable<string> Differences(CoordinatorValues old, CoordinatorValues next) =>
+    [
+        .. FromTo("Project", old.Project, next.Project),
+        .. FromTo("Notes repository", old.NotesRepo, next.NotesRepo),
+        .. FromTo("Notes channel", old.NotesChannel, next.NotesChannel),
+        .. ReposBefore(old.Repos, next.Repos)
+    ];
+
+    private static IEnumerable<string> FromTo(string what, string old, string next) =>
+        old == next ? Array.Empty<string>() : [$"{what}: from {old} to {next}."];
+
+    private static IEnumerable<string> ReposBefore(IReadOnlyList<string> old, IReadOnlyList<string> next) =>
+        old.SequenceEqual(next, StringComparer.Ordinal)
+            ? Array.Empty<string>()
+            : ["Repositories it may have the hosts work in, before the change:", .. old.Select(repo => "  " + repo)];
 
     private static IEnumerable<string> Located(IReadOnlyList<string> repos, IReadOnlyList<string> broad) =>
         repos.Select(repo => "  " + repo + (broad.Contains(repo) ? "   <<< WARNING: every repository under this, now and later" : string.Empty));
