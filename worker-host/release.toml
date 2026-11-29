@@ -1,16 +1,16 @@
-serial = 16
+serial = 17
 
 # release.toml: the worker-host code hosts install, signed by a pinned key (release.toml.sig, namespace
 # strugglebus-release). Made by tools/make-release.py; signed and merged with tools/sign-config.ps1 -Pr <n>.
 # Hosts announce it at check_at (01:00) and apply it in their maintenance window (03:00): docs/design.md 10a.
 
-version = "2026.11.29"
-commit = "7c3a7caacab0edef02ca124f59c6b6c6faf398b7"
-tree_sha256 = "73e625b86e10ca224c1adb6ab2033a28808dde0cec6be667c1f533de03f06892"
+version = "2026.11.29.2"
+commit = "770225f065f89b9a63f2a203fe096385f3916169"
+tree_sha256 = "18d5e92c9c2ddb798b12cc4abf872da41ac305bbe7c5ae5b201e01c00fb61fd3"
 needs_install = false
-notes = "The bootstrap works under PowerShell 7, installs a machine-wide tool beside a per-user copy, and removes its work folder (PR 110). Host code unchanged."
-installer_sha256 = "b5eff21e8a8f0dc2b4bef566efbcdecb30a3eec173f30ef16a6bdc4af9622322"
-bootstrap_sha256 = "4c097061a35c2f2ea528c56070832cf4fb346b03f953e7349ab639b54090a30d"
+notes = "Dedicated hosts: the machine updates Copilot CLI and Claude Code (a SYSTEM task the bootstrap registers; admission closed while it works, fail closed). Inert on a host until that task is installed."
+installer_sha256 = "1c1a194f3a0b91f849a2441a704871c7040f55c9f61a07b9b33611a5efd602b4"
+bootstrap_sha256 = "c23cc4b1041491637145c789afec56c742d7796351ede555fa4d2f8b1ba8937b"
 authenticode_thumbprints = ["3FF059FA28ED74ACB229CBA2E670CEA565015238"]
 
 [moved_to]
