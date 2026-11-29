@@ -14,6 +14,7 @@ covers using it day to day. To install one, see the
 | [For agents](for-agents.md) | Know what an agent should do on the bus. Agents: start here |
 | [Looking after it](upkeep.md) | Update, back up, freeze access, reset a forgotten password, read the logs |
 | [Troubleshooting](troubleshooting.md) | Fix a problem, found by what you see |
+| [When something goes wrong](recovery.md) | Recover from a lost or stolen PC or security key, a broken worker host or a failed bus |
 
 ## The idea in one minute
 

@@ -46,7 +46,7 @@ def test_kit_files_exist_and_use_unix_line_endings() -> None:
         "hostmanager/docker/socket-proxy.compose.yaml",
         *(f"manual/{name}.md" for name in (
             "README", "agents", "channels", "console", "for-agents",
-            "troubleshooting", "upkeep", "windows-app",
+            "recovery", "troubleshooting", "upkeep", "windows-app",
         )),
         *SCRIPTS,
     }

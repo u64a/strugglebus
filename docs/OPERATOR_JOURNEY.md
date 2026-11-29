@@ -272,7 +272,7 @@ bus, hosts listed, agents listed). Nothing new is stored.
 | 8 | Who created a host code and when; how an agent was enrolled | Steps 6, 8 | Bus 0.2.76, then the app |
 | 9 | Security events on the bus for fleet and signer changes | All | Bus 0.2.76 |
 | 10 | Adding or removing a trusted key on installed hosts without visiting each | Step 10 | The worker host; a two-key proposal exists (bus message 29211) |
-| 11 | Recovery written down for the operator (lost PC, lost or stolen key, failed bus) | Step 10 | The manual |
+| 11 | ~~Recovery written down for the operator (lost PC, lost or stolen key, failed bus)~~ Written: the manual's [When something goes wrong](../bus/src/strugglebus/selfhost/manual/recovery.md) | Step 10 | Done |
 | 12 | The fleet's history of serials, shown in the app | Step 10 | The app and the bus |
 | 13 | Prove a new key is real hardware (attestation) | Step 3 | The app, later |
 | 14 | Clear a retired host's PC: its account, task, profile and saved sign-ins | Step 10 | The worker host (offboarding) |
