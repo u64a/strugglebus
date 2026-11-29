@@ -85,7 +85,7 @@ Its release is a signed file in the tree, not a GitHub Release, so it needs no t
 - [ ] Public pull request adding `worker-host/release.toml` and `.sig` (serial 8). Owner signs and merges.
 - [ ] Private pull request, the last release there (serial 7) with `moved_to = u64a/strugglebus:worker-host`. Owner signs and merges.
 - [ ] Both hosts go 6 to 7 from the private repository, then 7 to 8 from this one, which proves the new address.
-- [ ] The Surface's `[remotes]` narrowed from all of GitHub to the owners its coordinators use (u64-security).
+- [ ] One host's `[remotes]` narrowed from all of GitHub to the owners its coordinators use (u64-security).
 
 Afterwards the private repository stays only for `fleet.toml`, until hosts read the fleet from the bus.
 

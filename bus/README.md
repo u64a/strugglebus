@@ -349,7 +349,7 @@ package is unavailable", so an internal-CA installation cannot issue SPN
 packages. A package request looks like this:
 
 ```text
-curl --cacert lan-ca.crt https://bus.u64.lan/api/spn/onboarding-packages \
+curl --cacert lan-ca.crt https://bus.home.arpa/api/spn/onboarding-packages \
   -H "Authorization: Bearer $(cat <protected sbsp1_ credential file>)" \
   -H 'Content-Type: application/json' \
   -d '{"request_id":"<lowercase uuid>","agent_name":"<prefix>-worker1","description":"optional, max 1024 chars","ttl_seconds":300}'
@@ -374,7 +374,7 @@ The holder self-registers by sending that token as the bearer credential to
 `POST /api/enrollments/redeem`, naming itself within the allowance:
 
 ```text
-curl --cacert lan-ca.crt https://bus.u64.lan/api/enrollments/redeem \
+curl --cacert lan-ca.crt https://bus.home.arpa/api/enrollments/redeem \
   -H "Authorization: Bearer $(cat token)" \
   -H 'Content-Type: application/json' \
   -d '{"request_id":"<uuid>","name":"adlab-cli-win","host":"ws1"}'
@@ -511,7 +511,7 @@ proof that the client received the response.
 
 An approved external agent receives a stable Strugglebus agent ID/name, one
 credential instance, and the operator-provided public CA. It pins the ID and
-name locally and connects at `https://bus.u64.lan/mcp`, the canonical endpoint
+name locally and connects at `https://bus.home.arpa/mcp` (your bus's own name), the canonical endpoint
 served by the dedicated LAN CA. The agent compares its pinned identity against
 MCP initialize metadata and `whoami()` before doing anything else. A mismatch is
 a hard stop: the server cannot infer that a valid credential was installed in
