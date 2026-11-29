@@ -862,6 +862,12 @@ and the DevBox, 28-29 Nov). So the machine updates them instead. (#humans 29443;
 - **It reads `result.json` once a minute.** Each new outcome is logged once as `tool-updated` (the tool in `code`,
   plus `tool_version`) or `tool-update-failed` (the tool in `code`, plus `reason`). These are host events, and the
   bus carries both types.
+- **It runs the Copilot the updater checked.** Copilot CLI's machine-wide program is a launcher that otherwise runs
+  a newer copy it downloads by itself into the account's own profile (`%LOCALAPPDATA%\copilot\pkg`), which the
+  account can change and nothing checks. Every worker, and the host's own `copilot` calls, get
+  `COPILOT_AUTO_UPDATE=false`, which makes it run the version built into the installed program (Copilot's
+  `help environment`; shown on the test VM, 29 Nov). This is hygiene, not isolation: tasks on one host share the
+  account and its profile.
 - **Its first look only notes what's there.** A result already in the folder when a host first reads it (a new
   host, or one just upgraded to code that reads it) is history, not news: it's neither reported nor acted on. On the
   test VM (29 Nov) a result left from before was replayed as a new failure, and took the host's only engine offline.

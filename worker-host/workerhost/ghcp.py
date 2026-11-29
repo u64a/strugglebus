@@ -7,6 +7,7 @@ back over it and re-test. Nothing in the package folder is ever deleted.
 """
 from __future__ import annotations
 
+import os
 import re
 import shutil
 import subprocess
@@ -21,9 +22,17 @@ VERSION_RE = re.compile(r"(\d+\.\d+\.\d+(?:-\d+)?)")
 Runner = Callable[[list[str], float], tuple[int, str]]
 
 
+# Copilot CLI's launcher otherwise runs a newer copy it downloads by itself into the account's own profile
+# (%LOCALAPPDATA%\copilot\pkg), which the account can change and no updater checks. With this, it runs the version built
+# into the installed program, the one winget (or, on a dedicated host, the machine's SYSTEM task) installed and checked
+# (`copilot help environment`; shown on the test VM, 29 Nov: 1.0.117 cached vs 1.0.115 installed).
+COPILOT_ENV = {"COPILOT_AUTO_UPDATE": "false"}
+
+
 def default_runner(cmd: list[str], timeout: float) -> tuple[int, str]:
     try:
-        r = subprocess.run(cmd, capture_output=True, timeout=timeout, stdin=subprocess.DEVNULL)
+        r = subprocess.run(cmd, capture_output=True, timeout=timeout, stdin=subprocess.DEVNULL,
+                           env={**os.environ, **COPILOT_ENV})
     except (OSError, subprocess.TimeoutExpired):
         return 1, ""
     return r.returncode, (r.stdout + r.stderr).decode("utf-8", "replace")

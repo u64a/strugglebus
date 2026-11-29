@@ -22,6 +22,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import ghcp
 from . import prompt as prompt_mod
 from . import winapi
 from .cleanup import uncommitted
@@ -265,6 +266,7 @@ def worker_env(base: dict, *, bus_ca: str, bus_url: str, store: Path | None, tem
     for name, value in values.items():
         env["SB_" + name] = value
     env.update({"TEMP": str(temp), "TMP": str(temp), "COPILOT_TASK_WAIT_TIMEOUT_SECONDS": str(wait_timeout)})
+    env.update(ghcp.COPILOT_ENV)   # run the installed, checked Copilot, never a copy cached in the profile
     gh_dir = str(Path(shutil.which(gh_exe) or gh_exe).parent)
     env["PATH"] = gh_dir + os.pathsep + env.get("PATH", "")
     return env
