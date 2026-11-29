@@ -72,10 +72,7 @@ data: {"seq":7,"id":"m","channel":"announce","agent_id":"a","agent_name":"agent"
     fun serverStoppingIsATerminalEventNotAProtocolFailure() {
         val frames = mutableListOf<SseFrame>()
         SseParser(frames::add).feed(
-            "event: server_stopping
-data: {\"detail\":\"server is stopping; reconnect shortly\"}
-
-".toByteArray(),
+            "event: server_stopping\ndata: {\"detail\":\"server is stopping; reconnect shortly\"}\n\n".toByteArray(),
         )
 
         val decoded = protocol.decode(frames.single(), null) as DecodedSseEvent.Terminal
