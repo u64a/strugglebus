@@ -267,8 +267,18 @@ plus only the fields its type lists, each optional.
   while the bus is away or the host restarts.
 - **Sending:** up to 20 events per call, at most every 5 s.
   - **201:** stored, and removed from the queue.
-  - **400 or 413:** the batch can never be stored, so it's dropped and logged (`host-events-dropped`), never
-    retried forever.
+  - **400 or 413:** the bus can't store the call. Most often it's an older bus that doesn't know one of the types,
+    and that one event refuses the whole call. So the same events go again **one at a time**
+    (`host-events-split`), and only an event the bus refuses on its own is set aside. It is **parked, never
+    deleted** (`host-events-parked`; u64-security, #humans 29584/29589):
+    - **The park:** `state\host-events-parked.json`, at most 100 events, each kept 30 days from when it happened.
+      When it's full, the oldest event that isn't an update failure, engine-update failure, rollback, fatal error or
+      refused redirect goes first, so a `publisher-mismatch` is the last to go. Every drop is logged
+      (`host-events-park-dropped`).
+    - **Offered again** (`host-events-reoffered`), one at a time: when the host starts, when the bus comes back after
+      an outage (an upgrade restarts it, and the new bus may know the type), and at least daily.
+    - **Shown:** while any event is parked, the status carries the warning **`events-refused`**. It's a warning, not
+      a problem, so it shows beside any problem rather than behind one.
   - **403 or 404** (not marked as a host yet, or an older bus): kept, logged once, retried hourly.
   - **429:** a minute's wait. **Unreachable:** the next try.
 - **New local log lines** for this (both useful locally too): `task-refused reason=...` (a refusal was only in the
@@ -851,7 +861,16 @@ and the DevBox, 28-29 Nov). So the machine updates them instead. (#humans 29443;
 - **It never runs winget itself** on a dedicated host.
 - **It reads `result.json` once a minute.** Each new outcome is logged once as `tool-updated` (the tool in `code`,
   plus `tool_version`) or `tool-update-failed` (the tool in `code`, plus `reason`). These are host events, and the
-  bus carries both types. Copilot's outcome also sets `ghcp_ok`.
+  bus carries both types.
+- **Its first look only notes what's there.** A result already in the folder when a host first reads it (a new
+  host, or one just upgraded to code that reads it) is history, not news: it's neither reported nor acted on. On the
+  test VM (29 Nov) a result left from before was replayed as a new failure, and took the host's only engine offline.
+- **Copilot's outcome sets `ghcp_ok`, failing closed only where it gains something** (u64-security 29593,
+  prox-manager 29594). A finished run (state `done`, the only kind the host reads) left every tool checked, or
+  restored from its backup and checked; a tool it couldn't vouch for leaves the marker, and admission stays closed.
+  So after `updated` or `failed`, the host runs `copilot --version` **as its own standard account**: Copilot stays in
+  use if that works, on the new version or the old one. `current` keeps it in use. `restore-failed` takes it out
+  (it can't appear in a finished run, and is refused anyway).
 - **While the marker exists, admission is closed.** If its heartbeat is more than 5 minutes old, the host also
   reports the problem **`engine-update-interrupted`** (as `problem-raised`) and stays closed. The marker is never
   edited by hand: the updater's next run recovers.
