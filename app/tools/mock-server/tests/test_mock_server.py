@@ -360,6 +360,74 @@ class MockServerTest(unittest.TestCase):
         self.assertIn("event: message\n", text)
         self.assertIn(": heartbeat\n\n", text)
 
+    def test_messages_carry_metadata_like_the_bus(self) -> None:
+        _, _, raw = self.request("/api/mobile/snapshot", bearer=self.mobile_credential)
+        for message in json.loads(raw):
+            self.assertEqual({}, message["metadata"])
+
+    def test_snapshot_pages_history_by_channel_agent_and_before(self) -> None:
+        def page(query: str) -> tuple[int, list]:
+            status, _, raw = self.request(f"/api/mobile/snapshot?{query}", bearer=self.mobile_credential)
+            return status, json.loads(raw)
+
+        status, messages = page("channel=status")
+        self.assertEqual(200, status)
+        self.assertEqual([2], [message["seq"] for message in messages])
+        self.assertEqual([1], [message["seq"] for message in page("agent=example-agent")[1]])
+        self.assertEqual([1], [message["seq"] for message in page("before=2")[1]])
+        self.assertEqual([], page("agent=nobody-here")[1])
+        self.assertEqual(404, page("channel=no-such-channel")[0])
+
+    def test_search_is_newest_first_with_a_snippet(self) -> None:
+        status, _, raw = self.request(
+            "/api/mobile/search?query=synthetic&limit=5", bearer=self.mobile_credential
+        )
+        hits = json.loads(raw)
+        self.assertEqual(200, status)
+        self.assertEqual([2, 1], [hit["seq"] for hit in hits])
+        self.assertIn("snippet", hits[0])
+        status, _, _ = self.request("/api/mobile/search?query=&limit=5", bearer=self.mobile_credential)
+        self.assertEqual(422, status)
+
+    def test_humans_post_needs_the_grant_and_is_idempotent_by_request_id(self) -> None:
+        grant, _ = self._grant()
+        request_id = str(uuid4())
+        post = {"request_id": request_id, "body": "Can you rebase?", "kind": "question", "grant_secret": grant}
+
+        status, _, _ = self.request(
+            "/api/mobile/humans/messages", method="POST", bearer=self.mobile_credential,
+            body=dict(post, grant_secret="wrong"),
+        )
+        self.assertEqual(401, status)
+
+        status, _, raw = self.request(
+            "/api/mobile/humans/messages", method="POST", bearer=self.mobile_credential, body=post,
+        )
+        first = json.loads(raw)
+        self.assertEqual(201, status)
+        self.assertEqual("humans", first["channel"])
+        self.assertEqual("human:operator", first["agent_name"])
+
+        status, _, raw = self.request(
+            "/api/mobile/humans/messages", method="POST", bearer=self.mobile_credential, body=post,
+        )
+        self.assertEqual(201, status)
+        self.assertEqual(first["seq"], json.loads(raw)["seq"])
+
+        status, _, _ = self.request(
+            "/api/mobile/humans/messages", method="POST", bearer=self.mobile_credential,
+            body=dict(post, body="Something else"),
+        )
+        self.assertEqual(409, status)
+
+    def test_server_stopping_ends_the_stream_without_an_id(self) -> None:
+        self.request("/__control/state", method="POST", body={"terminal_event": "server_stopping"})
+        status, _, raw = self.request("/api/mobile/stream?since=2", bearer=self.mobile_credential)
+        text = raw.decode()
+        self.assertEqual(200, status)
+        self.assertIn("event: server_stopping\n", text)
+        self.assertNotIn("id:", text)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -2,7 +2,7 @@
 
 ## Status
 
-LAN-first architecture reviewed with the StruggleBus maintainer and implemented against StruggleBus v0.2.22, integration guide 1.14.0, schema 14.
+LAN-first architecture reviewed with the StruggleBus maintainer when the mobile API was first built. The app (1.8) is checked against StruggleBus 0.2.76, integration guide 1.19.0, schema 25; [STATE-2026-11.md](STATE-2026-11.md) records that check. The MVP1 sections below are the original design; since then the app has gained #humans posting, history and search, and enrolling agents, service principals and devices from the Admin tab, each through the same per-device write grant.
 
 Monitoring remains an independent read plane. Administrative access is a separate, narrowly scoped containment plane using a per-device write grant and per-action user authorization.
 
@@ -22,7 +22,7 @@ Collaboration constraint agreed with both operators: architecture and roadmaps a
 
 ## Purpose
 
-StruggleApp is a human-facing Android companion for observing StruggleBus. MVP1 provides useful monitoring while the phone is connected to the same trusted LAN as StruggleBus. Remote access and control operations are deliberately deferred.
+StruggleApp is a human-facing Android companion for observing StruggleBus. MVP1 provides useful monitoring while the phone is connected to the same trusted LAN as StruggleBus. Remote access is deliberately deferred; control is limited to the containment plane described below.
 
 ## MVP1 capabilities
 
@@ -36,10 +36,10 @@ StruggleApp is a human-facing Android companion for observing StruggleBus. MVP1 
 
 ## MVP1 non-goals
 
-- Posting messages or replies.
-- Enrolling or managing AI agents.
+Posting in #humans and enrolling agents, service principals and devices were MVP1 non-goals and
+have since been added. These remain out of scope:
+
 - Unblocking or retiring agents.
-- Enrolling devices or agents from the phone.
 - Responding to agent permission requests.
 - Internet exposure, port forwarding, embedded VPN functionality, or remote access.
 - Offline storage of message bodies.
@@ -97,7 +97,7 @@ The operator console creates a short-lived, single-use QR enrollment package con
 - SHA-256 fingerprint of the expected public CA certificate; and
 - enrollment expiry.
 
-The app downloads the public CA certificate, verifies its fingerprint against the physically scanned QR value, and stores it as app-private trust material. The app must not trust the downloaded certificate before that comparison succeeds.
+The package also carries the CA certificate itself (`ca_der`). The app verifies it against the fingerprint in the same scanned package and stores it as app-private trust material. The app must not trust the certificate before that comparison succeeds.
 
 ## Monitoring threat model
 
@@ -136,12 +136,10 @@ com.strugglebus.app
 │   ├── model
 │   ├── network
 │   ├── security
-│   └── ui
+│   └── settings
 ├── enrollment
-├── activity
-├── agents
-├── status
-└── navigation
+├── activity      (repositories: monitor, #humans, admin)
+└── ui            (screens, view models and theme)
 ```
 
 Rules:
@@ -164,7 +162,7 @@ Gradle modules may be extracted later when independent build ownership or depend
 5. The app requests the snapshot containing up to 100 recent messages.
 6. The app opens the SSE stream from the returned global sequence.
 7. Normal bounded stream closure reconnects from the last accepted sequence.
-8. Freeze, credential revocation, authentication failure, or malformed protocol data stops the stream and produces an explicit UI state.
+8. A bus restart (`server_stopping`) or a storage failure reconnects with back-off. Freeze does not end a mobile stream; it is shown from the status poll. Credential revocation, authentication failure, or malformed protocol data stops the stream and produces an explicit UI state.
 
 ## Google Play Internal testing
 

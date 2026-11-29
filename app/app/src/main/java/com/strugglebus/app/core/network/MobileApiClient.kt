@@ -38,19 +38,22 @@ class MobileApiClient(
     private val clientProvider: PinnedHttpClientProvider = PinnedHttpClientProvider(),
 ) : MobileService {
     private val enrollmentRequestAdapter = moshi.adapter(EnrollmentRequestWire::class.java)
-    private val enrollmentResponseAdapter = moshi.adapter(EnrollmentResponseWire::class.java).failOnUnknown()
-    private val statusAdapter = moshi.adapter(StatusWire::class.java).failOnUnknown()
+    // Responses are read leniently: a field a newer bus adds must never make this app fail.
+    // Above all the enrollment response, whose credential is returned once and is lost if the
+    // response is refused. Required fields are still required.
+    internal val enrollmentResponseAdapter = moshi.adapter(EnrollmentResponseWire::class.java)
+    internal val statusAdapter = moshi.adapter(StatusWire::class.java)
     // The server includes extensible message metadata; the monitor does not need to model it.
     private val messageListAdapter = moshi.adapter<List<MessageWire>>(
         Types.newParameterizedType(List::class.java, MessageWire::class.java),
     )
-    private val channelListAdapter = moshi.adapter<List<ChannelWire>>(
+    internal val channelListAdapter = moshi.adapter<List<ChannelWire>>(
         Types.newParameterizedType(List::class.java, ChannelWire::class.java),
-    ).failOnUnknown()
-    private val agentListAdapter = moshi.adapter<List<AgentWire>>(
+    )
+    internal val agentListAdapter = moshi.adapter<List<AgentWire>>(
         Types.newParameterizedType(List::class.java, AgentWire::class.java),
-    ).failOnUnknown()
-    private val errorAdapter = moshi.adapter(ErrorWire::class.java).failOnUnknown()
+    )
+    private val errorAdapter = moshi.adapter(ErrorWire::class.java)
     private val sseProtocol = SseProtocol(moshi)
 
     override suspend fun redeem(

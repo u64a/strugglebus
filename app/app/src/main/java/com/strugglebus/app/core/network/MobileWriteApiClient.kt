@@ -25,12 +25,15 @@ class MobileWriteApiClient(
     moshi: Moshi,
     private val clientProvider: PinnedHttpClientProvider = PinnedHttpClientProvider(),
 ) : MobileWriteService {
+    // Responses are read leniently, like every other response: a field a newer bus adds must not
+    // turn a grant that was issued, or an action that was applied, into an apparent failure.
+    // The confirmation's action and target are still checked against what was asked for.
     private val grantRequestAdapter = moshi.adapter(GrantRequestWire::class.java)
-    private val grantResponseAdapter = moshi.adapter(GrantResponseWire::class.java).failOnUnknown()
+    internal val grantResponseAdapter = moshi.adapter(GrantResponseWire::class.java)
     private val confirmationRequestAdapter = moshi.adapter(ConfirmationRequestWire::class.java)
-    private val confirmationResponseAdapter = moshi.adapter(ConfirmationResponseWire::class.java).failOnUnknown()
+    internal val confirmationResponseAdapter = moshi.adapter(ConfirmationResponseWire::class.java)
     private val actionRequestAdapter = moshi.adapter(ActionRequestWire::class.java)
-    private val actionResponseAdapter = moshi.adapter(ActionResponseWire::class.java).failOnUnknown()
+    internal val actionResponseAdapter = moshi.adapter(ActionResponseWire::class.java)
     private val humanPostRequestAdapter = moshi.adapter(HumanPostRequestWire::class.java)
     // Lenient on purpose: the post has already been accepted when this parses, so a new
     // server field must not turn a successful post into an apparent failure.

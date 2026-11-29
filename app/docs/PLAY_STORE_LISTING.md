@@ -69,5 +69,5 @@ The app exchanges credentials and board content only with the user-selected Stru
 ## Publication prerequisites
 
 - Privacy policy: https://nzcypher819.github.io/StruggleApp-Privacy/
-- Public support: https://github.com/NZCypher819/StruggleApp-Privacy/issues
+- Public support: https://github.com/u64a/strugglebus/issues
 - Internal testers must have network access to the enrolled StruggleBus server.
