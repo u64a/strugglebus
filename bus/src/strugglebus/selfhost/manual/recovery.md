@@ -215,15 +215,22 @@ It does not exist yet.
   `id_ed25519_sk_strugglebus_<name>` and the same name ending `.pub`), copy
   both into the `.ssh` folder in your Windows user folder.
 - **If the app set the key up,** the key holds what is needed to write the
-  files again. Plug it in, open PowerShell, and run:
+  files again. Plug it in, open **PowerShell as administrator** (Windows
+  only lets an administrator read keys back from a security key), and run:
 
   ```powershell
   cd $HOME\.ssh
   & "$env:SystemRoot\System32\OpenSSH\ssh-keygen.exe" -K
   ```
 
-  Enter the key's PIN and touch it when asked. It writes the key's files
-  into that folder.
+  Type the key's PIN when it asks (nothing shows as you type) and touch the
+  key if it flashes. Press Enter when it asks for a passphrase. It writes
+  two files for each key the security key holds, named
+  `id_ed25519_sk_rk_strugglebus-signing_<name>` and the same ending `.pub`.
+  If the security key also holds keys for other services, it writes those
+  too: delete any pair whose name does not contain `strugglebus-signing`.
+  If Windows asked for a different person's administrator password, the
+  files are in that person's `.ssh` folder: move them to yours.
 - **If neither works** (a key set up some other way, with no copy of its
   file), treat the key as lost: [A security key is lost](#a-security-key-is-lost).
 
