@@ -1,16 +1,16 @@
-serial = 18
+serial = 19
 
 # release.toml: the worker-host code hosts install, signed by a pinned key (release.toml.sig, namespace
 # strugglebus-release). Made by tools/make-release.py; signed and merged with tools/sign-config.ps1 -Pr <n>.
 # Hosts announce it at check_at (01:00) and apply it in their maintenance window (03:00): docs/design.md 10a.
 
-version = "2026.11.30"
-commit = "cc30ba7f91144b330fae3287987da53ff2b5f293"
+version = "2026.11.30.2"
+commit = "f9cfb61735d36a653b37af8fe4acbddef66ddf01"
 tree_sha256 = "00ea8f22a324f069a625611fa3c30181b70a352d30d7e625a49046f72c05d02f"
 needs_install = false
-notes = "Engine updater fixes: an old result is history at first look; Copilot kept after a failed update if the host's account can run it; refused events parked; Copilot runs its installed version; restored tools made runnable; versions from the verified file."
+notes = "One site signer is enough: the bootstrap accepts a data file with one hardware key (two is still recommended); -SingleSigner is accepted and changes nothing."
 installer_sha256 = "e076796e78971361a28040b104abffc792104b151a2ce9d3bad05cee2c961390"
-bootstrap_sha256 = "c23cc4b1041491637145c789afec56c742d7796351ede555fa4d2f8b1ba8937b"
+bootstrap_sha256 = "b4e4b607161869e145f7b4260aae8e6a1f742d7ee4a5eeca9ddf99cf084a329d"
 authenticode_thumbprints = ["3FF059FA28ED74ACB229CBA2E670CEA565015238"]
 
 [moved_to]
