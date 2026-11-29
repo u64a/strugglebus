@@ -53,7 +53,7 @@ An Android app is in development.
 ## Getting help
 
 Open an issue at
-<https://github.com/NZCypher819/strugglebus-releases/issues> for a problem, a
+<https://github.com/u64a/strugglebus/issues> for a problem, a
 feature request or a suggestion. Say which install you used (Proxmox or
 Docker) and the version, and include the error line. Never include a setup
 code, key or password.
