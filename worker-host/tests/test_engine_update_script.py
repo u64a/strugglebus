@@ -151,10 +151,11 @@ def test_winget_is_called_by_full_path_with_fixed_ids_at_machine_scope():
 def test_the_publisher_is_checked_before_the_permission_reset_and_a_failure_restores():
     upgrade = _function(TEXT, "Update-OneEngine")
     assert upgrade.index("Invoke-Robocopy $dir $backup") < upgrade.index("Invoke-Winget $winget $upArgs")
-    assert upgrade.index("Get-EngineProblem $engine") < upgrade.index("Reset-PackageAcl $engine $dir")
+    installed = upgrade[upgrade.index("Invoke-Winget $winget $upArgs"):]   # after the install
+    assert installed.index("Get-EngineProblem $engine") < installed.index("Reset-PackageAcl $engine $dir")
     reset = _function(TEXT, "Reset-PackageAcl")
     assert reset.index("Assert-WingetRootSafe") < reset.index("/reset") < reset.index("Test-UsersCanRun")
-    check = upgrade[upgrade.index("if ($problem)"):upgrade.index("Reset-PackageAcl $engine $dir")]
+    check = installed[installed.index("if ($problem)"):installed.index("Reset-PackageAcl $engine $dir")]
     assert "Restore-Engine $engine $dir" in check and "return $r" in check
     restore = _function(TEXT, "Restore-Engine")
     # checked again, then made runnable by the hosts (the test VM, 29 Nov: a restore kept SYSTEM-only permissions)
@@ -162,6 +163,9 @@ def test_the_publisher_is_checked_before_the_permission_reset_and_a_failure_rest
             < restore.index("Reset-PackageAcl $engine $dir"))
     repair = _function(TEXT, "Repair-AfterInterruption")
     assert "Reset-PackageAcl $e $dir" in repair  # recovery checks the permissions too, not only the signature
+    # and a CURRENT tool the hosts can't run is fixed, but only once it is checked as the pinned publisher's
+    current = upgrade[upgrade.index("if (-not (Test-Newer $latest $r.before))"):upgrade.index("$backup = Join-Path $Here")]
+    assert current.index("Test-UsersCanRun") < current.index("Get-EngineProblem $engine") < current.index("Reset-PackageAcl")
     # unsafe from the first touch until checked, so an error in between leaves the marker
     assert upgrade.index("$r.safe = $false") < upgrade.index("Invoke-Winget $winget $upArgs") < upgrade.index("$r.safe = $true")
 

@@ -356,7 +356,18 @@ function Update-OneEngine($engine, [string]$winget) {
     $show = Invoke-Winget $winget $showArgs 120
     $latest = Get-ShowVersion $show.out
     if (-not $latest) { $r.reason = 'source-unreadable'; return $r }
-    if (-not (Test-Newer $latest $r.before)) { $r.outcome = 'current'; $r.after = $r.before; return $r }
+    if (-not (Test-Newer $latest $r.before)) {
+        $r.outcome, $r.after = 'current', $r.before
+        # Current, but can the hosts run it? An install winget left SYSTEM-only (by an administrator, the bootstrap, or a
+        # run that died before its reset: the test VM, 29 Nov) would otherwise stay unusable night after night. Only
+        # the pinned publisher's program gets its permissions reset; any other is reported and left alone.
+        if (-not (Test-UsersCanRun (Get-LinkTarget $link))) {
+            $problem = Get-EngineProblem $engine
+            $r.reason = if ($problem) { $problem } else { Reset-PackageAcl $engine $dir }
+            if ($r.reason) { $r.outcome = 'failed' }
+        }
+        return $r
+    }
     $backup = Join-Path $Here ('backup\' + $engine.id)
     if (-not (Invoke-Robocopy $dir $backup)) { $r.reason = 'backup-failed'; return $r }
     # From here the tool may change: it is safe again only once checked, or restored and checked.
