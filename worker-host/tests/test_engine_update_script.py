@@ -142,7 +142,8 @@ def test_winget_is_called_by_full_path_with_fixed_ids_at_machine_scope():
     system = _function(TEXT, "Get-SystemWinget")
     assert "-AllUsers" in system and "'WindowsApps'" in system and "'Microsoft Corporation'" in system
     assert "Microsoft.VCLibs.140.00.UWPDesktop" in system  # its runtime, from WindowsApps too
-    assert "$env:PATH = $vc.InstallLocation" in system and "SetEnvironmentVariable" not in TEXT  # this process only
+    assert "$env:PATH = Get-SystemPath $vc.InstallLocation" in system and "SetEnvironmentVariable" not in TEXT
+    assert "$env:PATH;" not in TEXT and "+ $env:PATH" not in TEXT  # never the machine PATH kept (#humans 29540)
     installed = _function(TEXT, "Get-InstalledVersion")
     assert "HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\" in installed  # admin-written, not the host's
 
@@ -185,7 +186,7 @@ def test_one_run_at_a_time_and_nothing_the_account_writes_decides():
     assert "config.toml" not in TEXT and "state\\control" not in TEXT and "state.json" not in TEXT
     boot = BOOTSTRAP.read_text(encoding="ascii")
     install = _function(boot, "Install-EngineUpdateTask")
-    assert "SetSecurityDescriptor" not in install and "GRGX" not in install  # the account gets no start right
+    assert "GRGX" not in install  # the account gets no start right: owners only (Set-EngineTaskOwnersOnly)
 
 
 @pytest.mark.parametrize("shell", SHELLS)
@@ -202,6 +203,45 @@ def test_a_start_outside_the_window_with_no_interrupted_marker_does_nothing(shel
                        timeout=120)
     assert r.returncode == 0, r.stderr
     assert list(here.iterdir()) == []  # wrote nothing
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_the_publisher_is_read_from_the_decoded_fields_so_a_planted_o_never_passes(shell):
+    """u64-security #humans 29540: an "O=" inside a CN or OU stays inside it; two O fields, or none, is no publisher."""
+    cases = ['CN="x, O=GitHub, Inc.", O=Evil', 'OU="a, O=Anthropic, PBC", CN=y', 'O="GitHub, Inc.", O=Other',
+             'CN="GitHub, Inc.", O="GitHub, Inc.", L=San Francisco, S=California, C=US', 'CN=Microsoft Corporation, O=Microsoft Corporation']
+    got = run("ConvertTo-Json @(" + ", ".join(f"(Get-OrgFromSubject '{c}')" for c in cases) + ")", shell)
+    assert got == ["Evil", None, None, "GitHub, Inc.", "Microsoft Corporation"]
+    got = run("ConvertTo-Json @((Get-PublisherProblem 'Valid' 'CN=\"x, O=GitHub, Inc.\", O=Evil' 'GitHub, Inc.'), "
+              "(Get-PublisherProblem 'Valid' 'OU=\"a, O=Anthropic, PBC\", CN=y' 'Anthropic, PBC'))", shell)
+    assert got == ["publisher-mismatch", "publisher-mismatch"]
+    assert "-cne 'Microsoft Corporation'" in _function(TEXT, "Get-SystemWinget")  # case counts, as for the engines
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_a_system_run_searches_only_admin_protected_folders(shell):
+    got = run("ConvertTo-Json @(Get-SystemPath 'C:\\Program Files\\WindowsApps\\Microsoft.VCLibs_x')", shell)
+    root = os.environ.get("SystemRoot", r"C:\Windows")
+    assert got[0].split(";") == ["C:\\Program Files\\WindowsApps\\Microsoft.VCLibs_x", f"{root}\\System32", root,
+                                 f"{root}\\System32\\Wbem", f"{root}\\System32\\WindowsPowerShell\\v1.0"]
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_only_administrators_and_system_may_touch_the_task(shell):
+    ok = "O:BAG:SYD:P(A;;FA;;;BA)(A;;FA;;;SY)"
+    cases = [ok, "O:BAG:SYD:P(A;;FA;;;BA)(A;;FA;;;SY)(A;;GRGX;;;S-1-5-21-1-2-3-1001)", "O:BAG:SYD:(A;;FR;;;AU)(A;;FA;;;SY)",
+             "O:BAG:SYD:P(A;;FA;;;S-1-5-32-544)(A;;FA;;;S-1-5-18)(D;;FA;;;WD)", "O:BAG:SY"]
+    boot = (ROOT / "tools" / "bootstrap.ps1").read_text(encoding="ascii")
+    driver = (f"$ErrorActionPreference = 'Stop'\n{_function(boot, 'Get-TaskSddlProblem')}\n"
+              "ConvertTo-Json @(" + ", ".join(f"(Get-TaskSddlProblem '{c}')" for c in cases) + ")")
+    r = subprocess.run([shell, "-NoProfile", "-NonInteractive", "-Command", driver], capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0, r.stderr
+    assert json.loads(r.stdout) == [None, "S-1-5-21-1-2-3-1001 has GRGX", "AU has FR", None, "no-dacl"]
+    assert "$EngineTaskSddl = 'O:BAG:SYD:P(A;;FA;;;BA)(A;;FA;;;SY)'" in boot  # protected: no inherited entries
+    install = _function(boot, "Install-EngineUpdateTask")
+    assert install.index("Register-ScheduledTask") < install.index("Set-EngineTaskOwnersOnly")
+    owners = _function(boot, "Set-EngineTaskOwnersOnly")
+    assert owners.index("SetSecurityDescriptor($EngineTaskSddl") < owners.index("Get-TaskSddlProblem") and "throw" in owners
 
 
 @pytest.mark.parametrize("shell", SHELLS)

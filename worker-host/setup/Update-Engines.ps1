@@ -47,15 +47,23 @@ function Test-InWindow([datetime]$now, [string]$start = $WindowStart, [string]$e
     return ($start -le $t) -and ($t -lt $end)
 }
 
-function Get-OrgFromSubject([string]$subject) {
-    # Pure: the O= of a certificate subject, quoted or not; $null if absent.
-    $m = [regex]::Match($subject, '(?:^|,\s*)O=(?:"((?:[^"]|"")*)"|([^,]*))')
-    if (-not $m.Success) { return $null }
-    if ($m.Groups[1].Success) { return $m.Groups[1].Value.Replace('""', '"') }
-    return $m.Groups[2].Value.Trim()
+function Get-OrgFromSubject($subject) {
+    # Pure: the subject's one O= field, read from the decoded name (one field per line), not a search of the string:
+    # an "O=" inside a CN or OU stays inside it (u64-security, #humans 29540). $null when there is none, more than
+    # one, or the name doesn't parse. Takes the certificate's SubjectName, or its Subject string.
+    try {
+        $dn = if ($subject -is [Security.Cryptography.X509Certificates.X500DistinguishedName]) { $subject }
+              else { New-Object Security.Cryptography.X509Certificates.X500DistinguishedName("$subject") }
+    } catch { return $null }
+    $orgs = @(($dn.Decode([Security.Cryptography.X509Certificates.X500DistinguishedNameFlags]::UseNewLines) -split '\r?\n') |
+            Where-Object { $_ -clike 'O=*' })
+    if ($orgs.Count -ne 1) { return $null }
+    $v = $orgs[0].Substring(2)
+    if ($v.Length -ge 2 -and $v.StartsWith('"') -and $v.EndsWith('"')) { $v = $v.Substring(1, $v.Length - 2).Replace('""', '"') }
+    return $v
 }
 
-function Get-PublisherProblem($status, [string]$subject, [string]$org) {
+function Get-PublisherProblem($status, $subject, [string]$org) {
     # Pure: why a signature isn't the pinned publisher's, as a host event reason, or $null.
     if ("$status" -ne 'Valid') { return 'signature-invalid' }
     if ((Get-OrgFromSubject $subject) -cne $org) { return 'publisher-mismatch' }
@@ -162,7 +170,7 @@ function Get-SystemWinget {
     $apps = Join-Path $env:ProgramFiles 'WindowsApps'
     if (-not $exe.StartsWith($apps + '\', [StringComparison]::OrdinalIgnoreCase) -or -not (Test-Path -LiteralPath $exe)) { throw 'winget-missing' }
     $s = Get-AuthenticodeSignature -LiteralPath $exe
-    if ($s.Status -ne 'Valid' -or (Get-OrgFromSubject $s.SignerCertificate.Subject) -ne 'Microsoft Corporation') { throw 'winget-untrusted' }
+    if ($s.Status -ne 'Valid' -or (Get-OrgFromSubject $s.SignerCertificate.SubjectName) -cne 'Microsoft Corporation') { throw 'winget-untrusted' }
     # SYSTEM has no registration of App Installer's runtime dependency, so winget fails with 0xC0000135 (a DLL not
     # found; seen on the test VM, 29 Nov). Its folder goes first on this process's PATH: also in the admin-protected
     # WindowsApps, and Microsoft's.
@@ -170,8 +178,17 @@ function Get-SystemWinget {
         Where-Object { "$($_.Architecture)" -eq "$($pkg.Architecture)" } | Sort-Object { [version]$_.Version } -Descending |
         Select-Object -First 1
     if (-not $vc -or -not "$($vc.InstallLocation)".StartsWith($apps + '\', [StringComparison]::OrdinalIgnoreCase)) { throw 'winget-runtime-missing' }
-    $env:PATH = $vc.InstallLocation + ';' + $env:PATH
+    # The PATH is set OUTRIGHT, never kept from the machine: winget and its installers run as SYSTEM, and a
+    # user-writable folder anywhere on the machine PATH would let a standard user plant a DLL that SYSTEM loads
+    # (u64-security, #humans 29540). This process only; the machine PATH is never touched.
+    $env:PATH = Get-SystemPath $vc.InstallLocation
     return $exe
+}
+
+function Get-SystemPath([string]$vcLibs) {
+    # Pure: the only folders a SYSTEM run searches. All admin-protected.
+    $w = $env:SystemRoot
+    return (@($vcLibs, "$w\System32", $w, "$w\System32\Wbem", "$w\System32\WindowsPowerShell\v1.0") -join ';')
 }
 
 function Get-ArchiveSettingsText([string]$current) {
@@ -264,7 +281,7 @@ function Get-EngineProblem($engine) {
     if (-not $target) { return $null }
     if (-not (Test-Path -LiteralPath $target)) { return 'signature-invalid' }
     $sig = Get-AuthenticodeSignature -LiteralPath $target
-    return Get-PublisherProblem $sig.Status $sig.SignerCertificate.Subject $engine.org
+    return Get-PublisherProblem $sig.Status $sig.SignerCertificate.SubjectName $engine.org
 }
 
 function Restore-Engine($engine, [string]$dir) {

@@ -450,7 +450,8 @@ function Install-EngineUpdateTask([string]$stage) {
     $a = Get-EngineUpdateAction $script
     $action = New-ScheduledTaskAction -Execute $a.execute -Argument $a.arguments
     # The window (every 15 min, 04:00-06:00) and recovery (hourly, all day: it acts only on an interrupted marker).
-    # No one else may start it: the default task ACL, administrators only (u64-security, #humans 29459).
+    # No one else may start it: its security descriptor is SET, administrators and SYSTEM only, never left to
+    # Windows' default (u64-security, #humans 29459, 29540).
     $trigger = New-ScheduledTaskTrigger -Daily -At '04:00'
     $trigger.Repetition = (New-ScheduledTaskTrigger -Once -At '04:00' -RepetitionInterval (New-TimeSpan -Minutes 15) -RepetitionDuration (New-TimeSpan -Hours 2)).Repetition
     $hourly = New-ScheduledTaskTrigger -Daily -At '00:05'
@@ -461,7 +462,34 @@ function Install-EngineUpdateTask([string]$stage) {
     Register-ScheduledTask -TaskName $EngineUpdateTask -Action $action -Trigger $trigger -Principal $principal `
         -Settings $settings -Description 'StruggleBus: updates the machine-wide agent programs (Copilot CLI, Claude Code) for dedicated worker hosts' `
         -Force | Out-Null
+    Set-EngineTaskOwnersOnly
     Say "the agent programs are updated by the machine: task $EngineUpdateTask (SYSTEM, 04:00-06:00, when no host is busy)"
+}
+
+$EngineTaskSddl = 'O:BAG:SYD:P(A;;FA;;;BA)(A;;FA;;;SY)'   # administrators and SYSTEM, full; nobody else anything
+
+function Get-TaskSddlProblem([string]$sddl) {
+    # Pure: why a task's security descriptor lets anyone but administrators and SYSTEM in, or $null. Any allow entry
+    # for another principal is a problem, whatever its rights: run, read or write.
+    # D: then its flags (P, AI...), then the entries; a SID's own "S-1-..." never ends it (only "S:", the SACL, would).
+    if ($sddl -notmatch 'D:[A-Z]*((?:\([^)]*\))*)') { return 'no-dacl' }
+    foreach ($ace in [regex]::Matches($Matches[1], '\(([^)]*)\)')) {
+        $f = $ace.Groups[1].Value -split ';'
+        if ($f.Count -lt 6 -or $f[0] -ne 'A') { continue }
+        if (@('BA', 'SY', 'S-1-5-32-544', 'S-1-5-18') -notcontains $f[5]) { return "$($f[5]) has $($f[2])" }
+    }
+    return $null
+}
+
+function Set-EngineTaskOwnersOnly {
+    # Through the Task Scheduler service: the security descriptor set outright, then read back and checked, so the host
+    # account (or anyone not an administrator) can't start, read or change the task.
+    $svc = New-Object -ComObject 'Schedule.Service'
+    $svc.Connect()
+    $task = $svc.GetFolder('\').GetTask($EngineUpdateTask)
+    $task.SetSecurityDescriptor($EngineTaskSddl, 0)
+    $problem = Get-TaskSddlProblem ($svc.GetFolder('\').GetTask($EngineUpdateTask).GetSecurityDescriptor(4))
+    if ($problem) { throw "the $EngineUpdateTask task is open to others ($problem): refused" }
 }
 
 function Remove-WorkFolder([string]$work) {
