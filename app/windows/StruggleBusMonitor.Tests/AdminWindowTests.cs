@@ -266,11 +266,11 @@ public class AdminWindowTests(StaWindowAdminFixture sta)
         var window = scene.Window;
         scene.Platform.HostFilePath = Path.Combine(Path.GetTempPath(), "never-written.json");
         FillAddHost(window);
-        window.HostSigners.Text = HostSignerLines.Split('\n')[0];
+        window.HostSigners.Text = string.Empty;
 
         StaWindowAdminScene.ClickAndWait(window.HostCreateButton);
 
-        Assert.Contains("two signers", scene.Notice);
+        Assert.Contains("needs a hardware key registered", scene.Notice);
         Assert.Empty(scene.Platform.HelloPrompts);
         Assert.Empty(scene.Platform.SuggestedHostFileNames);
         Assert.Empty(scene.Bus.RequestsTo("POST /api/mobile/enrollments/hosts"));

@@ -149,7 +149,7 @@ public sealed class SetupChecklistTests
 
         Assert.Equal([true, false, false, false, false, false], items.Select(item => item.Done));
         Assert.Equal(["", "security", "addhost", "fleet", "addhost", "fleet"], items.Select(item => item.Tab));
-        Assert.Equal("1 of 6 done. Next: register two hardware keys. This card goes away when every step is done.", SetupChecklistLogic.Summary(items));
+        Assert.Equal("1 of 6 done. Next: register a hardware key. This card goes away when every step is done.", SetupChecklistLogic.Summary(items));
         Assert.False(SetupChecklistLogic.AllDone(items));
         Assert.Equal(Visibility.Collapsed, items[0].ActionVisibility);
         Assert.Equal(Visibility.Visible, items[1].ActionVisibility);
@@ -159,10 +159,12 @@ public sealed class SetupChecklistTests
     }
 
     [Fact]
-    public void OneKeyIsNotEnoughAndTwoAre()
+    public void OneKeyIsEnoughAndASecondIsSuggested()
     {
-        Assert.False(Items(signers: 1)[1].Done);
-        Assert.StartsWith("One is registered. Add a second", Items(signers: 1)[1].Detail);
+        Assert.False(Items(signers: 0)[1].Done);
+        Assert.Contains("One is enough", Items(signers: 0)[1].Detail);
+        Assert.True(Items(signers: 1)[1].Done);
+        Assert.StartsWith("One is registered, which is enough. A second", Items(signers: 1)[1].Detail);
         Assert.True(Items(signers: 2)[1].Done);
         Assert.Equal("3 are registered.", Items(signers: 3)[1].Detail);
     }
@@ -225,7 +227,7 @@ public sealed class NewKeyAndSetupWindowTests(StaWindowAdminFixture sta)
 
         var items = Checklist(window);
         Assert.Equal([true, false, false, false, false, false], items.Select(item => item.Done));
-        Assert.StartsWith("1 of 6 done. Next: register two hardware keys.", window.SetupText.Text);
+        Assert.StartsWith("1 of 6 done. Next: register a hardware key.", window.SetupText.Text);
 
         window.SetupGo_Click(new Button { Tag = "not a step" }, new RoutedEventArgs());
         Assert.True(window.AdminTabAgents.IsChecked);
@@ -249,15 +251,18 @@ public sealed class NewKeyAndSetupWindowTests(StaWindowAdminFixture sta)
         var rows = FleetAccessLogic.Rows(FleetCompose.Agents(Encoding.UTF8.GetString(fleet)));
         Assert.Contains(rows, row => row.Kind == "host");
         Assert.Contains(rows, row => row.Kind == "coordinator");
-        var two = LineA + "\n" + SshSignatureMaker.SignerLine(SshSignatureMaker.Key(seed: 2));
 
         using var scene = Open(fleet, scene => scene.WithSettings(settings => settings.HostRemotes = "https://github.com/acme/"));
         var window = scene.Window;
         StaWindowAdminScene.Until(() => scene.Bus.RequestsTo(FleetRoute).Count > 0 && window.SetupList.ItemsSource is not null, "the fleet to be read");
-        Assert.Equal(Visibility.Visible, window.SetupPanel.Visibility);
-        Assert.StartsWith("5 of 6 done. Next: register two hardware keys.", window.SetupText.Text);
 
-        window.HostSigners.Text = two;
+        // With no key registered, that one step is all that is left.
+        window.HostSigners.Text = string.Empty;
+        Assert.Equal(Visibility.Visible, window.SetupPanel.Visibility);
+        Assert.StartsWith("5 of 6 done. Next: register a hardware key.", window.SetupText.Text);
+
+        // One key is enough.
+        window.HostSigners.Text = LineA;
 
         Assert.Equal(Visibility.Collapsed, window.SetupPanel.Visibility);
         Assert.Equal(string.Empty, window.SetupText.Text);

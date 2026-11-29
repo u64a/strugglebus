@@ -92,13 +92,20 @@ public class HostEnrolFileTests
         { "signer line", data => data with { Signers = [data.Signers[0], "owner namespaces=\"strugglebus-release\" ssh-rsa AAAA key"] } },
         { "signer line", data => data with { Signers = [data.Signers[0], data.Signers[1] + "\nextra"] } },
         { "signer line", data => data with { Signers = [data.Signers[0], "owner ssh-rsa AAAA key"] } },
-        { "two signers", data => data with { Signers = [data.Signers[0]] } },
-        { "two signers", data => data with { Signers = [] } },
+        { "needs a hardware key registered", data => data with { Signers = [] } },
         { "fleet source", data => data with { FleetSource = "ftp" } },
         { "repository location", data => data with { Remotes = [] } },
         { "repository location", data => data with { Remotes = ["https://github.com/acme"] } },
         { "repository location", data => data with { Remotes = ["https://github.com/acme/", "git@github.com:acme/"] } }
     };
+
+    /// <summary>One hardware key is the minimum; a second is the operator's choice.</summary>
+    [Fact]
+    public void OneSignerIsEnough()
+    {
+        var data = VectorData();
+        Assert.Null(HostEnrolFile.Problem(data with { Signers = [data.Signers[0]] }));
+    }
 
     [Theory]
     [MemberData(nameof(BadValues))]

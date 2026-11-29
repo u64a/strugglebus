@@ -71,7 +71,7 @@ public class AddHostLogicTests
         { "lowercase letters, digits and hyphens", Form("office.1"), true },
         { "too long", Form(new string('a', 30)), true },
         { "Choose GitHub Copilot, Claude Code or both.", Form() with { Claude = false, Copilot = false }, true },
-        { "two signers", Form() with { Signers = TwoSigners.Split('\n')[0] }, true },
+        { "needs a hardware key registered", Form() with { Signers = "" }, true },
         { "signer line", Form() with { Signers = "not a signer\nalso not" }, true },
         { "repository location", Form() with { Remotes = "" }, true },
         { "repository location", Form() with { Remotes = "https://github.com/acme" }, true },

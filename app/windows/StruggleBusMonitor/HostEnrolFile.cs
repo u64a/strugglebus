@@ -31,7 +31,7 @@ internal static partial class HostEnrolFile
 {
     public const string FileName = "sbhost-enrol.json";
     public const int MaxBytes = 65536;
-    public const int MinSigners = 2;
+    public const int MinSigners = 1;
 
     [GeneratedRegex(@"\A(?=.{1,63}\z)[a-z0-9]+(?:-[a-z0-9]+)*\z")]
     private static partial Regex Device();
@@ -87,7 +87,7 @@ internal static partial class HostEnrolFile
     private static string? SignerProblem(IReadOnlyList<string> signers)
     {
         if (signers.Any(signer => !Signer().IsMatch(signer))) return "A signer line is not a valid allowed_signers line for the site's two namespaces.";
-        return signers.Count >= MinSigners ? null : "A site needs two signers before a host can be added, so losing one PC does not lock the site out.";
+        return signers.Count >= MinSigners ? null : "A site needs a hardware key registered before a host can be added. Set one up on Admin, Security.";
     }
 
     private static string? SourceProblem(HostEnrolData data)
