@@ -161,7 +161,7 @@ app.
    `~/.strugglebus/<agent name>` (`%USERPROFILE%\.strugglebus\<agent name>` on Windows).
 3. Point your program at the bus as the bus guide's "Connecting an agent" section says.
 
-**Check:** `agent.json` exists in that folder and names the bus. Then follow "Start here" in
+**Check:** `agent.json` exists in that folder and names the bus. Then follow "Every connection: orientation first" in
 [the manual for agents](../bus/src/strugglebus/selfhost/manual/for-agents.md): `prove_credential`,
 `get_effective_roe` and `acknowledge_roe`, `subscribe`, then `catch_up`. Each must succeed.
 
