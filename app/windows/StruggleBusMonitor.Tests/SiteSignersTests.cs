@@ -43,20 +43,22 @@ public sealed class SiteSignersLogicTests
 
         Assert.StartsWith("No site signers yet.", SiteSignersLogic.Summary(""));
         Assert.StartsWith("1 site signer, 1 on a hardware key:  SHA256:", SiteSignersLogic.Summary(first));
-        Assert.EndsWith("A site needs two before a host can be added.", SiteSignersLogic.Summary(first));
+        Assert.EndsWith(SiteSignersLogic.OneKeyNote, SiteSignersLogic.Summary(first));
         Assert.StartsWith("2 site signers, 2 on a hardware key:  SHA256:", SiteSignersLogic.Summary(both));
-        Assert.DoesNotContain("needs two", SiteSignersLogic.Summary(both));
+        Assert.DoesNotContain(SiteSignersLogic.OneKeyNote, SiteSignersLogic.Summary(both));
     }
 
     [Fact]
-    public void AKeyCanBeRemovedOnlyWhileTwoRemain()
+    public void TheLastKeyCannotBeRemoved()
     {
         var lines = new[] { KeyA, KeyB, Convert.ToBase64String(SshSignatureMaker.Key(seed: 3)) }.Select(key => SiteSignersLogic.LineFor(PublicFile(key))).ToList();
         var three = string.Join("\n", lines);
 
         var two = SiteSignersLogic.Remove(three, KeyA);
         Assert.Equal(string.Join("\n", lines[1], lines[2]), two);
-        Assert.Equal(SiteSignersLogic.TwoNeeded, Assert.Throws<InvalidOperationException>(() => SiteSignersLogic.Remove(two, KeyB)).Message);
+        var one = SiteSignersLogic.Remove(two, KeyB);
+        Assert.Equal(lines[2], one);
+        Assert.Equal(SiteSignersLogic.LastSigner, Assert.Throws<InvalidOperationException>(() => SiteSignersLogic.Remove(one, Convert.ToBase64String(SshSignatureMaker.Key(seed: 3)))).Message);
     }
 
     [Fact]
@@ -245,7 +247,7 @@ public sealed class SiteSignersWindowTests(StaWindowAdminFixture sta)
     });
 
     [Fact]
-    public void AKeyIsRemovedOnlyWithWindowsHelloAndNeverBelowTwo() => sta.Run(() =>
+    public void AKeyIsRemovedOnlyWithWindowsHelloAndNeverTheLast() => sta.Run(() =>
     {
         using var scene = new StaWindowAdminScene().Enroll().Open();
         var window = scene.Window;
@@ -261,10 +263,15 @@ public sealed class SiteSignersWindowTests(StaWindowAdminFixture sta)
         Assert.Contains($"Fingerprint:  {first.Fingerprint}", Assert.Single(scene.Platform.Confirmations).Item1);
         Assert.Contains(SiteSignersLogic.RemoveHelloPrompt(first), scene.Platform.HelloPrompts);
 
+        // Down to one is allowed; the last is not.
+        window.SignerRemove_Click(new System.Windows.Controls.Button { Tag = Listed(window)[0] }, new System.Windows.RoutedEventArgs());
+        StaWindowAdminScene.Until(() => Listed(window).Count == 1, "the second key to be removed");
+        Assert.EndsWith(SiteSignersLogic.OneKeyNote, window.SignersSummary.Text);
+
         window.SignerRemove_Click(new System.Windows.Controls.Button { Tag = Listed(window)[0] }, new System.Windows.RoutedEventArgs());
         StaWindowAdminScene.Until(() => scene.Notice.Length > 0, "the refusal");
-        Assert.Equal(SiteSignersLogic.TwoNeeded, scene.Notice);
-        Assert.Equal(2, Listed(window).Count);
+        Assert.Equal(SiteSignersLogic.LastSigner, scene.Notice);
+        Assert.Single(Listed(window));
     });
 
     private static readonly string EarlierLines = string.Join("\n",

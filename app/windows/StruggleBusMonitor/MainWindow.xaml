@@ -736,7 +736,7 @@
                                     </WrapPanel>
                                     <CheckBox x:Name="HostDedicated" Content="Create a dedicated Windows account for the host (recommended)" IsChecked="True" Style="{StaticResource Check}" Margin="0,14,0,0"/>
                                     <TextBlock Text="Without it, the host's workers run as the person who installs it and can reach everything that person can." Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,4,0,0"/>
-                                    <TextBlock Text="The new host is told to trust the site's hardware keys, which are set up on Admin, Security. At least two must be registered there first." Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,14,0,0"/>
+                                    <TextBlock Text="The new host is told to trust the site's hardware keys, which are set up on Admin, Security. At least one must be registered there first." Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,14,0,0"/>
                                     <TextBlock Text="Repository locations the host may work in (one per line)" Style="{StaticResource FieldLabel}"/>
                                     <TextBox x:Name="HostRemotes" LostFocus="HostRemotes_LostFocus" MinHeight="40" MaxHeight="120" AcceptsReturn="True" TextWrapping="NoWrap" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto" FontFamily="{StaticResource Mono}" FontSize="12" VerticalContentAlignment="Top" Tag="https://github.com/your-org/"/>
                                     <TextBlock Text="Where the host reads its fleet from" Style="{StaticResource FieldLabel}"/>
@@ -830,7 +830,7 @@
                             <Border x:Name="AdminSecurityPanel" Style="{StaticResource Card}">
                                 <StackPanel>
                                     <TextBlock Text="SITE SIGNERS" Style="{StaticResource Label}"/>
-                                    <TextBlock Text="The hardware keys (YubiKeys) that may sign this site's fleet: which agents may task the worker hosts, and which PCs are hosts. Register each key you own, spares included; a site keeps at least two so that losing one does not lock it out. Set up a new key here, or add ones you already have: the app looks in your .ssh folder and lists them below. Adding or removing a key shows its fingerprint, and needs Windows Hello." Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,8,0,12"/>
+                                    <TextBlock Text="The hardware keys (YubiKeys) that may sign this site's fleet: which agents may task the worker hosts, and which PCs are hosts. Register each key you own, spares included. One is enough; a second means that losing one does not lock the site out. Set up a new key here, or add ones you already have: the app looks in your .ssh folder and lists them below. Adding or removing a key shows its fingerprint, and needs Windows Hello." Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,8,0,12"/>
                                     <TextBlock Text="A new key" Style="{StaticResource FieldLabel}"/>
                                     <TextBlock Text="Plug the YubiKey in, give the key a short name, and press the button. Windows asks for the YubiKey's PIN and a touch. The secret half is made on the YubiKey and never leaves it; the app never sees the PIN." Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,4,0,8"/>
                                     <DockPanel Margin="0,0,0,8">

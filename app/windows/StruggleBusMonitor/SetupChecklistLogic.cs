@@ -46,11 +46,11 @@ internal static class SetupChecklistLogic
     private static SetupItem Keys(int signers) => new()
     {
         Tab = Security, Done = signers >= HostEnrolFile.MinSigners,
-        Title = "Register two hardware keys",
+        Title = "Register a hardware key",
         Detail = signers switch
         {
-            0 => "On Security. Set up a new key on a YubiKey, or add ones you already have. Two, so that losing one does not lock the site out.",
-            1 => "One is registered. Add a second on Security, so that losing one does not lock the site out.",
+            0 => "On Security. Set up a new key on a YubiKey, or add one you already have. One is enough; a second means losing one does not lock the site out.",
+            1 => "One is registered, which is enough. A second, on Security, means losing one does not lock the site out.",
             _ => $"{signers} are registered."
         }
     };

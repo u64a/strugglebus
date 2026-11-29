@@ -27,13 +27,17 @@ internal static partial class SiteSignersLogic
     public const string NotAHardwareKey =
         "That key is not a hardware key (its type is not sk-ssh-ed25519). Hosts accept fleet signatures only from a hardware key that asks for a touch and its PIN, so the app does not add it.";
 
+    /// <summary>What having only one key costs, said wherever the operator has one.</summary>
+    public const string OneKeyNote =
+        "One key is enough. If it is lost or broken, nothing about the fleet or the hosts can be changed until each host is given a new key at its own keyboard; a second key avoids that.";
+
     public const string AlreadyHeld = "That key is already one of this PC's site signers.";
 
     public const string PrivateKeyChosen =
         "That is the key file itself, not its public half. Choose the file ending in .pub beside it.";
 
-    public const string TwoNeeded =
-        "A site keeps at least two signers, so that losing one key does not lock it out. Add another hardware key before removing this one.";
+    public const string LastSigner =
+        "This is the site's only signer, and without one nothing can sign its fleet. Add another hardware key before removing this one.";
 
     [GeneratedRegex(@"\A(?<type>(ssh|sk|ecdsa)-[a-z0-9@.-]+) (?<key>[A-Za-z0-9+/]+={0,2})( [^\n]*)?\z")]
     private static partial Regex PublicKey();
@@ -56,11 +60,11 @@ internal static partial class SiteSignersLogic
         return match.Success ? match : throw new InvalidOperationException(NotAPublicKey);
     }
 
-    /// <summary>The held lines without the one for this key. Refuses to go below two signers.</summary>
+    /// <summary>The held lines without the one for this key. Refuses to remove the last signer.</summary>
     public static string Remove(string held, string keyBase64)
     {
         var signers = FleetPublishLogic.Signers(held);
-        if (signers.Count <= HostEnrolFile.MinSigners) throw new InvalidOperationException(TwoNeeded);
+        if (signers.Count <= HostEnrolFile.MinSigners) throw new InvalidOperationException(LastSigner);
         return string.Join("\n", signers.Where(signer => signer.KeyBase64 != keyBase64).Select(signer => signer.Line));
     }
 
@@ -185,9 +189,9 @@ internal static partial class SiteSignersLogic
     {
         var signers = FleetPublishLogic.Signers(held);
         var hardware = signers.Count(signer => signer.KeyType == FleetPublishLogic.HardwareKeyType);
-        if (signers.Count == 0) return "No site signers yet. Add each hardware key with the button; a site needs two, so that losing one does not lock it out.";
+        if (signers.Count == 0) return "No site signers yet. Set up a hardware key or add one you have. One is enough; a second means losing one does not lock the site out.";
         var keys = string.Join(",  ", signers.Select(signer => signer.Fingerprint));
-        var enough = signers.Count >= HostEnrolFile.MinSigners ? string.Empty : "  A site needs two before a host can be added.";
+        var enough = signers.Count > 1 ? string.Empty : "  " + OneKeyNote;
         return $"{signers.Count} site signer{(signers.Count == 1 ? "" : "s")}, {hardware} on a hardware key:  {keys}.{enough}";
     }
 }
