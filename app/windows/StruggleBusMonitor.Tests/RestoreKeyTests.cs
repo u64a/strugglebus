@@ -180,6 +180,15 @@ public sealed class RestoreKeyTests : IDisposable
         { RealNamed.ToUpperInvariant(), null, false },
         { RealNamed[..63], null, false },
         { RealNamed + "0", null, false },
+        // The tool drops zero bytes from the end of an id, so an unlucky id is shorter: they are put back.
+        { Id("YubiKey-Gold", [0, .. Enumerable.Repeat((byte)0x5a, 18)])[..62], "YubiKey-Gold", true },
+        { RealUnnamed[..62], "key-bfc8a295", false },
+        { RealNamed[..61], null, false },
+        { "597562694b65792d476f6c6400", "YubiKey-Gold", true },
+        { "6f6b8000000000000000000000", "key-6f6b8000", false },
+        // Hex no longer than a name may be a name typed as text, so it is read as one.
+        { "deadbeefdeadbeefdeadbeef", "deadbeefdeadbeefdeadbeef", true },
+        { "cafe", "cafe", true },
         { string.Empty, null, false }
     };
 
