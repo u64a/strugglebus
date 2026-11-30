@@ -12,6 +12,13 @@ val keystoreProperties = Properties().apply {
     }
 }
 
+// An unsigned release bundle, for GitHub to build from a tag (.github/workflows/android-release.yml)
+// and the owner to sign on his PC (app/release-signed.ps1). Only when asked for by name:
+//   ./gradlew bundleRelease -PunsignedRelease=true
+// Without it a release build needs keystore.properties, as it always has, so an unsigned
+// release is never made by accident. Nothing else about the release build changes.
+val unsignedRelease = providers.gradleProperty("unsignedRelease").orNull == "true"
+
 android {
     namespace = "com.strugglebus.app"
     compileSdk = 36
@@ -20,8 +27,8 @@ android {
         applicationId = "com.u64c.strugglebusapp"
         minSdk = 26
         targetSdk = 36
-        versionCode = 10
-        versionName = "1.8"
+        versionCode = 11
+        versionName = "1.9"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -47,7 +54,7 @@ android {
         release {
             isMinifyEnabled = false
             isShrinkResources = false
-            if (keystorePropertiesFile.exists()) {
+            if (keystorePropertiesFile.exists() && !unsignedRelease) {
                 signingConfig = signingConfigs.getByName("release")
             }
             proguardFiles(
@@ -96,7 +103,10 @@ val verifyReleaseSigning by tasks.registering {
 }
 
 tasks.configureEach {
-    if (name in setOf("assembleRelease", "bundleRelease", "packageRelease")) {
+    // -PunsignedRelease=true lets the bundle through unsigned. It never lets an APK through.
+    val signingRequired = if (unsignedRelease) setOf("assembleRelease", "packageRelease")
+        else setOf("assembleRelease", "bundleRelease", "packageRelease")
+    if (name in signingRequired) {
         dependsOn(verifyReleaseSigning)
     }
 }
