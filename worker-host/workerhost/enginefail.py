@@ -9,7 +9,10 @@ nothing said why. Now the host names it:
 - "engine-model": Copilot refused this one model, and nothing says it is not authenticated. Only this task failed; the
   engine stays usable (prox-manager 30435: one unsupported model must not mark the whole engine signed out).
 
-Only Copilot's own words decide it, never a guess from the exit code or the run time.
+Only Copilot's own words decide it, never a guess from the exit code or the run time. It is a HINT, not proof (prox-manager
+#humans-work 30451): the worker's log is written by the worker's own process, so a worker could print these words. The
+worst that does is stop this host taking Copilot tasks for GHCP_RETRY_SECONDS; it never grants anything, and a refused
+model never blocks the engine at all.
 """
 from __future__ import annotations
 
