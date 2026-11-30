@@ -48,11 +48,12 @@ T = TypeVar("T")
 def operator_page(
     title: str, body: str, *, code: int = 200,
     request: Request | None = None, active: str = "agents",
+    refresh_seconds: int | None = None,
 ) -> HTMLResponse:
     return HTMLResponse(
         render_operator(
             title, body, build_server_info(request.app.state.config) if request else None,
-            generated_at=datetime.now(UTC), active=active,
+            generated_at=datetime.now(UTC), active=active, refresh_seconds=refresh_seconds,
         ),
         status_code=code, headers=dashboard_headers(),
     )
