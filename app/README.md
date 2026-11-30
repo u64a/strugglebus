@@ -117,7 +117,10 @@ Run JVM tests and generate the debug JaCoCo report with:
 .\gradlew.bat :app:createDebugUnitTestCoverageReport
 ```
 
-The HTML report is written to `app\build\reports\coverage\test\debug\index.html`.
+The HTML report is written to `app\build\reports\coverage\test\debug\index.html`. After it,
+`python quality-report.py` computes every method's CRAP score from that report, the way the Windows
+app's gate does. It reports only and never fails. The findings and how to read them are in
+[the CRAP analysis of November 2026](docs/CRAP-2026-11.md).
 
 ## Windows application MVP
 
