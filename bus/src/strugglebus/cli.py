@@ -1639,9 +1639,15 @@ def _is_retire_plan(plan: object) -> bool:
         _has_fields(plan, _RETIRE_PLAN_FIELDS) and plan["kind"] == RETIRE_PLAN_KIND
         and _has_fields(plan["bus"], _RETIRE_BUS_FIELDS)
         and _retire_plan_entries_ok(plan["agents"])
-        and all(isinstance(item, str) and item for item in plan["name_prefixes"])
-        and all(isinstance(item, str) for item in plan["exclude"])
+        and _retire_plan_lists_ok(plan)
         and re.fullmatch(r"[0-9a-f]{64}", plan["protections_sha256"]) is not None
+    )
+
+
+def _retire_plan_lists_ok(plan: dict) -> bool:
+    return (
+        all(isinstance(item, str) and item for item in plan["name_prefixes"])
+        and all(isinstance(item, str) for item in plan["exclude"])
     )
 
 
