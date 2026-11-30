@@ -25,7 +25,7 @@ PINNED = {
     "batch-unknown-field.json": "1d18126b7320e48773ade472911b546e87ce6f74a7dc6eff2e0791b8c1a24554",
     "batch-unknown-type.json": "0635459985075b2b1347a8bde778a99f2be11f493ce5b1a47a4436e276b46bc5",
     "batch-wrong-agent.json": "7d28fc908d328aabd9b7d19c1940436dd279071a4d9ed79efc3575a8b72b3c9a",
-    "expected.json": "df53614d8bce94febd52e9f454a1a5f0fd6a167835ee349f6bde48599426a0b4",
+    "expected.json": "a0309c4f921002629f3c5756c455ae3d109e5d2d3e077a0384fdb7f9541f9456",
     "batch-command-refused.json": "012413ab19a99a168420b64f9e6900d203051c4f3f5079410252a9af737a969f",
     "batch-command-refused-no-seq.json": "a3d7674cf69d45b0233ba65125114651ae8d41b93ae5db401a7cbb15a1d218ac",
     "batch-limits-cannot-admit.json": "fc04d1f016dc040cc28086515d53a01bb84775c7487d6f68b457300da7cf1ec1",

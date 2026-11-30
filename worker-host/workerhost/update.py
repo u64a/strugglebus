@@ -452,7 +452,7 @@ def announcement(host: str, rel: Release, current: str, window: str, grace_minut
     until = (_at(datetime(2000, 1, 1), window) + timedelta(minutes=grace_minutes)).strftime("%H:%M")
     text = (f"{mentions} host {host} updates the worker host from {current} to {rel.version} at {window} "
             f"(local; by {until} at the latest). It takes no new tasks until then; a worker still running at {until} "
-            f"has its work pushed to its branch and is resumed once after the update.")
+            f"is stopped, its folder kept as it is, and is resumed once after the update.")
     if rel.notes:
         text += f" Release notes: {rel.notes}"
     return text.strip()

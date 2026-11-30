@@ -36,6 +36,10 @@
   "batch-command-refused-no-seq.json": {
    "status": 201,
    "reason": null
+  },
+  "batch-copilot-signin.json": {
+   "status": 201,
+   "reason": null
   }
  }
 }
