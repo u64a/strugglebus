@@ -5,6 +5,7 @@ import com.strugglebus.app.core.model.BusMessage
 import com.strugglebus.app.core.model.HumanChannel
 import com.strugglebus.app.core.model.HumanMessageKind
 import com.strugglebus.app.core.network.ApiException
+import com.strugglebus.app.core.network.WriteOutcomeUnknownException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
@@ -67,6 +68,26 @@ class HumansViewModelTest {
         runCurrent()
 
         assertEquals(2, poster.calls.size)
+        assertEquals(1, poster.calls.map { it.requestId }.distinct().size)
+        assertTrue(viewModel.uiState.value.outbox.isEmpty())
+    }
+
+    @Test
+    fun aPostWhoseAnswerWasLostSaysItMayBePostedAndRetriesWithTheSameRequestId() = runTest(dispatcher) {
+        val poster = FakePoster(failures = mutableListOf(WriteOutcomeUnknownException(java.io.IOException("reset"))))
+        val viewModel = HumansViewModel(poster)
+
+        viewModel.updateDraft("hello")
+        viewModel.send()
+        runCurrent()
+        val failed = viewModel.uiState.value.outbox.single()
+        assertTrue(failed.error!!.contains("may already be posted"))
+        assertTrue(failed.error!!.contains("same request ID"))
+        assertTrue(failed.retryable)
+
+        viewModel.retry(failed.requestId)
+        runCurrent()
+
         assertEquals(1, poster.calls.map { it.requestId }.distinct().size)
         assertTrue(viewModel.uiState.value.outbox.isEmpty())
     }

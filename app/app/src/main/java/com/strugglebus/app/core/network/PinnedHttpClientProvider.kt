@@ -16,32 +16,43 @@ class PinnedHttpClientProvider(
     @Volatile
     private var cached: CachedClients? = null
 
-    fun client(caDer: ByteArray, stream: Boolean): OkHttpClient {
+    /**
+     * A client for reads: [stream] selects the one with no read timeout. Reads keep OkHttp's
+     * retry on a dropped pooled connection, because a GET is safe to send again.
+     */
+    fun client(caDer: ByteArray, stream: Boolean): OkHttpClient =
+        clientsFor(caDer).let { if (stream) it.stream else it.regular }
+
+    /**
+     * A client for writes (every POST): the read client with OkHttp's retry turned off, so a
+     * write the bus may already have read is never sent again by itself. Derived with
+     * newBuilder(), so it shares the read client's TLS settings, and so its pinning, unchanged.
+     */
+    fun writeClient(caDer: ByteArray): OkHttpClient = clientsFor(caDer).write
+
+    private fun clientsFor(caDer: ByteArray): CachedClients {
         val fingerprint = MessageDigest.getInstance("SHA-256").digest(caDer)
-        cached?.takeIf { it.fingerprint.contentEquals(fingerprint) }?.let {
-            return if (stream) it.stream else it.regular
-        }
+        cached?.takeIf { it.fingerprint.contentEquals(fingerprint) }?.let { return it }
         return synchronized(this) {
-            val current = cached
-            if (current != null && current.fingerprint.contentEquals(fingerprint)) {
-                if (stream) current.stream else current.regular
-            } else {
-                val regular = clientFactory(caDer)
-                val replacement = CachedClients(
-                    fingerprint = fingerprint,
-                    regular = regular,
-                    stream = regular.newBuilder().readTimeout(0, TimeUnit.MILLISECONDS).build(),
-                )
-                cached = replacement
-                if (stream) replacement.stream else replacement.regular
-            }
+            cached?.takeIf { it.fingerprint.contentEquals(fingerprint) } ?: build(caDer, fingerprint)
         }
+    }
+
+    private fun build(caDer: ByteArray, fingerprint: ByteArray): CachedClients {
+        val regular = clientFactory(caDer)
+        return CachedClients(
+            fingerprint = fingerprint,
+            regular = regular,
+            stream = regular.newBuilder().readTimeout(0, TimeUnit.MILLISECONDS).build(),
+            write = regular.newBuilder().retryOnConnectionFailure(false).build(),
+        ).also { cached = it }
     }
 
     private data class CachedClients(
         val fingerprint: ByteArray,
         val regular: OkHttpClient,
         val stream: OkHttpClient,
+        val write: OkHttpClient,
     )
 
     private companion object {
