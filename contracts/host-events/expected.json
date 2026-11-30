@@ -24,6 +24,14 @@
   "batch-21-events.json": {
    "status": 400,
    "reason": "too-many-events"
+  },
+  "batch-command-refused.json": {
+   "status": 201,
+   "reason": null
+  },
+  "batch-command-refused-no-seq.json": {
+   "status": 201,
+   "reason": null
   }
  }
 }
