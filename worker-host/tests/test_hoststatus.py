@@ -58,6 +58,7 @@ def test_one_word_state(over, state):
     ({"rolled_back": True}, "rolled-back"),
     ({"openbao_ok": False}, "openbao-unreachable"),
     ({"leaf_expiring": True}, "leaf-expiring"),
+    ({"wip_refused": True}, "wip-refused"),
     ({"resource_problem": "disk-low"}, "disk-low"),
 ])
 def test_the_problem_is_a_fixed_code_with_a_fixed_sentence(over, code):

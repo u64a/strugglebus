@@ -158,6 +158,13 @@ def clean_after_finish(clone: Path, exit_code: int, salvage_dir: Path, tag: str,
         ahead = unpushed(clone, git_exe)
         if ahead is None or ahead:
             return False, "unpushed", []
+        # A tracked file left modified: since B-64 a clean finish pushes no salvage, so `git clean` mustn't be the
+        # last word on it. Keep the clone held, so the change is still there for a person or a resume.
+        left = uncommitted(clone, git_exe)
+        if left is None:
+            return False, "git-failed", []
+        if any(not entry.startswith("??") for entry in left):
+            return False, "uncommitted", []
         r = _git(git_exe, clone, "ls-files", "--others", "--exclude-standard", "-z")
         if r.returncode != 0:
             return False, "git-failed", []

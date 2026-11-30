@@ -27,6 +27,7 @@ from . import engineupdate
 from . import commands as commands_mod
 from . import signin as signin_mod
 from . import claudesignin as claudesignin_mod
+from . import salvage as salvage_mod
 from . import sealed as sealed_mod
 from . import engines as engines_mod
 from . import models as models_mod
@@ -1326,7 +1327,7 @@ class Host:
             ahead = None
         pushed = "yes" if ahead == "" else "no"
         # `pushed` above counts commits only; uncommitted edits are unsaved work too, so always inspect.
-        extra = self.save_wip(task_id, run, "exit") or {}
+        extra = self.save_wip(task_id, run, "exit", clean=code == 0) or {}
         pushed = extra.pop("pushed", pushed)
         kind = "finished" if code == 0 else "failed"
         self.st.mark_terminal(task_id, kind, exit_code=code)
@@ -1336,19 +1337,19 @@ class Host:
                          pushed=pushed, project=getattr(run, "project", "") or "-", **extra, **spent)
         self.end(task_id, run, kind, code, spent)
 
-    def save_wip(self, task_id: str, run, why: str) -> dict | None:
+    def save_wip(self, task_id: str, run, why: str, clean: bool = False) -> dict | None:
         """Commit and push what a worker left behind (timeout, kill, or exit without a push).
 
         Returns envelope keys: {"pushed": "wip", "wip_branch": b} when saved, {"pushed": "no"} when
         it was skipped or failed, or None when there was nothing to save (or the clone is not this
         task's). Runs before the terminal post, while the clone is still there; never raises."""
         try:
-            return self._save_wip(task_id, run, why)
+            return self._save_wip(task_id, run, why, clean)
         except Exception as e:  # noqa: BLE001 - the finish must always post
             self.log.error("wip-failed", e, task_id=task_id, worker=run.worker)
             return {"pushed": "no"}
 
-    def _save_wip(self, task_id: str, run, why: str) -> dict | None:
+    def _save_wip(self, task_id: str, run, why: str, clean: bool = False) -> dict | None:
         worker = run.worker
         clone = Path(self.cfg.workers_root) / worker
         try:
@@ -1393,25 +1394,81 @@ class Host:
             return {"pushed": "no"}
         if not dirty and not ahead.stdout.strip():
             return None
-        if dirty:
-            if git("add", "-A").returncode != 0:
-                self.log("wip-failed", task_id=task_id, worker=worker, step="add")
-                return {"pushed": "no"}
-            label = "timeout" if why == "timeout" else "exit"
-            message = f"WIP ({label}): {worker} {task_id}\n\nWorker-Host: wip\n"
-            if git("-c", "commit.gpgsign=false", "commit", "-q", "--no-verify", "-m", message).returncode != 0:
-                self.log("wip-failed", task_id=task_id, worker=worker, step="commit")
-                return {"pushed": "no"}
+        # B-64 (u64-security's rules, workerhost/salvage.py). A clean finish whose branch is pushed: nothing to save,
+        # only leftovers, which cleanup keeps in a local zip (rule 2).
+        if clean and not ahead.stdout.strip():
+            self.log("wip-left", task_id=task_id, worker=worker, files=len(dirty))
+            return None
+        committed = self._commit_tracked(task_id, worker, git, why) if dirty and not clean else False
+        if committed is None:
+            return {"pushed": "no"}
+        return self._push_salvage(task_id, worker, git, why, committed)
+
+    def _commit_tracked(self, task_id: str, worker: str, git, why: str) -> bool | None:
+        """Commit changes to tracked files only, never an untracked one (B-64 rule 3): those stay in the clone, which is
+        then held. True if a commit was made, False if there was nothing tracked, None if git failed."""
+        if git("add", "-u").returncode != 0:
+            self.log("wip-failed", task_id=task_id, worker=worker, step="add")
+            return None
+        if git("diff", "--cached", "--quiet").returncode != 1:
+            return False
+        label = "timeout" if why == "timeout" else "exit"
+        message = f"WIP ({label}): {worker} {task_id}\n\nWorker-Host: wip\n"
+        if git("-c", "commit.gpgsign=false", "commit", "-q", "--no-verify", "-m", message).returncode != 0:
+            self.log("wip-failed", task_id=task_id, worker=worker, step="commit")
+            return None
+        return True
+
+    def _push_salvage(self, task_id: str, worker: str, git, why: str, committed: bool) -> dict:
+        """Push the clone's unpushed commits to wip/<task id>, after B-64's rules 4 and 5; otherwise keep them local."""
+        unpushed = git("rev-list", "--reverse", "HEAD", "--not", "--remotes=origin")
+        commits = unpushed.stdout.decode("utf-8", "replace").split() if unpushed.returncode == 0 else []
+        if not commits:
+            self.log("wip-kept-local", task_id=task_id, worker=worker, reason="untracked-only")
+            return {"pushed": "no"}
+        if not self.repo_is_private(git):
+            # A wip/ branch on a public repository is public too (rule 5): the commit stays in the clone, held.
+            self.log("wip-kept-local", task_id=task_id, worker=worker, reason="public-repository", committed=committed)
+            return {"pushed": "no"}
+        parent = git("rev-parse", "--verify", "--quiet", f"{commits[0]}^")
+        base = parent.stdout.decode("ascii", "replace").strip() if parent.returncode == 0 else salvage_mod.EMPTY_TREE
+        numstat = git("diff", "--numstat", base, "HEAD").stdout.decode("utf-8", "replace")
+        diff = git("diff", base, "HEAD").stdout.decode("utf-8", "replace")
+        refused = salvage_mod.refusal(numstat, diff)
+        if refused:
+            # Checked before any push (rule 4): keep it local, and say so.
+            self.log("wip-refused", task_id=task_id, worker=worker, reason=refused)
+            self.st.data["wip_refused_at"] = time.time()
+            return {"pushed": "no"}
+        ref = salvage_mod.wip_ref(task_id)
         try:
-            push = git("push", "-q", "origin", f"HEAD:refs/heads/{branch}", timeout=WIP_PUSH_TIMEOUT)
+            push = git("push", "-q", "--no-verify", "origin", f"HEAD:{ref}", timeout=WIP_PUSH_TIMEOUT)
             ok = push.returncode == 0
         except (OSError, subprocess.TimeoutExpired):
             ok = False
         if not ok:
-            self.log("wip-push-failed", task_id=task_id, worker=worker, branch=branch)
+            self.log("wip-push-failed", task_id=task_id, worker=worker, branch=ref)
             return {"pushed": "no"}
-        self.log("wip-pushed", task_id=task_id, worker=worker, branch=branch, why=why, committed=bool(dirty))
-        return {"pushed": "wip", "wip_branch": branch}
+        wip_branch = ref.removeprefix("refs/heads/")
+        self.log("wip-pushed", task_id=task_id, worker=worker, branch=wip_branch, why=why, committed=committed)
+        return {"pushed": "wip", "wip_branch": wip_branch}
+
+    def repo_is_private(self, git) -> bool:
+        """Is the clone's origin a private repository? GitHub is asked (gh, as the host's account); a LAN forge is taken
+        as private (it isn't on the internet). Anything unknown counts as public, so the salvage stays local."""
+        origin = git("remote", "get-url", "origin")
+        parsed = urls.repo_url(origin.stdout.decode("utf-8", "replace").strip()) if origin.returncode == 0 else None
+        if not parsed:
+            return False
+        host, owner, repo = parsed
+        if host != "github.com":
+            return True
+        try:
+            r = subprocess.run([self.cfg.gh_exe, "api", f"repos/{owner}/{repo}", "--jq", ".private"], capture_output=True,
+                               timeout=30, stdin=subprocess.DEVNULL)
+        except (OSError, subprocess.TimeoutExpired):
+            return False
+        return r.returncode == 0 and r.stdout.decode("utf-8", "replace").strip() == "true"
 
     def read_spent(self, task_id: str) -> dict:
         """Envelope keys for what the session spent; empty (and one `usage-missing` line) on any log problem.
@@ -1634,6 +1691,7 @@ class Host:
                 verdict[0] if verdict else ""),
             isolation_weak=bool((read_json_file(self.cfg.state_dir / "isolation.json") or {}).get("exec_hits")),
             engine_update_interrupted=self.dedicated() and engineupdate.marker_interrupted(),
+            wip_refused=time.time() - float(self.st.data.get("wip_refused_at", 0)) < 86400,
             identity_retire_failed=self.identity_retire_failing,
             identity_retire_unconfirmed=self.identity_retire_unconfirmed,
             last_command=self.st.data.get("last_command"),

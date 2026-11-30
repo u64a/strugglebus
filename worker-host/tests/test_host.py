@@ -265,6 +265,7 @@ def wip(host, remote_and_clone, tmp_path):
     host.st.set_task(TASK, status="started", worker="core14", session_id="none")
     run = FakeRun("core14", TASK, tmp_path)
     host.runs[TASK] = run
+    host.repo_is_private = lambda git: True   # a salvage pushes only to a private repository (B-64 rule 5)
     return host, origin, clone, run
 
 
@@ -278,19 +279,45 @@ def origin_log(origin, branch):
     return og(origin, "log", "--format=%s%n%b", branch)
 
 
-def test_wip_dirty_tree_on_feature_branch_is_committed_and_pushed(wip):
+WIP_BRANCH = f"wip/{TASK}"
+
+
+def test_wip_tracked_changes_go_to_a_wip_branch_never_the_tasks_and_untracked_files_never(wip):
+    """B-64 (u64-security 30082): rules 1 and 3. The task's branch, which may carry a reviewed pull request, never moves;
+    an untracked file (a download, a build output, a secret) is never pushed, and stays in the clone, which is held."""
     host, origin, clone, run = wip
+    before = og(origin, "rev-parse", "work")
     (clone / "new.py").write_text("print(1)\n")
     (clone / "README.md").write_text("changed\n")
     run.code = 1
     host.supervise()
     body = run.session.posts[-1]
-    assert body["type"] == "failed" and body["pushed"] == "wip" and body["wip_branch"] == "work"
-    log = origin_log(origin, "work")
+    assert body["type"] == "failed" and body["pushed"] == "wip" and body["wip_branch"] == WIP_BRANCH
+    assert og(origin, "rev-parse", "work") == before                       # the task's branch untouched
+    log = origin_log(origin, WIP_BRANCH)
     assert f"WIP (exit): core14 {TASK}" in log and "Worker-Host: wip" in log
-    assert og(origin, "show", "work:new.py") == "print(1)"
-    assert git(clone, "status", "--porcelain") == ""
+    assert og(origin, "show", f"{WIP_BRANCH}:README.md") == "changed"
+    assert "new.py" not in og(origin, "ls-tree", "--name-only", WIP_BRANCH)  # never an untracked file
+    assert "?? new.py" in git(clone, "status", "--porcelain")               # still there, in the held clone
     assert "wip-pushed" in host_log(host)
+
+
+def test_a_clean_finish_leaves_its_leftovers_alone(wip):
+    """Rule 2, and the case bus-dev hit (#humans 30079): a worker finished with its branch pushed, and a stray file
+    (there, a downloaded wheel) was pushed onto its reviewed pull request. Now nothing is pushed anywhere."""
+    host, origin, clone, run = wip
+    refs = og(origin, "for-each-ref", "--format=%(refname) %(objectname)")
+    (clone / "nothing-0.0.3-py2.py3-none-any.whl").write_bytes(b"PK\x03\x04 a stray download")
+    (clone / "README.md").write_text("a tracked leftover\n")
+    run.code = 0
+    host.supervise()
+    body = run.session.posts[-1]
+    assert body["type"] == "finished" and "wip_branch" not in body
+    assert og(origin, "for-each-ref", "--format=%(refname) %(objectname)") == refs   # no ref anywhere moved
+    assert "wip-left" in host_log(host)
+    # The tracked change isn't lost to `git clean`: the clone is held, with it still there.
+    assert host.held_reasons().get("core14") == "uncommitted"
+    assert (clone / "README.md").read_text() == "a tracked leftover\n"
 
 
 def test_wip_commits_with_no_git_identity_anywhere(wip, monkeypatch, tmp_path):
@@ -306,57 +333,83 @@ def test_wip_commits_with_no_git_identity_anywhere(wip, monkeypatch, tmp_path):
     for k in ("GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL", "EMAIL"):
         monkeypatch.delenv(k, raising=False)
     (clone / "README.md").write_text("changed\n")
-    run.code = 0
+    run.code = 1
     host.supervise()
     body = run.session.posts[-1]
-    assert body["pushed"] == "wip" and body["wip_branch"] == "work"
-    author = og(origin, "log", "-1", "--format=%an <%ae>|%cn <%ce>", "work")
+    assert body["pushed"] == "wip" and body["wip_branch"] == WIP_BRANCH
+    author = og(origin, "log", "-1", "--format=%an <%ae>|%cn <%ce>", WIP_BRANCH)
     want = f"{host.cfg.host_agent} (worker host) <{host.cfg.host_agent}@worker-host.invalid>"
     assert author == f"{want}|{want}"
 
 
 def test_wip_timeout_commit_message_and_envelope(wip):
     host, origin, clone, run = wip
-    (clone / "half.txt").write_text("half done\n")
+    (clone / "README.md").write_text("half done\n")
     run.code = None
     run.started -= host.cfg.runtime.max_runtime_hours * 3600 + 1
     host.supervise()
     body = run.session.posts[-1]
     assert run.killed and body["type"] == "timed-out"
-    assert body["pushed"] == "wip" and body["wip_branch"] == "work"
-    assert f"WIP (timeout): core14 {TASK}" in origin_log(origin, "work")
+    assert body["pushed"] == "wip" and body["wip_branch"] == WIP_BRANCH
+    assert f"WIP (timeout): core14 {TASK}" in origin_log(origin, WIP_BRANCH)
 
 
-def test_wip_clean_tree_with_unpushed_commit_is_pushed_only(wip):
+def test_wip_untracked_only_is_kept_local(wip):
     host, origin, clone, run = wip
+    refs = og(origin, "for-each-ref", "--format=%(refname) %(objectname)")
+    (clone / "half.txt").write_text("half done\n")
+    run.code = 1
+    host.supervise()
+    assert run.session.posts[-1]["pushed"] == "no"
+    assert og(origin, "for-each-ref", "--format=%(refname) %(objectname)") == refs
+    assert "reason=untracked-only" in host_log(host) and "?? half.txt" in git(clone, "status", "--porcelain")
+
+
+def test_wip_clean_finish_with_its_own_unpushed_commit_goes_to_the_wip_branch_only(wip):
+    host, origin, clone, run = wip
+    before = og(origin, "rev-parse", "work")
     (clone / "a.txt").write_text("a\n")
     git(clone, "add", "a.txt")
     git(clone, "commit", "-q", "-m", "worker commit")
     tip = git(clone, "rev-parse", "HEAD")
     host.supervise()
     body = run.session.posts[-1]
-    assert body["type"] == "finished" and body["pushed"] == "wip" and body["wip_branch"] == "work"
-    assert og(origin, "rev-parse", "work") == tip  # no WIP commit on top
-    assert "WIP" not in origin_log(origin, "work")
+    assert body["type"] == "finished" and body["pushed"] == "wip" and body["wip_branch"] == WIP_BRANCH
+    assert og(origin, "rev-parse", WIP_BRANCH) == tip and og(origin, "rev-parse", "work") == before
+    assert "WIP" not in origin_log(origin, WIP_BRANCH)  # no WIP commit on top
 
 
-def test_wip_clean_and_pushed_is_untouched(wip):
+def test_a_public_repository_keeps_the_salvage_local(wip):
+    """Rule 5: on a public repository a wip/ branch is public too."""
     host, origin, clone, run = wip
-    before = og(origin, "rev-parse", "work")
+    host.repo_is_private = lambda git: False
+    refs = og(origin, "for-each-ref", "--format=%(refname) %(objectname)")
+    (clone / "README.md").write_text("changed\n")
+    run.code = 1
     host.supervise()
-    body = run.session.posts[-1]
-    assert body["type"] == "finished" and body["pushed"] == "yes" and "wip_branch" not in body
-    assert og(origin, "rev-parse", "work") == before
-    assert "wip-" not in host_log(host)
+    assert run.session.posts[-1]["pushed"] == "no"
+    assert og(origin, "for-each-ref", "--format=%(refname) %(objectname)") == refs
+    assert "reason=public-repository" in host_log(host)
+    assert "WIP (exit)" in git(clone, "log", "-1", "--format=%s")   # committed, in the held clone
 
 
-def test_wip_timeout_clean_and_pushed_keeps_todays_envelope(wip):
+@pytest.mark.parametrize("content,reason", [
+    ("token = " + "gh" + "p_" + "A" * 36 + "\n", "secret"),
+    ("-----BEGIN OPENSSH " + "PRIVATE " + "KEY-----\nabc\n", "secret"),
+])
+def test_a_salvage_holding_a_secret_shape_is_refused(wip, content, reason):
+    """Rule 4: checked before any push; refused, kept local, and the host problem wip-refused."""
+    from workerhost import hoststatus
+
     host, origin, clone, run = wip
-    run.code = None
-    run.started -= host.cfg.runtime.max_runtime_hours * 3600 + 1
+    refs = og(origin, "for-each-ref", "--format=%(refname) %(objectname)")
+    (clone / "README.md").write_text(content)
+    run.code = 1
     host.supervise()
-    body = run.session.posts[-1]
-    assert body["type"] == "timed-out" and "pushed" not in body and "wip_branch" not in body
+    assert run.session.posts[-1]["pushed"] == "no"
+    assert og(origin, "for-each-ref", "--format=%(refname) %(objectname)") == refs
+    assert f"wip-refused" in host_log(host) and f"reason={reason}" in host_log(host)
+    assert host.status_facts().wip_refused
 
 
 @pytest.mark.parametrize("branch", ["develop", "main", "master"])
@@ -388,7 +441,7 @@ def test_wip_push_failure_still_posts_finish(wip):
     from workerhost.vault import remove_tree
 
     host, origin, clone, run = wip
-    (clone / "x.txt").write_text("x\n")
+    (clone / "README.md").write_text("changed\n")
     remove_tree(origin)
     run.code = 1
     host.supervise()
@@ -414,12 +467,12 @@ def test_wip_never_touches_a_clone_the_host_did_not_create(wip):
 
 def test_wip_on_stop_kill(wip):
     host, origin, clone, run = wip
-    (clone / "x.txt").write_text("x\n")
+    (clone / "README.md").write_text("changed\n")
     run.code = None
     host.stop_now()
     body = run.session.posts[-1]
-    assert body["type"] == "interrupted" and body["pushed"] == "wip" and body["wip_branch"] == "work"
-    assert f"WIP (exit): core14 {TASK}" in origin_log(origin, "work")
+    assert body["type"] == "interrupted" and body["pushed"] == "wip" and body["wip_branch"] == WIP_BRANCH
+    assert f"WIP (exit): core14 {TASK}" in origin_log(origin, WIP_BRANCH)
 
 
 def test_finish_posts_even_when_git_is_missing(wip):
@@ -493,3 +546,48 @@ def test_a_sweep_out_of_time_brings_the_next_one_forward(host, tmp_path, monkeyp
     assert report["deferred"] == 1 and run_temp.exists()
     wait = host.st.data["last_cleanup"] + 3600 * host.cfg.cleanup.sweep_hours - time.time()
     assert 800 < wait <= 900
+
+
+# --- B-64 rule 5: is the repository private? ------------------------------------------------------------------------
+
+def _origin(url: str | None):
+    def git(*args, timeout=60):
+        assert args == ("remote", "get-url", "origin")
+        if url is None:
+            return subprocess.CompletedProcess(args, 2, b"", b"no such remote")
+        return subprocess.CompletedProcess(args, 0, url.encode() + b"\n", b"")
+    return git
+
+
+@pytest.mark.parametrize("answer,code,private", [(b"true\n", 0, True), (b"false\n", 0, False), (b"", 1, False)])
+def test_a_github_repository_is_private_only_when_github_says_so(host, monkeypatch, answer, code, private):
+    import workerhost.host as host_mod
+
+    asked = []
+
+    def run(cmd, **kw):
+        asked.append(cmd)
+        return subprocess.CompletedProcess(cmd, code, answer, b"")
+
+    monkeypatch.setattr(host_mod.subprocess, "run", run)
+    assert host.repo_is_private(_origin("https://github.com/U64A/Notes.git")) is private
+    assert asked == [[host.cfg.gh_exe, "api", "repos/u64a/notes", "--jq", ".private"]]
+
+
+def test_gh_missing_or_slow_counts_as_public(host, monkeypatch):
+    import workerhost.host as host_mod
+
+    def run(cmd, **kw):
+        raise subprocess.TimeoutExpired(cmd, 30)
+
+    monkeypatch.setattr(host_mod.subprocess, "run", run)
+    assert host.repo_is_private(_origin("https://github.com/u64a/notes")) is False
+
+
+@pytest.mark.parametrize("url", [None, "C:/some/local/path", "git@github.com:u64a/notes.git"])
+def test_an_origin_the_host_cannot_read_counts_as_public(host, url):
+    assert host.repo_is_private(_origin(url)) is False
+
+
+def test_a_lan_forge_counts_as_private(host):
+    assert host.repo_is_private(_origin("https://git.lan/u64a/notes")) is True

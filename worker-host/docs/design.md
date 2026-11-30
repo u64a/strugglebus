@@ -140,16 +140,29 @@ worker reports its own cost figures instead (`usd`, `by_model_usd`), never added
 
 **`pushed: wip` and `wip_branch`.** Before posting `finished`, `failed`, `timed-out` or a `wh stop`
 `interrupted`, while the clone is still there, the host inspects the worker's clone (only the one it prepared
-for this task: `.ds-worker.json` names this worker and clone, and `state.json` records the task for it). If the
-working tree has uncommitted changes or the current branch has commits not on origin, it commits the tree
-(`git add -A`, message `WIP (timeout): <worker> <task_id>`, or `WIP (exit)` for any other end, with the trailer
-`Worker-Host: wip`, using the clone's own git identity) and pushes that branch to origin (never forced, 120 s
-timeout). The envelope then carries `"pushed": "wip"` and `"wip_branch": "<branch>"`. On `develop`, `main`,
-`master` or a detached HEAD nothing is committed, the envelope says `"pushed": "no"` and the host log has
-`wip-skipped reason=on-<branch>` (or `detached-head`). A failed commit or push is logged (`wip-failed`,
-`wip-push-failed`), never raised, and the envelope says `"pushed": "no"`: the finish always posts. A clean
-tree already on origin is left alone and `pushed` is what it was before (on `timed-out` and `interrupted`,
-absent). Additive keys: the envelope stays `"v": 1`.
+for this task: `.ds-worker.json` names this worker and clone, and `state.json` records the task for it). What it
+may push follows u64-security's rules for a salvage (B-64, `workerhost/salvage.py`; it once pushed a stray download
+onto a reviewed pull request):
+1. **Never the task's own branch.** A salvage goes only to `wip/<task_id>`, a branch no pull request is open from, so
+   a reviewed pull request never moves. The envelope carries `"pushed": "wip"` and `"wip_branch": "wip/<task_id>"`.
+2. **Nothing after a clean finish** (`finished`, exit 0) whose branch is pushed: the worker chose what to push. What
+   it left is logged (`wip-left files=N`); a tracked file left modified holds the clone (`uncommitted`), and
+   untracked leftovers go to the local salvage zip as before.
+3. **Tracked changes only** (`git add -u`, message `WIP (timeout): <worker> <task_id>`, or `WIP (exit)` for any
+   other end, trailer `Worker-Host: wip`, as the host's own identity, `--no-verify`). An untracked file is never
+   pushed; it stays in the clone, which is held. Untracked work alone is logged `wip-kept-local reason=untracked-only`.
+4. **Checked before any push:** a binary, more than 2 MB of diff, or a known secret shape in an added line (GitHub,
+   Anthropic and bus tokens, private keys, AWS keys) refuses the push: `wip-refused reason=<why>`, the commit stays
+   in the clone, and the host shows the problem `wip-refused` for a day.
+5. **Only to a private repository.** GitHub is asked (`gh api repos/<owner>/<repo>`, as the host's account); a
+   repository on another host is taken as a private LAN forge; anything unknown counts as public. On a public one the
+   salvage stays local: `wip-kept-local reason=public-repository`.
+
+The push is never forced (120 s timeout, `--no-verify`). On `develop`, `main`, `master` or a detached HEAD
+nothing is committed, the envelope says `"pushed": "no"` and the host log has `wip-skipped reason=on-<branch>` (or
+`detached-head`). A failed commit or push is logged (`wip-failed`, `wip-push-failed`), never raised, and the
+envelope says `"pushed": "no"`: the finish always posts. A clean tree already on origin is left alone and `pushed`
+is what it was before (on `timed-out` and `interrupted`,absent). Additive keys: the envelope stays `"v": 1`.
 
 **Validation of a task**, in order; the first failure refuses (posted) or ignores (not posted):
 
@@ -581,8 +594,8 @@ task ends, so a leaked worker credential is worth one task. See [openbao-design.
 
 - **Worker that never finishes:** `max_runtime_hours` (6). Warning posted at 80 %; at the limit the
   job is killed and `timed-out` posted. A log silent for 45 minutes posts a `stalled` note but is
-  not killed. Before `timed-out` is posted the host commits and pushes the worker's tree as WIP (section 3,
-  `pushed: wip`); anything it cannot push stays in the clone (clean-up rules hold it).
+  not killed. Before `timed-out` is posted the host saves the worker's tracked changes to `wip/<task_id>`
+  (section 3, `pushed: wip`); anything it cannot or may not push stays in the clone (clean-up rules hold it).
 - **Host reboots or restarts mid-task:** on start, the sweep looks only at tasks `state.json` records
   as running (`started`) or as accepted but not started (`claiming`, `claimed`); terminal tasks are
   never re-reported. A task accepted or claimed but never started is marked `yielded` and then

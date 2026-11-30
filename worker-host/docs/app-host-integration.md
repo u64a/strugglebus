@@ -74,7 +74,7 @@ announced, applied or rolled back, a command's result.
 `memory-high`, `update-failed`, `rolled-back`, `leaf-expiring`, `openbao-unreachable`, `engine-missing`,
 `release-source-unreachable` (added 25 Nov 2026: the release source can't be reached, so the host stays on its
 current version), `release-redirect-refused` (added 25 Nov 2026: the installed release names a source outside the
-host's allowed remotes, so the host ignores it and uses the fleet repository).
+host's allowed remotes, so the host ignores it and uses the fleet repository), `wip-refused` (added 30 Nov 2026, B-64: in the last day a worker's unsaved work was kept on the host, not pushed, because it held a binary, a secret-like string, or too much).
 
 **Never in it:** a token, credential, path, URL with credentials, repository content, brief text, or message text.
 The App treats every field as untrusted display data, **rendered as plain text, never as markup** (S3). It shows each
