@@ -9,6 +9,7 @@ import com.strugglebus.app.core.model.BusChannel
 import com.strugglebus.app.core.model.BusMessage
 import com.strugglebus.app.core.model.BusStatus
 import com.strugglebus.app.core.model.EnrollmentPayload
+import com.strugglebus.app.core.model.HostsStatus
 import com.strugglebus.app.core.model.SnapshotResult
 import com.strugglebus.app.core.network.StreamEnd
 import com.strugglebus.app.core.security.CaCertificate
@@ -24,6 +25,8 @@ interface MonitorRepository {
         throw UnsupportedOperationException("History is not available.")
     suspend fun search(query: String, limit: Int): List<BusMessage> =
         throw UnsupportedOperationException("Search is not available.")
+    /** What every worker host last reported. Read-only. Needs StruggleBus 0.2.74 or later. */
+    suspend fun hosts(): HostsStatus = throw UnsupportedOperationException("Worker host status is not available.")
     fun lastAcceptedSequence(): Long
     suspend fun stream(
         cursor: Long,
@@ -72,6 +75,8 @@ class MobileMonitorRepository(
 
     override suspend fun search(query: String, limit: Int): List<BusMessage> =
         apiClient.search(profileStore.loadSession(), query, limit)
+
+    override suspend fun hosts(): HostsStatus = apiClient.hostsStatus(profileStore.loadSession())
 
     override fun lastAcceptedSequence(): Long = profileStore.loadSession().lastAcceptedSequence
 

@@ -9,6 +9,8 @@ import com.strugglebus.app.core.model.BusChannel
 import com.strugglebus.app.core.model.BusMessage
 import com.strugglebus.app.core.model.BusStatus
 import com.strugglebus.app.core.model.EnrollmentPayload
+import com.strugglebus.app.core.model.HostReports
+import com.strugglebus.app.core.model.HostsStatus
 import com.strugglebus.app.core.model.MobileDevice
 import com.strugglebus.app.core.model.SnapshotResult
 import com.strugglebus.app.core.security.StoredMobileSession
@@ -54,6 +56,9 @@ class MobileApiClient(
         Types.newParameterizedType(List::class.java, AgentWire::class.java),
     )
     private val errorAdapter = moshi.adapter(ErrorWire::class.java)
+    // A host's report is the host's own word in any shape, so it is read as a plain tree and
+    // picked over field by field (HostReports), never bound to a strict model.
+    internal val hostsAdapter: JsonAdapter<Any> = moshi.adapter(Any::class.java)
     private val sseProtocol = SseProtocol(moshi)
 
     override suspend fun redeem(
@@ -226,6 +231,12 @@ class MobileApiClient(
             .addQueryParameter("limit", limit.toString())
             .build()
         getJson(session, searchUrl, messageListAdapter).map { it.toDomain() }
+    }
+
+    override suspend fun hostsStatus(
+        session: StoredMobileSession,
+    ): HostsStatus = withContext(Dispatchers.IO) {
+        HostReports.read(getJson(session, "api/mobile/hosts/status", hostsAdapter))
     }
 
     override suspend fun stream(

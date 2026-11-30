@@ -212,6 +212,8 @@ class MobileMockHandler(BaseHTTPRequestHandler):
             self._get_admin_logs(parse_qs(parsed.query))
         elif parsed.path == "/api/mobile/stream":
             self._get_stream(parse_qs(parsed.query))
+        elif parsed.path == "/api/mobile/hosts/status":
+            self._get_hosts_status()
         else:
             self._send_json(HTTPStatus.NOT_FOUND, {"detail": "not found"})
 
@@ -580,6 +582,63 @@ class MobileMockHandler(BaseHTTPRequestHandler):
             if request_id:
                 self.state.human_posts[request_id] = (given, message)
         self._send_json(HTTPStatus.CREATED, message)
+
+    # ---- Worker hosts (StruggleBus 0.2.74) ------------------------------------------------------
+
+    @staticmethod
+    def _host_snapshot(host: str, agent: str, state: str, busy: int) -> dict:
+        """A synthetic v2 snapshot as a device without the operator grant gets it.
+
+        Shaped like contracts/host-status/snapshot-v2-device.json: the account, warnings and
+        the bus channel are the administrator's and are never in it.
+        """
+        running = [
+            {"slot": f"w{index + 1:02d}", "engine": "ghcp", "model": "claude-opus-5.5", "minutes": 12 * (index + 1)}
+            for index in range(busy)
+        ]
+        return {
+            "v": 2, "host": host, "agent": agent, "version": "2026.11.24.2", "serial": 4,
+            "started_at": "2026-11-18T11:06:40Z", "interval_s": 600, "state": state,
+            "engines": [
+                {"name": "ghcp", "version": "1.0.114", "signed_in": None, "default": True},
+                {"name": "claude", "version": None, "signed_in": True, "default": False},
+            ],
+            "workers": {"busy": busy, "max": 12, "claiming": 0, "running": running},
+            "held_clones": 0, "outbox": 0,
+            "fleet": {"source": "git", "serial": 4, "coordinators": ["coord-main"], "state": "accepted"},
+            "update": None, "release": {"source": "fleet", "serial": 4}, "last_command": None, "problem": None,
+            "machine": {"cpu_pct": 12.0, "ram_free_gb": 21.0, "disk_free_gb": 812.6, "commit_pct": 40.0},
+            "bus": {"state": "ok"}, "model": "claude-opus-5.5", "ghcp_ok": True,
+            "tasks": {"finished": 3, "failed": 0, "timed-out": 0, "interrupted": 0, "refused": 0, "yielded": 0, "cancelled": 0},
+            "pwsh": "7.6.10",
+        }
+
+    def _get_hosts_status(self) -> None:
+        """Every marked host's latest report with the bus's receipt time and clock (device view)."""
+        if not self._require_mobile():
+            return
+        now = datetime.now(timezone.utc).replace(microsecond=0)
+        stamp = lambda moment: moment.strftime("%Y-%m-%dT%H:%M:%SZ")  # noqa: E731
+        hosts = [
+            {
+                "agent_id": "agent-host-box1", "agent": "host-box1-host", "marked_at": "2026-11-01T00:00:00Z",
+                "received_at": stamp(now - timedelta(seconds=20)),
+                "snapshot": self._host_snapshot("box1", "host-box1-host", "online", 2),
+            },
+            {
+                "agent_id": "agent-host-box2", "agent": "host-box2-host", "marked_at": "2026-11-01T00:00:00Z",
+                "received_at": stamp(now - timedelta(hours=2)),
+                "snapshot": dict(
+                    self._host_snapshot("box2", "host-box2-host", "paused", 0),
+                    problem={"code": "disk-low", "text": "Disk C: has less than 10 GB free."},
+                ),
+            },
+            {
+                "agent_id": "agent-host-box3", "agent": "host-box3-host", "marked_at": "2026-11-01T00:00:00Z",
+                "received_at": None, "snapshot": None,
+            },
+        ]
+        self._send_json(HTTPStatus.OK, {"now": stamp(now), "hosts": hosts})
 
     def _get_channels(self) -> None:
         if not self._require_mobile():

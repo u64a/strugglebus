@@ -56,6 +56,11 @@ Version 1.8 brings the phone in line with the Windows app:
   quoted text is not sent as a mention.
 - **Enroll**: the Admin tab can enroll an agent, a service principal or another device. It is
   authorized by the phone's biometric or screen lock, and the secret is shown once.
+- **Hosts**: a tab with one card per worker host, as the Windows app's Hosts page shows it: ONLINE or
+  not reporting since when (from the bus's clock), its state in words, workers in use and what each
+  is running, its release and agent programs, any problem, and memory and disk free. It refreshes
+  when opened and every half minute while showing, never in the background, and only looks: nothing
+  on it changes a host. It needs StruggleBus 0.2.74 or later.
 - **Block an agent**: the Admin tab lists no agents until you type part of a name or host in its
   search box. Names that start with what you typed come first, and at most 50 are shown.
 

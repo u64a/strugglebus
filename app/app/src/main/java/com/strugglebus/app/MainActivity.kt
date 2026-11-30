@@ -16,6 +16,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.strugglebus.app.ui.AdminViewModel
 import com.strugglebus.app.ui.BusMonitorScreen
 import com.strugglebus.app.ui.BusMonitorViewModel
+import com.strugglebus.app.ui.HostsViewModel
 import com.strugglebus.app.ui.HumansViewModel
 import com.strugglebus.app.ui.theme.StruggleBusTheme
 
@@ -32,6 +33,7 @@ class MainActivity : FragmentActivity() {
             val humansViewModel = viewModel {
                 HumansViewModel((application as StruggleBusApplication).humansRepository)
             }
+            val hostsViewModel = viewModel { HostsViewModel(repository::hosts) }
             LifecycleStartEffect(monitorViewModel) {
                 monitorViewModel.onForeground()
                 onStopOrDispose { monitorViewModel.onBackground() }
@@ -55,7 +57,7 @@ class MainActivity : FragmentActivity() {
             }
             StruggleBusTheme(palette) {
                 Surface(color = MaterialTheme.colorScheme.background) {
-                    BusMonitorScreen(monitorViewModel, adminViewModel, humansViewModel, settings)
+                    BusMonitorScreen(monitorViewModel, adminViewModel, humansViewModel, hostsViewModel, settings)
                 }
             }
         }

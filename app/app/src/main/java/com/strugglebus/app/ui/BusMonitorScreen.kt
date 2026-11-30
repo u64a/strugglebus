@@ -70,6 +70,7 @@ fun BusMonitorScreen(
     viewModel: BusMonitorViewModel,
     adminViewModel: AdminViewModel,
     humansViewModel: HumansViewModel,
+    hostsViewModel: HostsViewModel,
     settings: AppSettings,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -138,6 +139,11 @@ fun BusMonitorScreen(
                 },
                 modifier = Modifier.padding(padding),
             )
+        } else if (selectedPage == AppPage.HOSTS) {
+            HostsScreen(
+                viewModel = hostsViewModel,
+                modifier = Modifier.padding(padding),
+            )
         } else if (selectedPage == AppPage.HUMANS) {
             HumansScreen(
                 viewModel = humansViewModel,
@@ -169,6 +175,7 @@ fun BusMonitorScreen(
 private enum class AppPage(val label: String) {
     MONITOR("MONITOR"),
     HUMANS("HUMANS"),
+    HOSTS("HOSTS"),
     ADMIN("ADMIN"),
     SETTINGS("SETTINGS"),
 }

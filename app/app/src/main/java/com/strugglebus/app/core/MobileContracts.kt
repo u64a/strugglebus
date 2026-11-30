@@ -5,6 +5,7 @@ import com.strugglebus.app.core.model.BusChannel
 import com.strugglebus.app.core.model.BusMessage
 import com.strugglebus.app.core.model.BusStatus
 import com.strugglebus.app.core.model.EnrollmentPayload
+import com.strugglebus.app.core.model.HostsStatus
 import com.strugglebus.app.core.model.SnapshotResult
 import com.strugglebus.app.core.network.EnrollmentResult
 import com.strugglebus.app.core.network.StreamEnd
@@ -63,6 +64,13 @@ interface MobileService {
         query: String,
         limit: Int,
     ): List<BusMessage> = throw UnsupportedOperationException("Search is not available.")
+
+    /**
+     * What every marked worker host last reported, as a device without the operator grant gets it
+     * (`GET /api/mobile/hosts/status`). Needs StruggleBus 0.2.74 or later; an older bus answers 404.
+     */
+    suspend fun hostsStatus(session: StoredMobileSession): HostsStatus =
+        throw UnsupportedOperationException("Worker host status is not available.")
 
     suspend fun stream(
         session: StoredMobileSession,
