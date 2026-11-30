@@ -55,6 +55,7 @@ from strugglebus.routes.schemas import (
     MobileLogEntry,
     MobileLogResponse,
     MobileManagedAgentResponse,
+    MobileManagedAgentWithCreatorResponse,
     MobileManagedDeviceResponse,
     MobileManagedServicePrincipalResponse,
     MobileServicePrincipalControlRequest,
@@ -485,6 +486,51 @@ def add_mobile_admin_routes(router: APIRouter) -> None:
         except DomainValidationError as error:
             raise HTTPException(status_code=422, detail=str(error)) from None
         return [_agent_response(agent) for agent in agents]
+
+    @router.post(
+        "/api/mobile/admin/agents",
+        response_model=list[MobileManagedAgentWithCreatorResponse],
+    )
+    async def mobile_admin_agents_with_creators(
+        request: Request,
+        payload: MobileGrantRequest,
+        response: Response,
+        state: Annotated[
+            str, Query(pattern="^(managed|enabled|blocked|retired|all)$")
+        ] = "managed",
+        after: Annotated[str | None, Query(min_length=1, max_length=128)] = None,
+        limit: Annotated[int, Query(ge=1, le=200)] = 200,
+    ) -> list[MobileManagedAgentWithCreatorResponse]:
+        """The GET's roster, with who created each agent, for an administrator.
+
+        A read, sent as a POST so the grant travels in the body and never in an
+        address or a header that a log might keep. Both creator fields are null
+        for an agent with no record of who created it.
+        """
+
+        identity = _identity(request)
+        await _require_write_grant(request, identity, payload.grant_secret)
+        _secret_response_headers(response)
+        try:
+            rows = await asyncio.to_thread(
+                functools.partial(
+                    request.app.state.agent_service.list_managed_agents_with_creators,
+                    state=state, after_name=after, limit=limit,
+                    require_access=False,
+                )
+            )
+        except DomainValidationError as error:
+            raise HTTPException(status_code=422, detail=str(error)) from None
+        except StorageError as error:
+            raise HTTPException(status_code=503, detail=str(error)) from None
+        return [
+            MobileManagedAgentWithCreatorResponse(
+                **_agent_response(agent).model_dump(),
+                creator_principal_type=creator_type,
+                creator_principal_id=creator_id,
+            )
+            for agent, creator_type, creator_id in rows
+        ]
 
     @router.get(
         "/api/mobile/admin/devices",

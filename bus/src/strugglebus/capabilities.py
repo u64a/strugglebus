@@ -180,6 +180,8 @@ ROUTE_CAPABILITIES: dict[tuple[str, str], str] = {
     # The control routes restore or mint authority as well as narrowing it;
     # the owner allowed that, and the write grant is their authorisation.
     ("GET", "/api/mobile/admin/agents"): MOBILE_READ,
+    # Who created each agent is for the operator: the grant travels in the body.
+    ("POST", "/api/mobile/admin/agents"): MOBILE_WRITE,
     ("GET", "/api/mobile/admin/devices"): MOBILE_READ,
     ("GET", "/api/mobile/admin/service-principals"): MOBILE_READ,
     ("GET", "/api/mobile/admin/logs"): MOBILE_READ,

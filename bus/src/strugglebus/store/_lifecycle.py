@@ -28,6 +28,7 @@ from strugglebus.models import (
 )
 from strugglebus.store._common import (
     SYSTEM_AUTHOR_IDS,
+    _AGENT_CREATOR_SELECT,
     _AGENT_SELECT,
     _CREDENTIAL_SELECT,
     _DUMMY_KEY_HASH,
@@ -235,6 +236,32 @@ class LifecycleMixin:
         self, *, state: str = "managed", after_name: str | None = None,
         limit: int = 100, require_access: bool = True,
     ) -> tuple[Agent, ...]:
+        rows = self._managed_agent_rows(
+            _AGENT_SELECT, state=state, after_name=after_name, limit=limit,
+            require_access=require_access,
+        )
+        return tuple(_agent_from_row(row) for row in rows)
+
+    def list_managed_agents_with_creators(
+        self, *, state: str = "managed", after_name: str | None = None,
+        limit: int = 100, require_access: bool = True,
+    ) -> tuple[tuple[Agent, str | None, str | None], ...]:
+        """The managed roster, each agent with who created it, or None twice
+        when there is no provenance record. One query, whatever the page size."""
+
+        rows = self._managed_agent_rows(
+            _AGENT_CREATOR_SELECT, state=state, after_name=after_name, limit=limit,
+            require_access=require_access,
+        )
+        return tuple(
+            (_agent_from_row(row), row["creator_principal_type"], row["creator_principal_id"])
+            for row in rows
+        )
+
+    def _managed_agent_rows(
+        self, select: str, *, state: str, after_name: str | None, limit: int,
+        require_access: bool,
+    ) -> list[sqlite3.Row]:
         filters = {
             "managed": "revoked_at IS NULL",
             "enabled": "revoked_at IS NULL AND blocked_at IS NULL",
@@ -249,12 +276,11 @@ class LifecycleMixin:
         with self._read_transaction() as connection:
             if require_access:
                 _require_agent_access(connection)
-            rows = connection.execute(
-                _AGENT_SELECT + " WHERE " + filters[state]
+            return connection.execute(
+                select + " WHERE " + filters[state]
                 + " AND id NOT IN (?, ?) AND name > ? ORDER BY name LIMIT ?",
                 (*SYSTEM_AUTHOR_IDS, after_name or "", limit),
             ).fetchall()
-        return tuple(_agent_from_row(row) for row in rows)
 
     def list_agent_lifecycle_events(
         self, agent_id: str, *, after_seq: int = 0, limit: int = 100,

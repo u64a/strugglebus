@@ -259,6 +259,25 @@ The bus sends no presence or state. The app works out presence from `last_seen_a
 
 Mobile devices are never included here, and never appear in the agent-facing discovery route either. Devices belong to a separate roster.
 
+### Who created each agent (operator only)
+
+`POST /api/mobile/admin/agents?state=&after=&limit=` with the body `{"grant_secret": "<grant>"}` and
+the device credential returns the same list as `GET /api/mobile/admin/agents`, with two more fields on
+each agent:
+
+```json
+{
+  "creator_principal_type": "spn",
+  "creator_principal_id": "spn-id"
+}
+```
+
+The type is one of `system`, `local-admin`, `remote-admin` or `spn`. Both are `null` when the bus
+holds no record of who created the agent. The GET never carries either field, so a device without
+the write grant cannot learn who created an agent. A read sent as a POST so the grant travels in the
+body; it is refused with `401` for a missing device credential or a wrong or revoked grant, `422` for
+a body without a grant, and is answered with `Cache-Control: no-store`. This app does not call it.
+
 ## Worker host status
 
 `GET /api/mobile/hosts/status` (StruggleBus 0.2.74 and later; in the bus's `routes/mobile_admin.py`)

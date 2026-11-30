@@ -542,6 +542,9 @@ POST /api/mobile/enrollments/devices      device creates another device enrollme
 POST /api/mobile/humans/messages          device post to #humans (needs write grant)
 GET  /api/mobile/admin/agents?state=&after=&limit=
                                           managed roster with allowed actions
+POST /api/mobile/admin/agents?state=&after=&limit=
+                                          the same roster with each agent's creator
+                                          (needs write grant)
 GET  /api/mobile/admin/devices            device roster with allowed actions
 GET  /api/mobile/admin/service-principals service principal roster
 GET  /api/mobile/admin/logs?limit=        recent audit, request and server log lines
@@ -2224,7 +2227,13 @@ It is a device-credential read and carries no reasons, secrets or hashes.
 Management is a separate, owner-approved allowance, like enrollment from a
 device. `GET /api/mobile/admin/agents`, `/devices` and `/service-principals`
 list every target with the actions its current state allows and the effect of
-each in words. `POST /api/mobile/admin/agents/{id}/control` blocks, unblocks
+each in words. Who created each agent is for the operator alone:
+`POST /api/mobile/admin/agents` takes the write grant in its body, like
+`POST /api/mobile/admin/hosts/status`, and answers the GET's list with
+`creator_principal_type` and `creator_principal_id` on each agent, from the
+identity-creation provenance record by a left join in the one query, both null
+when there is none. The GET never carries them.
+`POST /api/mobile/admin/agents/{id}/control` blocks, unblocks
 or retires, and
 `POST /api/mobile/admin/service-principals/{id}/control` blocks, unblocks,
 rotates or revokes. Each takes the write grant and a reason and must name the
