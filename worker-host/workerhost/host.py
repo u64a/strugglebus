@@ -27,6 +27,7 @@ from . import engineupdate
 from . import commands as commands_mod
 from . import signin as signin_mod
 from . import claudesignin as claudesignin_mod
+from . import enginefail as enginefail_mod
 from . import sealed as sealed_mod
 from . import engines as engines_mod
 from . import models as models_mod
@@ -158,6 +159,17 @@ def save_pins(cfg: Config, coordinator: Pin | None = None, host: Pin | None = No
     atomic_write_json(path, data)
     creds.owner_only(path)
 
+
+
+def tail_text(path: Path, limit: int) -> str:
+    """The last limit bytes of a text file, decoded leniently; empty if it can't be read."""
+    try:
+        with open(path, "rb") as fh:
+            fh.seek(0, os.SEEK_END)
+            fh.seek(max(0, fh.tell() - limit))
+            return fh.read().decode("utf-8", "replace")
+    except OSError:
+        return ""
 
 @dataclass
 class Pending:
@@ -526,7 +538,11 @@ class Host:
                                                  engines_mod.Engines(self.cfg.default_engine, self.cfg.claude),
                                                  token=self.signin_store.has(claudesignin_mod.TOKEN_NAME)))
             self._engines_cache = cached
-        return list(cached[1])
+        return self.without_signed_out(list(cached[1]))
+
+    def without_signed_out(self, engines: list[str]) -> list[str]:
+        """Copilot said it isn't signed in (engine_failure): no Copilot task until a sign-in succeeds (B-89)."""
+        return [e for e in engines if not (e == "ghcp" and getattr(self, "ghcp_signed_out", False))]
 
     def current_models(self) -> models_mod.Models:
         return models_mod.Models(self.cfg.default_model, tuple(self.cfg.allowed_models), tuple(self.cfg.denied_models))
@@ -1325,6 +1341,8 @@ class Host:
         # whether its branch is pushed (prox-manager 30164): `pushed` is left out, as on timed-out and interrupted.
         # A clean finish is checked, and then cleanup's, as before.
         extra = self.save_wip(task_id, run, "exit", clean=code == 0) or {}
+        if code != 0 and getattr(run, "engine", "ghcp") == "ghcp":
+            extra.update(self.engine_failure(task_id, run))
         if code == 0:
             try:
                 ahead = cleanup.unpushed(Path(self.cfg.workers_root) / run.worker, self.cfg.git_exe)
@@ -1338,6 +1356,38 @@ class Host:
                          model=run.model, engine=getattr(run, "engine", "ghcp"), ghcp=self.ghcp_version or "?",
                          project=getattr(run, "project", "") or "-", **extra, **spent)
         self.end(task_id, run, kind, code, spent)
+
+    def copilot_signed_in_again(self) -> None:
+        """A Copilot sign-in that succeeded (the sign-in-copilot command) makes the engine usable again (B-89). A sign-in
+        made by hand at the machine takes effect when the host restarts."""
+        a = self.signins.current
+        if getattr(self, "ghcp_signed_out", False) and a is not None and a.tool == "copilot" and a.state == "done":
+            self.ghcp_signed_out = False
+            self._engines_cache = None
+            self.log("engine-usable", engine="ghcp", reason="signed-in")
+
+    def engine_failure(self, task_id: str, run) -> dict:
+        """Why a Copilot worker failed, when Copilot itself says (enginefail; B-89). A sign-in failure makes the engine
+        unusable here until a Copilot sign-in succeeds; a refused model fails only this task. Envelope keys, or {}."""
+        worker_log = tail_text(Path(run.log), 8192)
+        copilot_log = ""
+        logs = Path.home() / ".copilot" / "logs"
+        try:
+            newest = max((p for p in logs.glob("process-*.log") if p.stat().st_mtime >= run.started - 5),
+                         key=lambda p: p.stat().st_mtime, default=None)
+        except OSError:
+            newest = None
+        if newest is not None:
+            copilot_log = tail_text(newest, 65536)
+        found = enginefail_mod.classify(worker_log, copilot_log)
+        if not found:
+            return {}
+        kind, model = found
+        self.log("engine-refused", task_id=task_id, worker=run.worker, reason=kind, model=model or "-")
+        if kind == "engine-sign-in":
+            self.ghcp_signed_out = True
+            self._engines_cache = None
+        return {"failure": kind, **({"failure_model": model} if model else {})}
 
     def save_wip(self, task_id: str, run, why: str, clean: bool = False) -> dict | None:
         """B-64: the host never stages, commits or pushes what a worker left behind, and runs no git command in its
@@ -1542,7 +1592,8 @@ class Host:
         """What the App's hosts page needs (docs/app-host-integration.md section 1), from what the host already has."""
         inst = update_mod.installed(self.app_dir)
         usable = set(self.available_engines())
-        engines = [{"name": "ghcp", "version": self.ghcp_version, "signed_in": None, "usable": "ghcp" in usable,
+        engines = [{"name": "ghcp", "version": self.ghcp_version,
+                    "signed_in": False if getattr(self, "ghcp_signed_out", False) else None, "usable": "ghcp" in usable,
                     "default": self.cfg.default_engine == "ghcp", "installed": bool(engines_mod.resolve(
                         self.cfg.copilot_exe))}]
         if self.cfg.claude is not None:
@@ -2517,6 +2568,7 @@ class Host:
         self.flush_outbox()
         self.heartbeat_if_due()
         self.signins.poll(time.time())
+        self.copilot_signed_in_again()
         self.status_if_changed()
         self.push_status_if_due()
         self.track_problem()
