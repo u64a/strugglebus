@@ -87,7 +87,7 @@ internal static partial class HostEnrolFile
     private static string? SignerProblem(IReadOnlyList<string> signers)
     {
         if (signers.Any(signer => !Signer().IsMatch(signer))) return "A signer line is not a valid allowed_signers line for the site's two namespaces.";
-        return signers.Count >= MinSigners ? null : "A site needs a hardware key registered before a host can be added. Set one up on Admin, Security.";
+        return signers.Count >= MinSigners ? null : "A site needs a hardware key registered before a host can be added. Set one up on Admin, Signing keys.";
     }
 
     private static string? SourceProblem(HostEnrolData data)

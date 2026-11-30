@@ -91,7 +91,7 @@ internal static class AddHostLogic
     private static string? AuditProblem(string reason, bool hasGrant)
     {
         if (reason.Trim().Length == 0) return "Enter an audit reason.";
-        return hasGrant ? null : "Save operator access on the Access and freeze tab before adding a host.";
+        return hasGrant ? null : "Save operator access on Admin, Access and freeze before adding a host.";
     }
 
     public static string HelloPrompt(string prefix) => $"Create a one-time code for worker host {prefix}";

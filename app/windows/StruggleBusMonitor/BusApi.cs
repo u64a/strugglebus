@@ -272,7 +272,7 @@ public sealed class BusApi
         return new EnrollmentResult(
             $"Service principal {value.Name}",
             value.CredentialSecret is null
-                ? "The bus had already created this one and will not show its secret again. Rotate it on the Service principals tab if you need a new secret."
+                ? "The bus had already created this one and will not show its secret again. Rotate it on Admin, Service principals if you need a new secret."
                 : $"It can create short-lived worker agents named {value.AgentNamePrefix}-*. This credential is shown once.",
             value.CredentialSecret);
     }

@@ -150,7 +150,7 @@ public sealed class HostsPageLogicTests
         var silent = HostsPageLogic.Card(Report(receivedAt: "2026-11-27T01:00:00Z"), Now);
         var waiting = HostsPageLogic.Card(new HostReport("a", "h", null, null), Now);
 
-        Assert.Equal("No worker hosts are marked on this bus yet. Mark one on Admin, Worker hosts.", HostsPageLogic.Summary([], whole: true));
+        Assert.Equal("No worker hosts are marked on this bus yet. Mark one on Admin, Hosts.", HostsPageLogic.Summary([], whole: true));
         Assert.Equal("1 host. 1 is taking work, 1 is busy. None need a look.", HostsPageLogic.Summary([online], whole: true));
         Assert.Equal("3 hosts. 1 is taking work, 1 is busy. 2 need a look.", HostsPageLogic.Summary([online, silent, waiting], whole: true));
         Assert.Equal(

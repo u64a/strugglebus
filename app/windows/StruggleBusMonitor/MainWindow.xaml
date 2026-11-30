@@ -568,8 +568,20 @@
                         </Grid>
                     </ScrollViewer>
 
-                    <!-- Admin -->
-                    <ScrollViewer x:Name="AdminPage" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
+                    <!-- Admin: a grouped list down the side chooses the panel; on a narrow window it becomes a drop-down above the panel -->
+                    <Grid x:Name="AdminPage" Visibility="Collapsed" SizeChanged="AdminPage_SizeChanged">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <Border x:Name="AdminNavSide" Width="240" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,1,0">
+                        <ListBox x:Name="AdminNavList" Style="{StaticResource AdminNavList}" Padding="0,8" AutomationProperties.Name="Admin sections" SelectionChanged="AdminNav_SelectionChanged">
+                            <ListBox.GroupStyle>
+                                <GroupStyle HeaderTemplate="{StaticResource AdminNavGroupHeader}"/>
+                            </ListBox.GroupStyle>
+                        </ListBox>
+                    </Border>
+                    <ScrollViewer x:Name="AdminScroll" Grid.Column="1" VerticalScrollBarVisibility="Auto">
                         <ScrollViewer.Resources>
                             <DataTemplate x:Key="AdminRowTemplate">
                                 <Border BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" Padding="2,10">
@@ -618,7 +630,8 @@
                             </DataTemplate>
                         </ScrollViewer.Resources>
                         <StackPanel MaxWidth="940" Margin="28,22">
-                            <TextBlock Text="Admin" FontSize="22" FontWeight="SemiBold"/>
+                            <TextBlock x:Name="AdminWhere" Style="{StaticResource MutedText}"/>
+                            <TextBlock x:Name="AdminPlaceTitle" FontSize="22" FontWeight="SemiBold" Margin="0,4,0,0" AutomationProperties.HeadingLevel="Level1"/>
                             <TextBlock Text="The operator console. Every change is reviewed here and approved with Windows Hello before it runs, and is recorded on the bus with your reason." Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,6,0,14"/>
 
                             <Border x:Name="SetupPanel" Style="{StaticResource Card}" Visibility="Collapsed">
@@ -642,18 +655,11 @@
                                 </StackPanel>
                             </Border>
 
-                            <WrapPanel Margin="0,0,0,14">
-                                <RadioButton x:Name="AdminTabAgents" GroupName="AdminTab" Content="Agents" IsChecked="True" Style="{StaticResource SegItem}" Checked="AdminTab_Checked"/>
-                                <RadioButton x:Name="AdminTabDevices" GroupName="AdminTab" Content="Devices" Style="{StaticResource SegItem}" Margin="-1,0,0,0" Checked="AdminTab_Checked"/>
-                                <RadioButton x:Name="AdminTabSpn" GroupName="AdminTab" Content="Service principals" Style="{StaticResource SegItem}" Margin="-1,0,0,0" Checked="AdminTab_Checked"/>
-                                <RadioButton x:Name="AdminTabHosts" GroupName="AdminTab" Content="Worker hosts" Style="{StaticResource SegItem}" Margin="-1,0,0,0" Checked="AdminTab_Checked"/>
-                                <RadioButton x:Name="AdminTabAddHost" GroupName="AdminTab" Content="Add a host" Style="{StaticResource SegItem}" Margin="-1,0,0,0" Checked="AdminTab_Checked"/>
-                                <RadioButton x:Name="AdminTabFleet" GroupName="AdminTab" Content="Who may task the hosts" Style="{StaticResource SegItem}" Margin="-1,0,0,0" Checked="AdminTab_Checked"/>
-                                <RadioButton x:Name="AdminTabSecurity" GroupName="AdminTab" Content="Security" Style="{StaticResource SegItem}" Margin="-1,0,0,0" Checked="AdminTab_Checked"/>
-                                <RadioButton x:Name="AdminTabEnroll" GroupName="AdminTab" Content="Enroll" Style="{StaticResource SegItem}" Margin="-1,0,0,0" Checked="AdminTab_Checked"/>
-                                <RadioButton x:Name="AdminTabAccess" GroupName="AdminTab" Content="Access and freeze" Style="{StaticResource SegItem}" Margin="-1,0,0,0" Checked="AdminTab_Checked"/>
-                                <RadioButton x:Name="AdminTabExport" GroupName="AdminTab" Content="Export" Style="{StaticResource SegItem}" Margin="-1,0,0,0" Checked="AdminTab_Checked"/>
-                            </WrapPanel>
+                            <ComboBox x:Name="AdminNavDrop" Style="{StaticResource AdminDrop}" Visibility="Collapsed" Margin="0,0,0,14" AutomationProperties.Name="Admin section" SelectionChanged="AdminNav_SelectionChanged">
+                                <ComboBox.GroupStyle>
+                                    <GroupStyle HeaderTemplate="{StaticResource AdminNavGroupHeader}"/>
+                                </ComboBox.GroupStyle>
+                            </ComboBox>
 
                             <Border x:Name="AdminResultPanel" Visibility="Collapsed" Background="{DynamicResource AccentSoft}" BorderBrush="{DynamicResource Accent}" BorderThickness="1" CornerRadius="6" Padding="14" Margin="0,0,0,14">
                                 <TextBlock x:Name="AdminResult" TextWrapping="Wrap"/>
@@ -699,7 +705,7 @@
                                         <TextBlock Text="DEVICES" Style="{StaticResource Label}" VerticalAlignment="Center"/>
                                     </DockPanel>
                                     <TextBlock x:Name="AdminDevicesSummary" Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,8,0,0"/>
-                                    <TextBlock Text="Phones and PCs enrolled to watch and operate the bus. Revoking is permanent and the label cannot be reused. Revoking this PC signs it out. Add a device on the Enroll tab." Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,4,0,6"/>
+                                    <TextBlock Text="Phones and PCs enrolled to watch and operate the bus. Revoking is permanent and the label cannot be reused. Revoking this PC signs it out. Add a device on Enroll someone new." Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,4,0,6"/>
                                     <ItemsControl x:Name="AdminDeviceList" ItemTemplate="{StaticResource AdminRowTemplate}" Focusable="False"/>
                                 </StackPanel>
                             </Border>
@@ -789,7 +795,7 @@
                                     </WrapPanel>
                                     <CheckBox x:Name="HostDedicated" Content="Create a dedicated Windows account for the host (recommended)" IsChecked="True" Style="{StaticResource Check}" Margin="0,14,0,0"/>
                                     <TextBlock Text="Without it, the host's workers run as the person who installs it and can reach everything that person can." Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,4,0,0"/>
-                                    <TextBlock Text="The new host is told to trust the site's hardware keys, which are set up on Admin, Security. At least one must be registered there first." Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,14,0,0"/>
+                                    <TextBlock Text="The new host is told to trust the site's hardware keys, which are set up on Admin, Signing keys. At least one must be registered there first." Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,14,0,0"/>
                                     <TextBlock Text="Repository locations the host may work in (one per line)" Style="{StaticResource FieldLabel}"/>
                                     <TextBox x:Name="HostRemotes" LostFocus="HostRemotes_LostFocus" MinHeight="40" MaxHeight="120" AcceptsReturn="True" TextWrapping="NoWrap" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto" FontFamily="{StaticResource Mono}" FontSize="12" VerticalContentAlignment="Top" Tag="https://github.com/your-org/"/>
                                     <TextBlock Text="Where the host reads its fleet from" Style="{StaticResource FieldLabel}"/>
@@ -1016,6 +1022,7 @@
                             </Border>
                         </StackPanel>
                     </ScrollViewer>
+                    </Grid>
                 </Grid>
 
                 <!-- Settings (available before enrollment too) -->

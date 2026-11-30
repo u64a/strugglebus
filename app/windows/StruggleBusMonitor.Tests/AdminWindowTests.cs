@@ -3,6 +3,8 @@ using System.Text;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Data;
+using System.Windows.Input;
 
 namespace StruggleBusMonitor.Tests;
 
@@ -57,6 +59,9 @@ public class AdminWindowTests(StaWindowAdminFixture sta)
             throw;
         }
     }
+
+    private static AdminNavItem NavItem(MainWindow window, AdminPlace place) =>
+        ((System.Collections.IEnumerable)window.AdminNavList.ItemsSource).Cast<AdminNavItem>().Single(item => item.Place == place);
 
     private static List<AdminRow> Rows(ItemsControl list) => ((IEnumerable<AdminRow>)list.ItemsSource).ToList();
 
@@ -141,7 +146,7 @@ public class AdminWindowTests(StaWindowAdminFixture sta)
         var window = scene.Window;
         Assert.Equal(Visibility.Collapsed, window.AdminHostsPanel.Visibility);
 
-        window.AdminTabHosts.IsChecked = true;
+        window.ShowAdminPlace(AdminPlace.Hosts);
         StaWindowAdminScene.Until(() => window.AdminHostsSummary.Text.Length > 0, "the worker hosts");
 
         Assert.Equal(Visibility.Visible, window.AdminHostsPanel.Visibility);
@@ -152,12 +157,14 @@ public class AdminWindowTests(StaWindowAdminFixture sta)
         Assert.Equal("1 of 2 workers busy  ·  version 1.4.0  ·  claude signed in  ·  runs as sbworker", rows[1].Meta);
         Assert.Equal(HostsLogic.WarningText("not-dedicated"), rows[1].Alerts);
         Assert.Equal("2 hosts, 1 not responding, 1 needing attention.", window.AdminHostsSummary.Text);
+        Assert.Equal(("2 need a look", true), (NavItem(window, AdminPlace.Hosts).Figure, NavItem(window, AdminPlace.Hosts).IsWarning));
         Assert.All(rows, row => Assert.False(row.HasJoined));
         Assert.Contains(scene.Bus.RequestsTo("GET /api/mobile/snapshot"), request => request.Query == "limit=20&agent=host-lab2-host");
 
         scene.Bus.AgentsJson = "[]";
         StaWindowAdminScene.ClickAndWait(window.AdminHostsReload);
         Assert.Equal("No worker hosts yet. A host appears here once it has joined the bus.", window.AdminHostsSummary.Text);
+        Assert.Equal(("0", false), (NavItem(window, AdminPlace.Hosts).Figure, NavItem(window, AdminPlace.Hosts).IsWarning));
     });
 
     [Fact]
@@ -171,7 +178,7 @@ public class AdminWindowTests(StaWindowAdminFixture sta)
         });
         var window = scene.Window;
 
-        window.AdminTabHosts.IsChecked = true;
+        window.ShowAdminPlace(AdminPlace.Hosts);
         StaWindowAdminScene.Until(() => window.AdminHostsSummary.Text.Length > 0, "the worker hosts");
 
         var row = Assert.Single((IEnumerable<HostRow>)window.AdminHostList.ItemsSource);
@@ -185,7 +192,7 @@ public class AdminWindowTests(StaWindowAdminFixture sta)
             bus.AgentsJson = """[{"id":"a1","name":"host-office1-host","description":"","host":"office1","last_seen_at":null}]""");
         var window = scene.Window;
 
-        window.AdminTabHosts.IsChecked = true;
+        window.ShowAdminPlace(AdminPlace.Hosts);
         StaWindowAdminScene.Until(() => window.AdminHostsSummary.Text.Length > 0, "the worker hosts");
 
         var row = Assert.Single((IEnumerable<HostRow>)window.AdminHostList.ItemsSource);
@@ -199,7 +206,7 @@ public class AdminWindowTests(StaWindowAdminFixture sta)
 
     private static void FillAddHost(MainWindow window)
     {
-        window.AdminTabAddHost.IsChecked = true;
+        window.ShowAdminPlace(AdminPlace.AddHost);
         window.HostName.Text = "Office1";
         window.HostSigners.Text = HostSignerLines;
         window.HostRemotes.Text = "https://github.com/acme/";
@@ -350,7 +357,7 @@ public class AdminWindowTests(StaWindowAdminFixture sta)
 
         Press(scene.Window.AdminReload_Click);
 
-        Assert.Equal("No service principals. Create one on the Enroll tab.", scene.Window.AdminSpnSummary.Text);
+        Assert.Equal("No service principals. Create one on Enroll someone new.", scene.Window.AdminSpnSummary.Text);
         Assert.Equal(2, scene.Bus.RequestsTo("GET /api/mobile/admin/agents").Count);
     });
 
@@ -359,24 +366,91 @@ public class AdminWindowTests(StaWindowAdminFixture sta)
     {
         using var scene = OpenAdmin();
         var window = scene.Window;
-        (RadioButton Tab, FrameworkElement Panel, bool SharesReason)[] tabs =
+        (AdminPlace Place, FrameworkElement Panel, bool SharesReason)[] tabs =
         [
-            (window.AdminTabDevices, window.AdminDevicesPanel, true),
-            (window.AdminTabSpn, window.AdminSpnPanel, true),
-            (window.AdminTabEnroll, window.AdminEnrollPanel, false),
-            (window.AdminTabAccess, window.AdminAccessPanel, true),
-            (window.AdminTabExport, window.AdminExportPanel, false),
-            (window.AdminTabAgents, window.AdminAgentsPanel, true)
+            (AdminPlace.Devices, window.AdminDevicesPanel, true),
+            (AdminPlace.ServicePrincipals, window.AdminSpnPanel, true),
+            (AdminPlace.Enroll, window.AdminEnrollPanel, false),
+            (AdminPlace.Access, window.AdminAccessPanel, true),
+            (AdminPlace.Export, window.AdminExportPanel, false),
+            (AdminPlace.Agents, window.AdminAgentsPanel, true)
         ];
 
-        foreach (var (tab, panel, sharesReason) in tabs)
+        foreach (var (place, panel, sharesReason) in tabs)
         {
-            tab.IsChecked = true;
+            window.ShowAdminPlace(place);
 
             Assert.All(tabs, other => Assert.Equal(other.Panel == panel ? Visibility.Visible : Visibility.Collapsed, other.Panel.Visibility));
             Assert.Equal(sharesReason ? Visibility.Visible : Visibility.Collapsed, window.AdminReasonCard.Visibility);
         }
         Assert.Single(scene.Bus.RequestsTo("GET /api/mobile/admin/agents"));
+    });
+
+    // ---- The list down the side ---------------------------------------------------------------
+
+    [Fact]
+    public void TheListShowsTheGroupsInOrderWithWhatTheAppAlreadyKnows() => sta.Run(() =>
+    {
+        using var scene = OpenAdmin();
+        var window = scene.Window;
+        var view = (System.ComponentModel.ICollectionView)window.AdminNavList.ItemsSource;
+
+        Assert.Equal(AdminNavLogic.Groups(), view.Groups.Cast<CollectionViewGroup>().Select(group => (string)group.Name));
+        Assert.Equal(KeyboardNavigationMode.Once, KeyboardNavigation.GetTabNavigation(window.AdminNavList));
+        Assert.Equal(AdminPlace.Agents, window.ChosenAdminPlace);
+        Assert.Equal("Admin > Who is on the bus", window.AdminWhere.Text);
+        Assert.Equal("Agents", window.AdminPlaceTitle.Text);
+        // One agent is enabled and one retired; both devices and the one service principal are listed.
+        Assert.Equal("1", NavItem(window, AdminPlace.Agents).Figure);
+        Assert.Equal("Devices, 2", NavItem(window, AdminPlace.Devices).AutomationName);
+        Assert.Equal("1", NavItem(window, AdminPlace.ServicePrincipals).Figure);
+        Assert.Equal(FleetPublishLogic.Signers(window.HostSigners.Text).Count.ToString(), NavItem(window, AdminPlace.SigningKeys).Figure);
+        // Nothing is known yet about the hosts, so they show nothing rather than a zero.
+        Assert.Equal("", NavItem(window, AdminPlace.Hosts).Figure);
+        Assert.Equal("", NavItem(window, AdminPlace.Enroll).Figure);
+    });
+
+    [Fact]
+    public void ChoosingAnItemOpensItsPanelAndTheDropDownFollows() => sta.Run(() =>
+    {
+        using var scene = OpenAdmin();
+        var window = scene.Window;
+
+        window.AdminNavList.SelectedItem = NavItem(window, AdminPlace.Export);
+
+        Assert.Equal(AdminPlace.Export, window.ChosenAdminPlace);
+        Assert.Equal(Visibility.Visible, window.AdminExportPanel.Visibility);
+        Assert.Equal(Visibility.Collapsed, window.AdminAgentsPanel.Visibility);
+        Assert.Equal("Admin > Records", window.AdminWhere.Text);
+        Assert.Same(NavItem(window, AdminPlace.Export), window.AdminNavDrop.SelectedItem);
+
+        // Choosing the same item again changes nothing; the choice stays while the app runs.
+        window.AdminNav_SelectionChanged(window.AdminNavList, null!);
+        window.AdminNav_SelectionChanged(new Button(), null!);
+        window.MonitorNav.IsChecked = true;
+        window.AdminNav.IsChecked = true;
+        Assert.Equal(AdminPlace.Export, window.ChosenAdminPlace);
+    });
+
+    [Fact]
+    public void ANarrowPageSwapsTheListForADropDownThatWorksTheSame() => sta.Run(() =>
+    {
+        using var scene = OpenAdmin();
+        var window = scene.Window;
+
+        window.ShowAdminNavFor(AdminNavLogic.DropDownBelow - 1);
+        Assert.Equal(Visibility.Collapsed, window.AdminNavSide.Visibility);
+        Assert.Equal(Visibility.Visible, window.AdminNavDrop.Visibility);
+
+        window.AdminNavDrop.SelectedItem = NavItem(window, AdminPlace.SigningKeys);
+        Assert.Equal(AdminPlace.SigningKeys, window.ChosenAdminPlace);
+        Assert.Equal(Visibility.Visible, window.AdminSecurityPanel.Visibility);
+        Assert.Equal("Admin > Keeping it safe", window.AdminWhere.Text);
+        Assert.Same(NavItem(window, AdminPlace.SigningKeys), window.AdminNavList.SelectedItem);
+
+        window.ShowAdminNavFor(AdminNavLogic.DropDownBelow);
+        Assert.Equal(Visibility.Visible, window.AdminNavSide.Visibility);
+        Assert.Equal(Visibility.Collapsed, window.AdminNavDrop.Visibility);
     });
 
     [Fact]
@@ -387,7 +461,7 @@ public class AdminWindowTests(StaWindowAdminFixture sta)
         scene.Open();
         var window = scene.Window;
 
-        window.AdminTabDevices.IsChecked = true;
+        window.ShowAdminPlace(AdminPlace.Devices);
         StaWindowAdminScene.Until(() => window.AdminDevicesSummary.Text.Length > 0, "the Admin lists");
 
         Assert.Equal("2 devices.", window.AdminDevicesSummary.Text);
@@ -461,7 +535,7 @@ public class AdminWindowTests(StaWindowAdminFixture sta)
 
         Press(window, ActionOn(window.AdminAgentList, "prox-manager", "block"));
 
-        Assert.Equal("Save operator access on the Access tab first.", scene.Notice);
+        Assert.Equal("Save operator access on Access and freeze first.", scene.Notice);
         Assert.Empty(scene.Platform.Confirmations);
         Assert.Empty(scene.Platform.HelloPrompts);
         Assert.Empty(scene.Bus.RequestsTo("POST /api/mobile/admin/agents/a1/control"));

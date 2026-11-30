@@ -167,7 +167,7 @@ public partial class MainWindow
     internal void HostsAddHost_Click(object sender, RoutedEventArgs e)
     {
         AdminNav.IsChecked = true;
-        AdminTabAddHost.IsChecked = true;
+        ShowAdminPlace(AdminPlace.AddHost);
     }
 
     internal void HostsPage_SizeChanged(object sender, SizeChangedEventArgs e) => LayOutHosts(e.NewSize.Width);

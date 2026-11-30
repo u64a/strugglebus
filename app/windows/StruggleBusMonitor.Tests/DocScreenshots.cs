@@ -234,14 +234,14 @@ public sealed class DocScreenshots(StaWindowAdminFixture sta)
 
             window.AdminNav.IsChecked = true;
             StaWindowAdminScene.Until(() => window.AdminDevicesSummary.Text.Length > 0, "the Admin lists");
-            window.AdminTabSecurity.IsChecked = true;
+            window.ShowAdminPlace(AdminPlace.SigningKeys);
             Save(window, folder, "app-admin-security.png");
 
-            window.AdminTabAddHost.IsChecked = true;
+            window.ShowAdminPlace(AdminPlace.AddHost);
             (window.HostName.Text, window.HostReason.Text) = ("office-pc", "A second PC for the nightly builds");
             Save(window, folder, "app-admin-add-host.png");
 
-            window.AdminTabFleet.IsChecked = true;
+            window.ShowAdminPlace(AdminPlace.WhoMayTask);
             StaWindowAdminScene.Until(() => scene.Bus.RequestsTo(FleetRoute).Count > 0, "the fleet");
             Save(window, folder, "app-admin-fleet.png");
         }

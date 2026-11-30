@@ -338,7 +338,7 @@ internal static class HostsPageLogic
 
     public static string Summary(IReadOnlyCollection<HostCard> cards, bool whole)
     {
-        if (cards.Count == 0) return "No worker hosts are marked on this bus yet. Mark one on Admin, Worker hosts.";
+        if (cards.Count == 0) return "No worker hosts are marked on this bus yet. Mark one on Admin, Hosts.";
         var hosts = HostsListLogic.Counted(cards);
         return whole ? hosts : hosts + " Save operator access on Admin to also see each host's account, warnings and channel.";
     }
