@@ -65,6 +65,7 @@ EVENTS_PATH = "/api/hosts/events"
 EVENTS_MIN_GAP = 5           # the bus takes one call per 5 s per host
 IDENTITY_RETIRE_GAP = 60     # seconds between two idle-identity retires: the SPN's ~10 calls a minute are shared
 IDENTITY_RETRY_SECONDS = 900 # a retire that failed is tried again after this
+GHCP_RETRY_SECONDS = 1800  # after Copilot said it isn't signed in, one task is let through this often (B-89)
 
 
 # Fixed wording: security monitoring may match it. Keep it stable.
@@ -541,7 +542,12 @@ class Host:
         return self.without_signed_out(list(cached[1]))
 
     def without_signed_out(self, engines: list[str]) -> list[str]:
-        """Copilot said it isn't signed in (engine_failure): no Copilot task until a sign-in succeeds (B-89)."""
+        """Copilot said it isn't signed in (engine_failure): no Copilot task for GHCP_RETRY_SECONDS, then one is let
+        through, so a sign-in made by hand at the machine restores it without a command or a restart (prox-manager
+        30446). If that one fails the same way, the block starts again. A sign-in command clears it at once."""
+        if getattr(self, "ghcp_signed_out", False) and time.time() - getattr(self, "ghcp_signed_out_at", 0.0) >= GHCP_RETRY_SECONDS:
+            self.ghcp_signed_out = False
+            self.log("engine-usable", engine="ghcp", reason="retry")
         return [e for e in engines if not (e == "ghcp" and getattr(self, "ghcp_signed_out", False))]
 
     def current_models(self) -> models_mod.Models:
@@ -1370,15 +1376,19 @@ class Host:
         """Why a Copilot worker failed, when Copilot itself says (enginefail; B-89). A sign-in failure makes the engine
         unusable here until a Copilot sign-in succeeds; a refused model fails only this task. Envelope keys, or {}."""
         worker_log = tail_text(Path(run.log), 8192)
+        # Copilot's own log for THIS run only: Copilot names it process-<time>-<its pid>.log, and the host started
+        # Copilot itself, so the pid is this worker's. Another worker's log, or an older one, never decides it
+        # (prox-manager 30446). No match: the worker's own log alone decides.
         copilot_log = ""
-        logs = Path.home() / ".copilot" / "logs"
-        try:
-            newest = max((p for p in logs.glob("process-*.log") if p.stat().st_mtime >= run.started - 5),
-                         key=lambda p: p.stat().st_mtime, default=None)
-        except OSError:
-            newest = None
-        if newest is not None:
-            copilot_log = tail_text(newest, 65536)
+        pid = getattr(getattr(run, "proc", None), "pid", None)
+        if isinstance(pid, int):
+            try:
+                mine = sorted((Path.home() / ".copilot" / "logs").glob(f"process-*-{pid}.log"),
+                              key=lambda p: p.stat().st_mtime)
+            except OSError:
+                mine = []
+            if mine:
+                copilot_log = tail_text(mine[-1], 65536)
         found = enginefail_mod.classify(worker_log, copilot_log)
         if not found:
             return {}
@@ -1386,6 +1396,7 @@ class Host:
         self.log("engine-refused", task_id=task_id, worker=run.worker, reason=kind, model=model or "-")
         if kind == "engine-sign-in":
             self.ghcp_signed_out = True
+            self.ghcp_signed_out_at = time.time()
             self._engines_cache = None
         return {"failure": kind, **({"failure_model": model} if model else {})}
 

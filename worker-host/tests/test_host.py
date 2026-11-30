@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import subprocess
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -472,7 +473,7 @@ def copilot_home(tmp_path, monkeypatch, copilot_log: str, host=None):
     home = tmp_path / "copilot-home"
     logs = home / ".copilot" / "logs"
     logs.mkdir(parents=True)
-    (logs / "process-1-1.log").write_text(copilot_log, encoding="utf-8")
+    (logs / "process-1-4242.log").write_text(copilot_log, encoding="utf-8")   # this worker's Copilot: pid 4242
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
 
 
@@ -484,6 +485,7 @@ def test_a_copilot_worker_that_is_not_signed_in_is_named_and_the_engine_stops(wi
     copilot_home(tmp_path, monkeypatch, host=host, copilot_log="[WARNING] failed to load the SDK session model catalog "
                                         '{"error":"GenericFailure, Session was not created with authentication info"}\n')
     run.log.write_text('Execution failed: Model "claude-opus-5.5" is not available.\n', encoding="utf-8")
+    run.proc = SimpleNamespace(pid=4242)
     run.code = 1
     host.supervise()
     body = run.session.posts[-1]
@@ -507,8 +509,6 @@ def test_one_refused_model_fails_only_that_task(wip, tmp_path, monkeypatch):
 
 
 def test_a_copilot_sign_in_that_succeeds_makes_it_usable_again(host):
-    from types import SimpleNamespace
-
     host.ghcp_signed_out = True
     host.signins.current = SimpleNamespace(tool="copilot", state="done")
     host.copilot_signed_in_again()
@@ -522,3 +522,31 @@ def test_an_ordinary_failure_names_nothing(wip, tmp_path, monkeypatch):
     run.code = 1
     host.supervise()
     assert "failure" not in run.session.posts[-1] and "ghcp" in host.available_engines()
+
+
+def test_another_workers_copilot_log_never_decides_this_run(wip, tmp_path, monkeypatch):
+    """prox-manager 30446: only this attempt's own Copilot log counts. Another worker's log says it isn't signed in,
+    but this worker's (pid 4242) has no such words: only the worker log decides, and it names one model."""
+    host, origin, clone, run = wip
+    copilot_home(tmp_path, monkeypatch, "[INFO] catalog loaded\n", host=host)
+    from pathlib import Path
+    (Path.home() / ".copilot" / "logs" / "process-2-9999.log").write_text(
+        "Session was not created with authentication info\n", encoding="utf-8")
+    run.log.write_text('Execution failed: Model "gpt-9" is not available.\n', encoding="utf-8")
+    run.proc = SimpleNamespace(pid=4242)
+    run.code = 1
+    host.supervise()
+    assert run.session.posts[-1]["failure"] == "engine-model" and "ghcp" in host.available_engines()
+
+
+def test_a_sign_in_block_lets_one_task_through_after_half_an_hour(host, monkeypatch):
+    """A sign-in made by hand at the machine (the Surface can't take a signed command) restores Copilot without a
+    restart: after GHCP_RETRY_SECONDS one task is let through (prox-manager 30446)."""
+    import workerhost.host as host_mod
+
+    host.ghcp_signed_out, host.ghcp_signed_out_at = True, 1000.0
+    monkeypatch.setattr(host_mod.time, "time", lambda: 1000.0 + host_mod.GHCP_RETRY_SECONDS - 1)
+    assert host.without_signed_out(["ghcp", "claude"]) == ["claude"]
+    monkeypatch.setattr(host_mod.time, "time", lambda: 1000.0 + host_mod.GHCP_RETRY_SECONDS)
+    assert host.without_signed_out(["ghcp", "claude"]) == ["ghcp", "claude"]
+    assert "engine-usable engine=ghcp reason=retry" in host_log(host)
