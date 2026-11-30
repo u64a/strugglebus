@@ -468,6 +468,8 @@ def capacity_host(tmp_path, shared_bus, monkeypatch, *, installed_gb, commit_lim
     import workerhost.host as host_mod
 
     monkeypatch.setattr(host_mod.winapi, "installed_memory_gb", lambda: installed_gb)
+    # As on a real host, Copilot is installed: the CI runner has none, and engine-missing would outrank every problem.
+    monkeypatch.setattr(host_mod.engines_mod, "resolve", lambda name: "C:\\copilot.exe")
     monkeypatch.setattr(host_mod.winapi, "memory", lambda: {
         "commit_limit": int(commit_limit_gb * resources.GB), "committed": 2 * resources.GB,
         "free_phys": 12 * resources.GB, "total_phys": int(installed_gb * resources.GB)})
