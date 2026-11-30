@@ -28,8 +28,15 @@ internal enum RestoreResult
     Unreadable
 }
 
-/// <summary>One key from the security key: its short name (or, when it is not the app's, the file the tool wrote) and what happened to it.</summary>
-internal sealed record RestoredKey(string Name, RestoreResult Result);
+/// <summary>
+/// One key from the security key: its short name (or, when it is not the app's, the file the tool
+/// wrote) and what happened to it. <paramref name="OwnName"/> is false for a key the security key
+/// holds no name for, which the app named itself.
+/// </summary>
+internal sealed record RestoredKey(string Name, RestoreResult Result, bool OwnName = true);
+
+/// <summary>The name the app gives a key it reads back, and whether that name was the key's own.</summary>
+internal sealed record ToolName(string Name, bool OwnName);
 
 /// <summary>
 /// Restoring a hardware key's file from the security key itself. The app makes its keys resident,
@@ -52,6 +59,60 @@ internal static class RestoreKeyLogic
     /// application without "ssh:" and the user, each after an underscore.
     /// </summary>
     public static readonly string ToolPrefix = "id_ed25519_sk_rk_" + NewKeyLogic.Application["ssh:".Length..] + "_";
+
+    /// <summary>
+    /// A resident key's user id is 32 bytes. Windows' ssh-keygen fills them with random bytes, then
+    /// writes the user name and a zero byte over the start. When it restores the key it drops the
+    /// zero bytes at the end of the id and names the file after the rest in hex, lower case,
+    /// always: 64 characters, or fewer when the id happens to end in zeros.
+    /// </summary>
+    private const int IdLength = 32;
+
+    /// <summary>The longest name <see cref="NewKeyLogic.NameProblem"/> accepts; hex no longer than this may be a name typed as text.</summary>
+    private const int LongestName = 24;
+
+    /// <summary>What a key with no name of its own is called: this, then the first eight hex characters of its id.</summary>
+    public const string UnnamedPrefix = "key-";
+
+    /// <summary>
+    /// The name to give a key, worked out from the part of the tool's file name after
+    /// <see cref="ToolPrefix"/>, or null when it is not one the app would give. An id in the
+    /// tool's hex, with the zero bytes it dropped put back at the end, holds the name up to its
+    /// first zero byte; when that is not a name the app accepts, the key has none of its own and
+    /// is called <see cref="UnnamedPrefix"/> and the start of its id. Anything else is the name as
+    /// text, which must be one the app accepts.
+    /// </summary>
+    public static ToolName? NameFrom(string written)
+    {
+        if (!IsId(written)) return NewKeyLogic.NameProblem(written) is null ? new(written, OwnName: true) : null;
+        var text = TextBeforeZero(IdOf(written));
+        return text is not null && NewKeyLogic.NameProblem(text) is null ? new(text, OwnName: true) : new(UnnamedPrefix + written[..8], OwnName: false);
+    }
+
+    /// <summary>
+    /// Whole bytes of lower-case hex, longer than any name and no longer than an id. The tool
+    /// writes hex in lower case only, so upper case is not its id and is read as text (which no
+    /// name that long passes). Hex no longer than a name stays the name as text: a key may really
+    /// be called cafe.
+    /// </summary>
+    private static bool IsId(string written) =>
+        written.Length is > LongestName and <= IdLength * 2 && written.Length % 2 == 0 && written.All(char.IsAsciiHexDigitLower);
+
+    /// <summary>The 32 bytes of the id: the hex, then the zero bytes the tool dropped from the end.</summary>
+    private static byte[] IdOf(string written)
+    {
+        var id = new byte[IdLength];
+        Convert.FromHexString(written).CopyTo(id, 0);
+        return id;
+    }
+
+    /// <summary>The bytes before the first zero, as text; null when there is no zero, as then no name ends anywhere.</summary>
+    private static string? TextBeforeZero(byte[] id)
+    {
+        var zero = Array.IndexOf(id, (byte)0);
+        // Latin-1 maps each byte to one character, so a byte outside ASCII can never pass the name rule.
+        return zero < 0 ? null : System.Text.Encoding.Latin1.GetString(id, 0, zero);
+    }
 
     /// <summary>The Windows error for "the operator said no to the permission prompt".</summary>
     public const int PromptRefused = 1223;
@@ -123,6 +184,7 @@ internal static class RestoreKeyLogic
     private static string[] Sentences(IReadOnlyList<RestoredKey> keys) =>
     [
         Sentence(keys, RestoreResult.Restored, names => $"Restored {Keys(Count(keys, RestoreResult.Restored))}: {names}. Each is listed under Keys you already have; it signs nothing until you add it with Add this key."),
+        Sentence([.. keys.Where(key => !key.OwnName)], RestoreResult.Restored, names => $"Made without a name, so this app named the file after the start of the key's id: {names}. To tell which key that is, use its fingerprint, shown in the list."),
         Sentence(keys, RestoreResult.AlreadyHere, names => $"Already here: {names}. The same key's file is already in your .ssh folder, so nothing was changed."),
         Sentence(keys, RestoreResult.NameTaken, names => $"A different key has this name: {names}. A file of that name in your .ssh folder is not this key, so it was left alone and this key was not restored. Move or rename that file, then try again."),
         Others(Count(keys, RestoreResult.NotThisApp)),
