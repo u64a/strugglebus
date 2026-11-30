@@ -10,6 +10,7 @@ import com.strugglebus.app.core.model.EnrollmentKind
 import com.strugglebus.app.core.model.EnrollmentOutcome
 import com.strugglebus.app.core.model.EnrollmentRequest
 import com.strugglebus.app.core.model.OperatorAction
+import com.strugglebus.app.core.model.OperatorActionResult
 import com.strugglebus.app.core.network.ApiException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -69,7 +70,7 @@ class AdminViewModel(
                 }
                 .onFailure { failure ->
                     failure.rethrowCancellation()
-                    _uiState.update { it.copy(loading = false, error = failure.safeMessage()) }
+                    _uiState.update { it.copy(loading = false, error = AdminDecisions.safeMessage(failure)) }
                 }
         }
     }
@@ -91,7 +92,7 @@ class AdminViewModel(
                 }
                 .onFailure { failure ->
                     failure.rethrowCancellation()
-                    _uiState.update { it.copy(loading = false, error = failure.safeMessage()) }
+                    _uiState.update { it.copy(loading = false, error = AdminDecisions.safeMessage(failure)) }
                 }
         }
     }
@@ -105,7 +106,7 @@ class AdminViewModel(
                 }
                 .onFailure { failure ->
                     failure.rethrowCancellation()
-                    _uiState.update { it.copy(loading = false, error = failure.safeMessage()) }
+                    _uiState.update { it.copy(loading = false, error = AdminDecisions.safeMessage(failure)) }
                 }
         }
     }
@@ -129,32 +130,38 @@ class AdminViewModel(
             runCatching {
                 repository.performAction(confirmation, authenticatedCipher, reason.trim())
             }.onSuccess { result ->
-                val revoked = result.applied && result.action == OperatorAction.REVOKE_DEVICE
-                if (revoked) repository.clearGrant()
-                _uiState.update {
-                    it.copy(
-                        loading = false,
-                        grantConfigured = !revoked,
-                        confirmation = null,
-                        detail = result.detail,
-                        deviceRevoked = revoked,
-                        isFrozen = when (result.action) {
-                            OperatorAction.ACTIVATE_FREEZE -> if (result.applied) true else it.isFrozen
-                            OperatorAction.CLEAR_FREEZE -> if (result.applied) false else it.isFrozen
-                            else -> it.isFrozen
-                        },
-                    )
-                }
+                showActionResult(result)
                 refresh()
             }.onFailure { failure ->
                 failure.rethrowCancellation()
-                if (failure is ApiException && failure.statusCode == 401) {
-                    repository.clearGrant()
-                    _uiState.update { it.copy(grantConfigured = false) }
-                }
-                _uiState.update { it.copy(loading = false, error = failure.safeMessage()) }
+                showFailure(AdminDecisions.actionFailure(failure))
             }
         }
+    }
+
+    /** Shows what the bus said it did, and forgets the grant when the bus revoked this device. */
+    private fun showActionResult(result: OperatorActionResult) {
+        val revoked = AdminDecisions.revokedThisDevice(result)
+        if (revoked) repository.clearGrant()
+        _uiState.update {
+            it.copy(
+                loading = false,
+                grantConfigured = !revoked,
+                confirmation = null,
+                detail = result.detail,
+                deviceRevoked = revoked,
+                isFrozen = AdminDecisions.frozenAfter(result, it.isFrozen),
+            )
+        }
+    }
+
+    /** Shows a failed operator request, forgetting the grant first when the bus no longer accepts it. */
+    private fun showFailure(failure: OperatorFailure) {
+        if (failure.grantEnded) {
+            repository.clearGrant()
+            _uiState.update { it.copy(grantConfigured = false) }
+        }
+        _uiState.update { it.copy(loading = false, error = failure.message) }
     }
 
     /** Describes what is missing from an enrollment form, or null when it can be submitted. */
@@ -186,17 +193,7 @@ class AdminViewModel(
                 }
                 .onFailure { failure ->
                     failure.rethrowCancellation()
-                    val status = (failure as? ApiException)?.statusCode
-                    if (status == 401) {
-                        repository.clearGrant()
-                        _uiState.update { it.copy(grantConfigured = false) }
-                    }
-                    val message = if (failure is UnsupportedOperationException || status in setOf(404, 405)) {
-                        "This bus cannot enroll from a device yet. It needs StruggleBus 0.2.62 or later."
-                    } else {
-                        failure.safeMessage()
-                    }
-                    _uiState.update { it.copy(loading = false, error = message) }
+                    showFailure(AdminDecisions.enrollmentFailure(failure))
                 }
         }
     }
@@ -225,7 +222,45 @@ class AdminViewModel(
     private fun Throwable.rethrowCancellation() {
         if (this is CancellationException) throw this
     }
+}
 
-    private fun Throwable.safeMessage(): String =
-        message?.takeIf(String::isNotBlank) ?: "Unable to complete the operator request."
+/** What a failed operator request means: the message to show, and whether the grant has ended. */
+internal data class OperatorFailure(val grantEnded: Boolean, val message: String)
+
+/** The Admin tab's decisions about what the bus answered. Pure, no Android types. */
+internal object AdminDecisions {
+    const val GENERIC_FAILURE = "Unable to complete the operator request."
+    const val ENROLLMENT_UNSUPPORTED =
+        "This bus cannot enroll from a device yet. It needs StruggleBus 0.2.62 or later."
+
+    /** Whether the bus is frozen after [result], given whether it was before. Only an applied freeze or clear changes it. */
+    fun frozenAfter(result: OperatorActionResult, wasFrozen: Boolean): Boolean = when {
+        !result.applied -> wasFrozen
+        result.action == OperatorAction.ACTIVATE_FREEZE -> true
+        result.action == OperatorAction.CLEAR_FREEZE -> false
+        else -> wasFrozen
+    }
+
+    /** True only when the bus says it applied a revoke of this device. */
+    fun revokedThisDevice(result: OperatorActionResult): Boolean =
+        result.applied && result.action == OperatorAction.REVOKE_DEVICE
+
+    /** A failed freeze, clear, block or revoke: a 401 means the credential or the grant has ended. */
+    fun actionFailure(failure: Throwable): OperatorFailure =
+        OperatorFailure(grantEnded = statusOf(failure) == 401, message = safeMessage(failure))
+
+    /** A failed enrollment: as [actionFailure], except that a bus too old to enroll from a device says so. */
+    fun enrollmentFailure(failure: Throwable): OperatorFailure {
+        val status = statusOf(failure)
+        val tooOld = failure is UnsupportedOperationException || status == 404 || status == 405
+        return OperatorFailure(
+            grantEnded = status == 401,
+            message = if (tooOld) ENROLLMENT_UNSUPPORTED else safeMessage(failure),
+        )
+    }
+
+    fun safeMessage(failure: Throwable): String =
+        failure.message?.takeIf(String::isNotBlank) ?: GENERIC_FAILURE
+
+    private fun statusOf(failure: Throwable): Int? = (failure as? ApiException)?.statusCode
 }
