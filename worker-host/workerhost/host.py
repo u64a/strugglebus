@@ -222,6 +222,7 @@ class Host:
     leaf_subscribed = False
     leaf_issued_unposted = False
     next_spn_check = 0.0
+    github_expiry_checked = 0.0   # the sealed GitHub token's daily expiry check (github_token_tick); 0: due at once
 
     def __post_init__(self):
         cfg = self.cfg
