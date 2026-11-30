@@ -180,12 +180,14 @@ NEWER = {
     "sign_in": {"nonce": "n-1", "tool": "gh", "state": "code", "code": "AB12-CD34", "expires_at": "2026-11-28T05:00:00Z"},
     "sign_in_key": {"x25519": "B" * 43 + "=", "fingerprint": FINGERPRINT},
     "claude_token_since": "2026-11-28",
+    "github_token_since": "2026-11-28",
+    "github_token_expires": "2027-02-26",
 }
 
 
 def test_the_newer_admin_only_fields_are_accepted_together_or_not_at_all_and_hidden_from_devices(hosts) -> None:
     """What a host trusts and how it is signed in: sent by newer hosts, never required, never shown without the grant."""
-    client, secret, grant, key, *_ = hosts
+    client, secret, grant, key, target, *_ = hosts
 
     assert host_status.refusal(snapshot(), HOST) is None
     assert host_status.refusal(snapshot(**NEWER), HOST) is None
@@ -195,6 +197,8 @@ def test_the_newer_admin_only_fields_are_accepted_together_or_not_at_all_and_hid
     assert not set(NEWER) & set(shown)
     whole = client.post(ADMIN_HOSTS, json={"grant_secret": grant}, headers=_auth(secret)).json()["hosts"][0]["snapshot"]
     assert {name: whole[name] for name in NEWER} == NEWER
+    [kept] = history(client, secret, target).json()["samples"]
+    assert not set(NEWER) & set(kept)
 
 
 @pytest.mark.parametrize(
@@ -215,6 +219,14 @@ def test_the_newer_admin_only_fields_are_accepted_together_or_not_at_all_and_hid
         ({"sign_in_key": {"x25519": "short", "fingerprint": FINGERPRINT}}, "bad-value:sign_in_key.x25519"),
         ({"claude_token_since": "yesterday"}, "bad-value:claude_token_since"),
         ({"claude_token_since": "2026-11-28\n"}, "bad-value:claude_token_since"),
+        ({"github_token_since": "yesterday"}, "bad-value:github_token_since"),
+        ({"github_token_since": "2026-11-28T05:00:00Z"}, "bad-value:github_token_since"),
+        ({"github_token_since": "2026-11-28\n"}, "bad-value:github_token_since"),
+        ({"github_token_since": 20261128}, "bad-value:github_token_since"),
+        ({"github_token_expires": "next year"}, "bad-value:github_token_expires"),
+        ({"github_token_expires": "2027-02-26T05:00:00Z"}, "bad-value:github_token_expires"),
+        ({"github_token_expires": "2027-02-26\n"}, "bad-value:github_token_expires"),
+        ({"github_token_expires": 20270226}, "bad-value:github_token_expires"),
     ],
 )
 def test_a_newer_field_that_is_sent_is_checked_as_hard_as_any_other(changed, reason) -> None:
