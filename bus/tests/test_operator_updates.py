@@ -769,6 +769,35 @@ def test_overview_folds_every_technical_fact(maintenance_console):
         assert word not in html[:fold], word
 
 
+def test_schedule_fold_gives_the_next_window_in_words_and_the_raw_time_only_in_technical_details():
+    value = maintained()
+    raw = ui._time(value.next_window)
+    fold = ui.maintenance_controls(value, "x" * 32)
+    assert "<dt>Next window</dt><dd>14:33 on 30 Nov 2026 (Brisbane time)</dd>" in fold
+    assert raw not in fold
+    technical = ui.technical(None, value, None, "x" * 32)
+    assert f"<dt>Next window</dt><dd>{raw}</dd>" in technical
+
+
+def test_brisbane_words_are_true_because_the_schedule_zone_is_fixed():
+    # The page says "Brisbane time" and "Brisbane hour" because no other zone can be configured.
+    assert MaintenancePolicy().timezone == "Australia/Brisbane"
+    with pytest.raises(MaintenanceError):
+        MaintenancePolicy(timezone="Europe/London")
+
+
+def test_update_pages_do_not_repeat_their_heading_or_emit_an_empty_paragraph():
+    confirm = ui.install_confirm(maintained(), "x" * 32)
+    assert "<h2>What happens</h2>" in confirm
+    running, _ = ui.progress(maintained(attempt=attempt()), "c" * 32, STARTED)
+    assert "<h2>How it is going</h2>" in running
+    finished, _ = ui.progress(maintained(attempt=attempt("succeeded")), "c" * 32, STARTED)
+    assert "<h2>How it went</h2>" in finished
+    for html in (confirm, running, finished, ui.summary(None, maintained(), None)):
+        assert "<p></p>" not in html
+        assert "<h2>Update now</h2>" not in html and "<h2>Update progress</h2>" not in html
+
+
 def test_overview_shows_a_supervisor_failure_in_words_and_in_the_fold(maintenance_console):
     client, maintenance = maintenance_console
 

@@ -102,7 +102,7 @@ def _policy_facts(value: MaintenanceStatus) -> str:
         "Daily window": f"{policy.hour:02d}:{policy.minute:02d} {policy.timezone}",
         "Window length": f"{policy.window_minutes} minutes",
         "Advance notice": f"{policy.notice_seconds // 60} minutes in #announce",
-        "Next window": _time(value.next_window),
+        "Next window": f"{_day(value.next_window)} (Brisbane time)",
         "Current application version": value.current_version,
     }) + (
         "<p>At most one automatic update is tried in each daily window. If one fails, "
@@ -125,13 +125,14 @@ def _attempt_facts(attempt: MaintenanceAttempt) -> str:
 
 
 def maintenance_status(value: MaintenanceStatus) -> str:
-    """The supervisor's record of the last attempt, for the technical fold.
+    """The supervisor's next window and record of the last attempt, for the technical fold.
 
-    Its schedule facts are shown with the schedule form instead.
+    The schedule is shown in words with the schedule form instead.
     """
+    schedule = panel("Maintenance schedule", facts({"Next window": _time(value.next_window)}))
     if value.attempt is None:
-        return ""
-    return panel("Last maintenance attempt", _attempt_facts(value.attempt))
+        return schedule
+    return schedule + panel("Last maintenance attempt", _attempt_facts(value.attempt))
 
 
 def _password(identifier: str) -> str:
@@ -301,12 +302,12 @@ def summary(
 def install_confirm(value: MaintenanceStatus, csrf: str) -> str:
     attempt = value.attempt
     if attempt is not None and attempt.phase in _RUNNING:
-        return panel("Update now", (
+        return panel("Already under way", (
             "<p>An update is already under way. "
             f'<a href="{progress_path(attempt.operation_id)}">See how it is going</a>.</p>'
         ))
     minutes = value.policy.notice_seconds // 60
-    return panel("Update now", (
+    return panel("What happens", (
         f"<p>The bus posts a notice in #announce, waits {minutes} minutes so people can "
         "finish what they are doing, then installs the newest release.</p>"
         "<p>While it installs, the bus stops for about a minute and then starts again "
@@ -420,7 +421,8 @@ def progress(value: MaintenanceStatus, operation_id: str, now: int) -> tuple[str
         _heading(attempt) + _outcome(attempt, value.policy, now)
         + disclosure("Technical details", _attempt_facts(attempt))
     )
-    return panel("Update progress", body), attempt.phase in _RUNNING
+    running = attempt.phase in _RUNNING
+    return panel("How it is going" if running else "How it went", body), running
 
 
 def technical(
