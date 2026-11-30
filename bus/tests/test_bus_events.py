@@ -480,3 +480,63 @@ def test_every_stored_event_reaches_the_audit_feed_once(log) -> None:
     plain = json.loads(audit_feed.request_line(ts="t", event="e", status=200, remote_address="a").removeprefix("strugglebus-audit "))
     assert set(records[0]) == set(plain)
     assert (plain["source"], plain["level"], plain["subject"], plain["fields"]) == (None, None, None, None)
+
+
+def audit_records(lines: list[str]) -> list[dict]:
+    return [json.loads(line.removeprefix("strugglebus-audit ")) for line in lines]
+
+
+def offer_and_poll(client, key: str, body: bytes, feed: audit_feed.AuditFeed, lines: list[str]) -> list[dict]:
+    """Offers a batch, lets the audit feed read the table once, and returns the audit lines that made."""
+    before = len(lines)
+    send(client, key, body)
+    feed.poll_once()
+    return audit_records(lines[before:])
+
+
+@pytest.mark.parametrize(("name", "fields"), [
+    ("batch-command-refused.json", [
+        {"command_seq": 2000001, "reason": "bad-signature", "at": "2026-11-30T04:01:00Z"},
+        {"command_seq": 9007199254740991, "reason": "bad-signature", "at": "2026-11-30T05:01:00Z"},
+    ]),
+    ("batch-command-refused-no-seq.json", [
+        {"reason": "bad-signature", "at": "2026-11-30T04:01:00Z"},
+        {"reason": "bad-signature", "at": "2026-11-30T05:01:00Z"},
+    ]),
+])
+def test_two_refusals_make_one_audit_line_each_and_offering_them_again_makes_only_a_request_line(
+    log, monkeypatch, name, fields,
+) -> None:
+    client, _, _, key, target, clock, store, _ = log
+    lines: list[str] = []
+    monkeypatch.setattr("strugglebus.api.emit_audit", lines.append)
+    feed = audit_feed.AuditFeed(store, lines.append)
+    feed.start_at_end()
+    body = contract_bytes(name)
+    request = ("request", "POST /api/hosts/events", None, None)
+
+    first = offer_and_poll(client, key, body, feed, lines)
+    # One line for the request, then one for each newly stored event, in the order they were stored.
+    assert [(r["table"], r["event"], r["level"], r["fields"]) for r in first] == [
+        (*request[:2], None, None),
+        ("bus_events", "command-refused", "warning", fields[0]),
+        ("bus_events", "command-refused", "warning", fields[1]),
+    ]
+    assert (first[0]["status"], first[0]["agent_name"], first[0]["agent_id"]) == (201, HOST, target)
+    assert all(r["subject"] == HOST for r in first[1:])
+    # No line carries the event's id or how many rows were new.
+    assert all("00000000-0000-4000-8000-00000000000" not in json.dumps(r) for r in first)
+    assert all(set(r) == set(first[0]) for r in first)
+
+    clock.forward(2)
+    too_soon = offer_and_poll(client, key, body, feed, lines)
+    assert [(r["table"], r["event"], r["status"], r["outcome"]) for r in too_soon] == [
+        ("request", "POST /api/hosts/events", 429, "refused"),
+    ]
+
+    clock.forward(3600)
+    again = offer_and_poll(client, key, body, feed, lines)
+    assert [(r["table"], r["event"], r["status"], r["outcome"], r["fields"]) for r in again] == [
+        ("request", "POST /api/hosts/events", 201, "ok", None),
+    ]
+    assert [r["event"] for r in audit_records(lines)].count("command-refused") == 2
