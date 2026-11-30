@@ -30,6 +30,7 @@ PROBLEMS = {  # code -> the one plain sentence the App shows
     "engine-update-interrupted": "The machine's update of the agent programs stopped part-way; the host takes no new "
                                  "tasks until the updater runs again and checks them.",
     "sign-in-needed": "An agent engine needs signing in as the host's account.",
+    "identity-retire-failed": "A finished worker's bus identity could not be retired; the host tries again.",
     "rolled-back": "The last update failed its checks and was rolled back; the previous version is running.",
     "update-failed": "The last update could not be applied.",
     "release-source-unreachable": "The host cannot reach its release source, so it stays on its current version.",
@@ -81,6 +82,7 @@ class Facts:
     resource_problem: str | None = None  # "disk-low", "memory-high", or None
     isolation_weak: bool = False
     engine_update_interrupted: bool = False  # the machine's engine updater died part-way (engineupdate)
+    identity_retire_failed: bool = False     # a finished worker's identity could not be retired (host.identity_idle_tick)
     extra_warnings: list[str] = field(default_factory=list)
     release_source: str = "fleet"      # update.Where.label(): "fleet", or the release repository#folder
     release_unreachable: bool = False
@@ -144,6 +146,8 @@ def problem_of(f: Facts) -> str | None:
         return "openbao-unreachable"
     if f.leaf_expiring:
         return "leaf-expiring"
+    if f.identity_retire_failed:
+        return "identity-retire-failed"
     return f.resource_problem
 
 

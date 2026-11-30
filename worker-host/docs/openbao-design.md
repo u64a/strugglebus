@@ -87,6 +87,16 @@ Notes:
   worker started without the variable fails closed.
 - **Worker names stay as they are in phase 1:** one durable identity per worker name, reused across tasks. Phase 2
   changes the naming.
+- **A durable identity is retired after 4 hours idle** (the owner, 30 Nov 2026; `[cleanup] idle_identity_hours`, 0
+  keeps them). The clock starts when the worker's last task ENDS, and restarts if the worker is given another task.
+  Held and running workers are never retired.
+  - **Both halves** (u64-security, #humans 29896): the SPN retires it on the bus, so the bus refuses the credential at
+    once, and then the host deletes its own copy. Only a 200 (retired, or already) or a 404 (unknown, or not this
+    SPN's) counts; any other answer keeps the copy and retries after 15 minutes, with the host problem
+    `identity-retire-failed` meanwhile.
+  - **Paced:** at most one retire a minute, so the SPN's allowance is left for the live host.
+  - **A later task with the same name** mints a fresh identity; the old one is never revived.
+  - It works the same with or without OpenBao.
 
 ### 2.4 If OpenBao can't be reached
 
