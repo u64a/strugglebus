@@ -68,8 +68,9 @@ public partial class MainWindow
     /// <summary>
     /// Posts the bytes and the signature unchanged. The command is held before the post, so one
     /// the bus did not take can be sent again with the same request id and is carried once.
+    /// A command with its own words for not being sent passes them in <paramref name="notSent"/>.
     /// </summary>
-    private async Task PostHostCommandAsync(SignedHostCommand signed)
+    private async Task PostHostCommandAsync(SignedHostCommand signed, Func<HostCommand, string>? notSent = null)
     {
         var command = signed.Command;
         _hostCommands[command.AgentId] = signed;
@@ -80,7 +81,7 @@ public partial class MainWindow
         catch (Exception error)
         {
             ShowHostCommands();
-            throw new InvalidOperationException(HostCommandLogic.NotSentText(command), error);
+            throw new InvalidOperationException((notSent ?? HostCommandLogic.NotSentText)(command), error);
         }
 
         _hostCommands[command.AgentId] = signed with { Posted = true };

@@ -52,8 +52,20 @@ internal static partial class HostCommandLogic
     /// </summary>
     public static readonly TimeSpan ResendMargin = TimeSpan.FromSeconds(30);
 
-    /// <summary>The verbs this app sends. Anything else is refused here, before anything is signed.</summary>
+    /// <summary>The verbs this app sends from the card's buttons. Anything else is refused here, before anything is signed.</summary>
     public static readonly IReadOnlyList<string> Verbs = ["pause", "resume", "drain", "update"];
+
+    /// <summary>The verb that carries a Claude token sealed to the host (section 4a).</summary>
+    public const string SignInClaude = "sign-in-claude";
+
+    /// <summary>
+    /// The verbs that carry a sealed token, each with exactly the fields it must carry, in order.
+    /// A host refuses one with any field missing or added, so the app refuses it first.
+    /// </summary>
+    private static readonly Dictionary<string, string[]> SealedFields = new(StringComparer.Ordinal)
+    {
+        [SignInClaude] = ["epk", "ct"]
+    };
 
     public const string NeedsOperator = "Sending a command to a host needs operator access saved on this PC. Save it on Admin first.";
     public const string NoChannel = "This host has not reported its channel on the bus, so there is nowhere to send it a command. Nothing was signed or sent.";
@@ -98,6 +110,26 @@ internal static partial class HostCommandLogic
         if (channel.Length == 0) throw new InvalidOperationException(NoChannel);
     }
 
+    /// <summary>The same for a verb that carries a sealed token, which only its own flow sends.</summary>
+    public static void RequireSealedSendable(string host, string verb, string channel)
+    {
+        if (!SealedFields.ContainsKey(verb)) throw new InvalidOperationException($"\"{verb}\" is not a command this app sends to a host. Nothing was signed or sent.");
+        RequireHost(host);
+        if (channel.Length == 0) throw new InvalidOperationException(NoChannel);
+    }
+
+    /// <summary>A sealed verb carries exactly its own fields; a plain verb is checked as it always was.</summary>
+    private static void RequireDocumentVerb(string verb, IReadOnlyList<KeyValuePair<string, string>> extra)
+    {
+        if (!SealedFields.TryGetValue(verb, out var fields))
+        {
+            RequireVerb(verb);
+            return;
+        }
+        if (!extra.Select(field => field.Key).SequenceEqual(fields, StringComparer.Ordinal))
+            throw new InvalidOperationException($"A {verb} command carries exactly the fields {string.Join(" and ", fields)}, so it is not signed.");
+    }
+
     private static void RequireVerb(string verb)
     {
         if (!Verbs.Contains(verb, StringComparer.Ordinal)) throw new InvalidOperationException($"\"{verb}\" is not a command this app sends to a host. Nothing was signed or sent.");
@@ -124,16 +156,17 @@ internal static partial class HostCommandLogic
     /// </summary>
     public static byte[] Document(string host, string verb, string nonce, DateTimeOffset issuedAt, IEnumerable<KeyValuePair<string, string>>? extra = null)
     {
-        RequireVerb(verb);
+        var fields = (extra ?? []).ToList();
+        RequireDocumentVerb(verb, fields);
         RequireHost(host);
         if (!NonceForm().IsMatch(nonce)) throw new InvalidOperationException("A command's nonce must be 32 lower-case hex characters.");
-        var fields = new List<string>
+        var written = new List<string>
         {
             $"\"v\":{Version}", Field("type", Type), Field("host", host), Field("verb", verb), Field("nonce", nonce),
             Field("issued_at", Time(issuedAt)), Field("expires_at", Time(issuedAt + Lifetime))
         };
-        fields.AddRange((extra ?? []).Select(field => Field(field.Key, field.Value)));
-        var bytes = Encoding.UTF8.GetBytes("{" + string.Join(",", fields) + "}");
+        written.AddRange(fields.Select(field => Field(field.Key, field.Value)));
+        var bytes = Encoding.UTF8.GetBytes("{" + string.Join(",", written) + "}");
         return bytes.Length <= MaxBytes
             ? bytes
             : throw new InvalidOperationException($"The command is {bytes.Length:N0} bytes. A host reads at most {MaxBytes:N0}, so it is not signed.");
@@ -145,12 +178,16 @@ internal static partial class HostCommandLogic
         return $"\"{name}\":\"{value}\"";
     }
 
-    /// <summary>A new command for one host, issued now to the whole second, with a fresh request id.</summary>
-    public static HostCommand Compose(string agentId, string host, string verb, string channel, DateTimeOffset now, string nonce)
+    /// <summary>
+    /// A new command for one host, issued now to the whole second, with a fresh request id. A
+    /// sealed verb passes its sealed fields in <paramref name="extra"/>.
+    /// </summary>
+    public static HostCommand Compose(string agentId, string host, string verb, string channel, DateTimeOffset now, string nonce, IEnumerable<KeyValuePair<string, string>>? extra = null)
     {
-        RequireSendable(host, verb, channel);
+        if (SealedFields.ContainsKey(verb)) RequireSealedSendable(host, verb, channel);
+        else RequireSendable(host, verb, channel);
         var issued = new DateTimeOffset(now.UtcTicks - now.UtcTicks % TimeSpan.TicksPerSecond, TimeSpan.Zero);
-        return new HostCommand(agentId, host, verb, channel, nonce, issued, issued + Lifetime, Document(host, verb, nonce, issued), Guid.NewGuid().ToString("D"));
+        return new HostCommand(agentId, host, verb, channel, nonce, issued, issued + Lifetime, Document(host, verb, nonce, issued, extra), Guid.NewGuid().ToString("D"));
     }
 
     /// <summary>The button's words for a verb.</summary>
@@ -277,6 +314,8 @@ internal static partial class HostCommandLogic
     public static void Offer(HostCard card, bool operatorAccess, SignedHostCommand? signed, DateTimeOffset now)
     {
         card.CanCommand = operatorAccess && card.Channel.Length > 0;
-        card.CommandText = Progress(signed, card.LastCommand, now);
+        card.CommandText = signed?.Command.Verb == SignInClaude
+            ? ClaudeTokenLogic.Progress(signed, card, now)
+            : Progress(signed, card.LastCommand, now);
     }
 }

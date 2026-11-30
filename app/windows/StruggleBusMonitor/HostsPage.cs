@@ -27,7 +27,10 @@ public sealed record HostSnapshot(
     string UpdateVersion,
     string UpdateWhen,
     IReadOnlyList<KeyValuePair<string, int>> Tasks,
-    HostLastCommand? LastCommand = null);
+    HostLastCommand? LastCommand = null,
+    HostSignIn? SignIn = null,
+    HostSignInKey? SignInKey = null,
+    string ClaudeTokenSince = "");
 
 /// <summary>One marked host as the bus knows it. <see cref="Snapshot"/> is null until it has reported.</summary>
 public sealed record HostReport(string AgentId, string Agent, DateTimeOffset? ReceivedAt, HostSnapshot? Snapshot);
@@ -73,8 +76,25 @@ internal static class HostsParser
             UpdateVersion: HostStatusParser.Text(update, "version"),
             UpdateWhen: HostStatusParser.Text(update, "when"),
             Tasks: Tasks(HostStatusParser.Property(snapshot, "tasks")),
-            LastCommand: LastCommand(HostStatusParser.Property(snapshot, "last_command")));
+            LastCommand: LastCommand(HostStatusParser.Property(snapshot, "last_command")),
+            SignIn: SignIn(HostStatusParser.Property(snapshot, "sign_in")),
+            SignInKey: SignInKey(HostStatusParser.Property(snapshot, "sign_in_key")),
+            ClaudeTokenSince: HostStatusParser.Text(snapshot, "claude_token_since"));
     }
+
+    /// <summary>The host's word on its last sign-in (admin only), or null when none was asked for.</summary>
+    private static HostSignIn? SignIn(JsonElement? signIn) =>
+        signIn is { ValueKind: JsonValueKind.Object }
+            ? new HostSignIn(
+                HostStatusParser.Text(signIn, "nonce"), HostStatusParser.Text(signIn, "tool"),
+                HostStatusParser.Text(signIn, "state"), HostStatusParser.Text(signIn, "reason"))
+            : null;
+
+    /// <summary>The key the host reports for tokens sealed to it (admin only), or null when it reports none.</summary>
+    private static HostSignInKey? SignInKey(JsonElement? key) =>
+        key is { ValueKind: JsonValueKind.Object }
+            ? new HostSignInKey(HostStatusParser.Text(key, "x25519"), HostStatusParser.Text(key, "fingerprint"))
+            : null;
 
     /// <summary>The host's word on the last signed command it read, or null when it has read none.</summary>
     private static HostLastCommand? LastCommand(JsonElement? command) =>
@@ -165,6 +185,12 @@ public sealed class HostCard
     /// <summary>The host's word on the last command it read. Shown only for a command this app sent.</summary>
     public HostLastCommand? LastCommand { get; init; }
 
+    /// <summary>The host's word on its last sign-in. Shown only for a command this app sent.</summary>
+    public HostSignIn? SignIn { get; init; }
+
+    /// <summary>The key the host reports for a token sealed to it. Used only once its fingerprint is pinned.</summary>
+    public HostSignInKey? SignInKey { get; init; }
+
     /// <summary>Set by the window: operator access is saved and the host reported a channel.</summary>
     public bool CanCommand { get; set; }
 
@@ -227,6 +253,8 @@ internal static class HostsPageLogic
         Channel = snapshot.Channel,
         State = snapshot.Basic.State,
         LastCommand = snapshot.LastCommand,
+        SignIn = snapshot.SignIn,
+        SignInKey = snapshot.SignInKey,
         // A host that has stopped reporting is not known to be doing this now.
         Workers = (card.Tone == "Off" ? "When it last reported: " : string.Empty) + $"{snapshot.Basic.Busy} of {snapshot.Basic.Max} workers busy",
         Running = string.Join(Environment.NewLine, snapshot.Running.Select(WorkerLine)),
@@ -285,6 +313,7 @@ internal static class HostsPageLogic
         When(snapshot.Basic.HeldClones > 0, $"{snapshot.Basic.HeldClones} kept for unsaved work"),
         When(snapshot.Basic.Outbox > 0, $"{snapshot.Basic.Outbox} replies waiting to post"),
         When(snapshot.UpdateVersion.Length > 0, $"update to {snapshot.UpdateVersion} at {snapshot.UpdateWhen}"),
+        ClaudeTokenLogic.SinceText(snapshot.ClaudeTokenSince),
         HostsLogic.ReleaseSourceLabel(snapshot.Basic.ReleaseSource)
     ];
 

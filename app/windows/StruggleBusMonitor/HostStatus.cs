@@ -320,6 +320,7 @@ internal static class HostsLogic
     {
         "not-dedicated" => "Warning: this host runs as a person's own Windows account, so its workers can reach everything that person can.",
         "isolation-weak" => "Warning: the host's account can change programs that other accounts run. Run the isolation check on that PC.",
+        "claude-token-old" => ClaudeTokenLogic.OldWarning,
         _ => $"Warning: {code}"
     };
 

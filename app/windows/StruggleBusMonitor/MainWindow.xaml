@@ -416,6 +416,20 @@
                             </DockPanel>
                             <TextBlock x:Name="HostsSummary" Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,8,0,0"/>
                             <TextBlock Text="What each PC that runs agent workers last told the bus about itself, refreshed every half minute. Whether a host is reporting comes from the bus's own clock. Everything else is the host's own word." Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,4,0,14"/>
+                            <!-- The Claude token box: opened from a host's card once its sign-in key is confirmed. Never saved, logged or shown. -->
+                            <Border x:Name="ClaudeTokenPanel" Style="{StaticResource Card}" Visibility="Collapsed">
+                                <StackPanel>
+                                    <TextBlock x:Name="ClaudeTokenHeading" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                                    <TextBlock x:Name="ClaudeTokenHowTo" Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,8,0,0"/>
+                                    <TextBlock Text="Claude token" Style="{StaticResource FieldLabel}" Margin="0,12,0,0"/>
+                                    <PasswordBox x:Name="ClaudeTokenBox" AutomationProperties.Name="Claude token" Margin="0,4,0,0"/>
+                                    <TextBlock x:Name="ClaudeTokenClipboard" Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,6,0,0"/>
+                                    <WrapPanel Margin="0,12,0,0">
+                                        <Button x:Name="ClaudeTokenSend" Content="Seal and send" Style="{StaticResource Btn}" Click="ClaudeTokenSend_Click" Margin="0,0,8,0" ToolTip="Seal the token so only this host can open it, then sign and send it"/>
+                                        <Button x:Name="ClaudeTokenCancel" Content="Cancel" Style="{StaticResource BtnOutline}" Click="ClaudeTokenCancel_Click" ToolTip="Empty the box and send nothing"/>
+                                    </WrapPanel>
+                                </StackPanel>
+                            </Border>
                             <ItemsControl x:Name="HostsList" Focusable="False">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
@@ -513,7 +527,8 @@
                                                     <Button Content="Pause" CommandParameter="pause" Style="{StaticResource BtnOutline}" Tag="{Binding}" Click="HostCommand_Click" Margin="0,0,8,0" Visibility="{Binding ShowPause, Converter={StaticResource BoolToVisibility}}" ToolTip="Sign a command for this host to take no new work. Running workers carry on."/>
                                                     <Button Content="Resume" CommandParameter="resume" Style="{StaticResource BtnOutline}" Tag="{Binding}" Click="HostCommand_Click" Margin="0,0,8,0" Visibility="{Binding ShowResume, Converter={StaticResource BoolToVisibility}}" ToolTip="Sign a command for this host to take new work again."/>
                                                     <Button Content="Drain" CommandParameter="drain" Style="{StaticResource BtnOutline}" Tag="{Binding}" Click="HostCommand_Click" Margin="0,0,8,0" Visibility="{Binding ShowDrain, Converter={StaticResource BoolToVisibility}}" ToolTip="Sign a command for this host to take no new work and stay paused when its last worker ends."/>
-                                                    <Button Content="Update" CommandParameter="update" Style="{StaticResource BtnOutline}" Tag="{Binding}" Click="HostCommand_Click" Visibility="{Binding ShowUpdate, Converter={StaticResource BoolToVisibility}}" ToolTip="Sign a command for this host to install the newest release signed by the project, once no worker is running."/>
+                                                    <Button Content="Update" CommandParameter="update" Style="{StaticResource BtnOutline}" Tag="{Binding}" Click="HostCommand_Click" Margin="0,0,8,0" Visibility="{Binding ShowUpdate, Converter={StaticResource BoolToVisibility}}" ToolTip="Sign a command for this host to install the newest release signed by the project, once no worker is running."/>
+                                                    <Button Content="Give this host a Claude token" Style="{StaticResource BtnOutline}" Tag="{Binding}" Click="ClaudeToken_Click" ToolTip="Seal a Claude token so only this host can open it, and send it in a signed command."/>
                                                 </WrapPanel>
                                             </StackPanel>
                                         </Border>
