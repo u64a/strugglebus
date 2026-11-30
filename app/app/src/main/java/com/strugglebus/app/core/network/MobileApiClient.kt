@@ -14,10 +14,14 @@ import com.strugglebus.app.core.model.HostsStatus
 import com.strugglebus.app.core.model.MobileDevice
 import com.strugglebus.app.core.model.SnapshotResult
 import com.strugglebus.app.core.security.StoredMobileSession
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import okhttp3.Call
 import okhttp3.HttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
@@ -72,7 +76,7 @@ class MobileApiClient(
             .header("Accept", JSON_MEDIA_TYPE)
             .post(body.toRequestBody(JSON_MEDIA_TYPE.toMediaType()))
             .build()
-        val call = clientProvider.client(payload.caDer, stream = false).newCall(request)
+        val call = clientProvider.writeClient(payload.caDer).newCall(request)
         val response = try {
             call.execute()
         } catch (failure: IOException) {
@@ -110,7 +114,13 @@ class MobileApiClient(
                 "Enrollment redemption returned a replay response, which cannot carry a credential.",
                 200,
             )
-            401, 409 -> throw EnrollmentStrandedException(
+            409 -> throw EnrollmentStrandedException(
+                "A device with this label is already enrolled, so the bus refused this enrollment. " +
+                    "The token was not spent, but it is for this label: ask the operator to make a " +
+                    "new enrollment with another label, or to remove the old device first.",
+                null,
+            )
+            401 -> throw EnrollmentStrandedException(
                 "The enrollment token has already been used. If a previous attempt reached " +
                     "the server, that device exists without a stored credential and the " +
                     "operator must run recovery.",
@@ -191,16 +201,15 @@ class MobileApiClient(
             .header("Last-Event-ID", cursor.toString())
             .build()
         val call = clientProvider.client(session.caDer, stream = true).newCall(request)
-        val cancellation = coroutineContext.job.invokeOnCompletion { call.cancel() }
-        try {
-            call.execute().use { response -> answerStream(response, channel, onOpen, onMessage) }
-        } catch (failure: ProtocolException) {
-            StreamEnd.ProtocolFailure(failure.message ?: "Malformed SSE stream.")
-        } catch (failure: IOException) {
-            coroutineContext.ensureActive()
-            StreamEnd.RetryableFailure("Connection interrupted.")
-        } finally {
-            cancellation.dispose()
+        cancelOnCancellation(call) {
+            try {
+                call.execute().use { response -> answerStream(response, channel, onOpen, onMessage) }
+            } catch (failure: ProtocolException) {
+                StreamEnd.ProtocolFailure(failure.message ?: "Malformed SSE stream.")
+            } catch (failure: IOException) {
+                coroutineContext.ensureActive()
+                StreamEnd.RetryableFailure("Connection interrupted.")
+            }
         }
     }
 
@@ -327,6 +336,23 @@ internal fun searchUrl(endpoint: String, query: String, limit: Int): HttpUrl =
         .build()
 
 /** The live stream from [cursor]; a channel is sent whenever one is given, even a blank one. */
+/**
+ * Runs [block], which reads [call] on this thread, and cancels the call the moment the calling
+ * coroutine is cancelled, so a blocked read ends and the connection is released at once. (A
+ * completion handler would run only after the read had ended by itself.) The watcher starts
+ * undispatched, so its handler is in place before [block] starts reading.
+ */
+internal suspend fun <T> cancelOnCancellation(call: Call, block: suspend () -> T): T = coroutineScope {
+    val watcher = launch(start = CoroutineStart.UNDISPATCHED) {
+        suspendCancellableCoroutine<Unit> { continuation -> continuation.invokeOnCancellation { call.cancel() } }
+    }
+    try {
+        block()
+    } finally {
+        watcher.cancel()
+    }
+}
+
 internal fun streamUrl(endpoint: String, cursor: Long, channel: String?): HttpUrl {
     val builder = endpointUrl(endpoint, "api/mobile/stream").newBuilder()
         .addQueryParameter("since", cursor.toString())

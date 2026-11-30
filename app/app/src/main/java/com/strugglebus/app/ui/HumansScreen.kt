@@ -188,7 +188,7 @@ private fun OutgoingBubble(post: OutgoingPost, onRetry: () -> Unit, onDiscard: (
         body = post.body,
         footer = when (post.status) {
             OutgoingStatus.SENDING -> "SENDING"
-            OutgoingStatus.FAILED -> "NOT SENT — ${post.error ?: "unknown error"}"
+            OutgoingStatus.FAILED -> "NOT CONFIRMED — ${post.error ?: "unknown error"}"
         },
         footerColor = if (failed) RetroRed else RetroTealMuted,
         actions = {

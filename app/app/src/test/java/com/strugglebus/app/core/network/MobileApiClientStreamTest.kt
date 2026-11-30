@@ -5,6 +5,7 @@ import com.strugglebus.app.core.network.FakeBus.Companion.DEVICE_CREDENTIAL
 import com.strugglebus.app.core.network.FakeBus.Companion.message
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -15,7 +16,6 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
-import org.junit.Ignore
 import org.junit.Test
 import java.util.concurrent.TimeUnit
 
@@ -164,13 +164,10 @@ class MobileApiClientStreamTest {
     }
 
     /**
-     * `stream` cancels the HTTP call from `job.invokeOnCompletion`, which runs only once the job
-     * has completed, and the job cannot complete while its block is blocked reading the body. So
-     * cancelling the stream (the app going to the background) leaves the connection open and
-     * messages arriving until the bus ends the stream (300 s by default). In this test the read
-     * goes on for the whole 30 s of heartbeats. Enable this when fixed.
+     * Cancelling the stream (the app going to the background) cancels the HTTP call at once, so a
+     * read blocked on a quiet bus ends and the connection is closed, not kept until the bus ends
+     * the stream. Here heartbeats would trickle in for about 30 s.
      */
-    @Ignore("Found by B-78a: a cancelled stream keeps reading until the bus closes it. Not fixed here; see the PR.")
     @Test
     fun cancellingTheStreamClosesTheConnection() = runBlocking {
         // Heartbeats trickle in for about half a minute, as a quiet bus sends them.
@@ -189,5 +186,17 @@ class MobileApiClientStreamTest {
         job.cancel()
 
         assertNotNull("the stream was still reading 3 s after it was cancelled", withTimeoutOrNull(3_000) { job.join() })
+        val pool = bus.clients.client(bus.session().caDer, stream = true).connectionPool
+        assertEquals("connections left open after the cancel", 0, pool.connectionCount())
+    }
+
+    @Test
+    fun aStreamThatEndsByItselfLeavesItsCallerRunning() = runBlocking {
+        events("event: server_stopping\ndata: {\"detail\":\"restarting\"}\n\n")
+
+        val end = client.stream(bus.session(), 0, null, onOpen = {}, onMessage = {})
+
+        assertEquals(StreamEnd.Terminal("server_stopping", "restarting"), end)
+        assertTrue("the caller was cancelled by the stream's own end", coroutineContext.isActive)
     }
 }
