@@ -164,7 +164,7 @@ class HumansViewModelTest {
 
         assertEquals(null, viewModel.uiState.value.replyTo)
         assertEquals(
-            "first thought\n@agent-a wrote in #humans (message 7):\n> ask @agent-b\n\n",
+            "first thought\n@agent-a wrote in #humans (message 7):\n> ask @​agent-b\n\n",
             viewModel.uiState.value.draft,
         )
         assertTrue(poster.calls.isEmpty())

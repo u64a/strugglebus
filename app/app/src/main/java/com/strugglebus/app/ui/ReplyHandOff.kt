@@ -5,7 +5,8 @@ import com.strugglebus.app.core.model.HumanChannel
 
 /**
  * The draft Humans opens with when the operator replies to, or quotes, a message. A port of the
- * Windows app's `ReplyHandOff` (HumansLogic.cs): the rules and their wording are the same.
+ * Windows app's `ReplyHandOff` (HumansLogic.cs): the rules and their wording are the same, except
+ * that mentions inside a quote are defused (see [defuseMentions]).
  * A quoted message is someone else's text: it is marked as a quote and nothing in it is acted on.
  */
 object ReplyHandOff {
@@ -30,9 +31,19 @@ object ReplyHandOff {
     fun quoteDraft(message: BusMessage): String {
         val body = message.body.trim()
         val kept = if (body.length <= MAX_QUOTE) body else cut(body).trimEnd() + " […]"
-        val quoted = kept.replace("\r", "").split('\n').joinToString("\n") { "> $it" }
+        val quoted = kept.replace("\r", "").split('\n').joinToString("\n") { "> ${defuseMentions(it)}" }
         return "${address(message)}wrote in #${message.channel} (message ${message.sequence}):\n$quoted\n\n"
     }
+
+    /**
+     * Quoted text is another agent's words, so a mention in it must not become a new mention when
+     * the operator sends the quote. A zero-width space after every "@" stops the bus reading one,
+     * and stops "@everyone" being expanded, while the text looks the same. Here the phone differs
+     * from the Windows app on purpose; the Windows app is to follow.
+     */
+    fun defuseMentions(text: String): String = text.replace("@", "@$ZERO_WIDTH_SPACE")
+
+    const val ZERO_WIDTH_SPACE = "​"
 
     /** What was already being written is kept, with the new draft after it. */
     fun merge(existing: String, draft: String): String =

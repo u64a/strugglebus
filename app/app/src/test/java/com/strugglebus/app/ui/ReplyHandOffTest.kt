@@ -12,6 +12,8 @@ import org.junit.Test
  * Windows app's ReplyHandOffTests, so both apps write the same drafts.
  */
 class ReplyHandOffTest {
+    private val Z = ReplyHandOff.ZERO_WIDTH_SPACE
+
     private fun message(channel: String = "ops", agent: String = "agent-one", body: String = "hello") =
         BusMessage(42, "m42", channel, "a", agent, body, "chat", null, "2030-01-01T00:00:00Z")
 
@@ -95,12 +97,40 @@ class ReplyHandOffTest {
     }
 
     @Test
-    fun aMentionInsideAQuoteIsCopiedAsItWasWritten() {
-        // As on Windows: the quote is the other agent's words, copied unchanged and never acted on here.
+    fun aMentionInsideAQuoteIsDefusedButTheAuthorIsStillAddressed() {
+        // The phone differs from the Windows app here on purpose; the Windows app is to follow.
         val draft = ReplyHandOff.quoteDraft(message(body = "ask @agent-two\n@everyone look"))
 
-        assertEquals("@agent-one wrote in #ops (message 42):\n> ask @agent-two\n> @everyone look\n\n", draft)
+        assertEquals("@agent-one wrote in #ops (message 42):\n> ask @${Z}agent-two\n> @${Z}everyone look\n\n", draft)
+        assertEquals(listOf("agent-one"), mentionsTheBusWouldRead(draft))
+        assertEquals(draft, FeedLogic.expandEveryone(draft, emptyList(), java.time.Instant.EPOCH))
     }
+
+    @Test
+    fun defusingPutsAZeroWidthSpaceAfterEveryAt() {
+        assertEquals("@${Z}agent-two", ReplyHandOff.defuseMentions("@agent-two"))
+        assertEquals("@${Z}everyone", ReplyHandOff.defuseMentions("@everyone"))
+        assertEquals("@${Z}agent-two and @${Z}agent-three, @${Z}build-bot", ReplyHandOff.defuseMentions("@agent-two and @agent-three, @build-bot"))
+        assertEquals("ends with @$Z", ReplyHandOff.defuseMentions("ends with @"))
+        assertEquals("mail a@${Z}b.example", ReplyHandOff.defuseMentions("mail a@b.example"))
+        assertEquals("nothing to change here", ReplyHandOff.defuseMentions("nothing to change here"))
+    }
+
+    @Test
+    fun theLimitIsCountedBeforeDefusing() {
+        val body = "@".repeat(ReplyHandOff.MAX_QUOTE) + "more"
+        val draft = ReplyHandOff.quoteDraft(message(body = body))
+
+        assertEquals(
+            "@agent-one wrote in #ops (message 42):\n> ${"@$Z".repeat(ReplyHandOff.MAX_QUOTE)} […]\n\n",
+            draft,
+        )
+    }
+
+    /** The names the bus would take as mentions, by the server's pattern (strugglebus service.py). */
+    private fun mentionsTheBusWouldRead(body: String): List<String> =
+        Regex("(?<![A-Za-z0-9._%+-])@([a-z0-9]+(?:-[a-z0-9]+)+)(?![A-Za-z0-9-]|\\.[A-Za-z0-9])", RegexOption.IGNORE_CASE)
+            .findAll(body).map { it.groupValues[1] }.toList()
 
     @Test
     fun whatWasBeingWrittenIsKept() {

@@ -52,7 +52,8 @@ Version 1.8 brings the phone in line with the Windows app:
 - **#humans**: type `@` for agent suggestions, `@everyone` to name every active agent, and a
   "Waiting on you" list of agent questions nobody has answered.
 - **Reply or quote**: long press a message on Humans or Monitor for Reply in Humans, Quote in Humans
-  or Copy. It opens Humans with a draft; nothing is sent until you press Send.
+  or Copy. It opens Humans with a draft; nothing is sent until you press Send. A mention inside
+  quoted text is not sent as a mention.
 - **Enroll**: the Admin tab can enroll an agent, a service principal or another device. It is
   authorized by the phone's biometric or screen lock, and the secret is shown once.
 
