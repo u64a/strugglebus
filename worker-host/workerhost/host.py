@@ -1524,6 +1524,7 @@ class Host:
             except (OSError, subprocess.TimeoutExpired):
                 ahead = None
             extra["pushed"] = "yes" if ahead == "" else "no"
+            extra.update(self.finished_clone(run))
         kind = "finished" if code == 0 else "failed"
         self.st.mark_terminal(task_id, kind, exit_code=code)
         spent = self.read_spent(task_id)
@@ -1531,6 +1532,16 @@ class Host:
                          model=run.model, engine=getattr(run, "engine", "ghcp"), ghcp=self.ghcp_version or "?",
                          project=getattr(run, "project", "") or "-", **extra, **spent)
         self.end(task_id, run, kind, code, spent)
+
+    def finished_clone(self, run) -> dict:
+        """`clone: held` on a `finished` reply when the host will keep the clone as it is (cleanup.hold_reason, the
+        same rule end() applies a moment later): the coordinator learns at once that work is waiting there for a
+        resume (Darkstar 31101). Never what is in it: B-64 keeps the host out of a worker's changes."""
+        clone = Path(self.cfg.workers_root) / run.worker
+        try:
+            return {"clone": "held"} if clone.exists() and cleanup.hold_reason(clone, self.cfg.git_exe) else {}
+        except (OSError, subprocess.TimeoutExpired):
+            return {"clone": "held"}  # end()'s clean fails the same way and keeps it
 
     @staticmethod
     def peak_commit_mb(run) -> int | None:

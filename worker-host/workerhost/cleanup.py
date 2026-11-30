@@ -146,6 +146,22 @@ def delete_clone(clone: Path, in_use: bool, git_exe: str = "git", gh_exe: str = 
     return verdict
 
 
+def hold_reason(clone: Path, git_exe: str = "git") -> str | None:
+    """Why a clone that exited 0 is kept as it is rather than cleaned, or None: "unpushed" (its branch is ahead of its
+    upstream, or that can't be read), "uncommitted" (a tracked file left modified: since B-64 a clean finish pushes
+    no salvage, so `git clean` mustn't be the last word on it), "git-failed". The one rule for both the `finished`
+    reply's `clone: held` and clean_after_finish. Only git status and rev-list: nothing that writes or runs a hook."""
+    ahead = unpushed(clone, git_exe)
+    if ahead is None or ahead:
+        return "unpushed"
+    left = uncommitted(clone, git_exe)
+    if left is None:
+        return "git-failed"
+    if any(not entry.startswith("??") for entry in left):
+        return "uncommitted"
+    return None
+
+
 def clean_after_finish(clone: Path, exit_code: int, salvage_dir: Path, tag: str, cap_mb: int,
                        git_exe: str = "git") -> tuple[bool, str, list[str]]:
     """After a run: `git clean -ffdx` only on exit 0, nothing unpushed, and untracked files salvaged.
@@ -155,16 +171,9 @@ def clean_after_finish(clone: Path, exit_code: int, salvage_dir: Path, tag: str,
     if exit_code != 0:
         return False, "exit-code", []
     try:
-        ahead = unpushed(clone, git_exe)
-        if ahead is None or ahead:
-            return False, "unpushed", []
-        # A tracked file left modified: since B-64 a clean finish pushes no salvage, so `git clean` mustn't be the
-        # last word on it. Keep the clone held, so the change is still there for a person or a resume.
-        left = uncommitted(clone, git_exe)
-        if left is None:
-            return False, "git-failed", []
-        if any(not entry.startswith("??") for entry in left):
-            return False, "uncommitted", []
+        reason = hold_reason(clone, git_exe)
+        if reason:
+            return False, reason, []
         r = _git(git_exe, clone, "ls-files", "--others", "--exclude-standard", "-z")
         if r.returncode != 0:
             return False, "git-failed", []

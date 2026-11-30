@@ -342,7 +342,7 @@ def test_a_clean_finish_leaves_its_leftovers_alone(wip):
     run.code = 0
     host.supervise()
     body = run.session.posts[-1]
-    assert body["type"] == "finished" and "clone" not in body and "wip_branch" not in body
+    assert body["type"] == "finished" and body["clone"] == "held" and "wip_branch" not in body  # Darkstar 31101
     assert origin_refs(origin) == refs and git(clone, "rev-parse", "HEAD") == head
     assert host.held_reasons().get("core14") == "uncommitted"
     assert (clone / "README.md").read_text() == "a tracked leftover\n"
@@ -356,7 +356,7 @@ def test_a_clean_finish_with_its_own_unpushed_commit_pushes_nothing_and_is_held(
     git(clone, "commit", "-q", "-m", "worker commit")
     host.supervise()
     body = run.session.posts[-1]
-    assert body["type"] == "finished" and body["pushed"] == "no"
+    assert body["type"] == "finished" and body["pushed"] == "no" and body["clone"] == "held"
     assert origin_refs(origin) == refs
     assert host.held_reasons().get("core14") == "unpushed"
 
@@ -407,6 +407,7 @@ def test_wip_ignores_a_line_ending_only_change(wip):
     host.supervise()
     body = run.session.posts[-1]
     assert body["type"] == "finished" and body["pushed"] == "yes" and "wip_branch" not in body
+    assert "clone" not in body and "core14" not in host.held_reasons()  # cleaned, so not held
     assert og(origin, "rev-parse", "work") == before  # no WIP commit renormalising the file
 
 
