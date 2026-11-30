@@ -38,8 +38,45 @@ public sealed class HostsListLogicTests
 
         Assert.Equal(("u64-5213", "ONLINE", "1 / 12", "10%", "89.5 GB", "2026.11.30.4"), (card.Name, card.StateLabel, card.BusyText, card.CpuText, card.MemoryText, card.VersionText));
         Assert.Equal(4.7, card.BusyBarWidth);
-        Assert.Equal("u64-5213, ONLINE", card.AutomationName);
+        Assert.Equal(("host-u64-5213-host", "u64-5213"), (card.IdentityText, card.ComputerText));
+        Assert.Equal("host-u64-5213-host, u64-5213, ONLINE", card.AutomationName);
         Assert.True(card.IsCurrent);
+    }
+
+    // ---- The two names a host goes by ----
+
+    [Fact]
+    public void TheDetailsHeadingIsTheBusIdentityWithTheComputerNameLabelledUnderIt()
+    {
+        var card = Card("a-1", "u64-5213");
+
+        Assert.Equal("host-u64-5213-host", card.DetailHeading);
+        Assert.Equal("Computer: u64-5213", card.ComputerLine);
+        Assert.True(card.HasComputerLine);
+    }
+
+    [Fact]
+    public void ANameThatIsMissingOrTheSameIsShownOnceAndTheOtherCellIsLeftEmpty()
+    {
+        var never = Never("a-1", "host-new-host");
+        var same = HostsPageLogic.Card(new HostReport("a-2", "office1", Now, Snapshot() with { Basic = Snapshot().Basic with { Host = "OFFICE1" } }), Now);
+        var noIdentity = HostsPageLogic.Card(new HostReport("a-3", "", Now, Snapshot()), Now);
+
+        Assert.Equal(("host-new-host", "", "host-new-host", "", false), (never.IdentityText, never.ComputerText, never.DetailHeading, never.ComputerLine, never.HasComputerLine));
+        Assert.Equal("host-new-host, NO REPORT YET", never.AutomationName);
+        Assert.Equal(("office1", "", "office1", ""), (same.IdentityText, same.ComputerText, same.DetailHeading, same.ComputerLine));
+        Assert.Equal("office1, ONLINE", same.AutomationName);
+        Assert.Equal(("", "box1", "box1", ""), (noIdentity.IdentityText, noIdentity.ComputerText, noIdentity.DetailHeading, noIdentity.ComputerLine));
+        Assert.Equal("box1, ONLINE", noIdentity.AutomationName);
+    }
+
+    [Fact]
+    public void TheDetailsFactsBeginWithTheBusIdentityAndComputerEachOnce()
+    {
+        Assert.Equal([new HostFact("Bus identity", "host-x-host"), new HostFact("Computer", "x")], HostsListLogic.NameFacts("host-x-host", "x"));
+        Assert.Equal([new HostFact("Bus identity", "office1")], HostsListLogic.NameFacts("office1", "Office1"));
+        Assert.Equal([new HostFact("Computer", "x")], HostsListLogic.NameFacts("", "x"));
+        Assert.Empty(HostsListLogic.NameFacts("", ""));
     }
 
     [Fact]
@@ -122,6 +159,35 @@ public sealed class HostsListLogicTests
     public void HostsThatNeedALookComeFirstThenByName() =>
         Assert.Equal(["desktop-5nevpi5", "devbox", "surface", "u64-5213"], Names(HostsListLogic.Arrange(Fleet(), "", HostSort.Default)));
 
+    /// <summary>Hosts whose bus identities sort differently from their computer names.</summary>
+    private static HostCard[] Named() =>
+    [
+        HostsPageLogic.Card(new HostReport("a-1", "host-zulu-host", Now, Snapshot() with { Basic = Snapshot().Basic with { Host = "alpha", Warnings = [] } }), Now),
+        HostsPageLogic.Card(new HostReport("a-2", "host-mike-host", Now, Snapshot() with { Basic = Snapshot().Basic with { Host = "bravo", Warnings = [] } }), Now),
+        HostsPageLogic.Card(new HostReport("a-3", "", Now, Snapshot() with { Basic = Snapshot().Basic with { Host = "aaa", Warnings = [] } }), Now),
+        Never("a-4", "host-kilo-host"),
+        HostsPageLogic.Card(new HostReport("a-5", "charlie", Now, Snapshot() with { Basic = Snapshot().Basic with { Host = "charlie", Warnings = [] } }), Now)
+    ];
+
+    private static string[] Identities(IEnumerable<HostCard> cards) => cards.Select(card => card.AgentId).ToArray();
+
+    [Theory]
+    [InlineData(HostColumn.None, false, "a-4,a-5,a-2,a-1,a-3")]
+    [InlineData(HostColumn.Identity, false, "a-5,a-4,a-2,a-1,a-3")]
+    [InlineData(HostColumn.Identity, true, "a-1,a-2,a-4,a-5,a-3")]
+    [InlineData(HostColumn.Name, false, "a-3,a-1,a-2,a-5,a-4")]
+    [InlineData(HostColumn.Name, true, "a-2,a-1,a-3,a-5,a-4")]
+    public void AfterTheHostsThatNeedALookTheListGoesByBusIdentityAndEachNameColumnSorts(HostColumn column, bool descending, string expected) =>
+        Assert.Equal(expected.Split(','), Identities(HostsListLogic.Arrange(Named(), "", new HostSort(column, descending))));
+
+    [Theory]
+    [InlineData("ZULU", "a-1")]
+    [InlineData("host-", "a-1,a-2,a-4")]
+    [InlineData("bravo", "a-2")]
+    [InlineData("aaa", "a-3")]
+    public void FindMatchesTheBusIdentityAsWellAsTheComputerName(string find, string expected) =>
+        Assert.Equal(expected.Split(','), Identities(HostsListLogic.Arrange(Named(), find, new HostSort(HostColumn.Identity, false))).Order().ToArray());
+
     [Theory]
     [InlineData(HostColumn.Name, false, "desktop-5nevpi5,devbox,surface,u64-5213")]
     [InlineData(HostColumn.Name, true, "u64-5213,surface,devbox,desktop-5nevpi5")]
@@ -155,7 +221,10 @@ public sealed class HostsListLogicTests
     [Fact]
     public void AHeadingSaysWhichWayTheListIsSortedByIt()
     {
-        Assert.Equal("HOST", HostsListLogic.Heading(HostColumn.Name, HostSort.Default));
+        Assert.Equal("BUS IDENTITY", HostsListLogic.Heading(HostColumn.Identity, HostSort.Default));
+        Assert.Equal("COMPUTER ▲", HostsListLogic.Heading(HostColumn.Name, new HostSort(HostColumn.Name, false)));
+        Assert.Equal("Sort by bus identity", HostsListLogic.HeadingName(HostColumn.Identity, HostSort.Default));
+        Assert.Equal("Sort by computer name", HostsListLogic.HeadingName(HostColumn.Name, HostSort.Default));
         Assert.Equal("CPU ▲", HostsListLogic.Heading(HostColumn.Cpu, new HostSort(HostColumn.Cpu, false)));
         Assert.Equal("MEMORY FREE ▼", HostsListLogic.Heading(HostColumn.Memory, new HostSort(HostColumn.Memory, true)));
         Assert.Equal("Sort by workers busy", HostsListLogic.HeadingName(HostColumn.Workers, HostSort.Default));
@@ -203,6 +272,22 @@ public sealed class HostsListLogicTests
         Assert.False(HostsListLogic.Stacked(HostsListLogic.SideBySideFrom));
     }
 
+    [Fact]
+    public void OnANarrowListTheVersionColumnGivesWayFirst()
+    {
+        // Side by side at the narrowest: the list has the page less its margins and the details.
+        Assert.Equal(690, HostsListLogic.ListWidth(HostsListLogic.SideBySideFrom));
+        Assert.False(HostsListLogic.ShowsVersion(HostsListLogic.SideBySideFrom));
+        // Without the version every other column fits at its least: 150 + 100 + 380 + about 40.
+        Assert.True(HostsListLogic.ListWidth(HostsListLogic.SideBySideFrom) >= HostsListLogic.VersionFrom - HostsListLogic.VersionWidth);
+        // Just under it the details go underneath and the list has room for the version again.
+        Assert.Equal(1043, HostsListLogic.ListWidth(HostsListLogic.SideBySideFrom - 1));
+        Assert.True(HostsListLogic.ShowsVersion(HostsListLogic.SideBySideFrom - 1));
+        Assert.False(HostsListLogic.ShowsVersion(800));
+        Assert.True(HostsListLogic.ShowsVersion(1300));
+        Assert.Equal(1500 - 354, HostsListLogic.ListWidth(3000));
+    }
+
     // ---- The chosen host's details ----
 
     [Fact]
@@ -228,7 +313,9 @@ public sealed class HostsListLogicTests
 
         Assert.Equal(
             [
-                new HostFact("Machine", "CPU 37%  ·  21.0 GB memory free  ·  812.6 GB disk free  ·  commit 48%"),
+                new HostFact("Bus identity", "host-box1-host"),
+                new HostFact("Computer", "box1"),
+                new HostFact("Machine","CPU 37%  ·  21.0 GB memory free  ·  812.6 GB disk free  ·  commit 48%"),
                 new HostFact("Version", "2026.11.24.2"),
                 new HostFact("Engines", "ghcp, claude signed in"),
                 new HostFact("Default model", "claude-opus-5.5"),
@@ -254,7 +341,7 @@ public sealed class HostsListLogicTests
             Basic = s.Basic with { Version = "", Engines = [], Account = "", HeldClones = 0, Outbox = 0, ReleaseSource = "fleet" }
         });
 
-        Assert.Empty(card.Facts);
-        Assert.Empty(Never("b", "h").Facts);
+        Assert.Equal([new HostFact("Bus identity", "host-box1-host"), new HostFact("Computer", "box1")], card.Facts);
+        Assert.Equal([new HostFact("Bus identity", "h")], Never("b", "h").Facts);
     }
 }

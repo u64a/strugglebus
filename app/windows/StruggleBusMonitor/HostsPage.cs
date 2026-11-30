@@ -236,7 +236,9 @@ internal static class HostsPageLogic
             StateLabel = label,
             Tone = tone,
             Seen = Seen(report.ReceivedAt, now),
-            Agent = report.Agent
+            Agent = report.Agent,
+            Computer = Computer(report),
+            Facts = HostsListLogic.NameFacts(report.Agent, Computer(report))
         };
         return report.Snapshot is { } snapshot ? Filled(card, snapshot) : card;
     }
@@ -250,6 +252,7 @@ internal static class HostsPageLogic
         Tone = card.Tone,
         Seen = card.Seen,
         Agent = card.Agent,
+        Computer = card.Computer,
         Channel = snapshot.Channel,
         State = snapshot.Basic.State,
         LastCommand = snapshot.LastCommand,
@@ -269,15 +272,18 @@ internal static class HostsPageLogic
         RamFreeGb = snapshot.Machine.RamFreeGb,
         Version = snapshot.Basic.Version,
         WorkerBlocks = snapshot.Running.Select(HostsListLogic.Block).ToList(),
-        Facts = HostsListLogic.Facts(snapshot)
+        Facts = [.. card.Facts, .. HostsListLogic.Facts(snapshot)]
     };
 
     /// <summary>The PC's own name when it has reported one; otherwise its bus name.</summary>
     internal static string Name(HostReport report)
     {
-        var reported = report.Snapshot?.Basic.Host ?? string.Empty;
+        var reported = Computer(report);
         return reported.Length > 0 ? reported : report.Agent;
     }
+
+    /// <summary>The PC's own name as the host reported it; empty before it has reported one.</summary>
+    internal static string Computer(HostReport report) => report.Snapshot?.Basic.Host ?? string.Empty;
 
     internal static string Seen(DateTimeOffset? receivedAt, DateTimeOffset now)
     {

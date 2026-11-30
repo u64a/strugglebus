@@ -2,13 +2,16 @@ using System.Globalization;
 
 namespace StruggleBusMonitor;
 
-/// <summary>A column of the Hosts list that its heading sorts by. <see cref="None"/> is the page's own order.</summary>
-public enum HostColumn { None, Name, State, Workers, Cpu, Memory, Version }
+/// <summary>
+/// A column of the Hosts list that its heading sorts by. <see cref="None"/> is the page's own order.
+/// <see cref="Identity"/> is the host's bus identity; <see cref="Name"/> is its computer name.
+/// </summary>
+public enum HostColumn { None, Identity, Name, State, Workers, Cpu, Memory, Version }
 
 /// <summary>How the Hosts list is sorted: by a column, either way, or the page's own order.</summary>
 public sealed record HostSort(HostColumn Column, bool Descending)
 {
-    /// <summary>Hosts that need a look first, then by name.</summary>
+    /// <summary>Hosts that need a look first, then by bus identity.</summary>
     public static readonly HostSort Default = new(HostColumn.None, false);
 }
 
@@ -51,8 +54,24 @@ public sealed partial class HostCard
     public string MemoryText => HostsListLogic.Figure(IsCurrent ? RamFreeGb : null, "0.0", " GB");
     public string VersionText => Version.Length > 0 ? Version : HostsListLogic.NotKnown;
 
-    /// <summary>What a screen reader says for the line: the host and its state.</summary>
-    public string AutomationName => $"{Name}, {StateLabel}";
+    /// <summary>The computer's own name as the host reported it; empty until it has reported one.</summary>
+    public string Computer { get; init; } = string.Empty;
+
+    /// <summary>The bus identity column: the host's agent name on the bus.</summary>
+    public string IdentityText => Agent;
+
+    /// <summary>The computer column: empty when it is missing or the same as the bus identity, so a name is shown once.</summary>
+    public string ComputerText => HostsListLogic.ComputerText(Agent, Computer);
+
+    /// <summary>The details' heading: the bus identity, or the computer name when the bus sent no identity.</summary>
+    public string DetailHeading => Agent.Length > 0 ? Agent : Computer;
+
+    /// <summary>Under the heading: the computer name, labelled. Empty when the heading already says all there is.</summary>
+    public string ComputerLine => HostsListLogic.ComputerLine(Agent, Computer);
+    public bool HasComputerLine => ComputerLine.Length > 0;
+
+    /// <summary>What a screen reader says for the line: the bus identity, the computer name, then the state.</summary>
+    public string AutomationName => HostsListLogic.AutomationName(this);
 }
 
 /// <summary>Pure decisions for the Hosts list and the chosen host's details, kept apart from the window so they can be tested.</summary>
@@ -77,6 +96,49 @@ internal static class HostsListLogic
         card.HasAlerts || card.Tone == "Off" || (card.Tone == "Warn" && !Chosen.Contains(card.State));
 
     public static bool Stacked(double pageWidth) => pageWidth < SideBySideFrom;
+
+    /// <summary>
+    /// The list's width for a page this wide: the page's margins and widest width, less the details
+    /// beside it when they sit there.
+    /// </summary>
+    public static double ListWidth(double pageWidth) =>
+        Math.Min(pageWidth - PageMargins, PageMostWidth) - (Stacked(pageWidth) ? 0 : DetailWidth + DetailGap);
+
+    private const double PageMargins = 56;
+    private const double PageMostWidth = 1500;
+    private const double DetailGap = 14;
+
+    /// <summary>
+    /// The list is this wide or wider before the version column is shown: the bus identity (150 at
+    /// least) and computer (100 at least), state, workers, processor and memory (380), version (104),
+    /// and the line's margins and border (about 40). Narrower, the version gives way first; it is
+    /// still in the chosen host's details.
+    /// </summary>
+    public const double VersionFrom = 774;
+    public const double VersionWidth = 104;
+
+    public static bool ShowsVersion(double pageWidth) => ListWidth(pageWidth) >= VersionFrom;
+
+    // ---- The two names a host goes by ----
+
+    /// <summary>The computer name, unless it is missing or the same as the bus identity: then the cell is left empty.</summary>
+    public static string ComputerText(string identity, string computer) =>
+        string.Equals(identity, computer, StringComparison.OrdinalIgnoreCase) ? string.Empty : computer;
+
+    /// <summary>"Computer: u64-5213" under a heading that shows the bus identity. Empty when there is nothing else to say.</summary>
+    public static string ComputerLine(string identity, string computer) =>
+        identity.Length > 0 && ComputerText(identity, computer).Length > 0 ? $"Computer: {computer}" : string.Empty;
+
+    /// <summary>The bus identity, then the computer name, then the state; a name that is missing or the same is said once.</summary>
+    public static string AutomationName(HostCard card) =>
+        string.Join(", ", new[] { card.IdentityText, card.ComputerText, card.StateLabel }.Where(part => part.Length > 0));
+
+    /// <summary>The details' first facts: the bus identity and the computer name, each once and only when known.</summary>
+    public static IReadOnlyList<HostFact> NameFacts(string identity, string computer) => new HostFact[]
+    {
+        new("Bus identity", identity),
+        new("Computer", ComputerText(identity, computer))
+    }.Where(fact => fact.Value.Length > 0).ToList();
 
     public static double BarWidth(bool current, int busy, int max) =>
         current && max > 0 ? Math.Round(BarLength * Math.Clamp(busy, 0, max) / max, 1) : 0;
@@ -111,20 +173,27 @@ internal static class HostsListLogic
     public static IReadOnlyList<HostCard> Arrange(IEnumerable<HostCard> cards, string find, HostSort sort) =>
         Sorted(cards.Where(card => Matches(card, find.Trim())), sort).ToList();
 
-    /// <summary>What was typed is found anywhere in the host's name, state or version, in any case.</summary>
+    /// <summary>What was typed is found anywhere in the host's bus identity, computer name, state or version, in any case.</summary>
     public static bool Matches(HostCard card, string find) =>
         find.Length == 0
+        || card.Agent.Contains(find, StringComparison.OrdinalIgnoreCase)
         || card.Name.Contains(find, StringComparison.OrdinalIgnoreCase)
         || card.StateLabel.Contains(find, StringComparison.OrdinalIgnoreCase)
         || card.Version.Contains(find, StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>Whatever the column, hosts alike in it go by bus identity (a host with none last), then computer name.</summary>
     private static IOrderedEnumerable<HostCard> Sorted(IEnumerable<HostCard> cards, HostSort sort) =>
-        By(cards, sort).ThenBy(card => card.Name, StringComparer.OrdinalIgnoreCase).ThenBy(card => card.AgentId, StringComparer.Ordinal);
+        By(cards, sort)
+            .ThenBy(card => card.Agent.Length == 0)
+            .ThenBy(card => card.Agent, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(card => card.Name, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(card => card.AgentId, StringComparer.Ordinal);
 
     /// <summary>How each column orders the list, either way.</summary>
     private static readonly Dictionary<HostColumn, Func<IEnumerable<HostCard>, bool, IOrderedEnumerable<HostCard>>> Orders = new()
     {
-        [HostColumn.Name] = (cards, descending) => Words(cards, card => card.Name, descending),
+        [HostColumn.Identity] = (cards, descending) => Words(cards, card => card.IdentityText, descending),
+        [HostColumn.Name] = (cards, descending) => Words(cards, card => card.ComputerText, descending),
         [HostColumn.State] = (cards, descending) => Words(cards, card => card.StateLabel, descending),
         [HostColumn.Version] = (cards, descending) => Words(cards, card => card.Version, descending),
         [HostColumn.Workers] = (cards, descending) => Figures(cards, card => card.IsCurrent ? card.Busy : null, descending),
@@ -158,7 +227,8 @@ internal static class HostsListLogic
 
     private static readonly Dictionary<HostColumn, (string Heading, string Words)> Columns = new()
     {
-        [HostColumn.Name] = ("HOST", "host name"),
+        [HostColumn.Identity] = ("BUS IDENTITY", "bus identity"),
+        [HostColumn.Name] = ("COMPUTER", "computer name"),
         [HostColumn.State] = ("STATE", "state"),
         [HostColumn.Workers] = ("WORKERS BUSY", "workers busy"),
         [HostColumn.Cpu] = ("CPU", "processor use"),
