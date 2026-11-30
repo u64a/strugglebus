@@ -3126,8 +3126,14 @@ stored status, so it stops appearing as a host.
   a bool or text. `profile` is one of `under-12gb`, `12-24gb`, `24-60gb`,
   `60-96gb`, `96gb-up`. `chosen` says where each of `max_workers`,
   `worker_commit_gb`, `min_free_ram_gb` and `guard_free_gb` came from: `table`,
-  `config` or `migrated`. An unknown key in `limits` or `chosen` is refused. Every device
-  gets `limits`; the history sample leaves it out.
+  the host's table for the machine's size; `config`, the owner's own setting; or
+  `migrated`, a table value the owner accepted from the App. An unknown key in `limits` or `chosen` is refused. Only an
+  operator gets `limits`, on the read with the grant; a device without it
+  never does, and the history sample leaves it out.
+- **`problem_detail`** (optional): text of up to 256 characters, beside
+  `problem`, giving the figures behind a problem (this machine's memory and
+  settings); `problem.text` stays the fixed sentence. Like `limits`, it goes to
+  an operator only and is left out of the history sample.
 
 Reporting works during an access freeze. A report gives a host no authority,
 and what the hosts are doing is something an operator wants to see then.
@@ -3137,7 +3143,8 @@ and what the hosts are doing is something an operator wants to see then.
 - `GET /api/mobile/hosts/status` and
   `GET /api/mobile/hosts/{agent_id}/status/history`: any enrolled device.
   The account a host runs as, whether that account is its own, its warnings
-  and its channel are left out.
+  and its channel are left out, and so are the keys it trusts, anything
+  about signing it in, its `limits` and its `problem_detail`.
 - `POST /api/mobile/admin/hosts/status`: the whole snapshot, with the device's
   grant. It is a read sent as a POST, like every other use of the grant, so
   the grant travels in the body and never in an address or a header that a
@@ -3181,6 +3188,10 @@ morning. `bus_events` keeps an event for thirty days.
   either may be left out, and a null is refused as a bad value. Each refusal is
   its own event, so two refusals with the same reason stay two, and one
   reported again is stored once by its id.
+- **`limits-cannot-admit`** (level `warning`) is raised once when a host starts
+  if its configured limits could never admit a first worker on that machine,
+  even idle. `reason`, a short code, says which limit: `ram` or `commit`. Like
+  every event field it may be left out.
 - **Limits:** thirty days, and a most each source may hold (host 5000, update
   2000, security 5000, bus 1000), with 500 per host inside the host source's
   share. One noisy host cannot push out another's events, and hosts together

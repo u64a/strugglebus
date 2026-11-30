@@ -39,6 +39,8 @@ ADMIN_ONLY = (
     # Which keys a host trusts, and anything about signing it in, are for the operator alone.
     ("signers",), ("signers_total",), ("sign_in",), ("sign_in_key",), ("claude_token_since",),
     ("github_token_since",), ("github_token_expires",),
+    # The limits a host uses and the figures behind its problem describe the machine's memory.
+    ("limits",), ("problem_detail",),
 )
 
 _COUNT = ("int", 0, 2_000_000_000)
@@ -80,7 +82,8 @@ def _match(pattern: str) -> tuple[str, re.Pattern[str]]:
 PROFILES = ("under-12gb", "12-24gb", "24-60gb", "60-96gb", "96gb-up")
 #: The limits a host says where it took from.
 CHOSEN = ("max_workers", "worker_commit_gb", "min_free_ram_gb", "guard_free_gb")
-#: Where: its table for the machine's size, its own config, or carried over from older settings.
+#: Where: `table`, the host's table for the machine's size; `config`, the owner's own setting;
+#: `migrated`, a table value the owner accepted from the App.
 SOURCES = ("table", "config", "migrated")
 _GB = _between(0, 1024)
 _PCT = _between(1, 100)
@@ -125,6 +128,9 @@ SNAPSHOT: dict[str, object] = {
         "command_seq": _later(_maybe(SEQ)),
     }),
     "problem": _maybe({"code": _text(64), "text": _text(256)}),
+    # The figures behind the problem (this machine's memory and settings); `problem.text` stays
+    # the fixed sentence.
+    "problem_detail": _later(_text(256)),
     "warnings": ("list", _text(32), 8),
     "machine": {name: _maybe("number") for name in MACHINE},
     "bus": {

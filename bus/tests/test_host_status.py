@@ -227,22 +227,65 @@ def limits_refusal(**limits) -> str | None:
     return host_status.refusal(snapshot(limits=limits), HOST)
 
 
-def test_the_contract_snapshot_with_limits_is_accepted_and_shown_to_every_device(hosts) -> None:
+def test_the_contract_snapshot_with_limits_is_accepted_and_shown_to_an_operator_only(hosts) -> None:
     client, secret, grant, key, target, *_ = hosts
     whole = contract("snapshot-v2-limits.json")
 
     assert set(whole) - set(contract("snapshot-v2.json")) == {"limits"}
     assert host_status.refusal(whole, HOST) is None
-    assert host_status.for_device(whole)["limits"] == whole["limits"]
+    assert "limits" not in host_status.for_device(whole)
     assert report(client, key, whole).status_code == 201
 
     shown = client.get(HOSTS, headers=_auth(secret)).json()["hosts"][0]["snapshot"]
-    assert shown["limits"] == LIMITS
+    assert "limits" not in shown
+    assert shown == contract("snapshot-v2-device.json")
     admin = client.post(ADMIN_HOSTS, json={"grant_secret": grant}, headers=_auth(secret)).json()["hosts"][0]["snapshot"]
     assert admin["limits"] == LIMITS
     # A chart has no use for them, so the history sample leaves them out.
     [kept] = history(client, secret, target).json()["samples"]
     assert "limits" not in kept
+
+
+DETAIL = "free memory 3.1 GB of 7.8 GB, below the 4 GB floor; commit 91% of 95%"
+
+
+def test_the_problem_detail_and_limits_reach_an_operator_and_no_other_device(hosts) -> None:
+    client, secret, grant, key, *_ = hosts
+    whole = {**contract("snapshot-v2-limits.json"), "problem_detail": DETAIL}
+
+    assert report(client, key, whole).status_code == 201
+
+    answer = client.get(HOSTS, headers=_auth(secret))
+    shown = answer.json()["hosts"][0]["snapshot"]
+    assert "limits" not in shown and "problem_detail" not in shown
+    assert shown == contract("snapshot-v2-device.json")
+    # Nor any of their values anywhere in the answer.
+    assert DETAIL not in answer.text
+    for name in ("worker_commit_gb", "max_commit_pct", "guard_free_gb", "installed_gb", "profile", "chosen", "migrated"):
+        assert name not in answer.text
+    admin = client.post(ADMIN_HOSTS, json={"grant_secret": grant}, headers=_auth(secret)).json()["hosts"][0]["snapshot"]
+    assert admin["limits"] == LIMITS
+    assert admin["problem_detail"] == DETAIL
+
+
+def test_a_status_without_limits_or_problem_detail_is_served_to_both_readers_as_before(hosts) -> None:
+    client, secret, grant, key, *_ = hosts
+    assert report(client, key, contract("snapshot-v2.json")).status_code == 201
+
+    shown = client.get(HOSTS, headers=_auth(secret)).json()["hosts"][0]["snapshot"]
+    assert shown == contract("snapshot-v2-device.json")
+    admin = client.post(ADMIN_HOSTS, json={"grant_secret": grant}, headers=_auth(secret)).json()["hosts"][0]["snapshot"]
+    assert admin == contract("snapshot-v2.json")
+
+
+@pytest.mark.parametrize("detail", ["", "x", "x" * 256])
+def test_a_problem_detail_up_to_256_characters_is_accepted(detail) -> None:
+    assert host_status.refusal(snapshot(problem_detail=detail), HOST) is None
+
+
+@pytest.mark.parametrize("detail", ["x" * 257, None, 7, ["x"], {"text": "x"}])
+def test_a_problem_detail_that_is_not_short_text_is_refused(detail) -> None:
+    assert host_status.refusal(snapshot(problem_detail=detail), HOST) == "bad-value:problem_detail"
 
 
 def test_a_status_without_limits_is_accepted_as_before() -> None:
