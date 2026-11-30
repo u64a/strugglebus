@@ -87,6 +87,14 @@ fun BusMonitorScreen(
     LaunchedEffect(enrolled) {
         if (!enrolled && selectedPage != AppPage.SETTINGS) selectedPage = AppPage.MONITOR
     }
+    // Collected here, not on the Admin tab, so a revoke of this phone removes its enrollment
+    // even when the operator has left that tab while the bus was answering.
+    LaunchedEffect(adminViewModel) {
+        adminViewModel.deviceRevocations.collect {
+            selectedPage = AppPage.MONITOR
+            viewModel.removeEnrollment()
+        }
+    }
     LaunchedEffect(humansViewModel) {
         humansViewModel.posted.collect(viewModel::acceptPostedMessage)
     }
@@ -133,10 +141,6 @@ fun BusMonitorScreen(
         } else if (selectedPage == AppPage.ADMIN) {
             AdminScreen(
                 viewModel = adminViewModel,
-                onDeviceRevoked = {
-                    selectedPage = AppPage.MONITOR
-                    viewModel.removeEnrollment()
-                },
                 modifier = Modifier.padding(padding),
             )
         } else if (selectedPage == AppPage.HOSTS) {
