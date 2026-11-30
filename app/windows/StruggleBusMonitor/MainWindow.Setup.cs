@@ -44,14 +44,7 @@ public partial class MainWindow
 
     internal void SetupGo_Click(object sender, RoutedEventArgs e)
     {
-        if (TagOf<SetupItem>(sender) is not { } item) return;
-        var tab = item.Tab switch
-        {
-            SetupChecklistLogic.Security => AdminTabSecurity,
-            SetupChecklistLogic.AddHost => AdminTabAddHost,
-            _ => AdminTabFleet
-        };
-        tab.IsChecked = true;
+        if (TagOf<SetupItem>(sender) is { } item) ShowAdminPlace(AdminNavLogic.ForSetupStep(item.Tab));
     }
 
     internal async void NewKey_Click(object sender, RoutedEventArgs e) => await RunBusy(SetUpNewKeyAsync, sender);

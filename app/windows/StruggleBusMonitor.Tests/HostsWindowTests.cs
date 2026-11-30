@@ -186,7 +186,7 @@ public sealed class HostsWindowTests(StaWindowAdminFixture sta)
             scene.Bus.On(MarkRoute, _ => StaWindowAdminBus.Ok("""{"applied":true,"detail":"Agent is now a worker host.","target_label":"host-office1-host","state":"a worker host","secret":null}"""));
             scene.Open();
             scene.Window.AdminNav.IsChecked = true;
-            scene.Window.AdminTabHosts.IsChecked = true;
+            scene.Window.ShowAdminPlace(AdminPlace.Hosts);
             StaWindowAdminScene.Until(() => scene.Window.AdminHostsSummary.Text.Length > 0, "the worker hosts");
             return scene;
         }

@@ -43,6 +43,8 @@ public partial class MainWindow
         ShowAccessMatches();
         ChooseAccessAgent(_accessAllChoices.FirstOrDefault(choice => choice.Id == _accessAgent?.Id));
         FleetAccessSummary.Text = FleetSummary(held, fleet.Count);
+        _fleetCoordinators = AdminNavLogic.Coordinators(held, _fleetUnreadable, _fleetEntries);
+        ShowAdminFigures();
     }
 
     private string FleetSummary(bool held, int listed)

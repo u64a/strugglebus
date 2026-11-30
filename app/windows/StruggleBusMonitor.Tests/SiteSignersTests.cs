@@ -197,7 +197,7 @@ public sealed class SiteSignersWindowTests(StaWindowAdminFixture sta)
             scene.Platform.PublicKeys.AddRange(WindowPlatform.PublicKeyFilesIn(folder));
             var window = scene.Open().Window;
             window.AdminNav.IsChecked = true;
-            window.AdminTabSecurity.IsChecked = true;
+            window.ShowAdminPlace(AdminPlace.SigningKeys);
 
             var found = Assert.Single((IEnumerable<FoundKey>)window.FoundKeysList.ItemsSource);
             Assert.Equal("id_ed25519_sk_a.pub", found.FileName);
