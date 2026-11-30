@@ -57,7 +57,7 @@ VECTORS = {
         {"id": "00000000-0000-4000-8000-000000000002", "type": "command-refused", "at": "2026-11-30T05:01:00Z",
          "reason": "bad-signature"}]), None),
     # B-94 (bus-dev 30797): a sealed GitHub token kept, then Copilot's own sign-in taking over from it (B-93).
-    "batch-copilot-sign-in.json": (batch([
+    "batch-copilot-signin.json": (batch([
         {"id": "00000000-0000-4000-8000-000000000001", "type": "github-token-stored", "at": "2026-12-01T04:01:00Z"},
         {"id": "00000000-0000-4000-8000-000000000002", "type": "copilot-auth", "at": "2026-12-01T05:01:00Z",
          "code": "device"}]), None),
