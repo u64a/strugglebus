@@ -244,7 +244,8 @@ a 16 GB machine needed about 14 GB free to admit a first task and never could:
     min_free_ram_gb > I - W`, or when `(W + worker_commit_gb) / C` exceeds `max_commit_pct`.
 - The status reports the limits in use and where each came from (`limits`, with `chosen` per key: `table` or
   `config`).
-- **A memory refusal says what is wrong in a person's words, with its figures:** "Not enough free memory for another
+- **A memory refusal says what is wrong in a person's words, with its figures,** in the operator-only status field
+  `problem_detail`; `problem.text`, which every reader sees, stays the fixed sentence: "Not enough free memory for another
   worker: 6.3 GB free, 4 GB reserved per worker, and 3 GB must stay free (2.3 GB would be left)."
 - **Each worker's peak committed memory** (its Job Object's `PeakJobMemoryUsed`) is logged on `ended`
   (`peak_commit_mb`, with engine and project) and sent on `finished` and `failed`. It's left out, never zero, when it

@@ -505,9 +505,14 @@ def test_a_set_that_can_never_admit_is_said_with_what_would_fit_and_nothing_is_c
     assert (h.cfg.resources.worker_commit_gb, h.cfg.resources.min_free_ram_gb) == (8, 6)     # unchanged
     assert "limits-cannot-admit reason=ram installed_gb=16" in host_log(h)
     status = hoststatus.build_v2(h.status_facts())
-    assert status["problem"] == {"code": "limits-cannot-admit", "text": (
+    # The figures are the host's settings, so they go only in the operator-only problem_detail; problem.text, which
+    # every reader sees, stays the fixed sentence (prox-manager 30405).
+    assert status["problem"] == {"code": "limits-cannot-admit", "text": hoststatus.PROBLEMS["limits-cannot-admit"]}
+    assert status["problem_detail"] == (
         "By estimate, this machine cannot run a worker at its settings: 16 GB installed, about 3 GB used by "
-        "Windows at idle, 8 GB reserved per worker, 6 GB to stay free. Settings that fit: 4 GB per worker, 3 GB free.")}
+        "Windows at idle, 8 GB reserved per worker, 6 GB to stay free. Settings that fit: 4 GB per worker, 3 GB free.")
+    assert ("problem_detail",) in hoststatus.ADMIN_ONLY and "problem_detail" in hoststatus.NEWER_FIELDS
+    assert "8 GB" not in status["problem"]["text"] and "16 GB" not in status["problem"]["text"]
     assert status["limits"]["chosen"] == dict.fromkeys(keys, "config")
     assert [e["type"] for e in h.log.events.load()].count("limits-cannot-admit") == 1
 

@@ -53,7 +53,7 @@ TASK_OUTCOMES = ("finished", "failed", "timed-out", "interrupted", "refused", "y
 ADMIN_ONLY = (("account",), ("dedicated",), ("warnings",), ("bus", "channel"), ("bus", "channel_state"),
               ("sign_in",), ("sign_in_key",), ("claude_token_since",),  # section 4a
               ("signers",), ("signers_total",),
-              ("limits",))  # operator-only to start (prox-manager #humans-work 30397); wider is a decision  # the keys this host pins, so the App can warn on a difference
+              ("limits",), ("problem_detail",))  # operator-only (prox-manager #humans-work 30397/30405)  # the keys this host pins, so the App can warn on a difference
 
 
 @dataclass
@@ -200,7 +200,7 @@ def build(f: Facts) -> dict:
         "update": f.update and {k: f.update.get(k) for k in ("version", "when")},
         "release": {"source": f.release_source, "serial": f.serial},  # security review rule (e): a source change is alerted
         "last_command": f.last_command,
-        "problem": None if problem is None else {"code": problem, "text": problem_text(problem, f)},
+        "problem": None if problem is None else {"code": problem, "text": PROBLEMS[problem]},
         "warnings": warnings_of(f),
     }
 
@@ -254,6 +254,13 @@ def build_v2(f: Facts) -> dict:
     lim = limits_field(f.limits)
     if lim:
         s["limits"] = lim
+    # problem_detail: the problem in a person's words WITH this host's figures (its memory and settings). Operator-only,
+    # so the figures never reach a non-admin reader through problem.text, which stays the fixed sentence (prox-manager
+    # 30405). Present only when there is something more to say than the fixed sentence.
+    if s.get("problem"):
+        detail = problem_text(s["problem"]["code"], f)
+        if detail != PROBLEMS[s["problem"]["code"]]:
+            s["problem_detail"] = detail
     return s
 
 
@@ -361,7 +368,8 @@ def sign_in_field(raw: dict) -> dict:
 
 # Admin-only fields added after the v2 schema the bus first shipped (section 4a, and the pinned signers). A bus that
 # doesn't know one refuses the whole snapshot (400), so the host leaves them out for an hour and offers them again.
-NEWER_FIELDS = ("sign_in", "sign_in_key", "claude_token_since", "signers", "signers_total", "limits")
+NEWER_FIELDS = ("sign_in", "sign_in_key", "claude_token_since", "signers", "signers_total", "limits",
+                "problem_detail")
 
 
 def has_newer(snapshot: dict) -> bool:
