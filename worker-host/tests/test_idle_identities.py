@@ -91,13 +91,21 @@ def test_a_failed_retire_keeps_the_copy_raises_a_problem_and_is_tried_again(host
     assert len(calls) == 2 and not h.store.has(AGENT) and not h.identity_retire_failing
 
 
-def test_an_unknown_identity_on_the_bus_is_done_and_its_copy_deleted(host):
-    """404: unknown, or not this SPN's (an administrator retired it already): nothing of ours left to retire."""
+def test_a_404_is_no_proof_so_the_copy_is_kept_not_retried_and_flagged(host):
+    """The bus answers 404 both for an unknown agent and for one another SPN issued (prox-manager 29924, u64-security
+    29928): a credential may still be live, so the host keeps its copy, stops retrying, and asks an operator."""
     h, bao, calls, answer = host
     finished(h, "t1", AGENT, T)
     answer["status"] = 404
     h.identity_idle_tick(T + 5 * HOUR)
-    assert calls == [AGENT] and not h.store.has(AGENT) and not h.identity_retire_failing
+    assert calls == [AGENT] and h.store.has(AGENT) and h.identity_retire_unconfirmed
+    assert hoststatus.problem_of(h.status_facts()) == "identity-retire-unconfirmed"
+    h.identity_idle_tick(T + 10 * HOUR)
+    assert calls == [AGENT]                                  # never retried by the host
+    finished(h, "t2", "host-alpha-core15", T)
+    answer["status"] = 200
+    h.identity_idle_tick(T + 10 * HOUR + 60)
+    assert calls == [AGENT, "host-alpha-core15"]           # and it doesn't block the others
 
 
 def test_the_host_identity_is_never_retired_and_zero_hours_keeps_them_all(host):
@@ -127,6 +135,7 @@ def test_a_phase_2_retire_that_is_not_200_or_404_keeps_the_entry(tmp_path, monke
 
     agent = f"host-alpha-core14-{DAY}1"
     h.store.save(agent, {"agent_name": agent, "secret": "sb1_x"})
-    monkeypatch.setattr("workerhost.host.retire_identity", lambda bus, spn, name: 500)
-    h.release_identity(agent)
-    assert h.store.has(agent)
+    for status in (500, 404):
+        monkeypatch.setattr("workerhost.host.retire_identity", lambda bus, spn, name, s=status: s)
+        h.release_identity(agent)
+        assert h.store.has(agent)                           # neither is a confirmed retire

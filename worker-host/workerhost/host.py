@@ -1020,9 +1020,15 @@ class Host:
         except (LookupError, BusError, OSError, ValueError) as e:
             self.log("identity-retire-failed", agent=agent, error=type(e).__name__)
             return False
-        if status not in (200, 404):
-            # 200: retired (or already). 404: unknown, or not this SPN's, so there is nothing of ours to retire. Any
-            # other answer (429, 5xx, 403) is not a retire: keep the local copy and try again later.
+        if status == 404:
+            # Unknown, OR owned by another SPN: the bus gives the same 404 for both (prox-manager 29924), so it is no
+            # proof the credential is revoked. Keep the copy, don't retry, and say so for an operator to check.
+            self.log("identity-retire-unconfirmed", agent=agent, status=status)
+            self.st.data.setdefault("identity_retire_unconfirmed", {})[agent] = time.time()
+            return False
+        if status != 200:
+            # 200: retired (or already). Any other answer (429, 5xx, 403) is not a retire: keep the local copy and
+            # try again later.
             self.log("identity-retire-failed", agent=agent, status=status)
             return False
         try:
@@ -1058,7 +1064,10 @@ class Host:
         for a in [a for a, at in retired.items() if now - float(at) > 14 * 86400]:
             retired.pop(a)                                   # task records are pruned well before this
         failed = self.st.data.setdefault("identity_retire_failed", {})
+        unconfirmed = self.st.data.setdefault("identity_retire_unconfirmed", {})
         for agent in sorted(ended):
+            if agent in unconfirmed:
+                continue                                      # an operator checks it; the host doesn't retry
             if agent in busy:
                 ended[agent] = max(float(ended[agent]), now)   # re-tasked: its clock starts again when this ends
                 continue
@@ -1074,6 +1083,8 @@ class Host:
                 ended.pop(agent, None)
                 retired[agent] = now
                 failed.pop(agent, None)
+            elif agent in unconfirmed:
+                failed.pop(agent, None)
             else:
                 failed[agent] = now
             self.st.save()
@@ -1083,6 +1094,12 @@ class Host:
     def identity_retire_failing(self) -> bool:
         """A worker identity the host tried and failed to retire, still stored (the problem identity-retire-failed)."""
         return bool(self.st.data.get("identity_retire_failed"))
+
+    @property
+    def identity_retire_unconfirmed(self) -> bool:
+        """A retire the bus answered 404 to: unknown, or another SPN's. Kept, not retried (identity-retire-unconfirmed).
+        Cleared only by an operator removing the record, after checking it on the bus."""
+        return bool(self.st.data.get("identity_retire_unconfirmed"))
 
     def release_task_identity(self, task_id: str) -> None:
         agent = self.st.data["tasks"].get(task_id, {}).get("bus_agent")
@@ -1618,6 +1635,7 @@ class Host:
             isolation_weak=bool((read_json_file(self.cfg.state_dir / "isolation.json") or {}).get("exec_hits")),
             engine_update_interrupted=self.dedicated() and engineupdate.marker_interrupted(),
             identity_retire_failed=self.identity_retire_failing,
+            identity_retire_unconfirmed=self.identity_retire_unconfirmed,
             last_command=self.st.data.get("last_command"),
             release_source=self.release_where.label(), release_unreachable=self.release_unreachable,
             release_redirect_refused=bool(self.release_where.refused),
