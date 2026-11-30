@@ -507,6 +507,14 @@
                                                         </Style>
                                                     </TextBlock.Style>
                                                 </TextBlock>
+                                                <!-- Signed commands: last on the card and quiet, shown only with operator access and a channel the host reported. -->
+                                                <TextBlock Text="{Binding CommandText}" FontSize="12" TextWrapping="Wrap" Margin="0,12,0,0" Visibility="{Binding HasCommandText, Converter={StaticResource BoolToVisibility}}"/>
+                                                <WrapPanel Margin="0,10,0,0" Visibility="{Binding CanCommand, Converter={StaticResource BoolToVisibility}}">
+                                                    <Button Content="Pause" CommandParameter="pause" Style="{StaticResource BtnOutline}" Tag="{Binding}" Click="HostCommand_Click" Margin="0,0,8,0" Visibility="{Binding ShowPause, Converter={StaticResource BoolToVisibility}}" ToolTip="Sign a command for this host to take no new work. Running workers carry on."/>
+                                                    <Button Content="Resume" CommandParameter="resume" Style="{StaticResource BtnOutline}" Tag="{Binding}" Click="HostCommand_Click" Margin="0,0,8,0" Visibility="{Binding ShowResume, Converter={StaticResource BoolToVisibility}}" ToolTip="Sign a command for this host to take new work again."/>
+                                                    <Button Content="Drain" CommandParameter="drain" Style="{StaticResource BtnOutline}" Tag="{Binding}" Click="HostCommand_Click" Margin="0,0,8,0" Visibility="{Binding ShowDrain, Converter={StaticResource BoolToVisibility}}" ToolTip="Sign a command for this host to take no new work and stay paused when its last worker ends."/>
+                                                    <Button Content="Update" CommandParameter="update" Style="{StaticResource BtnOutline}" Tag="{Binding}" Click="HostCommand_Click" Visibility="{Binding ShowUpdate, Converter={StaticResource BoolToVisibility}}" ToolTip="Sign a command for this host to install the newest release signed by the project, once no worker is running."/>
+                                                </WrapPanel>
                                             </StackPanel>
                                         </Border>
                                     </DataTemplate>

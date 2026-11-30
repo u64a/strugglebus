@@ -84,19 +84,26 @@ public partial class MainWindow
     }
 
     /// <summary>Asks the hardware key to sign, for the fleet namespace and nothing else, and puts its failures into words.</summary>
-    private async Task<string> TouchAsync(string tool, SigningKey key, byte[] document)
+    private Task<string> TouchAsync(string tool, SigningKey key, byte[] document) =>
+        TouchAsync(tool, key, document, FleetSignLogic.Namespace, FleetSignLogic.NotSigned, FleetSignLogic.Changed);
+
+    /// <summary>
+    /// The same for any purpose the app signs for. The purpose is always one of the app's own
+    /// constants; <see cref="SshKeygen.RequireSignablePurpose"/> refuses any other.
+    /// </summary>
+    private async Task<string> TouchAsync(string tool, SigningKey key, byte[] document, string purpose, string notSigned, string changed)
     {
         try
         {
-            return await _platform.SignWithHardwareKeyAsync(tool, key.KeyFile, FleetSignLogic.Namespace, document);
+            return await _platform.SignWithHardwareKeyAsync(tool, key.KeyFile, purpose, document);
         }
         catch (SshSigningException error)
         {
-            throw new InvalidOperationException(FleetSignLogic.NotSignedText(key, error.Message));
+            throw new InvalidOperationException(FleetSignLogic.NotSignedText(key, error.Message, notSigned));
         }
         catch (InvalidDataException)
         {
-            throw new InvalidOperationException(FleetSignLogic.Changed);
+            throw new InvalidOperationException(changed);
         }
     }
 
@@ -104,8 +111,27 @@ public partial class MainWindow
     private async Task<SignedFleet> VerifiedAsync(byte[] document, string signature)
     {
         var fleet = FleetPublishLogic.Check(document, signature, FleetPublishLogic.Signers(HostSigners.Text));
-        var verdict = await _platform.VerifySshSignatureAsync(fleet.Body, fleet.Signature, fleet.Signer.Line, fleet.Signer.Principal, FleetPublishLogic.Namespace);
-        return FleetPublishLogic.VerdictProblem(verdict) is { } problem ? throw new InvalidOperationException(problem) : fleet;
+        await RequireVerifiedAsync(fleet.Body, fleet.Signature, fleet.Signer, FleetPublishLogic.Fleet);
+        return fleet;
+    }
+
+    /// <summary>
+    /// The signer that made a signature for <paramref name="purpose"/>, once the same checks a fleet
+    /// signature gets have passed: a held signer listed for that purpose, a hardware key, touch and
+    /// PIN, and Windows' own ssh-keygen on the exact bytes.
+    /// </summary>
+    private async Task<SiteSigner> VerifiedSignerAsync(byte[] document, string signature, SignaturePurpose purpose)
+    {
+        var signer = FleetPublishLogic.SignerOf(signature, FleetPublishLogic.Signers(HostSigners.Text), purpose);
+        await RequireVerifiedAsync(document, signature.Replace("\r\n", "\n"), signer, purpose);
+        return signer;
+    }
+
+    /// <summary>Windows' own ssh-keygen on the exact bytes, for the purpose's namespace. Throws with the purpose's words unless it verifies.</summary>
+    private async Task RequireVerifiedAsync(byte[] document, string signature, SiteSigner signer, SignaturePurpose purpose)
+    {
+        var verdict = await _platform.VerifySshSignatureAsync(document, signature, signer.Line, signer.Principal, purpose.Namespace);
+        if (FleetPublishLogic.VerdictProblem(verdict, purpose) is { } problem) throw new InvalidOperationException(problem);
     }
 
     /// <summary>The bus's current fleet, once its signature has verified against the signer lines this PC holds.</summary>
