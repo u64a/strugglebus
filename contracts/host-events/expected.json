@@ -25,6 +25,10 @@
    "status": 400,
    "reason": "too-many-events"
   },
+  "batch-limits-cannot-admit.json": {
+   "status": 201,
+   "reason": null
+  },
   "batch-command-refused.json": {
    "status": 201,
    "reason": null
