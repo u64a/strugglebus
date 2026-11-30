@@ -199,8 +199,10 @@ public sealed class HostsWindowTests(StaWindowAdminFixture sta)
         Assert.Same(Chosen(window), window.HostDetail.DataContext);
         Assert.Equal(Visibility.Visible, window.HostDetail.Visibility);
         Assert.Equal(2, Chosen(window)!.WorkerBlocks.Count);
-        Assert.Equal("HOST", Heading(window, HostColumn.Name).Content);
-        Assert.Equal("Sort by host name", System.Windows.Automation.AutomationProperties.GetName(Heading(window, HostColumn.Name)));
+        Assert.Equal("BUS IDENTITY", Heading(window, HostColumn.Identity).Content);
+        Assert.Equal("COMPUTER", Heading(window, HostColumn.Name).Content);
+        Assert.Equal("Sort by computer name", System.Windows.Automation.AutomationProperties.GetName(Heading(window, HostColumn.Name)));
+        Assert.Equal(("host-box1-host", "box1", "host-box1-host", "Computer: box1"), (Chosen(window)!.IdentityText, Chosen(window)!.ComputerText, Chosen(window)!.DetailHeading, Chosen(window)!.ComputerLine));
         Assert.Equal(string.Empty, window.HostsNoMatch.Text);
     });
 
@@ -236,11 +238,11 @@ public sealed class HostsWindowTests(StaWindowAdminFixture sta)
         using var scene = OpenHosts(arrange: ServeThreeHosts);
         var window = scene.Window;
 
-        window.HostsSort_Click(Heading(window, HostColumn.Name), new RoutedEventArgs());
+        window.HostsSort_Click(Heading(window, HostColumn.Identity), new RoutedEventArgs());
         Assert.Equal(["box1", "calm", "host-new-host"], Listed(window));
-        Assert.Equal("HOST ▲", Heading(window, HostColumn.Name).Content);
+        Assert.Equal("BUS IDENTITY ▲", Heading(window, HostColumn.Identity).Content);
 
-        window.HostsSort_Click(Heading(window, HostColumn.Name), new RoutedEventArgs());
+        window.HostsSort_Click(Heading(window, HostColumn.Identity), new RoutedEventArgs());
         Assert.Equal(["host-new-host", "calm", "box1"], Listed(window));
         // Until the owner chooses, the first host that needs a look in the new order is shown.
         Assert.Equal("a-3", Chosen(window)!.AgentId);
@@ -280,10 +282,21 @@ public sealed class HostsWindowTests(StaWindowAdminFixture sta)
         Assert.Equal((0, 1, 0.0), (Grid.GetColumn(window.HostDetail), Grid.GetRow(window.HostDetail), window.HostsDetailColumn.Width.Value));
         Assert.Equal(ScrollBarVisibility.Auto, window.HostsPage.VerticalScrollBarVisibility);
 
+        Assert.Equal((Visibility.Visible, 104.0), VersionColumn(window));
+
         window.LayOutHosts(HostsListLogic.SideBySideFrom);
         Assert.Equal((1, 0, HostsListLogic.DetailWidth), (Grid.GetColumn(window.HostDetail), Grid.GetRow(window.HostDetail), window.HostsDetailColumn.Width.Value));
         Assert.Equal(ScrollBarVisibility.Disabled, window.HostsPage.VerticalScrollBarVisibility);
+        // Beside the details the list is too narrow for every column: the version gives way.
+        Assert.Equal((Visibility.Collapsed, 0.0), VersionColumn(window));
     });
+
+    /// <summary>Whether the version heading is shown, and how wide its column is.</summary>
+    private static (Visibility, double) VersionColumn(MainWindow window)
+    {
+        window.UpdateLayout();
+        return (Heading(window, HostColumn.Version).Visibility, window.HostsHeadings.ColumnDefinitions[6].Width.Value);
+    }
 
     [Fact]
     public void AddAHostOpensItOnAdmin() => sta.Run(() =>

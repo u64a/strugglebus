@@ -419,7 +419,7 @@
                             <DockPanel>
                                 <Button x:Name="HostsReload" DockPanel.Dock="Right" Content="Reload" Style="{StaticResource BtnGhost}" Click="HostsReload_Click"/>
                                 <Button x:Name="HostsAddHost" DockPanel.Dock="Right" Content="Add a host" Style="{StaticResource BtnGhost}" Click="HostsAddHost_Click" Margin="0,0,8,0" ToolTip="Open Admin, Add a host"/>
-                                <TextBox x:Name="HostsFind" DockPanel.Dock="Right" Width="220" Padding="8,3" Tag="Find a host" AutomationProperties.Name="Find a host by name, state or version" TextChanged="HostsFind_TextChanged" Margin="0,0,8,0"/>
+                                <TextBox x:Name="HostsFind" DockPanel.Dock="Right" Width="220" Padding="8,3" Tag="Find a host" AutomationProperties.Name="Find a host by bus identity, computer name, state or version" TextChanged="HostsFind_TextChanged" Margin="0,0,8,0"/>
                                 <TextBlock Text="WORKER HOSTS" Style="{StaticResource Label}" VerticalAlignment="Center"/>
                             </DockPanel>
                             <StackPanel Grid.Row="1">
@@ -451,23 +451,30 @@
                                 </Grid.RowDefinitions>
                                 <!-- The list: one tab stop, Up and Down move the choice. -->
                                 <Border x:Name="HostsListCard" Style="{StaticResource Card}" Padding="0">
+                                    <!-- The version column gives way first on a narrow list: LayOutHosts sets these from HostsListLogic.ShowsVersion. -->
+                                    <Border.Resources>
+                                        <GridLength x:Key="HostsVersionWidth">104</GridLength>
+                                        <Visibility x:Key="HostsVersionShown">Visible</Visibility>
+                                    </Border.Resources>
                                     <DockPanel>
                                         <TextBlock DockPanel.Dock="Top" Text="ALL HOSTS" Style="{StaticResource Label}" Margin="14,12,14,6"/>
                                         <Grid x:Name="HostsHeadings" DockPanel.Dock="Top" Margin="16,0,16,4">
                                             <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="*" MinWidth="100"/>
+                                                <ColumnDefinition Width="3*" MinWidth="150"/>
+                                                <ColumnDefinition Width="2*" MinWidth="100"/>
                                                 <ColumnDefinition Width="150"/>
                                                 <ColumnDefinition Width="110"/>
                                                 <ColumnDefinition Width="48"/>
                                                 <ColumnDefinition Width="72"/>
-                                                <ColumnDefinition Width="104"/>
+                                                <ColumnDefinition Width="{DynamicResource HostsVersionWidth}"/>
                                             </Grid.ColumnDefinitions>
-                                            <Button Grid.Column="0" Style="{StaticResource ColumnHeading}" Tag="{x:Static local:HostColumn.Name}" Click="HostsSort_Click"/>
-                                            <Button Grid.Column="1" Style="{StaticResource ColumnHeading}" Tag="{x:Static local:HostColumn.State}" Click="HostsSort_Click"/>
-                                            <Button Grid.Column="2" Style="{StaticResource ColumnHeading}" Tag="{x:Static local:HostColumn.Workers}" Click="HostsSort_Click"/>
-                                            <Button Grid.Column="3" Style="{StaticResource ColumnHeading}" Tag="{x:Static local:HostColumn.Cpu}" Click="HostsSort_Click"/>
-                                            <Button Grid.Column="4" Style="{StaticResource ColumnHeading}" Tag="{x:Static local:HostColumn.Memory}" Click="HostsSort_Click"/>
-                                            <Button Grid.Column="5" Style="{StaticResource ColumnHeading}" Tag="{x:Static local:HostColumn.Version}" Click="HostsSort_Click"/>
+                                            <Button Grid.Column="0" Style="{StaticResource ColumnHeading}" Tag="{x:Static local:HostColumn.Identity}" Click="HostsSort_Click"/>
+                                            <Button Grid.Column="1" Style="{StaticResource ColumnHeading}" Tag="{x:Static local:HostColumn.Name}" Click="HostsSort_Click"/>
+                                            <Button Grid.Column="2" Style="{StaticResource ColumnHeading}" Tag="{x:Static local:HostColumn.State}" Click="HostsSort_Click"/>
+                                            <Button Grid.Column="3" Style="{StaticResource ColumnHeading}" Tag="{x:Static local:HostColumn.Workers}" Click="HostsSort_Click"/>
+                                            <Button Grid.Column="4" Style="{StaticResource ColumnHeading}" Tag="{x:Static local:HostColumn.Cpu}" Click="HostsSort_Click"/>
+                                            <Button Grid.Column="5" Style="{StaticResource ColumnHeading}" Tag="{x:Static local:HostColumn.Memory}" Click="HostsSort_Click"/>
+                                            <Button Grid.Column="6" Style="{StaticResource ColumnHeading}" Tag="{x:Static local:HostColumn.Version}" Click="HostsSort_Click" Visibility="{DynamicResource HostsVersionShown}"/>
                                         </Grid>
                                         <TextBlock x:Name="HostsNoMatch" DockPanel.Dock="Top" Style="{StaticResource MutedUnlessEmpty}" TextWrapping="Wrap" Margin="16,8,16,12"/>
                                         <ListBox x:Name="HostsList" SelectionMode="Single" ItemContainerStyle="{StaticResource HostRowItem}" AutomationProperties.Name="Worker hosts" SelectionChanged="HostsList_SelectionChanged" Margin="0,0,0,8">
@@ -475,24 +482,26 @@
                                                 <DataTemplate>
                                                     <Grid Margin="14,7">
                                                         <Grid.ColumnDefinitions>
-                                                            <ColumnDefinition Width="*" MinWidth="100"/>
+                                                            <ColumnDefinition Width="3*" MinWidth="150"/>
+                                                            <ColumnDefinition Width="2*" MinWidth="100"/>
                                                             <ColumnDefinition Width="150"/>
                                                             <ColumnDefinition Width="110"/>
                                                             <ColumnDefinition Width="48"/>
                                                             <ColumnDefinition Width="72"/>
-                                                            <ColumnDefinition Width="104"/>
+                                                            <ColumnDefinition Width="{DynamicResource HostsVersionWidth}"/>
                                                         </Grid.ColumnDefinitions>
-                                                        <TextBlock Text="{Binding Name}" FontFamily="{StaticResource Mono}" FontSize="13" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                                                        <TextBlock Grid.Column="1" Text="{Binding StateLabel}" Style="{StaticResource HostStateText}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                                                        <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                                                        <TextBlock Text="{Binding IdentityText}" FontFamily="{StaticResource Mono}" FontSize="13" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                                        <TextBlock Grid.Column="1" Text="{Binding ComputerText}" FontFamily="{StaticResource Mono}" FontSize="13" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                                        <TextBlock Grid.Column="2" Text="{Binding StateLabel}" Style="{StaticResource HostStateText}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                                        <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center">
                                                             <Border Style="{StaticResource BarTrack}" Width="56">
                                                                 <Border Style="{StaticResource BarFill}" Width="{Binding BusyBarWidth}"/>
                                                             </Border>
                                                             <TextBlock Text="{Binding BusyText}" FontFamily="{StaticResource Mono}" FontSize="12" Margin="8,0,0,0" VerticalAlignment="Center"/>
                                                         </StackPanel>
-                                                        <TextBlock Grid.Column="3" Text="{Binding CpuText}" FontFamily="{StaticResource Mono}" FontSize="12" VerticalAlignment="Center"/>
-                                                        <TextBlock Grid.Column="4" Text="{Binding MemoryText}" FontFamily="{StaticResource Mono}" FontSize="12" VerticalAlignment="Center"/>
-                                                        <TextBlock Grid.Column="5" Text="{Binding VersionText}" FontFamily="{StaticResource Mono}" FontSize="12" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                                                        <TextBlock Grid.Column="4" Text="{Binding CpuText}" FontFamily="{StaticResource Mono}" FontSize="12" VerticalAlignment="Center"/>
+                                                        <TextBlock Grid.Column="5" Text="{Binding MemoryText}" FontFamily="{StaticResource Mono}" FontSize="12" VerticalAlignment="Center"/>
+                                                        <TextBlock Grid.Column="6" Text="{Binding VersionText}" FontFamily="{StaticResource Mono}" FontSize="12" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Visibility="{DynamicResource HostsVersionShown}"/>
                                                     </Grid>
                                                 </DataTemplate>
                                             </ListBox.ItemTemplate>
@@ -504,11 +513,12 @@
                                     <ScrollViewer x:Name="HostDetailScroll" VerticalScrollBarVisibility="Auto" Focusable="False" AutomationProperties.Name="Details of the chosen host">
                                         <StackPanel Margin="18,16">
                                             <WrapPanel>
-                                                <TextBlock Text="{Binding Name}" FontFamily="{StaticResource Mono}" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                                <TextBlock Text="{Binding DetailHeading}" FontFamily="{StaticResource Mono}" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap" VerticalAlignment="Center" Margin="0,0,10,0"/>
                                                 <Border Style="{StaticResource KindBadge}">
                                                     <TextBlock Text="{Binding StateLabel}" Style="{StaticResource HostStateText}"/>
                                                 </Border>
                                             </WrapPanel>
+                                            <TextBlock Text="{Binding ComputerLine}" FontFamily="{StaticResource Mono}" FontSize="12" TextWrapping="Wrap" Margin="0,4,0,0" Visibility="{Binding HasComputerLine, Converter={StaticResource BoolToVisibility}}"/>
                                             <TextBlock Text="{Binding Seen}" Style="{StaticResource MutedUnlessEmpty}" TextWrapping="Wrap" Margin="0,8,0,0"/>
                                             <TextBlock Text="{Binding Tasks}" Style="{StaticResource TextUnlessEmpty}" FontSize="12" TextWrapping="Wrap" Margin="0,2,0,0"/>
                                             <TextBlock Text="{Binding Alerts}" Style="{StaticResource TextUnlessEmpty}" Foreground="{DynamicResource Warn}" FontSize="12" TextWrapping="Wrap" Margin="0,8,0,0"/>

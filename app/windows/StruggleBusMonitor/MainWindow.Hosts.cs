@@ -184,5 +184,13 @@ public partial class MainWindow
         Grid.SetColumn(HostDetail, stacked ? 0 : 1);
         Grid.SetRow(HostDetail, stacked ? 1 : 0);
         HostDetail.Margin = stacked ? new Thickness(0, 0, 0, 14) : new Thickness(14, 0, 0, 14);
+        ShowVersionColumn(HostsListLogic.ShowsVersion(width));
+    }
+
+    /// <summary>On a list too narrow for every column the version gives way first; the details still show it.</summary>
+    private void ShowVersionColumn(bool version)
+    {
+        HostsListCard.Resources["HostsVersionWidth"] = new GridLength(version ? HostsListLogic.VersionWidth : 0);
+        HostsListCard.Resources["HostsVersionShown"] = version ? Visibility.Visible : Visibility.Collapsed;
     }
 }
