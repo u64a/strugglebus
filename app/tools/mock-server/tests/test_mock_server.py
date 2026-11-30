@@ -389,6 +389,29 @@ class MockServerTest(unittest.TestCase):
         status, _, _ = self.request("/api/mobile/search?query=&limit=5", bearer=self.mobile_credential)
         self.assertEqual(422, status)
 
+    def test_hosts_status_is_the_device_view_with_the_bus_clock(self) -> None:
+        status, _, _ = self.request("/api/mobile/hosts/status")
+        self.assertEqual(401, status)
+        status, _, raw = self.request("/api/mobile/hosts/status", bearer=self.mobile_credential)
+        self.assertEqual(200, status)
+        answer = json.loads(raw)
+        self.assertRegex(answer["now"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+        hosts = {host["agent"]: host for host in answer["hosts"]}
+        self.assertEqual({"host-box1-host", "host-box2-host", "host-box3-host"}, set(hosts))
+        for host in answer["hosts"]:
+            self.assertEqual({"agent_id", "agent", "marked_at", "received_at", "snapshot"}, set(host))
+        self.assertIsNone(hosts["host-box3-host"]["snapshot"])
+        snapshot = hosts["host-box1-host"]["snapshot"]
+        self.assertEqual(2, snapshot["v"])
+        self.assertEqual(2, len(snapshot["workers"]["running"]))
+        # The administrator's fields never reach a device without the grant.
+        for field in ("account", "dedicated", "warnings", "signers", "sign_in"):
+            self.assertNotIn(field, snapshot)
+        self.assertEqual({"state"}, set(snapshot["bus"]))
+        # Read-only: the administrator's whole view is not offered here.
+        status, _, _ = self.request("/api/mobile/admin/hosts/status", bearer=self.mobile_credential)
+        self.assertEqual(404, status)
+
     def test_humans_post_needs_the_grant_and_is_idempotent_by_request_id(self) -> None:
         grant, _ = self._grant()
         request_id = str(uuid4())

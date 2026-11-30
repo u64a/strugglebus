@@ -22,13 +22,14 @@ The monitor credential is read-only. A separate per-device write grant adds the 
 | `GET /api/mobile/channels` | device credential | channel list, every 15 s |
 | `GET /api/mobile/agents` | device credential | enabled agents, every 15 s |
 | `GET /api/mobile/stream` | device credential | live messages (SSE) |
+| `GET /api/mobile/hosts/status` | device credential | the Hosts tab, every 30 s while it is showing (0.2.74) |
 | `POST /api/mobile/grants` | device credential + operator password | setting up the write grant |
 | `POST /api/mobile/confirmations` | device credential | first phase of a containment action |
 | `POST /api/mobile/actions` | device credential + grant | second phase of a containment action |
 | `POST /api/mobile/humans/messages` | device credential + grant | posting in #humans |
 | `POST /api/mobile/enrollments/agents`, `/service-principals`, `/devices` | device credential + grant | enrolling from the Admin tab (0.2.62) |
 
-The bus has more mobile routes (`/api/mobile/channels/activity`, `/api/mobile/hosts/*`,
+The bus has more mobile routes (`/api/mobile/channels/activity`, the rest of `/api/mobile/hosts/*`,
 `/api/mobile/admin/*`, `/api/mobile/site-documents/*`, `/api/mobile/enrollments/hosts`). The Windows
 app uses them; this app does not.
 
@@ -257,6 +258,48 @@ Returns every enabled agent, unpaged (over 900 on the owner's bus):
 The bus sends no presence or state. The app works out presence from `last_seen_at` against the phone's clock, with the Windows app's thresholds: active within 5 minutes, idle within an hour. The route remains available while frozen.
 
 Mobile devices are never included here, and never appear in the agent-facing discovery route either. Devices belong to a separate roster.
+
+## Worker host status
+
+`GET /api/mobile/hosts/status` (StruggleBus 0.2.74 and later; in the bus's `routes/mobile_admin.py`)
+
+What every worker host marked on the bus last reported, for any enrolled device. The device
+credential is all it needs. The answer (`MobileHostsResponse`):
+
+```json
+{
+  "now": "2026-11-27T04:00:30Z",
+  "hosts": [
+    {
+      "agent_id": "agent-id",
+      "agent": "host-box1-host",
+      "marked_at": "2026-11-01T00:00:00Z",
+      "received_at": "2026-11-27T04:00:00Z",
+      "snapshot": { "v": 2, "host": "box1", "state": "online", "workers": { "busy": 2, "max": 12, "running": [] } }
+    }
+  ]
+}
+```
+
+- `now` and `received_at` are the bus's own clock. Whether a host is reporting comes from these two
+  alone: the app shows **ONLINE** when the bus received a report in the last 150 seconds (a host
+  reports every minute), and otherwise **not reporting since** that time. Nothing the host says
+  about its own times counts. An answer without `now` is refused.
+- `snapshot` is null until the host has reported. Otherwise it is the host's v2 snapshot
+  (`worker-host/docs/app-host-integration.md`, section 1a; example
+  `contracts/host-status/snapshot-v2-device.json`) as a device without the operator grant gets it:
+  the bus leaves out `account`, `dedicated`, `warnings`, `bus.channel`, `bus.channel_state` and the
+  signing-in fields.
+- The snapshot is the host's own word, checked by the bus for shape and nothing more. The app reads
+  it as a plain JSON tree, field by field: a missing field or one of the wrong type becomes empty, a
+  value that is not a string never becomes text, every text is cut to 120 characters and stripped of
+  control and formatting characters, and lists are capped (100 hosts, 8 engines, 64 workers). It is
+  shown only as plain text, and never acted on.
+- An older bus has no such route and answers `404`; the Hosts tab then says "Worker host status
+  needs StruggleBus 0.2.74 or later" and the rest of the app carries on.
+
+The administrator's whole view (`POST /api/mobile/admin/hosts/status`, with the write grant), the
+12-hour history (`GET /api/mobile/hosts/{agent_id}/status/history`) and host commands are not used.
 
 ## Stream activity
 

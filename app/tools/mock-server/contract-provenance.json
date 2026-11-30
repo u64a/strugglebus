@@ -241,6 +241,17 @@
         "bus/src/strugglebus/routes/streams.py _build_stream, StruggleBus 0.2.76"
       ],
       "mock": "A bus shutting down ends the stream with a server_stopping event that has no id; the client reconnects from its cursor."
+    },
+    {
+      "id": "mobile-hosts-status",
+      "provenance": [
+        "source-read"
+      ],
+      "evidence": [
+        "bus/src/strugglebus/routes/mobile_admin.py mobile_hosts_status, MobileHostsResponse and MobileHostStatus in routes/schemas.py, host_status.for_device, StruggleBus 0.2.76",
+        "contracts/host-status/snapshot-v2-device.json"
+      ],
+      "mock": "GET with the device credential returns the bus's now and every marked host with agent_id, agent, marked_at, the bus's received_at and the device view of its snapshot (null until it reports); account, dedicated, warnings and the bus channel are left out. An older bus has no such route and answers 404."
     }
   ]
 }
