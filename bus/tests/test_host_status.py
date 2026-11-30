@@ -26,6 +26,7 @@ PINNED = {
     "snapshot-v2.json": "dfdd19e0aa5ae9e4a02ce41eb192067c1df17030894f7beca9388eb352d55555",
     "snapshot-v2-device.json": "4ede2b330023e0179b2a62ebbf577d8dcacd8ef025f19ea354a7755faaee0e3a",
     "sample-v2.json": "f0377cc9142d2c9a2382d18ae9d9c5eaeb2d89a5815077964f45b238fa1e3ca3",
+    "snapshot-v2-command-seq.json": "43ba0c9e412c3254c7d7bbe967a58fc6c363fb8247f04c2e1d5cf1deb3454a61",
 }
 STATUS = "/api/hosts/status"
 HOSTS = "/api/mobile/hosts/status"
@@ -171,6 +172,36 @@ def test_a_field_added_later_is_accepted_with_or_without_it_and_checked_when_sen
     assert shown["pwsh"] == pwsh
     assert host_status.refusal(snapshot(pwsh=7), HOST) == "bad-value:pwsh"
     assert host_status.refusal(snapshot(pwsh="x" * 33), HOST) == "bad-value:pwsh"
+
+
+COMMAND = {"nonce": "n-1", "verb": "pause", "result": "refused", "reason": "bad-signature"}
+
+
+def test_the_contract_snapshot_with_a_command_number_is_accepted_and_shown_to_every_device(hosts) -> None:
+    client, secret, _, key, *_ = hosts
+    whole = contract("snapshot-v2-command-seq.json")
+
+    assert host_status.refusal(whole, HOST) is None
+    assert host_status.for_device(whole)["last_command"] == whole["last_command"]
+    assert report(client, key, whole).status_code == 201
+    shown = client.get(HOSTS, headers=_auth(secret)).json()["hosts"][0]["snapshot"]
+    assert shown["last_command"]["command_seq"] == 9_007_199_254_740_991
+
+
+@pytest.mark.parametrize("command_seq", [1, 1_000_001, 9_007_199_254_740_991, None])
+def test_the_last_command_may_carry_the_bus_number_or_null(command_seq) -> None:
+    assert host_status.refusal(snapshot(last_command={**COMMAND, "command_seq": command_seq}), HOST) is None
+
+
+def test_the_last_command_without_the_bus_number_is_accepted_as_before() -> None:
+    assert host_status.refusal(snapshot(last_command=COMMAND), HOST) is None
+    assert host_status.refusal(snapshot(last_command=None), HOST) is None
+
+
+@pytest.mark.parametrize("command_seq", [0, -1, True, False, "30186", 30186.0, 9_007_199_254_740_992, 2**63])
+def test_a_bad_bus_number_in_the_last_command_is_refused(command_seq) -> None:
+    changed = snapshot(last_command={**COMMAND, "command_seq": command_seq})
+    assert host_status.refusal(changed, HOST) == "bad-value:last_command.command_seq"
 
 
 FINGERPRINT = "SHA256:" + "A" * 43

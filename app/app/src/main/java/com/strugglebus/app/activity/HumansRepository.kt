@@ -3,7 +3,6 @@ package com.strugglebus.app.activity
 import android.util.Log
 import com.strugglebus.app.core.MobileWriteService
 import com.strugglebus.app.core.OperatorGrantStore
-import com.strugglebus.app.core.ProfileStore
 import com.strugglebus.app.core.model.BusMessage
 import com.strugglebus.app.core.model.HumanMessageKind
 import kotlinx.coroutines.CancellationException
@@ -23,7 +22,7 @@ interface HumansPoster {
 }
 
 class HumansRepository(
-    private val profileStore: ProfileStore,
+    private val monitorRepository: MobileMonitorRepository,
     private val writeService: MobileWriteService,
     private val grantStore: OperatorGrantStore,
 ) : HumansPoster {
@@ -38,14 +37,16 @@ class HumansRepository(
         val grantSecret = withContext(Dispatchers.IO) {
             checkNotNull(grantStore.chatSecret()) { "Operator access is not set up for chat." }
         }
-        writeService.postHumanMessage(
-            session = profileStore.loadSession(),
-            requestId = requestId,
-            body = body,
-            kind = kind,
-            replyTo = replyTo,
-            grantSecret = grantSecret,
-        )
+        monitorRepository.withSession { session ->
+            writeService.postHumanMessage(
+                session = session,
+                requestId = requestId,
+                body = body,
+                kind = kind,
+                replyTo = replyTo,
+                grantSecret = grantSecret,
+            )
+        }
     } catch (failure: Exception) {
         if (failure !is CancellationException) Log.w(TAG, "Humans post $requestId failed", failure)
         throw failure

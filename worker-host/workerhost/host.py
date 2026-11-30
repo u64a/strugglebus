@@ -53,7 +53,6 @@ TERMINAL_REPLIES = {"finished", "failed", "timed-out", "interrupted"}
 # notes_channel, or config.toml's [coordinator] notes_channel before the first signed fleet) is added before each
 # launch (Host.ensure_channel).
 WORKER_CHANNELS = ("Humans",)
-WIP_PROTECTED = {"develop", "main", "master"}
 # The App's Hosts dashboard (docs/app-host-integration.md section 1a): the bus's status API, as this host.
 STATUS_PUSH_PATH = "/api/hosts/status"
 STATUS_PUSH_SECONDS = 60     # at least this often
@@ -65,7 +64,6 @@ EVENTS_PATH = "/api/hosts/events"
 EVENTS_MIN_GAP = 5           # the bus takes one call per 5 s per host
 IDENTITY_RETIRE_GAP = 60     # seconds between two idle-identity retires: the SPN's ~10 calls a minute are shared
 IDENTITY_RETRY_SECONDS = 900 # a retire that failed is tried again after this
-WIP_PUSH_TIMEOUT = 120
 
 
 # Fixed wording: security monitoring may match it. Keep it stable.
@@ -1323,99 +1321,40 @@ class Host:
                 run.stalled = False
 
     def finish(self, task_id: str, run, code: int) -> None:
-        clone = Path(self.cfg.workers_root) / run.worker
-        try:
-            ahead = cleanup.unpushed(clone, self.cfg.git_exe)
-        except (OSError, subprocess.TimeoutExpired):
-            ahead = None
-        pushed = "yes" if ahead == "" else "no"
-        # `pushed` above counts commits only; uncommitted edits are unsaved work too, so always inspect.
-        extra = self.save_wip(task_id, run, "exit") or {}
-        pushed = extra.pop("pushed", pushed)
+        # B-64: a failed worker's clone is held as it is, and the host runs no git in it to say so, not even to read
+        # whether its branch is pushed (prox-manager 30164): `pushed` is left out, as on timed-out and interrupted.
+        # A clean finish is checked, and then cleanup's, as before.
+        extra = self.save_wip(task_id, run, "exit", clean=code == 0) or {}
+        if code == 0:
+            try:
+                ahead = cleanup.unpushed(Path(self.cfg.workers_root) / run.worker, self.cfg.git_exe)
+            except (OSError, subprocess.TimeoutExpired):
+                ahead = None
+            extra["pushed"] = "yes" if ahead == "" else "no"
         kind = "finished" if code == 0 else "failed"
         self.st.mark_terminal(task_id, kind, exit_code=code)
         spent = self.read_spent(task_id)
         run.session.post(kind, worker=run.worker, exit_code=code, minutes=round((time.time() - run.started) / 60),
                          model=run.model, engine=getattr(run, "engine", "ghcp"), ghcp=self.ghcp_version or "?",
-                         pushed=pushed, project=getattr(run, "project", "") or "-", **extra, **spent)
+                         project=getattr(run, "project", "") or "-", **extra, **spent)
         self.end(task_id, run, kind, code, spent)
 
-    def save_wip(self, task_id: str, run, why: str) -> dict | None:
-        """Commit and push what a worker left behind (timeout, kill, or exit without a push).
+    def save_wip(self, task_id: str, run, why: str, clean: bool = False) -> dict | None:
+        """B-64: the host never stages, commits or pushes what a worker left behind, and runs no git command in its
+        clone to do it (u64-security 30144, prox-manager 30133).
 
-        Returns envelope keys: {"pushed": "wip", "wip_branch": b} when saved, {"pushed": "no"} when
-        it was skipped or failed, or None when there was nothing to save (or the clone is not this
-        task's). Runs before the terminal post, while the clone is still there; never raises."""
-        try:
-            return self._save_wip(task_id, run, why)
-        except Exception as e:  # noqa: BLE001 - the finish must always post
-            self.log.error("wip-failed", e, task_id=task_id, worker=run.worker)
-            return {"pushed": "no"}
-
-    def _save_wip(self, task_id: str, run, why: str) -> dict | None:
-        worker = run.worker
-        clone = Path(self.cfg.workers_root) / worker
-        try:
-            meta = json.loads((clone / launcher.META).read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            meta = {}
-        same_clone = (isinstance(meta, dict) and meta.get("name") == worker
-                      and os.path.normcase(os.path.abspath(str(meta.get("clone", ""))))
-                      == os.path.normcase(os.path.abspath(clone)))
-        if (not (clone / ".git").exists() or not same_clone
-                or self.st.data["tasks"].get(task_id, {}).get("worker") != worker):
-            self.log("wip-skipped", task_id=task_id, worker=worker, reason="not-host-clone")
+        Until 30 Nov 2026 it committed everything (`git add -A`) and pushed it to the task's own branch; a stray download
+        landed on a reviewed pull request (bus-dev 30079). Any git command in a clone the worker can write runs on the
+        worker's terms (its .git/config), so now an interruption, a failure or a timeout simply holds the clone as it is,
+        tracked and untracked work alike, and says so: {"clone": "held"}. The operator or a resumed worker decides what
+        happens to it. A clean finish (exit 0) is cleanup's, as before. Returns None when there is nothing to report."""
+        if clean:
             return None
-        # The WIP commit is the host's own, so it carries the host's identity explicitly. Before 18 Nov it used whatever
-        # git config held, and a fresh host account has none at any level: every WIP save that needed a commit failed
-        # ("wip-failed step=commit"), leaving the worker's last changes uncommitted in its clone. The environment
-        # variables beat every config level, so the result is the same on every machine.
-        who = f"{self.cfg.host_agent} (worker host)"
-        email = f"{self.cfg.host_agent}@worker-host.invalid"
-        env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_AUTHOR_NAME": who, "GIT_AUTHOR_EMAIL": email,
-               "GIT_COMMITTER_NAME": who, "GIT_COMMITTER_EMAIL": email}
-
-        def git(*args: str, timeout: float = 60) -> subprocess.CompletedProcess:
-            return subprocess.run([self.cfg.git_exe, "-C", str(clone), *args], capture_output=True, timeout=timeout,
-                                  stdin=subprocess.DEVNULL, env=env)
-
-        head = git("symbolic-ref", "--quiet", "--short", "HEAD")
-        branch = head.stdout.decode("utf-8", "replace").strip() if head.returncode == 0 else ""
-        if not branch or branch in WIP_PROTECTED:
-            self.log("wip-skipped", task_id=task_id, worker=worker,
-                     reason=f"on-{branch}" if branch else "detached-head")
-            return {"pushed": "no"}
-        # Line-ending-only changes are not work: without this every worker of a repository like that
-        # that exited on a branch pushed a WIP commit renormalising one vendored file.
-        dirty = cleanup.uncommitted(clone, self.cfg.git_exe)
-        if dirty is None:
-            self.log("wip-failed", task_id=task_id, worker=worker, step="status")
-            return {"pushed": "no"}
-        ahead = git("rev-list", "HEAD", "--not", "--remotes=origin")
-        if ahead.returncode != 0:
-            self.log("wip-failed", task_id=task_id, worker=worker, step="rev-list")
-            return {"pushed": "no"}
-        if not dirty and not ahead.stdout.strip():
+        clone = Path(self.cfg.workers_root) / run.worker
+        if not clone.is_dir():
             return None
-        if dirty:
-            if git("add", "-A").returncode != 0:
-                self.log("wip-failed", task_id=task_id, worker=worker, step="add")
-                return {"pushed": "no"}
-            label = "timeout" if why == "timeout" else "exit"
-            message = f"WIP ({label}): {worker} {task_id}\n\nWorker-Host: wip\n"
-            if git("-c", "commit.gpgsign=false", "commit", "-q", "--no-verify", "-m", message).returncode != 0:
-                self.log("wip-failed", task_id=task_id, worker=worker, step="commit")
-                return {"pushed": "no"}
-        try:
-            push = git("push", "-q", "origin", f"HEAD:refs/heads/{branch}", timeout=WIP_PUSH_TIMEOUT)
-            ok = push.returncode == 0
-        except (OSError, subprocess.TimeoutExpired):
-            ok = False
-        if not ok:
-            self.log("wip-push-failed", task_id=task_id, worker=worker, branch=branch)
-            return {"pushed": "no"}
-        self.log("wip-pushed", task_id=task_id, worker=worker, branch=branch, why=why, committed=bool(dirty))
-        return {"pushed": "wip", "wip_branch": branch}
+        self.log("clone-held", task_id=task_id, worker=run.worker, clone=str(clone), why=why)
+        return {"clone": "held"}
 
     def read_spent(self, task_id: str) -> dict:
         """Envelope keys for what the session spent; empty (and one `usage-missing` line) on any log problem.
@@ -2345,7 +2284,7 @@ class Host:
             run.poll()
             wip = self.save_wip(task_id, run, "update") or {}
             self.st.set_task(task_id, update_stop=True)
-            self.log("update-stopped-worker", task_id=task_id, worker=run.worker, pushed=wip.get("pushed", "-"))
+            self.log("update-stopped-worker", task_id=task_id, worker=run.worker, clone=wip.get("clone", "-"))
             self.runs.pop(task_id, None)
             try:
                 run.job.close()

@@ -29,7 +29,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, Callable, Protocol
 
-from strugglebus.host_status import MAX_BYTES, RefusedError, parsed
+from strugglebus.host_status import MAX_BYTES, MAX_SEQ, RefusedError, parsed
 
 #: How long an event is kept.
 KEEP = timedelta(days=30)
@@ -60,6 +60,7 @@ _EVENT_KEYS = frozenset({"id", "type", "at"})
 HOST_FIELDS = {
     "version": "version", "previous": "version", "reason": "code", "code": "code", "step": "code",
     "error": "type-name", "exit_code": "int", "attempt": "int", "tool_version": "tool-version",
+    "command_seq": "seq",
 }
 #: A host's event types: the fields each may carry, and the level the bus gives it. A host sends
 #: no level; how much an event matters is the bus's judgement.
@@ -95,6 +96,8 @@ HOST_TYPES: dict[str, tuple[tuple[str, ...], str]] = {
     # The machine's engine updater on a dedicated host (worker-host setup\Update-Engines.ps1): the tool in `code`.
     "tool-updated": (("code", "tool_version"), "info"),
     "tool-update-failed": (("code", "reason"), "warning"),
+    # A signed command the host refused, named by the bus's number for the message that carried it.
+    "command-refused": (("command_seq", "reason"), "warning"),
 }
 
 #: The bus's own event types, by source: the fields each may carry and its level. ``reason`` is
@@ -125,6 +128,8 @@ BUS_TYPES: dict[str, dict[str, tuple[tuple[str, ...], str]]] = {
 def _value_fits(kind: str | None, value: object) -> bool:
     if kind == "int":
         return type(value) is int and -1_000_000 <= value <= 1_000_000
+    if kind == "seq":
+        return type(value) is int and 1 <= value <= MAX_SEQ
     pattern = _KINDS.get(kind or "")
     return pattern is not None and type(value) is str and len(value) <= _SHORT and bool(pattern.fullmatch(value))
 

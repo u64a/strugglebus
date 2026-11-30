@@ -2,6 +2,7 @@ package com.strugglebus.app.ui
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.strugglebus.app.activity.CredentialEndings
 import com.strugglebus.app.activity.MonitorRepository
 import com.strugglebus.app.core.model.BusAgent
 import com.strugglebus.app.core.model.BusChannel
@@ -63,6 +64,9 @@ private sealed interface MonitorCommand {
     data class Enroll(val rawPayload: String) : MonitorCommand
     data object Pause : MonitorCommand
     data object RemoveEnrollment : MonitorCommand
+
+    /** The bus has ended this phone's credential. */
+    data object CredentialEnded : MonitorCommand
 }
 
 class BusMonitorViewModel(
@@ -80,44 +84,73 @@ class BusMonitorViewModel(
     val uiState: StateFlow<BusMonitorUiState> = _uiState.asStateFlow()
     private val commands = Channel<MonitorCommand>(Channel.UNLIMITED)
     private var hasLoadedSnapshot = false
+    private var activeJob: Job? = null
 
     init {
+        viewModelScope.launch { for (command in commands) carryOutInTurn(command) }
+        // Each ending waits in the command queue behind what is already there, so no later
+        // state or command can take it back.
         viewModelScope.launch {
-            var activeJob: Job? = null
-            for (command in commands) {
-                activeJob?.cancelAndJoin()
-                activeJob = when (command) {
-                    is MonitorCommand.Start -> launch {
-                        runMonitorSafely(command.fetchSnapshot)
-                    }
-                    is MonitorCommand.Enroll -> launch {
-                        enrollAndMonitor(command.rawPayload)
-                    }
-                    MonitorCommand.Pause -> {
-                        _uiState.update {
-                            it.copy(
-                                connectionState = ConnectionState.STOPPED,
-                                detail = "Monitoring paused while the app is in the background.",
-                            )
-                        }
-                        null
-                    }
-                    MonitorCommand.RemoveEnrollment -> {
-                        try {
-                            repository.clearEnrollment()
-                            hasLoadedSnapshot = false
-                            _uiState.value = BusMonitorUiState()
-                        } catch (failure: Throwable) {
-                            _uiState.update {
-                                it.copy(
-                                    connectionState = ConnectionState.STOPPED,
-                                    detail = failure.safeMessage(),
-                                )
-                            }
-                        }
-                        null
-                    }
-                }
+            repository.credentialEndings.collect { commands.trySend(MonitorCommand.CredentialEnded) }
+        }
+    }
+
+    /** Stops whatever the command before started, then carries out [command]. */
+    private suspend fun carryOutInTurn(command: MonitorCommand) {
+        activeJob?.cancelAndJoin()
+        activeJob = carryOut(command)
+    }
+
+    /** Carries out [command]; returns the job it started, if any. */
+    private fun carryOut(command: MonitorCommand): Job? = when (command) {
+        // A phone that is no longer enrolled has no credential to monitor with.
+        is MonitorCommand.Start -> if (repository.isEnrolled()) {
+            viewModelScope.launch { runMonitorSafely(command.fetchSnapshot) }
+        } else {
+            null
+        }
+        is MonitorCommand.Enroll -> viewModelScope.launch { enrollAndMonitor(command.rawPayload) }
+        MonitorCommand.Pause -> {
+            pause()
+            null
+        }
+        MonitorCommand.RemoveEnrollment -> {
+            clearStoredEnrollment(detail = null)
+            null
+        }
+        // Several calls can hear the same ending; the enrollment is removed only while it is held.
+        MonitorCommand.CredentialEnded -> {
+            if (repository.isEnrolled()) clearStoredEnrollment(detail = CredentialEndings.ENDED_SENTENCE)
+            null
+        }
+    }
+
+    /** Shows monitoring as paused. The enroll screen, and why it is showing, stays as it is. */
+    private fun pause() {
+        _uiState.update {
+            if (it.connectionState == ConnectionState.NOT_ENROLLED) {
+                it
+            } else {
+                it.copy(
+                    connectionState = ConnectionState.STOPPED,
+                    detail = "Monitoring paused while the app is in the background.",
+                )
+            }
+        }
+    }
+
+    /** Removes the stored enrollment and shows the enroll screen, with [detail] when there is one. */
+    private fun clearStoredEnrollment(detail: String?) {
+        try {
+            repository.clearEnrollment()
+            hasLoadedSnapshot = false
+            _uiState.value = BusMonitorUiState(detail = detail)
+        } catch (failure: Throwable) {
+            _uiState.update {
+                it.copy(
+                    connectionState = ConnectionState.STOPPED,
+                    detail = failure.safeMessage(),
+                )
             }
         }
     }

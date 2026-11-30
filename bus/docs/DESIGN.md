@@ -3113,6 +3113,10 @@ stored status, so it stops appearing as a host.
   200 bytes: state, workers, machine, outbox, held clones, task totals) for
   twelve hours. A host's own report trims its older samples in the same
   transaction; the hourly sweep removes those of hosts that stopped.
+- **`last_command.command_seq`** (optional, may be null): the bus's own number
+  for the message that carried the host's last command, an integer from 1 to
+  2^53 - 1 (9,007,199,254,740,991, the largest every JSON reader holds exactly).
+  A snapshot without it is accepted as before.
 
 Reporting works during an access freeze. A report gives a host no authority,
 and what the hosts are doing is something an operator wants to see then.
@@ -3160,6 +3164,12 @@ morning. `bus_events` keeps an event for thirty days.
   each type its level; a host sends none.
 - **Each event id is stored once.** A batch sent again after a lost answer
   makes no duplicate.
+- **`command-refused`** (level `warning`) is one signed command a host refused:
+  `command_seq`, the bus's number for the message that carried it (an integer
+  from 1 to 2^53 - 1), and `reason`, a short code. Like every event field,
+  either may be left out, and a null is refused as a bad value. Each refusal is
+  its own event, so two refusals with the same reason stay two, and one
+  reported again is stored once by its id.
 - **Limits:** thirty days, and a most each source may hold (host 5000, update
   2000, security 5000, bus 1000), with 500 per host inside the host source's
   share. One noisy host cannot push out another's events, and hosts together
