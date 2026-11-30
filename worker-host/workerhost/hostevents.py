@@ -37,7 +37,8 @@ KINDS = {
 }
 SHORT = 64
 FIELDS = {"version": "version", "previous": "version", "reason": "code", "code": "code", "step": "code",
-          "error": "type-name", "exit_code": "int", "attempt": "int", "tool_version": "tool-version"}
+          "error": "type-name", "exit_code": "int", "attempt": "int", "tool_version": "tool-version",
+          "command_seq": "seq"}
 
 # type -> the fields it may carry (all optional). The order here is the contract's.
 TYPES = {
@@ -75,6 +76,9 @@ TYPES = {
     # old one was put back (u64-security alerts on it, #humans 29444).
     "tool-updated": ("code", "tool_version"),
     "tool-update-failed": ("code", "reason"),
+    # A signed command this host refused (u64-security 30190): one event per refusal, so none is lost between two
+    # status pushes. command_seq is the bus seq of the message that carried it, set by the bus, never by the sender.
+    "command-refused": ("command_seq", "reason"),
 }
 # Dropped last when the queue is full: what an operator most needs to see afterwards.
 KEEP_LONGEST = frozenset({"update-failed", "update-rolled-back", "fatal", "restarted-after-crash",
@@ -92,6 +96,8 @@ def value_ok(name: str, value) -> bool:
     kind = FIELDS.get(name)
     if kind == "int":
         return type(value) is int and -1_000_000 <= value <= 1_000_000
+    if kind == "seq":  # a bus seq: no small cap, they only grow
+        return type(value) is int and 1 <= value <= 2 ** 53
     pattern = KINDS.get(kind or "")
     return isinstance(value, str) and len(value) <= SHORT and pattern is not None and bool(pattern.fullmatch(value))
 
@@ -323,6 +329,12 @@ class Tap:
             return make(etype, **{new: f.get(old) for new, old in keys.items()})
         handler = getattr(self, "_" + name.replace("-", "_"), None)
         return handler(f) if handler else None
+
+    def _command_refused(self, f):
+        # A command for another host on a shared channel is routine and only logged; it isn't this host's refusal.
+        if f.get("reason") == "not-this-host":
+            return None
+        return make("command-refused", command_seq=f.get("seq"), reason=f.get("reason"))
 
     def _bus_unreachable(self, f):
         if self.bus_lost:
