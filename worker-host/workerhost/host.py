@@ -1692,7 +1692,7 @@ class Host:
             self.post(REPLY_KIND, reply_text("interrupted", task_id, rec.get("digest", ""), self.cfg.host_name,
                                              worker=rec.get("worker"), cause=cause),
                       reply_to=rec.get("seq"))
-            # A worker stopped for a self-update (its work pushed first) resumes once, as after a reboot.
+            # A worker stopped for a self-update (its folder held as it is, B-64) resumes once, as after a reboot.
             if (cause in ("reboot", "update") and self.cfg.runtime.resume_after_reboot and not rec.get("by_stop")
                     and int(rec.get("resumed", 0)) < 1):
                 self.resumes.append(task_id)
@@ -2539,8 +2539,8 @@ class Host:
                                 f"window; taking tasks again (the next check announces it again)", queue=False)
 
     def stop_for_update(self) -> None:
-        """Workers still running at the end of the grace period: push their work to their branch (as a timeout does),
-        stop them, and mark them to be resumed once after the restart (recover() sees update_stop)."""
+        """Workers still running at the end of the grace period: stop them, hold each folder as it is (save_wip, B-64:
+        no git), and mark them to be resumed once after the restart (recover() sees update_stop)."""
         for task_id, run in list(self.runs.items()):
             run.kill()
             run.poll()
