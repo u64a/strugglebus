@@ -620,7 +620,8 @@ A host more than 2 minutes off refuses commands with `bad-time`, which the App s
   - the verbs, mapped to the existing control paths, and `drain-to-pause`;
   - `last_command` in the status. A command for another host is logged only, never shown as this host's;
   - **every refusal is also a queued host event, `command-refused`** (`command_seq`: the bus seq of the message that
-    carried it; `reason`: the code), one per refusal, so none is lost between two status pushes and an alert can key
+    carried it, an integer from 1 to 2^53 - 1, the bound every JSON reader holds exactly and the same on the bus; beyond
+    it the event is still sent, without `command_seq`, never dropped; `reason`: the code), one per refusal, so none is lost between two status pushes and an alert can key
     on (host, `command_seq`). A status shows only the latest command, and on a bad signature its own fields are null,
     so two attempts looked the same (u64-security 30190, prox-manager 30189). Not sent for `not-this-host`.
     **Needs the bus to know the type and `command_seq` first;**

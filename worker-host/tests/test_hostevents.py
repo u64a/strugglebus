@@ -210,7 +210,14 @@ def test_a_command_for_another_host_is_no_event():
         "command-refused", {"seq": 5, "reason": "not-this-host"}) is None
 
 
-@pytest.mark.parametrize("value, ok", [(1, True), (30068, True), (2_000_000, True), (2 ** 53, True),
-                                       (0, False), (-1, False), (2 ** 53 + 1, False), ("30068", False), (True, False)])
+@pytest.mark.parametrize("value, ok", [(1, True), (30068, True), (2_000_000, True), (2 ** 53 - 1, True),
+                                       (0, False), (-1, False), (2 ** 53, False), ("30068", False), (True, False)])
 def test_a_command_seq_is_a_bus_seq_with_no_small_cap(value, ok):
     assert hostevents.value_ok("command_seq", value) is ok
+
+
+def test_a_seq_beyond_the_bound_still_sends_the_refusal_never_drops_it():
+    """prox-manager 30200: a valid bus seq beyond what the host can send must not lose the refusal itself."""
+    event = hostevents.Tap(hostevents.Queue.__new__(hostevents.Queue))._event(
+        "command-refused", {"seq": hostevents.SEQ_MAX + 1, "reason": "bad-signature"})
+    assert event["type"] == "command-refused" and event["reason"] == "bad-signature" and "command_seq" not in event

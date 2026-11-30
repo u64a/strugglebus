@@ -36,6 +36,7 @@ KINDS = {
     "tool-version": re.compile(r"[0-9]+(?:\.[0-9]+){1,3}(?:-[0-9A-Za-z.]+)?"),  # an agent program's own version
 }
 SHORT = 64
+SEQ_MAX = 2 ** 53 - 1   # command_seq's bound, the same on the bus
 FIELDS = {"version": "version", "previous": "version", "reason": "code", "code": "code", "step": "code",
           "error": "type-name", "exit_code": "int", "attempt": "int", "tool_version": "tool-version",
           "command_seq": "seq"}
@@ -96,8 +97,9 @@ def value_ok(name: str, value) -> bool:
     kind = FIELDS.get(name)
     if kind == "int":
         return type(value) is int and -1_000_000 <= value <= 1_000_000
-    if kind == "seq":  # a bus seq: no small cap, they only grow
-        return type(value) is int and 1 <= value <= 2 ** 53
+    if kind == "seq":  # a bus seq: no small cap. The largest integer every JSON reader holds exactly (2^53 - 1), the
+        # bound the bus shares (prox-manager 30200). Beyond it the event is still sent, without command_seq: never dropped.
+        return type(value) is int and 1 <= value <= SEQ_MAX
     pattern = KINDS.get(kind or "")
     return isinstance(value, str) and len(value) <= SHORT and pattern is not None and bool(pattern.fullmatch(value))
 
