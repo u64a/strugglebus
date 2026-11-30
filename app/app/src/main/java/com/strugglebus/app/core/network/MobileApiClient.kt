@@ -18,11 +18,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.job
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
-import okhttp3.HttpUrl.Companion.toHttpUrl
 import java.io.IOException
 import java.time.Clock
 import java.time.ZonedDateTime
@@ -55,7 +55,7 @@ class MobileApiClient(
     internal val agentListAdapter = moshi.adapter<List<AgentWire>>(
         Types.newParameterizedType(List::class.java, AgentWire::class.java),
     )
-    private val errorAdapter = moshi.adapter(ErrorWire::class.java)
+    private val errorDetails = ErrorDetails(moshi)
     // A host's report is the host's own word in any shape, so it is read as a plain tree and
     // picked over field by field (HostReports), never bound to a strict model.
     internal val hostsAdapter: JsonAdapter<Any> = moshi.adapter(Any::class.java)
@@ -67,7 +67,7 @@ class MobileApiClient(
     ): EnrollmentResult = withContext(Dispatchers.IO) {
         val body = enrollmentRequestAdapter.toJson(EnrollmentRequestWire(requestId = requestId))
         val request = Request.Builder()
-            .url(url(payload.endpoint, "api/mobile/enrollments/redeem"))
+            .url(endpointUrl(payload.endpoint, "api/mobile/enrollments/redeem"))
             .header("Authorization", "Bearer ${payload.enrollmentToken}")
             .header("Accept", JSON_MEDIA_TYPE)
             .post(body.toRequestBody(JSON_MEDIA_TYPE.toMediaType()))
@@ -87,20 +87,7 @@ class MobileApiClient(
             )
         }
         response.use { completed ->
-            when (completed.code) {
-                201 -> Unit
-                200 -> throw ApiException(
-                    "Enrollment redemption returned a replay response, which cannot carry a credential.",
-                    200,
-                )
-                401, 409 -> throw EnrollmentStrandedException(
-                    "The enrollment token has already been used. If a previous attempt reached " +
-                        "the server, that device exists without a stored credential and the " +
-                        "operator must run recovery.",
-                    null,
-                )
-                else -> throw ApiException(errorDetail(completed), completed.code)
-            }
+            requireRedeemCreated(completed)
             val wire = parseBody(completed, enrollmentResponseAdapter::fromJson)
             require(wire.credentialSecret.isNotBlank()) { "Enrollment returned an empty credential." }
             EnrollmentResult(
@@ -115,64 +102,40 @@ class MobileApiClient(
         }
     }
 
-    override suspend fun status(session: StoredMobileSession): BusStatus = withContext(Dispatchers.IO) {
-        val request = Request.Builder()
-            .url(url(session.endpoint, "api/mobile/status"))
-            .header("Authorization", "Bearer ${session.credential}")
-            .header("Accept", JSON_MEDIA_TYPE)
-            .build()
-        clientProvider.client(session.caDer, stream = false).newCall(request).execute().use { response ->
-            if (!response.isSuccessful) throw ApiException(errorDetail(response), response.code)
-            val wire = parseBody(response, statusAdapter::fromJson)
-            require(wire.apiVersion == 1) { "Unsupported mobile API version." }
-            when (wire.state) {
-                "available" -> BusStatus.READY
-                "frozen" -> BusStatus.FROZEN
-                else -> error("Unsupported bus status.")
-            }
+    /** Only a 201 carries the one-time credential; every other answer ends the enrollment. */
+    private fun requireRedeemCreated(response: Response) {
+        when (response.code) {
+            201 -> Unit
+            200 -> throw ApiException(
+                "Enrollment redemption returned a replay response, which cannot carry a credential.",
+                200,
+            )
+            401, 409 -> throw EnrollmentStrandedException(
+                "The enrollment token has already been used. If a previous attempt reached " +
+                    "the server, that device exists without a stored credential and the " +
+                    "operator must run recovery.",
+                null,
+            )
+            else -> throw ApiException(errorDetails.of(response), response.code)
         }
+    }
+
+    override suspend fun status(session: StoredMobileSession): BusStatus = withContext(Dispatchers.IO) {
+        busStatusOf(getJson(session, "api/mobile/status", statusAdapter))
     }
 
     override suspend fun snapshot(
         session: StoredMobileSession,
     ): SnapshotResult = withContext(Dispatchers.IO) {
-        val request = Request.Builder()
-            .url(
-                url(session.endpoint, "api/mobile/snapshot")
-                    .newBuilder()
-                    .addQueryParameter("limit", SNAPSHOT_LIMIT.toString())
-                    .build(),
-            )
-            .header("Authorization", "Bearer ${session.credential}")
-            .header("Accept", JSON_MEDIA_TYPE)
-            .build()
-        val messages = clientProvider.client(session.caDer, stream = false)
-            .newCall(request)
-            .execute()
-            .use { response ->
-                if (!response.isSuccessful) throw ApiException(errorDetail(response), response.code)
-                parseBody(response, messageListAdapter::fromJson).map { it.toDomain() }
-            }
-        require(messages.all { it.sequence >= 0 }) { "Message sequence is negative." }
-        require(messages.zipWithNext().all { (left, right) -> left.sequence < right.sequence }) {
-            "Snapshot messages are not in ascending sequence order."
-        }
+        val messages = getJson(session, snapshotUrl(session.endpoint), messageListAdapter).map { it.toDomain() }
+        requireNonNegativeSequences(messages)
+        requireAscendingSequences(messages)
         val channels = getJson(session, "api/mobile/channels", channelListAdapter)
         val agents = getJson(session, "api/mobile/agents", agentListAdapter)
         SnapshotResult(
-            latestSequence = messages.maxOfOrNull { it.sequence } ?: 0L,
-            channels = channels.map { BusChannel(it.id, it.name, it.purpose) },
-            agents = agents.map {
-                BusAgent(
-                    id = it.id,
-                    name = it.name,
-                    description = it.description,
-                    host = it.host,
-                    state = "registered",
-                    presence = if (it.lastSeenAt == null) "never-seen" else "seen",
-                    lastSeenAt = it.lastSeenAt.orEmpty(),
-                )
-            },
+            latestSequence = latestSequenceOf(messages),
+            channels = channels.map(ChannelWire::toBusChannel),
+            agents = agents.map(AgentWire::toBusAgent),
             messages = messages,
         )
     }
@@ -180,24 +143,13 @@ class MobileApiClient(
     override suspend fun channels(
         session: StoredMobileSession,
     ): List<BusChannel> = withContext(Dispatchers.IO) {
-        getJson(session, "api/mobile/channels", channelListAdapter)
-            .map { BusChannel(it.id, it.name, it.purpose) }
+        getJson(session, "api/mobile/channels", channelListAdapter).map(ChannelWire::toBusChannel)
     }
 
     override suspend fun agents(
         session: StoredMobileSession,
     ): List<BusAgent> = withContext(Dispatchers.IO) {
-        getJson(session, "api/mobile/agents", agentListAdapter).map {
-            BusAgent(
-                id = it.id,
-                name = it.name,
-                description = it.description,
-                host = it.host,
-                state = "registered",
-                presence = if (it.lastSeenAt == null) "never-seen" else "seen",
-                lastSeenAt = it.lastSeenAt.orEmpty(),
-            )
-        }
+        getJson(session, "api/mobile/agents", agentListAdapter).map(AgentWire::toBusAgent)
     }
 
     override suspend fun history(
@@ -207,17 +159,8 @@ class MobileApiClient(
         before: Long?,
         limit: Int,
     ): List<BusMessage> = withContext(Dispatchers.IO) {
-        require(!channel.isNullOrBlank() || !agent.isNullOrBlank()) { "History needs a channel or an agent." }
-        val historyUrl = url(session.endpoint, "api/mobile/snapshot")
-            .newBuilder()
-            .addQueryParameter("limit", limit.toString())
-            .apply {
-                if (!channel.isNullOrBlank()) addQueryParameter("channel", channel)
-                if (!agent.isNullOrBlank()) addQueryParameter("agent", agent)
-                if (before != null) addQueryParameter("before", before.toString())
-            }
-            .build()
-        getJson(session, historyUrl, messageListAdapter).map { it.toDomain() }.sortedBy(BusMessage::sequence)
+        val target = historyUrl(session.endpoint, channel, agent, before, limit)
+        getJson(session, target, messageListAdapter).map { it.toDomain() }.sortedBy(BusMessage::sequence)
     }
 
     override suspend fun search(
@@ -225,12 +168,7 @@ class MobileApiClient(
         query: String,
         limit: Int,
     ): List<BusMessage> = withContext(Dispatchers.IO) {
-        val searchUrl = url(session.endpoint, "api/mobile/search")
-            .newBuilder()
-            .addQueryParameter("query", query)
-            .addQueryParameter("limit", limit.toString())
-            .build()
-        getJson(session, searchUrl, messageListAdapter).map { it.toDomain() }
+        getJson(session, searchUrl(session.endpoint, query, limit), messageListAdapter).map { it.toDomain() }
     }
 
     override suspend fun hostsStatus(
@@ -246,15 +184,8 @@ class MobileApiClient(
         onOpen: () -> Unit,
         onMessage: (BusMessage) -> Unit,
     ): StreamEnd = withContext(Dispatchers.IO) {
-        val streamUrl = url(session.endpoint, "api/mobile/stream")
-            .newBuilder()
-            .addQueryParameter("since", cursor.toString())
-            .apply {
-                if (channel != null) addQueryParameter("channel", channel)
-            }
-            .build()
         val request = Request.Builder()
-            .url(streamUrl)
+            .url(streamUrl(session.endpoint, cursor, channel))
             .header("Accept", "text/event-stream")
             .header("Authorization", "Bearer ${session.credential}")
             .header("Last-Event-ID", cursor.toString())
@@ -262,18 +193,7 @@ class MobileApiClient(
         val call = clientProvider.client(session.caDer, stream = true).newCall(request)
         val cancellation = coroutineContext.job.invokeOnCompletion { call.cancel() }
         try {
-            call.execute().use { response ->
-                when {
-                    response.code == 401 -> StreamEnd.Unauthorized(errorDetail(response))
-                    response.code == 429 -> StreamEnd.RateLimited(
-                        retryAfterMillis(response.header("Retry-After"), clock),
-                    )
-                    !response.isSuccessful -> StreamEnd.RetryableFailure(errorDetail(response))
-                    !response.header("Content-Type").orEmpty().startsWith("text/event-stream") ->
-                        StreamEnd.ProtocolFailure("Stream response is not text/event-stream.")
-                    else -> readStream(response, channel, onOpen, onMessage)
-                }
-            }
+            call.execute().use { response -> answerStream(response, channel, onOpen, onMessage) }
         } catch (failure: ProtocolException) {
             StreamEnd.ProtocolFailure(failure.message ?: "Malformed SSE stream.")
         } catch (failure: IOException) {
@@ -283,6 +203,23 @@ class MobileApiClient(
             cancellation.dispose()
         }
     }
+
+    /** What the bus's answer to the stream request means: a refusal, or a stream to read. */
+    private fun answerStream(
+        response: Response,
+        channel: String?,
+        onOpen: () -> Unit,
+        onMessage: (BusMessage) -> Unit,
+    ): StreamEnd = when {
+        response.code == 401 -> StreamEnd.Unauthorized(errorDetails.of(response))
+        response.code == 429 -> StreamEnd.RateLimited(retryAfterMillis(response.header("Retry-After"), clock))
+        !response.isSuccessful -> StreamEnd.RetryableFailure(errorDetails.of(response))
+        !isEventStream(response) -> StreamEnd.ProtocolFailure("Stream response is not text/event-stream.")
+        else -> readStream(response, channel, onOpen, onMessage)
+    }
+
+    private fun isEventStream(response: Response): Boolean =
+        response.header("Content-Type").orEmpty().startsWith("text/event-stream")
 
     private fun readStream(
         response: Response,
@@ -314,11 +251,11 @@ class MobileApiClient(
         session: StoredMobileSession,
         path: String,
         adapter: JsonAdapter<T>,
-    ): T = getJson(session, url(session.endpoint, path), adapter)
+    ): T = getJson(session, endpointUrl(session.endpoint, path), adapter)
 
     private fun <T> getJson(
         session: StoredMobileSession,
-        target: okhttp3.HttpUrl,
+        target: HttpUrl,
         adapter: JsonAdapter<T>,
     ): T {
         val request = Request.Builder()
@@ -327,25 +264,9 @@ class MobileApiClient(
             .header("Accept", JSON_MEDIA_TYPE)
             .build()
         return clientProvider.client(session.caDer, stream = false).newCall(request).execute().use { response ->
-            if (!response.isSuccessful) throw ApiException(errorDetail(response), response.code)
+            if (!response.isSuccessful) throw ApiException(errorDetails.of(response), response.code)
             parseBody(response, adapter::fromJson)
         }
-    }
-
-    private fun url(endpoint: String, path: String) =
-        endpoint.toHttpUrl().newBuilder().addPathSegments(path).build()
-
-    private fun errorDetail(response: Response): String {
-        val raw = response.body?.string().orEmpty()
-        return runCatching { errorAdapter.fromJson(raw)?.detail }
-            .getOrNull()
-            ?.takeIf { it.isNotBlank() }
-            ?: "Request failed with HTTP ${response.code}."
-    }
-
-    private fun <T> parseBody(response: Response, parser: (String) -> T?): T {
-        val raw = response.body?.string() ?: error("Response has no body.")
-        return parser(raw) ?: error("Response body is empty.")
     }
 
     private fun MessageWire.toDomain() = BusMessage(
@@ -378,6 +299,82 @@ class MobileApiClient(
         }
     }
 }
+
+// What the read client asks for and how it checks the answers, as plain functions that can be
+// tested without a server.
+
+/** The cold-start read: the newest [MobileApiClient.SNAPSHOT_LIMIT] messages on the board. */
+internal fun snapshotUrl(endpoint: String): HttpUrl =
+    endpointUrl(endpoint, "api/mobile/snapshot").newBuilder()
+        .addQueryParameter("limit", MobileApiClient.SNAPSHOT_LIMIT.toString())
+        .build()
+
+/** Older history for a channel or an agent; a blank filter is left out, and one of the two is required. */
+internal fun historyUrl(endpoint: String, channel: String?, agent: String?, before: Long?, limit: Int): HttpUrl {
+    require(!channel.isNullOrBlank() || !agent.isNullOrBlank()) { "History needs a channel or an agent." }
+    return endpointUrl(endpoint, "api/mobile/snapshot").newBuilder()
+        .addQueryParameter("limit", limit.toString())
+        .addQueryParameterIfNotBlank("channel", channel)
+        .addQueryParameterIfNotBlank("agent", agent)
+        .addQueryParameterIfNotBlank("before", before?.toString())
+        .build()
+}
+
+internal fun searchUrl(endpoint: String, query: String, limit: Int): HttpUrl =
+    endpointUrl(endpoint, "api/mobile/search").newBuilder()
+        .addQueryParameter("query", query)
+        .addQueryParameter("limit", limit.toString())
+        .build()
+
+/** The live stream from [cursor]; a channel is sent whenever one is given, even a blank one. */
+internal fun streamUrl(endpoint: String, cursor: Long, channel: String?): HttpUrl {
+    val builder = endpointUrl(endpoint, "api/mobile/stream").newBuilder()
+        .addQueryParameter("since", cursor.toString())
+    if (channel != null) builder.addQueryParameter("channel", channel)
+    return builder.build()
+}
+
+private fun HttpUrl.Builder.addQueryParameterIfNotBlank(name: String, value: String?): HttpUrl.Builder {
+    if (!value.isNullOrBlank()) addQueryParameter(name, value)
+    return this
+}
+
+/** The bus's state, from a status answer of the one API version this app speaks. */
+internal fun busStatusOf(wire: StatusWire): BusStatus {
+    require(wire.apiVersion == 1) { "Unsupported mobile API version." }
+    return when (wire.state) {
+        "available" -> BusStatus.READY
+        "frozen" -> BusStatus.FROZEN
+        else -> error("Unsupported bus status.")
+    }
+}
+
+internal fun requireNonNegativeSequences(messages: List<BusMessage>) {
+    require(messages.all { it.sequence >= 0 }) { "Message sequence is negative." }
+}
+
+/** The snapshot must come oldest first, with no sequence repeated. */
+internal fun requireAscendingSequences(messages: List<BusMessage>) {
+    require(messages.zipWithNext().all { (left, right) -> left.sequence < right.sequence }) {
+        "Snapshot messages are not in ascending sequence order."
+    }
+}
+
+/** The stream's starting cursor: the newest sequence in the snapshot, or 0 for an empty board. */
+internal fun latestSequenceOf(messages: List<BusMessage>): Long = messages.maxOfOrNull { it.sequence } ?: 0L
+
+internal fun ChannelWire.toBusChannel() = BusChannel(id, name, purpose)
+
+/** The bus sends no presence or state; an agent it has never seen is told apart from one it has. */
+internal fun AgentWire.toBusAgent() = BusAgent(
+    id = id,
+    name = name,
+    description = description,
+    host = host,
+    state = "registered",
+    presence = if (lastSeenAt == null) "never-seen" else "seen",
+    lastSeenAt = lastSeenAt.orEmpty(),
+)
 
 class ApiException(message: String, val statusCode: Int) : IllegalStateException(message)
 
