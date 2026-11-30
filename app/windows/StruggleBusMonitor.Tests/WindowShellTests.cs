@@ -197,6 +197,137 @@ public class WindowShellTests(StaWindowAdminFixture sta)
         Assert.Equal(Visibility.Collapsed, window.NoticeBar.Visibility);
     });
 
+    // ---- Notice severity and Copy (issues 186 and 190) ----------------------------------------
+
+    private static Color Resource(string key) => ((SolidColorBrush)Application.Current.Resources[key]).Color;
+
+    private static Color BrushColor(Brush brush) => ((SolidColorBrush)brush).Color;
+
+    [Fact]
+    public void AFailureIsShownAsAnErrorWithItsLabelIconColourAndAlert() => sta.Run(() =>
+    {
+        using var scene = new StaWindowAdminScene().Open();
+        var window = scene.Window;
+        window.EnrollmentBox.Text = "{ not json";
+
+        StaWindowAdminScene.ClickAndWait(window.EnrollButton);
+
+        Assert.Equal(NoticeSeverity.Error, window.NoticeSeverityShown);
+        Assert.Equal("Error", window.NoticeLabel.Text);
+        Assert.Equal(Visibility.Visible, window.NoticeLabel.Visibility);
+        Assert.Equal(Visibility.Visible, window.NoticeErrorIcon.Visibility);
+        Assert.Equal(Visibility.Collapsed, window.NoticeSuccessIcon.Visibility);
+        Assert.Equal(Resource("NoticeErrorBg"), BrushColor(window.NoticeBar.Background));
+        Assert.Equal(Resource("NoticeErrorLine"), BrushColor(window.NoticeBar.BorderBrush));
+        Assert.Equal(Resource("NoticeErrorFg"), BrushColor(window.NoticeText.Foreground));
+        Assert.Equal(Resource("NoticeErrorFg"), BrushColor(window.NoticeCopyButton.Foreground));
+        Assert.Equal(System.Windows.Automation.AutomationLiveSetting.Assertive, System.Windows.Automation.AutomationProperties.GetLiveSetting(window.NoticeText));
+        Assert.Equal("Error: " + BusApi.IncompleteEnrollment, System.Windows.Automation.AutomationProperties.GetName(window.NoticeText));
+        Assert.Equal(1, window.NoticePulses);
+    });
+
+    [Fact]
+    public void TheSameErrorAgainPulsesAgainButNeverWithWindowsAnimationsOff() => sta.Run(() =>
+    {
+        using var scene = new StaWindowAdminScene().Open();
+        var window = scene.Window;
+
+        window.ShowNotice(NoticeKind.Failure, "It failed.");
+        window.ShowNotice(NoticeKind.Failure, "It failed.");
+        Assert.Equal(2, window.NoticePulses);
+
+        scene.Platform.ShowsAnimations = false;
+        window.ShowNotice(NoticeKind.Failure, "It failed.");
+        Assert.Equal(2, window.NoticePulses);
+        Assert.Equal(0, window.NoticePulse.Opacity);
+    });
+
+    [Fact]
+    public void SuccessAndInfoLookQuieterAndAreAnnouncedPolitely() => sta.Run(() =>
+    {
+        using var scene = new StaWindowAdminScene().Open();
+        var window = scene.Window;
+
+        window.ShowNotice(NoticeKind.Done, "It worked.");
+        Assert.Equal(Visibility.Visible, window.NoticeSuccessIcon.Visibility);
+        Assert.Equal(Visibility.Collapsed, window.NoticeErrorIcon.Visibility);
+        Assert.Equal(Visibility.Collapsed, window.NoticeLabel.Visibility);
+        Assert.Equal(Resource("NoticeSuccessBg"), BrushColor(window.NoticeBar.Background));
+        Assert.Equal(System.Windows.Automation.AutomationLiveSetting.Polite, System.Windows.Automation.AutomationProperties.GetLiveSetting(window.NoticeText));
+
+        window.ShowNotice(NoticeKind.Information, "Worth knowing.");
+        Assert.Equal(Visibility.Collapsed, window.NoticeSuccessIcon.Visibility);
+        Assert.Equal(Resource("S1"), BrushColor(window.NoticeBar.Background));
+        Assert.Equal(Resource("Warn"), BrushColor(window.NoticeBar.BorderBrush));
+        Assert.Equal(Resource("Muted"), BrushColor(window.NoticeCopyButton.Foreground));
+        Assert.Equal(0, window.NoticePulses);
+    });
+
+    [Fact]
+    public void CopyPutsTheNoticeTheVersionAndTheTimeOnTheClipboardAndSaysCopied() => sta.Run(() =>
+    {
+        using var scene = new StaWindowAdminScene().Open();
+        var window = scene.Window;
+        window.ShowNotice(NoticeKind.Failure, "No key was made.\nA second line.");
+
+        StaWindowAdminScene.Click(window.NoticeCopyButton);
+
+        var copied = Assert.Single(scene.Platform.Clipboard);
+        Assert.StartsWith("Error: No key was made.\nA second line." + Environment.NewLine + Environment.NewLine + "StruggleBus Monitor 9.9.9" + Environment.NewLine, copied);
+        Assert.Equal("Copied", window.NoticeCopyButton.Content);
+        Assert.Equal("No key was made.\nA second line.", scene.Notice);
+
+        scene.Platform.EndDelay(scene.Platform.Delays.LastIndexOf(NoticeLogic.CopiedFor));
+        StaWindowAdminScene.Until(() => (string)window.NoticeCopyButton.Content == "Copy", "Copy to read Copy again");
+    });
+
+    [Fact]
+    public void ANewNoticeResetsCopyAndALateResetLeavesItAlone() => sta.Run(() =>
+    {
+        using var scene = new StaWindowAdminScene().Open();
+        var window = scene.Window;
+        window.ShowNotice(NoticeKind.Failure, "First.");
+        StaWindowAdminScene.Click(window.NoticeCopyButton);
+
+        window.ShowNotice(NoticeKind.Failure, "Second.");
+        Assert.Equal("Copy", window.NoticeCopyButton.Content);
+        StaWindowAdminScene.Click(window.NoticeCopyButton);
+        scene.Platform.EndDelay(scene.Platform.Delays.IndexOf(NoticeLogic.CopiedFor));
+        StaWindowAdminFixture.Drain();
+
+        Assert.Equal("Copied", window.NoticeCopyButton.Content);
+    });
+
+    [Fact]
+    public void ABusyClipboardIsSaidOnCopyAndTheNoticeStays() => sta.Run(() =>
+    {
+        using var scene = new StaWindowAdminScene().Open();
+        var window = scene.Window;
+        window.ShowNotice(NoticeKind.Failure, "It failed.");
+        scene.Platform.ClipboardBusy = true;
+
+        StaWindowAdminScene.Click(window.NoticeCopyButton);
+
+        Assert.Equal("Clipboard busy", window.NoticeCopyButton.Content);
+        Assert.Equal("It failed.", scene.Notice);
+    });
+
+    [Fact]
+    public void ALongMessageScrollsWithinTheBarAndItsButtonsStay() => sta.Run(() =>
+    {
+        using var scene = new StaWindowAdminScene().Open();
+        var window = scene.Window;
+        var message = string.Join(" ", Enumerable.Repeat("ssh-keygen said something long.", 200));
+
+        window.ShowNotice(NoticeKind.Failure, message);
+
+        Assert.Equal(message, window.NoticeText.Text);
+        Assert.Equal(NoticeLogic.MaxMessageHeight, window.NoticeScroll.MaxHeight);
+        Assert.Equal(System.Windows.Controls.ScrollBarVisibility.Auto, window.NoticeScroll.VerticalScrollBarVisibility);
+        Assert.Equal(Visibility.Visible, window.NoticeCopyButton.Visibility);
+        Assert.Equal(Visibility.Visible, window.NoticeDismissButton.Visibility);
+    });
+
     [Fact]
     public void AButtonThatIsAlreadyWorkingCannotBeFiredTwice() => sta.Run(() =>
     {

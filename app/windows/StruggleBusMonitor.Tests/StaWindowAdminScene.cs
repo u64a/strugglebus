@@ -50,6 +50,7 @@ internal sealed class StaWindowAdminPlatform : IWindowPlatform
 
     public bool WindowsPrefersLight() => PrefersLight;
     public Rect VirtualScreen => Screen;
+    public bool ShowsAnimations { get; set; } = true;
 
     public bool Confirm(Window owner, string message, string caption)
     {

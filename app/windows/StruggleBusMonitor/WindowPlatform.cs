@@ -13,6 +13,9 @@ internal interface IWindowPlatform
     bool WindowsPrefersLight();
     Rect VirtualScreen { get; }
 
+    /// <summary>Windows' "Show animations" setting (Settings, Accessibility, Visual effects).</summary>
+    bool ShowsAnimations { get; }
+
     /// <summary>A Yes/No warning dialog that defaults to No. True only for Yes.</summary>
     bool Confirm(Window owner, string message, string caption);
 
@@ -107,6 +110,8 @@ internal sealed class WindowPlatform : IWindowPlatform
         using var key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
         return key?.GetValue("AppsUseLightTheme");
     }
+
+    public bool ShowsAnimations => SystemParameters.ClientAreaAnimation;
 
     public Rect VirtualScreen => new(
         SystemParameters.VirtualScreenLeft, SystemParameters.VirtualScreenTop,
