@@ -91,9 +91,11 @@ Notes:
   keeps them). The clock starts when the worker's last task ENDS, and restarts if the worker is given another task.
   Held and running workers are never retired.
   - **Both halves** (u64-security, #humans 29896): the SPN retires it on the bus, so the bus refuses the credential at
-    once, and then the host deletes its own copy. Only a 200 (retired, or already) or a 404 (unknown, or not this
-    SPN's) counts; any other answer keeps the copy and retries after 15 minutes, with the host problem
-    `identity-retire-failed` meanwhile.
+    once, and then the host deletes its own copy. **Only a 200** (retired, or already) counts. A **404** is no proof:
+    the bus gives it both for an unknown agent and for one another SPN issued (prox-manager, u64-security, #humans
+    29924/29928). So the copy is kept, the host stops retrying, and it raises `identity-retire-unconfirmed` for an
+    operator to check. Any other answer keeps the copy and retries after 15 minutes, with `identity-retire-failed`
+    meanwhile.
   - **Paced:** at most one retire a minute, so the SPN's allowance is left for the live host.
   - **A later task with the same name** mints a fresh identity; the old one is never revived.
   - It works the same with or without OpenBao.
