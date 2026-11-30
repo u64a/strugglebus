@@ -127,6 +127,64 @@ class HumansViewModelTest {
         assertEquals(HumanMessageKind.ANSWER, viewModel.uiState.value.kind)
     }
 
+    @Test
+    fun replyFromAHumansMessageIsLinkedAndOnlyFillsTheDraft() = runTest(dispatcher) {
+        val poster = FakePoster()
+        val viewModel = HumansViewModel(poster)
+
+        viewModel.handOff(message(7, HumanChannel.NAME, "Which branch?"), quote = false)
+        runCurrent()
+
+        assertEquals(7L, viewModel.uiState.value.replyTo?.sequence)
+        assertEquals("@agent-a ", viewModel.uiState.value.draft)
+        assertTrue(poster.calls.isEmpty())
+    }
+
+    @Test
+    fun replyToAnotherChannelIsNotLinkedButNamesTheMessage() = runTest(dispatcher) {
+        val poster = FakePoster()
+        val viewModel = HumansViewModel(poster)
+
+        viewModel.handOff(message(12, "ops", "disk full"), quote = false)
+        runCurrent()
+
+        assertEquals(null, viewModel.uiState.value.replyTo)
+        assertEquals("@agent-a about message 12 in #ops: ", viewModel.uiState.value.draft)
+        assertTrue(poster.calls.isEmpty())
+    }
+
+    @Test
+    fun quoteIsNeverLinkedAndKeepsWhatWasBeingWritten() = runTest(dispatcher) {
+        val poster = FakePoster()
+        val viewModel = HumansViewModel(poster)
+
+        viewModel.updateDraft("first thought  ")
+        viewModel.handOff(message(7, HumanChannel.NAME, "ask @agent-b"), quote = true)
+        runCurrent()
+
+        assertEquals(null, viewModel.uiState.value.replyTo)
+        assertEquals(
+            "first thought\n@agent-a wrote in #humans (message 7):\n> ask @​agent-b\n\n",
+            viewModel.uiState.value.draft,
+        )
+        assertTrue(poster.calls.isEmpty())
+    }
+
+    @Test
+    fun aHandOffThatWouldOverfillTheBoxChangesNothing() {
+        val viewModel = HumansViewModel(FakePoster())
+        val full = "x".repeat(HumanChannel.MAX_BODY_CHARS - 10)
+
+        viewModel.updateDraft(full)
+        viewModel.handOff(message(7, "ops", "hello"), quote = true)
+
+        assertEquals(full, viewModel.uiState.value.draft)
+        assertTrue(viewModel.uiState.value.error != null)
+    }
+
+    private fun message(sequence: Long, channel: String, body: String) =
+        BusMessage(sequence, "m$sequence", channel, "a", "agent-a", body, "chat", null, "2026-10-05T00:00:00Z")
+
     private data class Call(val requestId: String, val body: String, val kind: HumanMessageKind, val replyTo: Long?)
 
     private class FakePoster(
