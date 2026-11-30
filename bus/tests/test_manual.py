@@ -30,7 +30,7 @@ def test_the_manual_has_its_pages_and_an_index_that_lists_them() -> None:
     names = {page.name for page in PAGES}
     assert names == {
         "README.md", "console.md", "windows-app.md", "channels.md", "agents.md",
-        "for-agents.md", "upkeep.md", "troubleshooting.md",
+        "for-agents.md", "upkeep.md", "troubleshooting.md", "recovery.md",
     }
     index = (MANUAL / "README.md").read_text(encoding="utf-8")
     for name in names - {"README.md"}:

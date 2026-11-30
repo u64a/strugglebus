@@ -5,6 +5,9 @@ are in the table at the end of the [install guide](../INSTALL.md#when-something-
 
 [Back to the manual](README.md)
 
+**Lost or stolen a PC or a security key, or lost the bus's machine?** See
+[When something goes wrong](recovery.md): what to do first, step by step.
+
 **First checks, for almost anything:**
 
 1. Is the bus running? Open `https://<the name>/healthz`. It should answer

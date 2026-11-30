@@ -185,8 +185,8 @@ and troubleshooting.
 
 ## When something goes wrong
 
-The [operator's journey](OPERATOR_JOURNEY.md#10-when-something-goes-wrong) has a table of what to do: a lost or
-stolen key, a lost PC, a lapsed sign-in on a host, a bus update that went wrong, and more.
+The manual's page [When something goes wrong](../bus/src/strugglebus/selfhost/manual/recovery.md) takes you through
+it step by step: a lost or stolen key, a lost PC, a lapsed sign-in on a host, a bus update that went wrong, and more.
 
 Two limits to know about today:
 - **Signing a host's programs in again** (an expired token, a lapsed licence) isn't in the app yet. For now, it means
