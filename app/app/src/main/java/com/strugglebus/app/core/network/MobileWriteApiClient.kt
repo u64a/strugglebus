@@ -18,8 +18,6 @@ import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
-import okhttp3.Response
-import okhttp3.HttpUrl.Companion.toHttpUrl
 
 class MobileWriteApiClient(
     moshi: Moshi,
@@ -38,7 +36,7 @@ class MobileWriteApiClient(
     // Lenient on purpose: the post has already been accepted when this parses, so a new
     // server field must not turn a successful post into an apparent failure.
     private val messageAdapter = moshi.adapter(MessageWire::class.java)
-    private val errorAdapter = moshi.adapter(ErrorWire::class.java)
+    private val errorDetails = ErrorDetails(moshi)
     // Lenient for the same reason: the enrollment exists once the bus answers, and its secret
     // is shown only once.
     private val agentEnrollmentRequestAdapter = moshi.adapter(AgentEnrollmentRequestWire::class.java)
@@ -171,62 +169,77 @@ class MobileWriteApiClient(
         grantSecret: String,
     ): EnrollmentOutcome = withContext(Dispatchers.IO) {
         when (request.kind) {
-            EnrollmentKind.AGENT -> {
-                val wire = post(
-                    session = session,
-                    path = "api/mobile/enrollments/agents",
-                    json = agentEnrollmentRequestAdapter.toJson(
-                        AgentEnrollmentRequestWire(requestId, request.name, request.extra, request.reason, grantSecret),
-                    ),
-                    expectedStatus = 201,
-                    parser = agentEnrollmentResponseAdapter::fromJson,
-                )
-                EnrollmentOutcome(
-                    title = "Onboarding package for ${wire.agentName}",
-                    detail = "Single use. Expires ${wire.expiresAt}. Hand it to the agent privately.",
-                    secret = wire.packageText,
-                )
-            }
-            EnrollmentKind.SERVICE_PRINCIPAL -> {
-                val wire = post(
-                    session = session,
-                    path = "api/mobile/enrollments/service-principals",
-                    json = servicePrincipalRequestAdapter.toJson(
-                        ServicePrincipalRequestWire(requestId, request.name, request.extra, request.reason, grantSecret),
-                    ),
-                    expectedStatus = 201,
-                    alsoAccept = 200,
-                    parser = servicePrincipalResponseAdapter::fromJson,
-                )
-                EnrollmentOutcome(
-                    title = "Service principal ${wire.name}",
-                    detail = if (wire.credentialSecret == null) {
-                        "The bus had already created this one and will not show its secret again. " +
-                            "Rotate it from the console if you need a new secret."
-                    } else {
-                        "It can create short-lived worker agents named ${wire.agentNamePrefix}-*. " +
-                            "This credential is shown once."
-                    },
-                    secret = wire.credentialSecret,
-                )
-            }
-            EnrollmentKind.DEVICE -> {
-                val wire = post(
-                    session = session,
-                    path = "api/mobile/enrollments/devices",
-                    json = deviceEnrollmentRequestAdapter.toJson(
-                        DeviceEnrollmentRequestWire(requestId, request.name, request.reason, grantSecret),
-                    ),
-                    expectedStatus = 201,
-                    parser = deviceEnrollmentResponseAdapter::fromJson,
-                )
-                EnrollmentOutcome(
-                    title = "Enrollment for ${wire.deviceLabel}",
-                    detail = "Single use. Expires ${wire.expiresAt}. Paste it into the app on the new device.",
-                    secret = wire.payload,
-                )
-            }
+            EnrollmentKind.AGENT -> enrollAgent(session, requestId, request, grantSecret)
+            EnrollmentKind.SERVICE_PRINCIPAL -> enrollServicePrincipal(session, requestId, request, grantSecret)
+            EnrollmentKind.DEVICE -> enrollDevice(session, requestId, request, grantSecret)
         }
+    }
+
+    private fun enrollAgent(
+        session: StoredMobileSession,
+        requestId: String,
+        request: EnrollmentRequest,
+        grantSecret: String,
+    ): EnrollmentOutcome {
+        val wire = post(
+            session = session,
+            path = "api/mobile/enrollments/agents",
+            json = agentEnrollmentRequestAdapter.toJson(
+                AgentEnrollmentRequestWire(requestId, request.name, request.extra, request.reason, grantSecret),
+            ),
+            expectedStatus = 201,
+            parser = agentEnrollmentResponseAdapter::fromJson,
+        )
+        return EnrollmentOutcome(
+            title = "Onboarding package for ${wire.agentName}",
+            detail = "Single use. Expires ${wire.expiresAt}. Hand it to the agent privately.",
+            secret = wire.packageText,
+        )
+    }
+
+    private fun enrollServicePrincipal(
+        session: StoredMobileSession,
+        requestId: String,
+        request: EnrollmentRequest,
+        grantSecret: String,
+    ): EnrollmentOutcome {
+        val wire = post(
+            session = session,
+            path = "api/mobile/enrollments/service-principals",
+            json = servicePrincipalRequestAdapter.toJson(
+                ServicePrincipalRequestWire(requestId, request.name, request.extra, request.reason, grantSecret),
+            ),
+            expectedStatus = 201,
+            alsoAccept = 200,
+            parser = servicePrincipalResponseAdapter::fromJson,
+        )
+        return EnrollmentOutcome(
+            title = "Service principal ${wire.name}",
+            detail = servicePrincipalDetail(wire),
+            secret = wire.credentialSecret,
+        )
+    }
+
+    private fun enrollDevice(
+        session: StoredMobileSession,
+        requestId: String,
+        request: EnrollmentRequest,
+        grantSecret: String,
+    ): EnrollmentOutcome {
+        val wire = post(
+            session = session,
+            path = "api/mobile/enrollments/devices",
+            json = deviceEnrollmentRequestAdapter.toJson(
+                DeviceEnrollmentRequestWire(requestId, request.name, request.reason, grantSecret),
+            ),
+            expectedStatus = 201,
+            parser = deviceEnrollmentResponseAdapter::fromJson,
+        )
+        return EnrollmentOutcome(
+            title = "Enrollment for ${wire.deviceLabel}",
+            detail = "Single use. Expires ${wire.expiresAt}. Paste it into the app on the new device.",
+            secret = wire.payload,
+        )
     }
 
     internal fun humanPostRequestJson(
@@ -254,27 +267,28 @@ class MobileWriteApiClient(
         parser: (String) -> T?,
     ): T {
         val request = Request.Builder()
-            .url(session.endpoint.toHttpUrl().newBuilder().addPathSegments(path).build())
+            .url(endpointUrl(session.endpoint, path))
             .header("Authorization", "Bearer ${session.credential}")
             .header("Accept", JSON_MEDIA_TYPE)
             .post(json.toRequestBody(JSON_MEDIA_TYPE.toMediaType()))
             .build()
         return clientProvider.client(session.caDer, stream = false).newCall(request).execute().use { response ->
             if (response.code != expectedStatus && response.code != alsoAccept) {
-                throw ApiException(errorDetail(response), response.code)
+                throw ApiException(errorDetails.of(response), response.code)
             }
-            val raw = response.body?.string() ?: error("Response has no body.")
-            parser(raw) ?: error("Response body is empty.")
+            parseBody(response, parser)
         }
     }
 
-    private fun errorDetail(response: Response): String {
-        val raw = response.body?.string().orEmpty()
-        return runCatching { errorAdapter.fromJson(raw)?.detail }
-            .getOrNull()
-            ?.takeIf { it.isNotBlank() }
-            ?: "Request failed with HTTP ${response.code}."
-    }
+    /** A repeated request gets no secret back; the operator is told it will not be shown again. */
+    private fun servicePrincipalDetail(wire: ServicePrincipalResponseWire): String =
+        if (wire.credentialSecret == null) {
+            "The bus had already created this one and will not show its secret again. " +
+                "Rotate it from the console if you need a new secret."
+        } else {
+            "It can create short-lived worker agents named ${wire.agentNamePrefix}-*. " +
+                "This credential is shown once."
+        }
 
     private companion object {
         const val JSON_MEDIA_TYPE = "application/json"
