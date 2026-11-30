@@ -187,6 +187,12 @@ class Pending:
     repo_url: str = ""  # the task's repository, checked (validate.resolve_repo)
 
 
+def _coordinator_id(rec: dict) -> str:
+    """The agent_id of the coordinator that tasked a task, from the host's own record, or ""."""
+    coord = rec.get("coordinator")
+    return str(coord.get("agent_id") or "") if isinstance(coord, dict) else ""
+
+
 @dataclass
 class Host:
     cfg: Config
@@ -1314,6 +1320,12 @@ class Host:
         task, s = p.task, p.session
         worker, task_id = task["worker"], task["task_id"]
         plan = self._launch_plan(p, session_id)
+        if plan.resume_wanted and not plan.resume:
+            # B-95: a resume with no session of this worker's (and this coordinator's) to continue is refused before
+            # anything: no identity named or minted, no "started", the clone untouched. Never a fresh start that then
+            # meets a held clone as clone-dirty.
+            self._launch_failed(task_id, s, worker, plan.project, "no-session", "no-session")
+            return
         try:
             agent = self.task_agent(task_id, worker)
         except ValueError:
@@ -1382,11 +1394,15 @@ class Host:
         return session_id or str(uuid.uuid4()), resume
 
     def _sessions_to_resume(self, task_id: str, worker: str, engine: str) -> list[dict]:
-        """This task's record first, then the worker's other tasks, newest first: those with a session from this
-        engine (a session from the other engine can never be resumed by this one)."""
+        """This task's record first, then the worker's other tasks FROM THE SAME COORDINATOR, newest first: those with
+        a session from this engine (a session from the other engine can never be resumed by this one). Another
+        coordinator's session is never continued: it holds that coordinator's work (prox-manager 30894, u64-security
+        30865). The coordinator is the host's own record of who tasked each task, never a field of the request."""
         tasks = self.st.data["tasks"]
         own = [tasks[task_id]] if task_id in tasks else []
-        others = sorted((rec for tid, rec in tasks.items() if tid != task_id and rec.get("worker") == worker),
+        coord = _coordinator_id(own[0] if own else {})
+        others = sorted((rec for tid, rec in tasks.items() if tid != task_id and rec.get("worker") == worker
+                         and coord and _coordinator_id(rec) == coord),
                         key=lambda rec: float(rec.get("launched_at") or 0), reverse=True)
         return [rec for rec in own + others if rec.get("session_id") and rec.get("engine", "ghcp") == engine]
 
@@ -1407,10 +1423,6 @@ class Host:
     def _launch(self, p: Pending, plan: SimpleNamespace, agent: str):
         """(run, log path): identity, clone, .ds-worker.json, the engine's command and environment, then launch."""
         task, worker = p.task, p.task["worker"]
-        if getattr(plan, "resume_wanted", False) and not plan.resume:
-            # B-95: a resume with no session of this worker's to continue is refused before an identity or the clone
-            # is touched, and says why; never a fresh start that then meets its held clone as clone-dirty.
-            raise launcher.LaunchError("no-session")
         token = self._worker_token(agent, plan.policy.notes_channel)
         clone = launcher.prepare_clone(self.cfg.workers_root, worker, plan.repo_url, task["branch"],
                                        self.cfg.gh_exe, self.cfg.git_exe, require_clean=not plan.resume)
