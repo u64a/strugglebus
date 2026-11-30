@@ -469,7 +469,7 @@
                                 <Border x:Name="HostsListCard" Style="{StaticResource Card}" Padding="0">
                                     <!-- One definition of the columns for the headings and every line: LayOutHosts puts HostsListLogic's widths here, and hides the columns that give way on a narrow list. -->
                                     <DockPanel>
-                                        <TextBlock DockPanel.Dock="Top" Text="ALL HOSTS" Style="{StaticResource Label}" Margin="14,12,14,6"/>
+                                        <TextBlock DockPanel.Dock="Top" Text="ALL HOSTS" Style="{StaticResource Label}" Margin="14,14,14,6"/>
                                         <Grid x:Name="HostsHeadings" DockPanel.Dock="Top" Margin="16,0,16,4">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="{DynamicResource HostsIdentityWidth}"/>
@@ -524,7 +524,7 @@
                                 <!-- The chosen host's details: its words, workers, chart, facts and every button its card had. -->
                                 <Border x:Name="HostDetail" Grid.Column="1" Style="{StaticResource Card}" Padding="0" Margin="14,0,0,14" Visibility="Collapsed">
                                     <ScrollViewer x:Name="HostDetailScroll" VerticalScrollBarVisibility="Auto" Focusable="False" AutomationProperties.Name="Details of the chosen host">
-                                        <StackPanel Margin="18,16">
+                                        <StackPanel Margin="18">
                                             <WrapPanel>
                                                 <TextBlock Text="{Binding DetailHeading}" FontFamily="{StaticResource Mono}" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap" VerticalAlignment="Center" Margin="0,0,10,0"/>
                                                 <Border Style="{StaticResource KindBadge}">
@@ -732,7 +732,7 @@
                                 </StackPanel>
                             </Border>
 
-                            <Border x:Name="AdminReasonCard" Style="{StaticResource Card}" Padding="20,14">
+                            <Border x:Name="AdminReasonCard" Style="{StaticResource Card}">
                                 <StackPanel>
                                     <TextBlock Text="AUDIT REASON" Style="{StaticResource Label}"/>
                                     <TextBox x:Name="ActionReason" Tag="Why you are doing this. Required for every action below." Margin="0,8,0,0"/>
@@ -1083,15 +1083,18 @@
 
                 <!-- Settings (available before enrollment too) -->
                 <DockPanel x:Name="SettingsPage" Visibility="Collapsed" Background="{DynamicResource Bg}">
-                    <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="28,18,28,0">
+                    <!-- The tabs are a fixed header outside the scrolling area, with a clear gap and a rule under them, so the page never slides under them. -->
+                    <Border x:Name="SettingsTabHeader" DockPanel.Dock="Top" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" Padding="28,18,28,10">
+                    <StackPanel x:Name="SettingsTabStrip" Orientation="Horizontal">
                         <RadioButton x:Name="SettingsTabGeneral" GroupName="SettingsTab" Content="General" IsChecked="True" Style="{StaticResource SegItem}" Checked="SettingsTab_Checked"/>
                         <RadioButton x:Name="SettingsTabAppearance" GroupName="SettingsTab" Content="Appearance" Style="{StaticResource SegItem}" Margin="-1,0,0,0" Checked="SettingsTab_Checked"/>
                         <RadioButton x:Name="SettingsTabLogs" GroupName="SettingsTab" Content="Logs" Style="{StaticResource SegItem}" Margin="-1,0,0,0" Checked="SettingsTab_Checked"/>
                     </StackPanel>
+                    </Border>
                     <Grid>
                 <ScrollViewer x:Name="SettingsGeneralPanel" VerticalScrollBarVisibility="Auto">
-                    <StackPanel Margin="28,22">
-                        <TextBlock Text="General" FontSize="22" FontWeight="SemiBold"/>
+                    <StackPanel Margin="28,12,28,22">
+                        <TextBlock x:Name="SettingsGeneralHeading" Text="General" FontSize="22" FontWeight="SemiBold"/>
                         <Border Style="{StaticResource Card}" Margin="0,16,0,0">
                             <StackPanel>
                                 <TextBlock Text="WINDOW" Style="{StaticResource Label}"/>
@@ -1152,7 +1155,7 @@
                 </ScrollViewer>
 
                 <ScrollViewer x:Name="SettingsAppearancePanel" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
-                    <StackPanel Margin="28,22">
+                    <StackPanel Margin="28,12,28,22">
                         <DockPanel>
                             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Bottom">
                                 <RadioButton x:Name="ModeDark" GroupName="ThemeMode" Content="Dark" Style="{StaticResource SegItem}" Checked="ThemeMode_Checked"/>
@@ -1180,7 +1183,7 @@
                     </StackPanel>
                 </ScrollViewer>
 
-                    <Grid x:Name="SettingsLogsPanel" Visibility="Collapsed" Margin="28,16,28,22">
+                    <Grid x:Name="SettingsLogsPanel" Visibility="Collapsed" Margin="28,12,28,22">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="2*" MinWidth="280"/>
                             <ColumnDefinition Width="16"/>
@@ -1190,7 +1193,7 @@
                         <!-- What this app saw: outages, reconnects, restarts -->
                         <Border Style="{StaticResource Card}" Margin="0" Padding="0">
                             <DockPanel>
-                                <StackPanel DockPanel.Dock="Top" Margin="20,18,20,12">
+                                <StackPanel DockPanel.Dock="Top" Margin="20,20,20,12">
                                     <DockPanel>
                                         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
                                             <Button Content="Copy" Style="{StaticResource BtnGhost}" Click="ConnectionLogCopy_Click" Margin="0,-4,6,-4"/>
@@ -1233,7 +1236,7 @@
                         <!-- What the bus itself logged -->
                         <Border Grid.Column="2" Style="{StaticResource Card}" Margin="0" Padding="0">
                             <DockPanel>
-                                <StackPanel DockPanel.Dock="Top" Margin="20,18,20,12">
+                                <StackPanel DockPanel.Dock="Top" Margin="20,20,20,12">
                                     <DockPanel>
                                         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
                                             <Button Content="Copy" Style="{StaticResource BtnGhost}" Click="BusLogCopy_Click" Margin="0,-4,6,-4"/>
