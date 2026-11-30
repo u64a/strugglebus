@@ -36,7 +36,12 @@ object ReconnectPolicy {
         )
         is StreamEnd.Unauthorized -> ReconnectDecision.Stop(TerminalState.REVOKED, end.detail)
         is StreamEnd.ProtocolFailure -> ReconnectDecision.Stop(TerminalState.STOPPED, end.detail)
-        is StreamEnd.Terminal -> when (end.event) {
+        is StreamEnd.Terminal -> decideTerminal(end, consecutiveFailures)
+    }
+
+    /** A terminal event the bus sent by name: frozen and revoked stop; a bus that is away is retried. */
+    private fun decideTerminal(end: StreamEnd.Terminal, consecutiveFailures: Int): ReconnectDecision =
+        when (end.event) {
             "agent_access_frozen" -> ReconnectDecision.Stop(TerminalState.FROZEN, end.detail)
             "credential_inactive" -> ReconnectDecision.Stop(TerminalState.REVOKED, end.detail)
             "agent_access_unavailable", SseProtocol.SERVER_STOPPING_EVENT -> ReconnectDecision.Retry(
@@ -45,7 +50,6 @@ object ReconnectPolicy {
             )
             else -> ReconnectDecision.Stop(TerminalState.STOPPED, end.detail)
         }
-    }
 
     private fun exponentialDelay(consecutiveFailures: Int): Long {
         val exponent = consecutiveFailures.coerceIn(0, 4)

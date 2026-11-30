@@ -41,12 +41,7 @@ class SseParser(
     }
 
     private fun consumeLine() {
-        var bytes = line.toByteArray()
-        line.reset()
-        if (bytes.lastOrNull() == CARRIAGE_RETURN) {
-            bytes = bytes.copyOf(bytes.size - 1)
-        }
-        val value = bytes.toString(Charsets.UTF_8)
+        val value = takeLine()
         if (value.isEmpty()) {
             dispatch()
             return
@@ -54,12 +49,25 @@ class SseParser(
         if (value.startsWith(":")) return
 
         val separator = value.indexOf(':')
-        val field = if (separator < 0) value else value.substring(0, separator)
-        val fieldValue = if (separator < 0) {
-            ""
+        if (separator < 0) {
+            applyField(value, "")
         } else {
-            value.substring(separator + 1).removePrefix(" ")
+            applyField(value.substring(0, separator), value.substring(separator + 1).removePrefix(" "))
         }
+    }
+
+    /** The buffered line as text, without the carriage return of a CRLF ending, leaving the buffer empty. */
+    private fun takeLine(): String {
+        var bytes = line.toByteArray()
+        line.reset()
+        if (bytes.lastOrNull() == CARRIAGE_RETURN) {
+            bytes = bytes.copyOf(bytes.size - 1)
+        }
+        return bytes.toString(Charsets.UTF_8)
+    }
+
+    /** Records one field of the event being built; an id containing NUL and unknown fields are ignored. */
+    private fun applyField(field: String, fieldValue: String) {
         when (field) {
             "id" -> if (!fieldValue.contains('\u0000')) id = fieldValue
             "event" -> event = fieldValue

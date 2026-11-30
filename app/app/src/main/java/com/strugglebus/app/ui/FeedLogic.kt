@@ -41,17 +41,28 @@ object FeedLogic {
         var agent: String? = null
         var channel: String? = null
         val words = mutableListOf<String>()
-        for (token in raw.orEmpty().split(' ').filter(String::isNotEmpty)) {
+        for (token in queryTokens(raw)) {
             when {
-                token.startsWith("from:", ignoreCase = true) && token.length > 5 ->
-                    agent = token.substring(5).trimStart('@').ifEmpty { null }
-                token.startsWith("in:", ignoreCase = true) && token.length > 3 ->
-                    channel = token.substring(3).trimStart('#').ifEmpty { null }
+                isFilter(token, FROM_PREFIX) -> agent = filterValue(token, FROM_PREFIX, '@')
+                isFilter(token, IN_PREFIX) -> channel = filterValue(token, IN_PREFIX, '#')
                 else -> words += token
             }
         }
         return FeedQuery(words.joinToString(" "), agent, channel)
     }
+
+    private const val FROM_PREFIX = "from:"
+    private const val IN_PREFIX = "in:"
+
+    private fun queryTokens(raw: String?): List<String> = raw.orEmpty().split(' ').filter(String::isNotEmpty)
+
+    /** "from:x" or "in:x" with something after the prefix; a bare "from:" is an ordinary word. */
+    private fun isFilter(token: String, prefix: String): Boolean =
+        token.startsWith(prefix, ignoreCase = true) && token.length > prefix.length
+
+    /** What follows the prefix, without its leading marker; null when only the marker was typed. */
+    private fun filterValue(token: String, prefix: String, marker: Char): String? =
+        token.substring(prefix.length).trimStart(marker).ifEmpty { null }
 
     /** Replaces the from: part of a typed query, keeping everything else. */
     fun withAgent(raw: String, agent: String?): String {
@@ -116,6 +127,11 @@ object FeedLogic {
             segments += TextSegment(text, SegmentKind.PLAIN)
             return
         }
+        addHits(segments, text, highlight)
+    }
+
+    /** Every case-insensitive occurrence of [highlight] as a hit, with the text between as plain runs. */
+    private fun addHits(segments: MutableList<TextSegment>, text: String, highlight: String) {
         var position = 0
         while (position < text.length) {
             val hit = text.indexOf(highlight, position, ignoreCase = true)
@@ -132,15 +148,32 @@ object FeedLogic {
     /** The "@prefix" being typed at the caret, if the caret sits inside one. */
     fun activeMentionToken(text: String, caret: Int): MentionToken? {
         if (caret < 0 || caret > text.length) return null
-        var start = caret
-        while (start > 0 && (text[start - 1].isAsciiLetterOrDigit() || text[start - 1] == '-')) start--
+        val start = nameStart(text, caret)
         if (start == 0 || text[start - 1] != '@') return null
         val at = start - 1
-        if (at > 0 && !text[at - 1].isWhitespace() && text[at - 1] !in "([,") return null
+        if (!canOpenMention(text, at)) return null
         return MentionToken(at, text.substring(start, caret))
     }
 
-    private fun Char.isAsciiLetterOrDigit(): Boolean = this in 'a'..'z' || this in 'A'..'Z' || this in '0'..'9'
+    /** Where the run of name characters that ends at [caret] begins. */
+    private fun nameStart(text: String, caret: Int): Int {
+        var start = caret
+        while (start > 0 && text[start - 1].isMentionNameChar()) start--
+        return start
+    }
+
+    /** An "@" opens a mention at the start of the text, or after a space or one of "([,". */
+    private fun canOpenMention(text: String, at: Int): Boolean =
+        at == 0 || text[at - 1].isWhitespace() || text[at - 1] in "([,"
+
+    private fun Char.isMentionNameChar(): Boolean = isAsciiLetterOrDigit() || this == '-'
+
+    // Split in two because the coverage tool counts each end of each range as a decision.
+    private fun Char.isAsciiLetterOrDigit(): Boolean = isAsciiLetter() || isAsciiDigit()
+
+    private fun Char.isAsciiLetter(): Boolean = this in 'a'..'z' || this in 'A'..'Z'
+
+    private fun Char.isAsciiDigit(): Boolean = this in '0'..'9'
 
     /** Agents the bus will accept as a mention, best match first, then the @everyone group. */
     fun mentionOptions(agents: List<BusAgent>, prefix: String, now: Instant, limit: Int = 8): List<MentionOption> {
