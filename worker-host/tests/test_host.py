@@ -650,3 +650,60 @@ def test_a_sign_in_block_lets_one_task_through_after_half_an_hour(host, monkeypa
     monkeypatch.setattr(host_mod.time, "time", lambda: 1000.0 + host_mod.GHCP_RETRY_SECONDS)
     assert host.without_signed_out(["ghcp", "claude"]) == ["ghcp", "claude"]
     assert "engine-usable engine=ghcp reason=retry" in host_log(host)
+
+
+S_OLD, S_NEW, S_OTHER = ("11111111-2222-4333-8444-%012d" % n for n in (1, 2, 3))
+
+
+def resume_records(host, monkeypatch, ok=(S_OLD, S_NEW)):
+    """Two earlier tasks of worker core9 (Claude), one of another worker; sessions in `ok` ran in core9's clone."""
+    from workerhost import engines
+    monkeypatch.setattr(engines, "claude_session_ok", lambda sid, clone: sid in ok and clone.name == "core9")
+    host.st.data["tasks"].update({
+        "t-old": {"worker": "core9", "engine": "claude", "session_id": S_OLD, "launched_at": 100.0},
+        "t-new": {"worker": "core9", "engine": "claude", "session_id": S_NEW, "launched_at": 200.0},
+        "t-else": {"worker": "core7", "engine": "claude", "session_id": S_OTHER, "launched_at": 300.0},
+    })
+
+
+def test_a_re_task_with_resume_continues_this_workers_last_session(host, monkeypatch):
+    """busdev-bus1 (prox-manager 30856): a coordinator's re-task has a NEW task_id, and resume must still find the
+    worker's own last session (coordinator-guide), not start afresh and then refuse its held clone as dirty."""
+    resume_records(host, monkeypatch)
+    assert host._session_for("t-retask", "core9", "claude", True, True, None) == (S_NEW, True)
+
+
+def test_a_resume_never_takes_another_workers_or_another_engines_session(host, monkeypatch):
+    resume_records(host, monkeypatch, ok=(S_OLD, S_NEW, S_OTHER))
+    host.st.data["tasks"]["t-new"]["engine"] = "ghcp"
+    assert host._session_for("t-retask", "core9", "claude", True, True, None) == (S_OLD, True)
+    assert host._session_for("t-retask", "core8", "claude", True, True, None)[1] is False
+
+
+def test_a_resume_skips_a_session_that_did_not_run_in_this_clone_and_prefers_its_own_task(host, monkeypatch):
+    resume_records(host, monkeypatch, ok=(S_OLD,))
+    assert host._session_for("t-retask", "core9", "claude", True, True, None) == (S_OLD, True)
+    host.st.data["tasks"]["t-retask"] = {"worker": "core9", "engine": "claude", "session_id": S_OLD,
+                                         "launched_at": 50.0}
+    assert host._session_for("t-retask", "core9", "claude", True, True, None) == (S_OLD, True)
+
+
+def test_without_resume_or_any_usable_session_a_new_session_starts(host, monkeypatch):
+    resume_records(host, monkeypatch, ok=())
+    sid, resume = host._session_for("t-retask", "core9", "claude", True, True, None)
+    assert resume is False and sid not in (S_OLD, S_NEW)
+    sid, resume = host._session_for("t-retask", "core9", "claude", True, False, None)
+    assert resume is False
+
+
+def test_a_resume_with_no_session_is_refused_before_identity_or_clone(host, monkeypatch):
+    """B-95 (bus-dev 30859, u64-security 30865): refused with a reason that says why, before anything is touched."""
+    from workerhost import launcher
+    touched = []
+    monkeypatch.setattr(host, "_worker_token", lambda *a: touched.append("identity"))
+    monkeypatch.setattr(launcher, "prepare_clone", lambda *a, **k: touched.append("clone"))
+    plan = SimpleNamespace(resume=False, resume_wanted=True)
+    p = SimpleNamespace(task={"worker": "core9", "task_id": "t"})
+    with pytest.raises(launcher.LaunchError) as e:
+        host._launch(p, plan, "agent")
+    assert e.value.reason == "no-session" and touched == []

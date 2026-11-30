@@ -1357,29 +1357,38 @@ class Host:
         if claude and claude_cfg is None:
             engine, claude = "ghcp", False  # unreachable after validation; never launch an unconfigured engine
         policy = getattr(p, "policy", None) or Policy(vault=self.vault)
-        session_id, resume = self._session_for(task["task_id"], task["worker"], engine, claude,
-                                               bool(p.resume or task.get("resume")), session_id)
+        wanted = bool(p.resume or task.get("resume"))
+        session_id, resume = self._session_for(task["task_id"], task["worker"], engine, claude, wanted, session_id)
         return SimpleNamespace(
             engine=engine, claude=claude, claude_cfg=claude_cfg, policy=policy, project=policy.project,
             model=task.get("model") or (claude_cfg.default_model if claude else self.default_model()),
             # A pending task from before this release has no checked URL: its short name still maps through [repos].
             repo_url=getattr(p, "repo_url", "") or f"https://github.com/{self.cfg.repos[task['repo']]}",
             repo_instructions=task.get("repo_instructions", policy.repo_instructions) is not False,
-            session_id=session_id, resume=resume)
+            session_id=session_id, resume=resume, resume_wanted=wanted)
 
     def _session_for(self, task_id: str, worker: str, engine: str, claude: bool, resume: bool,
                      session_id: str | None) -> tuple[str, bool]:
-        """(session id, resume). A resume uses the given session, else the task's last one from the same engine;
-        with neither usable it starts a new session instead."""
+        """(session id, resume). A resume uses the given session, else this task's last one, else THIS WORKER's last
+        one (a coordinator's re-task has a new task_id; coordinator-guide: "continue this worker's own last session"),
+        always from the same engine and only one that ran in this worker's clone. With none usable it starts a new
+        session instead."""
         clone = Path(self.cfg.workers_root) / worker
         session_ok = engines_mod.claude_session_ok if claude else launcher.session_ok
         if resume and not (session_id and session_ok(session_id, clone)):
-            prev = self.st.data["tasks"].get(task_id, {}).get("session_id")
-            # A session from the other engine can never be resumed by this one.
-            same = self.st.data["tasks"].get(task_id, {}).get("engine", "ghcp") == engine
-            session_id = prev if prev and same and session_ok(prev, clone) else None
+            session_id = next((rec["session_id"] for rec in self._sessions_to_resume(task_id, worker, engine)
+                               if session_ok(rec["session_id"], clone)), None)
             resume = session_id is not None
         return session_id or str(uuid.uuid4()), resume
+
+    def _sessions_to_resume(self, task_id: str, worker: str, engine: str) -> list[dict]:
+        """This task's record first, then the worker's other tasks, newest first: those with a session from this
+        engine (a session from the other engine can never be resumed by this one)."""
+        tasks = self.st.data["tasks"]
+        own = [tasks[task_id]] if task_id in tasks else []
+        others = sorted((rec for tid, rec in tasks.items() if tid != task_id and rec.get("worker") == worker),
+                        key=lambda rec: float(rec.get("launched_at") or 0), reverse=True)
+        return [rec for rec in own + others if rec.get("session_id") and rec.get("engine", "ghcp") == engine]
 
     def _worker_token(self, agent: str, notes_channel: str) -> str | None:
         """Make sure the worker's bus identity exists and can read its notes channel. With OpenBao, return its
@@ -1398,6 +1407,10 @@ class Host:
     def _launch(self, p: Pending, plan: SimpleNamespace, agent: str):
         """(run, log path): identity, clone, .ds-worker.json, the engine's command and environment, then launch."""
         task, worker = p.task, p.task["worker"]
+        if getattr(plan, "resume_wanted", False) and not plan.resume:
+            # B-95: a resume with no session of this worker's to continue is refused before an identity or the clone
+            # is touched, and says why; never a fresh start that then meets its held clone as clone-dirty.
+            raise launcher.LaunchError("no-session")
         token = self._worker_token(agent, plan.policy.notes_channel)
         clone = launcher.prepare_clone(self.cfg.workers_root, worker, plan.repo_url, task["branch"],
                                        self.cfg.gh_exe, self.cfg.git_exe, require_clean=not plan.resume)
