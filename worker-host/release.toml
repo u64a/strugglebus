@@ -1,14 +1,14 @@
-serial = 23
+serial = 24
 
 # release.toml: the worker-host code hosts install, signed by a pinned key (release.toml.sig, namespace
 # strugglebus-release). Made by tools/make-release.py; signed and merged with tools/sign-config.ps1 -Pr <n>.
 # Hosts announce it at check_at (01:00) and apply it in their maintenance window (03:00): docs/design.md 10a.
 
-version = "2026.11.30.6"
-commit = "3bfc6b0c4e0687bc32910a69c008a7ef47ce9e54"
-tree_sha256 = "2e4bb130f89c44aac4e73ee01ee6b26c410eb6d6095e2e74c245c8774e73da6f"
+version = "2026.12.01"
+commit = "3ae4c7228fa0109030e32f83b6ed5b591e598f14"
+tree_sha256 = "c96b489cdcdfa91c54a04d2f88863609547ae8ad7908af80e16054a6d508c1fb"
 needs_install = false
-notes = "Hosts accept a GitHub token the App seals to them, and give it to gh, git and Copilot, so Copilot workers authenticate under the host task. The host reports the token's dates and warns 14 days before it expires; the token itself never leaves its store."
+notes = "Copilot's own device sign-in now takes precedence over a GitHub token sent from the App, and the status reports which one Copilot uses. A coordinator's resume continues that worker's last session from the same coordinator, or is refused as no-session before anything starts. New bus events record a s"
 installer_sha256 = "faf7d2b1d9e5d8f6200681857feaca74688c511e830cda05e5f284b9ee7db413"
 bootstrap_sha256 = "b4e4b607161869e145f7b4260aae8e6a1f742d7ee4a5eeca9ddf99cf084a329d"
 authenticode_thumbprints = ["3FF059FA28ED74ACB229CBA2E670CEA565015238"]
