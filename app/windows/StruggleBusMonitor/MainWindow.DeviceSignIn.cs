@@ -103,7 +103,7 @@ public partial class MainWindow
         try { _platform.OpenLink(DeviceSignInLogic.DevicePage); }
         catch (Exception error) when (error is System.ComponentModel.Win32Exception or InvalidOperationException)
         {
-            ShowNotice(DeviceSignInLogic.OpenPageFailed);
+            ShowNotice(NoticeKind.Failure, DeviceSignInLogic.OpenPageFailed);
         }
     }
 }

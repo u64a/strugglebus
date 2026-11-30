@@ -123,7 +123,7 @@ public partial class MainWindow
         }
         catch (Exception error)
         {
-            ShowNotice($"Could not load {agentName}'s older messages: {error.Message}");
+            ShowNotice(NoticeKind.Failure, $"Could not load {agentName}'s older messages: {error.Message}");
         }
     }
 
@@ -213,7 +213,7 @@ public partial class MainWindow
     {
         SetConnectionState("REVOKED", string.Empty, "Bad");
         NoteConnection(new ConnectionEvent(DateTimeOffset.Now, "Bad", "This PC's access was revoked on the bus. It must be enrolled again."));
-        ShowNotice(detail + " Enroll this PC again to continue.", "Enroll again", ForgetAndShowEnrollment);
+        ShowNotice(NoticeKind.Failure, detail + " Enroll this PC again to continue.", "Enroll again", ForgetAndShowEnrollment);
     }
 
     private CancellationTokenSource _streamKick = new();
@@ -333,7 +333,7 @@ public partial class MainWindow
         }
         NoteConnection(MonitorStreamTracker.Report(_tracker, step.Disposition, detail, DateTimeOffset.Now));
         if (step.Status is { } status) ShowStatus(status);
-        if (step.Notice is { } notice) ShowNotice(notice);
+        if (step.Notice is { } notice) ShowNotice(NoticeKind.Failure, notice);
     }
 
     /// <summary>Waits out a failed connection. A kick ends the wait early; false means the loops are stopping.</summary>
@@ -463,7 +463,7 @@ public partial class MainWindow
         // The box limits only what is typed, so a hand-off could otherwise fill it past what can be sent.
         if (!ReplyHandOff.Fits(draft))
         {
-            ShowNotice("The draft is too long to add that message. Shorten it first.");
+            ShowNotice(NoticeKind.Validation, "The draft is too long to add that message. Shorten it first.");
             return;
         }
         // The bus links a reply only to a message in the same channel, and the operator posts in #humans.

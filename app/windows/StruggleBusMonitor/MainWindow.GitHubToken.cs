@@ -30,7 +30,7 @@ public partial class MainWindow
         try { _platform.OpenLink(GitHubTokenLogic.TokenPage); }
         catch (Exception error) when (error is System.ComponentModel.Win32Exception or InvalidOperationException)
         {
-            ShowNotice(GitHubTokenLogic.OpenPageFailed);
+            ShowNotice(NoticeKind.Failure, GitHubTokenLogic.OpenPageFailed);
         }
     }
 

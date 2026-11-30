@@ -304,12 +304,12 @@ public partial class MainWindow
         var body = HumansLogic.NormalizeBody(expanded);
         if (body is null)
         {
-            ShowNotice($"Messages are limited to {HumansLogic.MaxBodyChars} characters once @everyone is expanded into agent names.");
+            ShowNotice(NoticeKind.Validation, $"Messages are limited to {HumansLogic.MaxBodyChars} characters once @everyone is expanded into agent names.");
             return;
         }
         if (!_api.HasOperatorGrant())
         {
-            ShowNotice("Save operator access on the Admin page once before posting to #humans.", "Open Admin", OpenAdminPage);
+            ShowNotice(NoticeKind.Refusal, "Save operator access on the Admin page once before posting to #humans.", "Open Admin", OpenAdminPage);
             return;
         }
 
@@ -419,7 +419,7 @@ public partial class MainWindow
         if (HumansPageLogic.FailedPost(TagOf<HumansEntry>(sender), retryableOnly: true) is not { } post) return;
         if (!_api.HasOperatorGrant())
         {
-            ShowNotice("Save operator access on the Admin page, then retry.", "Open Admin", OpenAdminPage);
+            ShowNotice(NoticeKind.Refusal, "Save operator access on the Admin page, then retry.", "Open Admin", OpenAdminPage);
             return;
         }
         _ = DeliverHumansPostAsync(post);

@@ -1289,13 +1289,28 @@
             </Grid>
         </Grid>
 
-        <!-- Notice bar: non-modal errors and status -->
-        <Border x:Name="NoticeBar" Grid.Row="2" Background="{DynamicResource S1}" BorderBrush="{DynamicResource Warn}" BorderThickness="0,2,0,0" Padding="16,10" Visibility="Collapsed">
-            <DockPanel>
-                <Button DockPanel.Dock="Right" Content="Dismiss" Style="{StaticResource BtnGhost}" Click="NoticeDismiss_Click" Margin="12,0,0,0" VerticalAlignment="Top"/>
-                <Button x:Name="NoticeActionButton" DockPanel.Dock="Right" Style="{StaticResource BtnOutline}" Padding="12,4" Margin="12,0,0,0" VerticalAlignment="Top" Visibility="Collapsed" Click="NoticeAction_Click"/>
-                <TextBlock x:Name="NoticeText" TextWrapping="Wrap" VerticalAlignment="Center"/>
-            </DockPanel>
+        <!-- Notice bar: non-modal errors and status. Its look, label and announcement come from NoticeLogic. -->
+        <Border x:Name="NoticeBar" Grid.Row="2" Background="{DynamicResource S1}" BorderBrush="{DynamicResource Warn}" BorderThickness="0,2,0,0" Visibility="Collapsed">
+            <Grid>
+                <Border x:Name="NoticePulse" Background="{DynamicResource NoticeErrorLine}" Opacity="0" IsHitTestVisible="False"/>
+                <DockPanel Margin="16,10">
+                    <Button x:Name="NoticeDismissButton" DockPanel.Dock="Right" Content="Dismiss" Style="{StaticResource BtnGhost}" Click="NoticeDismiss_Click" Margin="12,0,0,0" VerticalAlignment="Top"/>
+                    <Button x:Name="NoticeCopyButton" DockPanel.Dock="Right" Content="Copy" Style="{StaticResource BtnGhost}" Click="NoticeCopy_Click" Margin="12,0,0,0" VerticalAlignment="Top" AutomationProperties.Name="Copy this notice"/>
+                    <Button x:Name="NoticeActionButton" DockPanel.Dock="Right" Style="{StaticResource BtnOutline}" Padding="12,4" Margin="12,0,0,0" VerticalAlignment="Top" Visibility="Collapsed" Click="NoticeAction_Click"/>
+                    <!-- Error: a filled circle with an exclamation mark, drawn in the notice's text colour -->
+                    <Grid x:Name="NoticeErrorIcon" DockPanel.Dock="Left" Width="16" Height="16" Margin="0,1,8,0" VerticalAlignment="Top" Visibility="Collapsed">
+                        <Ellipse x:Name="NoticeErrorIconDisc" Fill="{DynamicResource NoticeErrorFg}"/>
+                        <Path Fill="{DynamicResource NoticeErrorBg}" Data="M7,3.5 H9 V9.5 H7 Z M7,11 H9 V13 H7 Z"/>
+                    </Grid>
+                    <!-- Success: a tick -->
+                    <Path x:Name="NoticeSuccessIcon" DockPanel.Dock="Left" Width="16" Height="16" Margin="0,1,8,0" VerticalAlignment="Top" Visibility="Collapsed"
+                          Stroke="{DynamicResource NoticeSuccessFg}" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Data="M3,8.5 L6.5,12 L13,4.5"/>
+                    <TextBlock x:Name="NoticeLabel" DockPanel.Dock="Left" FontWeight="Bold" Margin="0,0,8,0" VerticalAlignment="Top" Visibility="Collapsed"/>
+                    <ScrollViewer x:Name="NoticeScroll" MaxHeight="{x:Static local:NoticeLogic.MaxMessageHeight}" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False" VerticalAlignment="Center">
+                        <TextBlock x:Name="NoticeText" TextWrapping="Wrap"/>
+                    </ScrollViewer>
+                </DockPanel>
+            </Grid>
         </Border>
 
         <!-- Quick find overlay -->

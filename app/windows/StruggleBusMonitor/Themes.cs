@@ -75,7 +75,7 @@ public static class Themes
     }
 
     /// <summary>
-    /// Every brush the UI uses, derived from the six palette colours. Text colours are pushed toward
+    /// Every brush the UI uses, derived from the six palette colours, so each theme defines each one once. Text colours are pushed toward
     /// the foreground until they reach 4.5:1 on the background, so any palette stays readable.
     /// </summary>
     public static IReadOnlyDictionary<string, Color> Derive(ThemePalette palette)
@@ -94,8 +94,19 @@ public static class Themes
             return fg;
         }
 
+        // The notice bar's error and success looks: the theme's own Bad and Ok tinted into the
+        // background, the full colour as the accent line, and text that reads at 4.5:1 on the tint.
+        var errorBg = Mix(Parse(palette.Bad), bg, 0.22);
+        var successBg = Mix(Parse(palette.Ok), bg, 0.12);
+
         return new Dictionary<string, Color>
         {
+            ["NoticeErrorBg"] = errorBg,
+            ["NoticeErrorLine"] = Parse(palette.Bad),
+            ["NoticeErrorFg"] = On(errorBg),
+            ["NoticeSuccessBg"] = successBg,
+            ["NoticeSuccessLine"] = Parse(palette.Ok),
+            ["NoticeSuccessFg"] = On(successBg),
             ["Bg"] = bg,
             ["Fg"] = fg,
             ["Accent"] = accent,
