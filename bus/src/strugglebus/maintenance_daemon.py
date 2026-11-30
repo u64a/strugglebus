@@ -29,10 +29,12 @@ from strugglebus.maintenance_types import (
     MAINTENANCE_REQUEST_BYTES,
     MAINTENANCE_RESPONSE_BYTES,
     MaintenanceError,
+    MaintenanceRequest,
+    capabilities_to_json,
     request_from_json,
     response_to_json,
 )
-from strugglebus.update_types import decode_frame, encode_frame
+from strugglebus.update_types import JsonObject, decode_frame, encode_frame
 
 
 def _require_listening_unix_stream(listener: socket.socket) -> None:
@@ -142,6 +144,19 @@ async def _read_request(reader: asyncio.StreamReader) -> bytes:
     return bytes(data)
 
 
+def _respond(request: MaintenanceRequest, config: RuntimeConfig) -> JsonObject:
+    if request.action == "capabilities":
+        # The probe reads no state and has its own answer; every other reply keeps its shape.
+        return capabilities_to_json()
+    with _state_lock(config, blocking=False):
+        state = MaintenanceState(config.state_path, active_application_version(config))
+        controller = MaintenanceController(
+            state,
+            trigger=lambda: _trigger(config),
+        )
+        return response_to_json(controller.dispatch(request))
+
+
 async def _handle(
     reader: asyncio.StreamReader,
     writer: asyncio.StreamWriter,
@@ -153,14 +168,7 @@ async def _handle(
         request = request_from_json(
             decode_frame(await _read_request(reader), MAINTENANCE_REQUEST_BYTES),
         )
-        with _state_lock(config, blocking=False):
-            state = MaintenanceState(config.state_path, active_application_version(config))
-            controller = MaintenanceController(
-                state,
-                trigger=lambda: _trigger(config),
-            )
-            result = controller.dispatch(request)
-        response = response_to_json(result)
+        response = _respond(request, config)
     except MaintenanceError as error:
         response = response_to_json(None, error.code)
     except BaseException:

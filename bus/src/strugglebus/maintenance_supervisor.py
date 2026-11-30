@@ -61,11 +61,7 @@ class MaintenanceController:
         if request.operation_id is None or request.actor_id is None:
             raise MaintenanceError("invalid_request")
         if request.action == "configure":
-            if request.enabled is None or request.hour is None or request.minute is None:
-                raise MaintenanceError("invalid_request")
-            self.state.configure(
-                enabled=request.enabled, hour=request.hour, minute=request.minute,
-            )
+            self._configure(request)
             return self.state.status(now)
         attempt = self.state.accept(
             request.operation_id, "manual", request.actor_id,
@@ -74,6 +70,20 @@ class MaintenanceController:
         if attempt.phase == "accepted":
             self.trigger()
         return self.state.status(now)
+
+    def _configure(self, request: MaintenanceRequest) -> None:
+        if request.enabled is None or request.hour is None or request.minute is None:
+            raise MaintenanceError("invalid_request")
+        # Release A reads a zone; release B writes one. A zone may come with a configure
+        # only when it is the one already stored, so a later application can send it
+        # harmlessly. Any other is refused before anything is stored.
+        # Release B: once it can show that both releases it could roll back to read the
+        # zone, the change goes here, with "today's window is used" and its audit line.
+        if request.timezone is not None and request.timezone != self.state.journal.policy.timezone:
+            raise MaintenanceError("invalid_request")
+        self.state.configure(
+            enabled=request.enabled, hour=request.hour, minute=request.minute,
+        )
 
 
 class MaintenanceRunner:

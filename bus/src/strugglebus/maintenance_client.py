@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 import math
 import os
 from pathlib import Path
@@ -14,13 +15,15 @@ import sys
 from strugglebus.maintenance_types import (
     MAINTENANCE_REQUEST_BYTES,
     MAINTENANCE_RESPONSE_BYTES,
+    MaintenanceCapabilities,
     MaintenanceError,
     MaintenanceRequest,
     MaintenanceStatus,
+    capabilities_from_json,
     request_to_json,
     response_from_json,
 )
-from strugglebus.update_types import decode_frame, encode_frame
+from strugglebus.update_types import JsonValue, UpdateError, decode_frame, encode_frame
 
 
 def _verify_protected_parents(path: Path) -> None:
@@ -101,7 +104,24 @@ class MaintenanceClient:
     async def install(self, operation_id: str, actor_id: str) -> MaintenanceStatus:
         return await self._exchange(MaintenanceRequest("install", operation_id, actor_id))
 
-    async def _exchange(self, request: MaintenanceRequest) -> MaintenanceStatus:
+    async def capabilities(self) -> MaintenanceCapabilities:
+        """Ask whether the supervisor reads a site time zone, and accepts a change of one.
+
+        An older supervisor refuses the probe as it refuses any request it does
+        not know. That, a timeout, or any answer not exactly of the probe's shape, is
+        no to both.
+        """
+        try:
+            return await self._exchange(
+                MaintenanceRequest("capabilities"), capabilities_from_json,
+            )
+        except (MaintenanceError, UpdateError):
+            return MaintenanceCapabilities()
+
+    async def _exchange[T](
+        self, request: MaintenanceRequest,
+        decode: Callable[[JsonValue], T] = response_from_json,
+    ) -> T:
         raw = encode_frame(request_to_json(request), MAINTENANCE_REQUEST_BYTES)
         writer: asyncio.StreamWriter | None = None
         dispatched = False
@@ -118,7 +138,7 @@ class MaintenanceClient:
                 writer.write_eof()
                 await writer.drain()
                 dispatched = True
-                return response_from_json(
+                return decode(
                     decode_frame(await _read_response(reader), MAINTENANCE_RESPONSE_BYTES),
                 )
         except MaintenanceError as error:
@@ -129,6 +149,11 @@ class MaintenanceClient:
             raise MaintenanceError("unknown_outcome" if dispatched else "unavailable") from None
         finally:
             await _close(writer)
+
+
+async def capabilities(socket_path: str | Path) -> MaintenanceCapabilities:
+    """The capability probe on a connection of its own; see ``MaintenanceClient``."""
+    return await MaintenanceClient(socket_path).capabilities()
 
 
 def application_uid() -> int:

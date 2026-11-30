@@ -128,7 +128,7 @@ def test_attempt_rejects_malformed_fields(fields):
         ({"enabled": 1}, UpdateError),
         ({"hour": 24}, UpdateError),
         ({"minute": 60}, UpdateError),
-        ({"timezone": "Europe/London"}, MaintenanceError),
+        ({"timezone": "Not/AZone"}, MaintenanceError),
         ({"window_minutes": 31}, MaintenanceError),
         ({"notice_seconds": 0}, MaintenanceError),
     ],
@@ -136,6 +136,11 @@ def test_attempt_rejects_malformed_fields(fields):
 def test_policy_cannot_widen_the_reviewed_window(fields, error):
     with pytest.raises(error, match="invalid_request"):
         MaintenancePolicy(**fields)
+
+
+def test_policy_now_accepts_a_real_zone_other_than_brisbane():
+    # Release A of the site time zone: a real zone is accepted where it used to be refused.
+    assert MaintenancePolicy(timezone="Europe/London").timezone == "Europe/London"
 
 
 def test_paused_policy_is_never_due_inside_its_window():

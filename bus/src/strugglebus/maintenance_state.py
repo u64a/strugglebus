@@ -167,6 +167,7 @@ class MaintenanceState:
         )
 
     def configure(self, *, enabled: bool, hour: int, minute: int) -> None:
+        # The zone is never changed here: release A reads a zone, release B writes one.
         policy = replace(
             self.journal.policy, enabled=enabled, hour=hour, minute=minute,
         )
