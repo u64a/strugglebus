@@ -3117,6 +3117,17 @@ stored status, so it stops appearing as a host.
   for the message that carried the host's last command, an integer from 1 to
   2^53 - 1 (9,007,199,254,740,991, the largest every JSON reader holds exactly).
   A snapshot without it is accepted as before.
+- **`limits`** (optional, and every field in it optional): the limits the host
+  is using, so the App can show how many workers it allows and how much memory
+  it sets aside for each. `max_workers` is a whole number from 1 to 256;
+  `worker_commit_gb`, `min_free_ram_gb` and `guard_free_gb` are numbers from 0
+  to 1024; `max_commit_pct` and `guard_commit_pct` from 1 to 100;
+  `installed_gb` from 0 to 65536. A number is an int or a float, finite, never
+  a bool or text. `profile` is one of `under-12gb`, `12-24gb`, `24-60gb`,
+  `60-96gb`, `96gb-up`. `chosen` says where each of `max_workers`,
+  `worker_commit_gb`, `min_free_ram_gb` and `guard_free_gb` came from: `table`,
+  `config` or `migrated`. An unknown key in `limits` or `chosen` is refused. Every device
+  gets `limits`; the history sample leaves it out.
 
 Reporting works during an access freeze. A report gives a host no authority,
 and what the hosts are doing is something an operator wants to see then.

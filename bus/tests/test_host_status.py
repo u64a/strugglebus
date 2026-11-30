@@ -27,6 +27,7 @@ PINNED = {
     "snapshot-v2-device.json": "4ede2b330023e0179b2a62ebbf577d8dcacd8ef025f19ea354a7755faaee0e3a",
     "sample-v2.json": "f0377cc9142d2c9a2382d18ae9d9c5eaeb2d89a5815077964f45b238fa1e3ca3",
     "snapshot-v2-command-seq.json": "43ba0c9e412c3254c7d7bbe967a58fc6c363fb8247f04c2e1d5cf1deb3454a61",
+    "snapshot-v2-limits.json": "84810d151b5b7d9628b849ec159c4af560bfdd602c8cc07487d51567649b1fc5",
 }
 STATUS = "/api/hosts/status"
 HOSTS = "/api/mobile/hosts/status"
@@ -202,6 +203,138 @@ def test_the_last_command_without_the_bus_number_is_accepted_as_before() -> None
 def test_a_bad_bus_number_in_the_last_command_is_refused(command_seq) -> None:
     changed = snapshot(last_command={**COMMAND, "command_seq": command_seq})
     assert host_status.refusal(changed, HOST) == "bad-value:last_command.command_seq"
+
+
+# ---- the limits a host is using ---------------------------------------------------------------
+
+
+LIMITS = contract("snapshot-v2-limits.json")["limits"]
+#: Each number in the limits with its lowest and highest value.
+LIMIT_BOUNDS = {
+    "max_workers": (1, 256),
+    "worker_commit_gb": (0, 1024),
+    "min_free_ram_gb": (0, 1024),
+    "guard_free_gb": (0, 1024),
+    "max_commit_pct": (1, 100),
+    "guard_commit_pct": (1, 100),
+    "installed_gb": (0, 65536),
+}
+#: The numbers that may be a float as well as an int.
+LIMIT_NUMBERS = sorted(set(LIMIT_BOUNDS) - {"max_workers"})
+
+
+def limits_refusal(**limits) -> str | None:
+    return host_status.refusal(snapshot(limits=limits), HOST)
+
+
+def test_the_contract_snapshot_with_limits_is_accepted_and_shown_to_every_device(hosts) -> None:
+    client, secret, grant, key, target, *_ = hosts
+    whole = contract("snapshot-v2-limits.json")
+
+    assert set(whole) - set(contract("snapshot-v2.json")) == {"limits"}
+    assert host_status.refusal(whole, HOST) is None
+    assert host_status.for_device(whole)["limits"] == whole["limits"]
+    assert report(client, key, whole).status_code == 201
+
+    shown = client.get(HOSTS, headers=_auth(secret)).json()["hosts"][0]["snapshot"]
+    assert shown["limits"] == LIMITS
+    admin = client.post(ADMIN_HOSTS, json={"grant_secret": grant}, headers=_auth(secret)).json()["hosts"][0]["snapshot"]
+    assert admin["limits"] == LIMITS
+    # A chart has no use for them, so the history sample leaves them out.
+    [kept] = history(client, secret, target).json()["samples"]
+    assert "limits" not in kept
+
+
+def test_a_status_without_limits_is_accepted_as_before() -> None:
+    assert "limits" not in contract("snapshot-v2.json")
+    assert host_status.refusal(snapshot(), HOST) is None
+
+
+def test_chosen_takes_exactly_three_words_and_the_shared_case_uses_each() -> None:
+    assert host_status.SOURCES == ("table", "config", "migrated")
+    assert set(LIMITS["chosen"].values()) == set(host_status.SOURCES)
+
+
+def test_empty_limits_are_accepted() -> None:
+    assert limits_refusal() is None
+    assert limits_refusal(chosen={}) is None
+
+
+@pytest.mark.parametrize("name", sorted(LIMITS))
+def test_each_limit_may_be_sent_alone(name) -> None:
+    assert limits_refusal(**{name: LIMITS[name]}) is None
+
+
+@pytest.mark.parametrize("name", sorted(host_status.CHOSEN))
+@pytest.mark.parametrize("source", host_status.SOURCES)
+def test_each_chosen_limit_may_be_sent_alone(name, source) -> None:
+    assert limits_refusal(chosen={name: source}) is None
+
+
+@pytest.mark.parametrize("profile", host_status.PROFILES)
+def test_every_profile_is_accepted(profile) -> None:
+    assert limits_refusal(profile=profile) is None
+
+
+@pytest.mark.parametrize("name", sorted(LIMIT_BOUNDS))
+def test_each_limit_is_accepted_at_its_bounds_and_refused_one_past_them(name) -> None:
+    lowest, highest = LIMIT_BOUNDS[name]
+    assert limits_refusal(**{name: lowest}) is None
+    assert limits_refusal(**{name: highest}) is None
+    assert limits_refusal(**{name: lowest - 1}) == f"bad-value:limits.{name}"
+    assert limits_refusal(**{name: highest + 1}) == f"bad-value:limits.{name}"
+
+
+@pytest.mark.parametrize("name", LIMIT_NUMBERS)
+def test_a_number_limit_may_be_a_float_and_is_refused_just_past_its_bounds(name) -> None:
+    lowest, highest = LIMIT_BOUNDS[name]
+    assert limits_refusal(**{name: float(lowest)}) is None
+    assert limits_refusal(**{name: highest - 0.5}) is None
+    assert limits_refusal(**{name: lowest - 0.01}) == f"bad-value:limits.{name}"
+    assert limits_refusal(**{name: highest + 0.01}) == f"bad-value:limits.{name}"
+
+
+@pytest.mark.parametrize("name", sorted(LIMIT_BOUNDS))
+@pytest.mark.parametrize("value", [True, False, "2", None, float("nan"), float("inf"), float("-inf"), [2], {}])
+def test_a_limit_that_is_not_a_number_is_refused(name, value) -> None:
+    assert limits_refusal(**{name: value}) == f"bad-value:limits.{name}"
+
+
+@pytest.mark.parametrize("value", [2.0, 2.5])
+def test_the_most_workers_is_a_whole_number(value) -> None:
+    assert limits_refusal(max_workers=value) == "bad-value:limits.max_workers"
+
+
+@pytest.mark.parametrize("profile", ["16gb", "12-24GB", "", "under-12gb ", 12, None])
+def test_a_profile_outside_the_list_is_refused(profile) -> None:
+    assert limits_refusal(profile=profile) == "bad-value:limits.profile"
+
+
+@pytest.mark.parametrize("source", ["default", "Table", "Migrated", "", None, True, 1])
+def test_a_chosen_value_outside_the_list_is_refused(source) -> None:
+    assert limits_refusal(chosen={"max_workers": source}) == "bad-value:limits.chosen.max_workers"
+
+
+@pytest.mark.parametrize(("limits", "reason"), [
+    ({**LIMITS, "max_ram_gb": 8}, "unknown-field:limits"),
+    ({"note": "small host"}, "unknown-field:limits"),
+    ({"chosen": {**LIMITS["chosen"], "installed_gb": "table"}}, "unknown-field:limits.chosen"),
+    # A limit that is reported but cannot be chosen is not a key of chosen.
+    ({"chosen": {"max_commit_pct": "config"}}, "unknown-field:limits.chosen"),
+    ({"chosen": ["max_workers"]}, "bad-value:limits.chosen"),
+])
+def test_an_unknown_key_in_the_limits_or_in_chosen_is_refused(limits, reason) -> None:
+    assert limits_refusal(**limits) == reason
+
+
+@pytest.mark.parametrize("limits", [None, [], "none", 2])
+def test_limits_that_are_not_an_object_are_refused(limits) -> None:
+    assert host_status.refusal(snapshot(limits=limits), HOST) == "bad-value:limits"
+
+
+def test_the_limits_do_not_loosen_the_other_numbers() -> None:
+    assert host_status.refusal(snapshot(machine={**contract("snapshot-v2.json")["machine"], "cpu_pct": True}), HOST) == "bad-value:machine.cpu_pct"
+    assert host_status.refusal(snapshot(workers={**contract("snapshot-v2.json")["workers"], "max": 2.0}), HOST) == "bad-value:workers.max"
 
 
 FINGERPRINT = "SHA256:" + "A" * 43
