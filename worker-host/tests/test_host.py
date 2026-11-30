@@ -323,7 +323,8 @@ def test_an_unfinished_workers_clone_is_held_exactly_as_it_was_left(wip, monkeyp
     monkeypatch.setattr(host_mod.subprocess, "run", real)
     body = run.session.posts[-1]
     assert body["type"] == ending and body["clone"] == "held" and "wip_branch" not in body
-    assert not WRITES & set(git_calls_in(clone, calls))                     # nothing that changes the clone or remote
+    assert git_calls_in(clone, calls) == []          # no git at all in the clone, the whole failure path (30164)
+    assert "pushed" not in body
     assert git(clone, "rev-parse", "HEAD") == head and git(clone, "status", "--porcelain") == status
     assert origin_refs(origin) == refs
     assert "core14" in host.held_reasons()

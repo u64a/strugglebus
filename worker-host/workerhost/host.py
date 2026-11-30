@@ -1317,20 +1317,22 @@ class Host:
                 run.stalled = False
 
     def finish(self, task_id: str, run, code: int) -> None:
-        clone = Path(self.cfg.workers_root) / run.worker
-        try:
-            ahead = cleanup.unpushed(clone, self.cfg.git_exe)
-        except (OSError, subprocess.TimeoutExpired):
-            ahead = None
-        pushed = "yes" if ahead == "" else "no"
-        # B-64: a failed worker's clone is held as it is (no git there); a clean finish is cleanup's.
+        # B-64: a failed worker's clone is held as it is, and the host runs no git in it to say so, not even to read
+        # whether its branch is pushed (prox-manager 30164): `pushed` is left out, as on timed-out and interrupted.
+        # A clean finish is checked, and then cleanup's, as before.
         extra = self.save_wip(task_id, run, "exit", clean=code == 0) or {}
+        if code == 0:
+            try:
+                ahead = cleanup.unpushed(Path(self.cfg.workers_root) / run.worker, self.cfg.git_exe)
+            except (OSError, subprocess.TimeoutExpired):
+                ahead = None
+            extra["pushed"] = "yes" if ahead == "" else "no"
         kind = "finished" if code == 0 else "failed"
         self.st.mark_terminal(task_id, kind, exit_code=code)
         spent = self.read_spent(task_id)
         run.session.post(kind, worker=run.worker, exit_code=code, minutes=round((time.time() - run.started) / 60),
                          model=run.model, engine=getattr(run, "engine", "ghcp"), ghcp=self.ghcp_version or "?",
-                         pushed=pushed, project=getattr(run, "project", "") or "-", **extra, **spent)
+                         project=getattr(run, "project", "") or "-", **extra, **spent)
         self.end(task_id, run, kind, code, spent)
 
     def save_wip(self, task_id: str, run, why: str, clean: bool = False) -> dict | None:

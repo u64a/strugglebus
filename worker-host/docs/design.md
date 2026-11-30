@@ -151,8 +151,9 @@ helpers, proxies, URL rewriting, `core.fsmonitor`), so by u64-security's and pro
   left modified, holds the clone (`unpushed`, `uncommitted`); otherwise untracked leftovers go to the local salvage zip
   and the clone is cleaned.
 
-`pushed` (`yes` or `no`) still reports whether the branch has commits not on origin. That check, and cleanup after a
-clean finish, still run git in the clone: making every git command the host runs there safe is its own change.
+On a failed exit the host runs no git at all in the clone, so `pushed` is left out, as on `timed-out` and`
+interrupted`. On `finished`, `pushed` (`yes` or `no`) reports whether the branch has commits not on origin; that
+check and cleanup after a clean finish still run git in the clone, as the same account the worker runs as.
 Additive keys: the envelope stays `"v": 1`. (`"pushed": "wip"` and `wip_branch` are no longer sent.)
 
 **Validation of a task**, in order; the first failure refuses (posted) or ignores (not posted):
