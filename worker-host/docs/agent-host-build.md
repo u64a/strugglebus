@@ -573,7 +573,7 @@ subscription. Two reasons to have both:
   - the same fixed preamble plus the brief, sent on **stdin**, so the command-line length limit doesn't apply;
   - **permissions match GHCP's `--allow-all-tools` with its path fence:**
     - `--permission-mode acceptEdits`: file edits only inside the clone and the `--add-dir` folders;
-    - `--allowedTools Bash,WebFetch,WebSearch`;
+    - `--allowedTools Bash,PowerShell,WebFetch,WebSearch`;
     - never `--dangerously-skip-permissions` or `bypassPermissions`, and a test pins that;
   - `--setting-sources ""` (none) and `--strict-mcp-config`: **no settings file is loaded at all.** Not the host
     account's, which may also be someone's interactive account, and not the repository's `.claude/settings.json`
