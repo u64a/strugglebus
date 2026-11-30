@@ -280,7 +280,8 @@ def test_plan_never_includes_reserved_identities(bus: Bus, tmp_path: Path) -> No
         id=HUMAN_OPERATOR_AGENT_ID, name="human:operator", description="", host="",
         created_at=utc_now(), last_seen_at=None, revoked_at=None, credential_epoch=0,
     )
-    assert cli._retire_left_out(reserved, frozenset(), (frozenset(), frozenset())) == "reserved"
+    nothing = cli._Protected(frozenset(), frozenset(), "0" * 64)
+    assert cli._retire_left_out(reserved, frozenset(), nothing) == "reserved"
 
 
 def test_plan_coordinator_named_in_fleet_by_name(bus: Bus, tmp_path: Path) -> None:
