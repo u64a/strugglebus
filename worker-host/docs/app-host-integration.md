@@ -758,6 +758,26 @@ fleet's repositories, covers gh, git and Copilot from the environment alone (pro
   the warning `github-token-expiring` within 14 days, and the problem `github-token-expired`. Never the token.
 - **Audit:** the host logs `github-token-stored`, and the sign-in events carry `code: github-token`.
 
+**The token's exact permissions.** The App quotes these; anything not listed here is not asked for.
+
+A **fine-grained** personal access token, made by the owner on github.com (Settings, Developer settings, Fine-grained tokens):
+
+| Setting | Value | Why |
+|---|---|---|
+| Resource owner | the account or organisation that owns the fleet's repositories | |
+| Repository access | **Only select repositories**: exactly the fleet's repositories | the scope is the control: on the VM, a repository outside it gave 404 to `gh` and exit 128 to git |
+| Repository permission **Contents** | **Read and write** | clone, fetch, and push a worker's branch |
+| Repository permission **Pull requests** | **Read and write** | a worker opens and updates its pull request |
+| Repository permission **Metadata** | **Read-only** | required by GitHub; added automatically |
+| Account permission **Copilot Requests** | **Read**, *if GitHub offers it* | see below |
+| Expiration | a date, 90 days or less | the host warns 14 days before (`github-token-expiring`) and reports `github-token-expired` after |
+
+**Never:** Workflows, Administration, Actions, Secrets, Variables, Environments, Webhooks, or any organisation permission. A task that needs to change `.github/workflows/` fails to push without Workflows: deliberately.
+
+**What was proven, and what wasn't** (#humans 29887, the test VM, 29 Nov 2026):
+- **Proven:** a token with only Contents and Pull requests on one repository gave `gh` (exit 0), git (`push=true`, `ls-remote` exit 0) and **Copilot** (`copilot -p`, exit 0, answered). "Copilot Requests" was **not offered** for that account then, and Copilot accepted the token without it, under that account's and organisation's Copilot policy.
+- **Not proven:** that Copilot accepts it under other Copilot policies. If GitHub offers "Copilot Requests", tick it (read).
+
 ### Audit
 
 Every step is recorded without the code or the token:
