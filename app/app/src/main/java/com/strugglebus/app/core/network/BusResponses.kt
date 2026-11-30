@@ -14,6 +14,16 @@ internal class ErrorDetails(moshi: Moshi) {
 
     fun of(response: Response): String = describe(response.body?.string(), response.code)
 
+    /** The exception for a refused request, which says when the refusal ends this phone's credential. */
+    fun failure(response: Response): ApiException {
+        val detail = of(response)
+        return if (endsCredential(response.code, response.header("WWW-Authenticate"))) {
+            CredentialEndedException(detail)
+        } else {
+            ApiException(detail, response.code)
+        }
+    }
+
     /** [raw] is the error body as sent; a body that is missing, not JSON, or has no text detail falls back. */
     fun describe(raw: String?, statusCode: Int): String =
         readDetail(raw.orEmpty())?.takeIf { it.isNotBlank() } ?: "Request failed with HTTP $statusCode."
@@ -22,6 +32,14 @@ internal class ErrorDetails(moshi: Moshi) {
     private fun readDetail(raw: String): String? =
         runCatching { errorAdapter.fromJson(raw)?.detail }.getOrNull()
 }
+
+/**
+ * True when a refusal means the bus has ended this phone's credential: a 401 with the bus's Bearer
+ * challenge. A refused write grant or operator password is a 401 without the challenge, and is not
+ * this.
+ */
+internal fun endsCredential(statusCode: Int, challenge: String?): Boolean =
+    statusCode == 401 && challenge?.trim()?.startsWith("Bearer", ignoreCase = true) == true
 
 /** Reads a successful answer's body with [parser]; a missing or JSON-null body is an error. */
 internal fun <T> parseBody(response: Response, parser: (String) -> T?): T {

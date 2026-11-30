@@ -38,7 +38,6 @@ class AdminRepositoryTest {
     private val writeService = FakeWriteService()
     private val grantStore = FakeGrantStore()
     private val repository = AdminRepository(
-        profileStore = profileStore,
         monitorRepository = monitorRepository,
         writeService = writeService,
         grantStore = grantStore,
