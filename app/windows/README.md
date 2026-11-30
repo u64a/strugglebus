@@ -63,7 +63,8 @@ removes the saved enrollment so you can enroll again.
 - **Admin**: the operator's console. See below.
 - **Settings**: themes (the 19 [Omarchy](https://github.com/basecamp/omarchy) palettes, one dark and
   one light, with Dark, Light or Match Windows), updates, this PC, the logs, and an About card whose
-  fixed links are the only addresses the app ever opens in a browser.
+  fixed links are, with GitHub's page for a new token (offered beside the GitHub token box on Hosts),
+  the only addresses the app ever opens in a browser.
 
 ## Admin
 
@@ -260,6 +261,30 @@ the host could not open it (its key may have changed). The card shows **Claude t
 the day it arrived, and warns when the token is nearly a year old. The pinned keys are kept in
 `host-key-pins.bin`, encrypted for your Windows account with DPAPI.
 
+### Giving a host a GitHub token (Hosts page)
+
+Copilot's own sign-in, made at a PC's desktop, cannot be read by the host's task, so a host's
+Copilot workers need a token instead. **Give this host a GitHub token**, beside the Claude one,
+sends the host a fine-grained token from your own GitHub account. The host gives it to gh, git and
+Copilot. It takes the same steps as the Claude token: the host's key, the box, the question, the
+hardware key, the checks, Windows Hello and one post. The command is `sign-in-github-token`, and
+the token is sealed under its own info text, so a token sealed for one verb never opens as the
+other. The sealing is held byte for byte to `contracts/sealed-signin/vector-github.json`.
+
+- **Making the token.** The steps beside the box say how, and **Open GitHub's token page** opens
+  GitHub's page for a new fine-grained token. The settings are quoted from the host's own list
+  ([the specification](../../worker-host/docs/app-host-integration.md), section 4a, "The token's
+  exact permissions"): only the repositories the fleet works on; Contents and Pull requests, read
+  and write; Metadata, read-only; Copilot Requests, read, if GitHub offers it; an expiry 30 to 90
+  days away; and never Workflows, Administration, Actions, Secrets, Variables, Environments,
+  Webhooks or any organisation permission.
+- **The check before sending.** An empty box, more than 255 characters, or anything other than
+  letters, digits and underscores is refused in words. A token that does not begin `github_pat_`
+  is warned of, and you can still send it, since GitHub may change how its tokens look.
+- **Afterwards** the host's details say "This host has a GitHub token, given on ..., expiring ...".
+  When it is 14 days from running out, or has run out, they say so with a button to give it a new
+  one. The Engines fact says whether Copilot can sign in, where the host reports it.
+
 ## Updates, and why they can be trusted
 
 An installed copy checks this repository's `windows/` releases at startup and every few hours,
@@ -296,6 +321,7 @@ the YubiKey, its PIN and a touch.
 | Hosts page, host and security events in the log | 0.2.74 |
 | Channel counts; taking over a fleet the hosts run | 0.2.75 |
 | Giving a host a Claude token (its sign-in key and answer in the status) | 0.2.76 |
+| The GitHub token's dates in a host's status | 0.2.77 |
 
 Against an older bus the app detects what is missing and says so.
 

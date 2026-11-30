@@ -275,7 +275,7 @@ internal static class HostsListLogic
     {
         new("Machine", HostsPageLogic.MachineLine(snapshot.Machine)),
         new("Version", snapshot.Basic.Version),
-        new("Engines", string.Join(", ", snapshot.Basic.Engines.Select(HostsLogic.EngineLabel))),
+        new("Engines", string.Join(", ", snapshot.Basic.Engines.Select(GitHubTokenLogic.EngineLabel))),
         new("Default model", snapshot.Model),
         new("PowerShell", snapshot.Pwsh),
         new("Runs as", snapshot.Basic.Account),
@@ -284,6 +284,7 @@ internal static class HostsListLogic
         new("Replies waiting", When(snapshot.Basic.Outbox > 0, $"{snapshot.Basic.Outbox} replies waiting to post")),
         new("Next update", When(snapshot.UpdateVersion.Length > 0, $"{snapshot.UpdateVersion} at {snapshot.UpdateWhen}")),
         new("Claude token", ClaudeTokenLogic.SinceText(snapshot.ClaudeTokenSince)),
+        new("GitHub token", GitHubTokenLogic.SinceText(snapshot.GitHubTokenSince, snapshot.GitHubTokenExpires)),
         new("Updates from", When(HostsLogic.ReleaseSourceLabel(snapshot.Basic.ReleaseSource).Length > 0, snapshot.Basic.ReleaseSource))
     }.Where(fact => fact.Value.Length > 0).ToList();
 

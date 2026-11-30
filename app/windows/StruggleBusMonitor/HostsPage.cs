@@ -30,7 +30,9 @@ public sealed record HostSnapshot(
     HostLastCommand? LastCommand = null,
     HostSignIn? SignIn = null,
     HostSignInKey? SignInKey = null,
-    string ClaudeTokenSince = "");
+    string ClaudeTokenSince = "",
+    string GitHubTokenSince = "",
+    string GitHubTokenExpires = "");
 
 /// <summary>One marked host as the bus knows it. <see cref="Snapshot"/> is null until it has reported.</summary>
 public sealed record HostReport(string AgentId, string Agent, DateTimeOffset? ReceivedAt, HostSnapshot? Snapshot);
@@ -79,7 +81,9 @@ internal static class HostsParser
             LastCommand: LastCommand(HostStatusParser.Property(snapshot, "last_command")),
             SignIn: SignIn(HostStatusParser.Property(snapshot, "sign_in")),
             SignInKey: SignInKey(HostStatusParser.Property(snapshot, "sign_in_key")),
-            ClaudeTokenSince: HostStatusParser.Text(snapshot, "claude_token_since"));
+            ClaudeTokenSince: HostStatusParser.Text(snapshot, "claude_token_since"),
+            GitHubTokenSince: HostStatusParser.Text(snapshot, "github_token_since"),
+            GitHubTokenExpires: HostStatusParser.Text(snapshot, "github_token_expires"));
     }
 
     /// <summary>The host's word on its last sign-in (admin only), or null when none was asked for.</summary>
@@ -191,8 +195,14 @@ public sealed partial class HostCard
     /// <summary>The key the host reports for a token sealed to it. Used only once its fingerprint is pinned.</summary>
     public HostSignInKey? SignInKey { get; init; }
 
+    /// <summary>The host says its GitHub token runs out within 14 days or has run out.</summary>
+    public bool NeedsGitHubToken { get; init; }
+
     /// <summary>Set by the window: operator access is saved and the host reported a channel.</summary>
     public bool CanCommand { get; set; }
+
+    /// <summary>Beside the warning or problem: give the host a new GitHub token. Only where commands can be sent.</summary>
+    public bool ShowGitHubTokenRenew => CanCommand && NeedsGitHubToken;
 
     /// <summary>What became of the command this app last sent to the host. Empty when it sent none.</summary>
     public string CommandText { get; set; } = string.Empty;
@@ -258,6 +268,7 @@ internal static class HostsPageLogic
         LastCommand = snapshot.LastCommand,
         SignIn = snapshot.SignIn,
         SignInKey = snapshot.SignInKey,
+        NeedsGitHubToken = GitHubTokenLogic.NeedsNewToken(snapshot.Basic),
         // A host that has stopped reporting is not known to be doing this now.
         Workers = (card.Tone == "Off" ? "When it last reported: " : string.Empty) + $"{snapshot.Basic.Busy} of {snapshot.Basic.Max} workers busy",
         Running = string.Join(Environment.NewLine, snapshot.Running.Select(WorkerLine)),
@@ -328,12 +339,13 @@ internal static class HostsPageLogic
         When(snapshot.Basic.Outbox > 0, $"{snapshot.Basic.Outbox} replies waiting to post"),
         When(snapshot.UpdateVersion.Length > 0, $"update to {snapshot.UpdateVersion} at {snapshot.UpdateWhen}"),
         ClaudeTokenLogic.SinceText(snapshot.ClaudeTokenSince),
+        GitHubTokenLogic.SinceText(snapshot.GitHubTokenSince, snapshot.GitHubTokenExpires),
         HostsLogic.ReleaseSourceLabel(snapshot.Basic.ReleaseSource)
     ];
 
     private static IEnumerable<string> Alerts(HostSnapshot snapshot)
     {
-        if (snapshot.Basic.ProblemText.Length > 0) yield return $"Problem: {snapshot.Basic.ProblemText}";
+        if (snapshot.Basic.ProblemText.Length > 0) yield return GitHubTokenLogic.ProblemLine(snapshot.Basic);
         if (snapshot.BusState == "down") yield return "Problem: the host says it cannot reach the bus.";
         foreach (var warning in snapshot.Basic.Warnings) yield return HostsLogic.WarningText(warning);
     }

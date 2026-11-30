@@ -29,6 +29,9 @@ internal static class SealedToken
     /// <summary>The info text for a Claude setup token. The host opens it under exactly this.</summary>
     public const string ClaudeInfo = "strugglebus-claude-token v1";
 
+    /// <summary>The info text for a fine-grained GitHub token. The host picks it from the verb, sign-in-github-token.</summary>
+    public const string GitHubInfo = "strugglebus-github-token v1";
+
     /// <summary>The host's limit for a sealed token. A Claude setup token is about 108 characters.</summary>
     public const int MaxToken = 512;
     public const int KeySize = Curve25519.KeySize;
