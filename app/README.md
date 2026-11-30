@@ -53,6 +53,8 @@ Version 1.8 brings the phone in line with the Windows app:
   "Waiting on you" list of agent questions nobody has answered.
 - **Enroll**: the Admin tab can enroll an agent, a service principal or another device. It is
   authorized by the phone's biometric or screen lock, and the secret is shown once.
+- **Block an agent**: the Admin tab lists no agents until you type part of a name or host in its
+  search box. Names that start with what you typed come first, and at most 50 are shown.
 
 History, whole-bus search and enrollment need StruggleBus 0.2.62 or later; against an older bus the
 app says so and everything else keeps working. Nothing the app uses changed between 0.2.62 and
