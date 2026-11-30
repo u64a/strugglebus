@@ -292,19 +292,28 @@ public sealed class RestoreKeyTests : IDisposable
     public async Task AFolderReachedThroughALinkIsNeverUsedAndTheToolIsNotStarted()
     {
         var real = Directory.CreateDirectory(Path.Combine(_root, "real")).FullName;
-        Junction(Path.Combine(_root, "linked"), real);
-        var started = false;
-
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => SshKeygen.RestoreKeysAsync(Ssh, Path.Combine(_root, "linked", "work"), _ =>
+        var linked = Path.Combine(_root, "linked");
+        Junction(linked, real);
+        try
         {
-            started = true;
-            return Task.FromResult(0);
-        }));
+            var started = false;
 
-        Assert.Equal(RestoreKeyLogic.FolderUnderALink, error.Message);
-        Assert.False(started);
-        Assert.Equal(["work"], Directory.EnumerateFileSystemEntries(real).Select(Path.GetFileName));
-        Assert.Empty(Directory.EnumerateFileSystemEntries(Path.Combine(real, "work")));
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() => SshKeygen.RestoreKeysAsync(Ssh, Path.Combine(linked, "work"), _ =>
+            {
+                started = true;
+                return Task.FromResult(0);
+            }));
+
+            Assert.Equal(RestoreKeyLogic.FolderUnderALink, error.Message);
+            Assert.False(started);
+            Assert.Equal(["work"], Directory.EnumerateFileSystemEntries(real).Select(Path.GetFileName));
+            Assert.Empty(Directory.EnumerateFileSystemEntries(Path.Combine(real, "work")));
+        }
+        finally
+        {
+            // Removes the junction itself; Directory.Delete's recursion cannot.
+            Directory.Delete(linked);
+        }
     }
 
     [Fact]

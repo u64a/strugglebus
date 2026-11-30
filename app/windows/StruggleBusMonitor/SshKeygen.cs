@@ -132,8 +132,26 @@ internal static class SshKeygen
         }
         finally
         {
-            Directory.Delete(folder, recursive: true);
+            DeleteTree(folder);
         }
+    }
+
+    /// <summary>
+    /// Deletes the folder and all in it. A link is removed itself, never followed, so nothing it
+    /// points at is touched; Directory.Delete's own recursion fails on a junction and would leave
+    /// the folder behind.
+    /// </summary>
+    private static void DeleteTree(string folder)
+    {
+        foreach (var entry in Directory.EnumerateFileSystemEntries(folder))
+        {
+            var attributes = File.GetAttributes(entry);
+            if (!attributes.HasFlag(FileAttributes.Directory)) File.Delete(entry);
+            else if (attributes.HasFlag(FileAttributes.ReparsePoint)) Directory.Delete(entry);
+            else DeleteTree(entry);
+        }
+
+        Directory.Delete(folder);
     }
 
     /// <summary>
