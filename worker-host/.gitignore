@@ -1,3 +1,5 @@
 # Python's bytecode cache, written by every test run; never part of a release tree.
 __pycache__/
 *.pyc
+.coverage
+coverage.json
