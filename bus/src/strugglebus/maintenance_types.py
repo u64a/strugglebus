@@ -45,7 +45,7 @@ MAINTENANCE_PHASES = frozenset({"accepted", "running", "succeeded", "failed"})
 MAINTENANCE_MODES = frozenset({"automatic", "manual"})
 MAINTENANCE_ACTIONS = frozenset({"status", "configure", "install", "capabilities"})
 REQUEST_KEYS = frozenset({"version", "action", "operation_id", "actor_id", "enabled", "hour", "minute"})
-CAPABILITIES_KEYS = frozenset({"version", "ok", "error", "accepts_timezone"})
+CAPABILITIES_KEYS = frozenset({"version", "ok", "error", "reads_timezone", "accepts_timezone"})
 DEFAULT_TIMEZONE = "Australia/Brisbane"
 # The default needs nothing from the machine. Queensland has had no daylight saving
 # since 1992, so the real zone and this fixed UTC+10 give the same instant for every
@@ -240,7 +240,7 @@ class MaintenanceRequest:
     enabled: bool | None = None
     hour: int | None = None
     minute: int | None = None
-    # Optional on configure; absent leaves the stored zone as it is.
+    # Optional on configure, and only ever the zone already stored (release A never changes it).
     timezone: str | None = None
 
     def __post_init__(self) -> None:
@@ -382,30 +382,39 @@ def request_from_json(value: JsonValue) -> MaintenanceRequest:
     )
 
 
-_CAPABLE: JsonObject = {
-    "version": MAINTENANCE_PROTOCOL_VERSION,
-    "ok": True,
-    "error": None,
-    "accepts_timezone": True,
-}
+_FRAME: JsonObject = {"version": MAINTENANCE_PROTOCOL_VERSION, "ok": True, "error": None}
+
+
+@dataclass(frozen=True, slots=True)
+class MaintenanceCapabilities:
+    """What the supervisor says it can do with a site time zone. No to both by default."""
+
+    reads_timezone: bool = False
+    accepts_timezone: bool = False
 
 
 def capabilities_to_json() -> JsonObject:
     """The supervisor's answer to the capability probe; no other response changes shape.
 
-    A machine with no zone data could resolve only the default, so it says no.
+    Release A reads a zone but never accepts a change of one. A machine with no zone
+    data could resolve only the default, so it says it reads none.
     """
-    return _CAPABLE | {"accepts_timezone": has_zone_data()}
+    return _FRAME | {"reads_timezone": has_zone_data(), "accepts_timezone": False}
 
 
-def capabilities_from_json(value: JsonValue) -> bool:
-    """Yes only for that exact answer. A refusal, or anything else, is no."""
+def capabilities_from_json(value: JsonValue) -> MaintenanceCapabilities:
+    """The answer only when it is exactly that shape. A refusal, or anything else, is no to both."""
     if not isinstance(value, dict) or set(value) != CAPABILITIES_KEYS:
-        return False
-    return all(
+        return MaintenanceCapabilities()
+    framed = all(
         type(value[key]) is type(expected) and value[key] == expected
-        for key, expected in _CAPABLE.items()
+        for key, expected in _FRAME.items()
     )
+    reads, accepts = value["reads_timezone"], value["accepts_timezone"]
+    if not framed or type(reads) is not bool or type(accepts) is not bool:
+        return MaintenanceCapabilities()
+    # A supervisor that cannot read a zone cannot take one either.
+    return MaintenanceCapabilities(reads, reads and accepts)
 
 
 def response_to_json(

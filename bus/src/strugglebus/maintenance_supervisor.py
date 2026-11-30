@@ -5,7 +5,6 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
-import json
 from pathlib import Path
 import sys
 import time
@@ -62,7 +61,7 @@ class MaintenanceController:
         if request.operation_id is None or request.actor_id is None:
             raise MaintenanceError("invalid_request")
         if request.action == "configure":
-            self._configure(request, now)
+            self._configure(request)
             return self.state.status(now)
         attempt = self.state.accept(
             request.operation_id, "manual", request.actor_id,
@@ -72,23 +71,19 @@ class MaintenanceController:
             self.trigger()
         return self.state.status(now)
 
-    def _configure(self, request: MaintenanceRequest, now: datetime) -> None:
+    def _configure(self, request: MaintenanceRequest) -> None:
         if request.enabled is None or request.hour is None or request.minute is None:
             raise MaintenanceError("invalid_request")
-        old = self.state.journal.policy.timezone
+        # Release A reads a zone; release B writes one. A zone may come with a configure
+        # only when it is the one already stored, so a later application can send it
+        # harmlessly. Any other is refused before anything is stored.
+        # Release B: once it can show that both releases it could roll back to read the
+        # zone, the change goes here, with "today's window is used" and its audit line.
+        if request.timezone is not None and request.timezone != self.state.journal.policy.timezone:
+            raise MaintenanceError("invalid_request")
         self.state.configure(
             enabled=request.enabled, hour=request.hour, minute=request.minute,
-            timezone=request.timezone, now=now,
         )
-        new = self.state.journal.policy.timezone
-        if new != old:
-            # Every value here was validated: two zone keys and a bounded actor name.
-            print(json.dumps({
-                "event": "maintenance_timezone_changed",
-                "old": old,
-                "new": new,
-                "actor_id": request.actor_id,
-            }, sort_keys=True), file=sys.stderr, flush=True)
 
 
 class MaintenanceRunner:

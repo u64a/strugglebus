@@ -16,7 +16,7 @@ from strugglebus import __version__
 from strugglebus.config import AppConfig
 from strugglebus.dashboard import dashboard_headers
 from strugglebus.errors import DomainValidationError
-from strugglebus.maintenance_client import MaintenanceClient, accepts_timezone
+from strugglebus.maintenance_client import MaintenanceClient, capabilities
 from strugglebus.maintenance_types import MaintenanceError, MaintenanceStatus
 from strugglebus.operator_auth import OperatorCapacityError, OperatorContext, OperatorFormError
 from strugglebus.operator_web import (
@@ -214,8 +214,8 @@ async def updates_view(request: Request) -> Response:
         body += ui.maintenance_controls(maintenance, csrf)
     # Release A only reports the answer; nothing acts on it yet.
     socket_path = console.config.maintenance_socket_path
-    accepts = None if socket_path is None else await accepts_timezone(socket_path)
-    body += ui.technical(status, maintenance, failed, csrf, accepts_timezone=accepts)
+    zone = None if socket_path is None else await capabilities(socket_path)
+    body += ui.technical(status, maintenance, failed, csrf, zone=zone)
     return _page(request, "Updates", body)
 
 

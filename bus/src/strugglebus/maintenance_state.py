@@ -166,21 +166,12 @@ class MaintenanceState:
             self.journal.attempt,
         )
 
-    def configure(
-        self, *, enabled: bool, hour: int, minute: int,
-        timezone: str | None = None, now: datetime | None = None,
-    ) -> None:
-        current = self.journal.policy
+    def configure(self, *, enabled: bool, hour: int, minute: int) -> None:
+        # The zone is never changed here: release A reads a zone, release B writes one.
         policy = replace(
-            current, enabled=enabled, hour=hour, minute=minute,
-            timezone=current.timezone if timezone is None else timezone,
+            self.journal.policy, enabled=enabled, hour=hour, minute=minute,
         )
-        last_window = self.journal.last_window
-        if policy.timezone != current.timezone:
-            # A new zone can put "now" inside today's window. Count that window as used,
-            # so changing the zone never starts an update by itself.
-            _, _, last_window = policy.window(datetime.now(UTC) if now is None else now)
-        self._save(replace(self.journal, policy=policy, last_window=last_window))
+        self._save(replace(self.journal, policy=policy))
 
     def accept(
         self, operation_id: str, mode: str, actor_id: str, *, now: int,

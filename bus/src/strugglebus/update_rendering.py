@@ -9,7 +9,8 @@ from typing import TYPE_CHECKING
 from strugglebus import __version__
 from strugglebus.operator_lifecycle_rendering import disclosure, facts, hidden, panel
 from strugglebus.maintenance_types import (
-    DEFAULT_TIMEZONE, MaintenanceAttempt, MaintenancePolicy, MaintenanceStatus, _zone,
+    DEFAULT_TIMEZONE, MaintenanceAttempt, MaintenanceCapabilities, MaintenancePolicy,
+    MaintenanceStatus, _zone,
 )
 from strugglebus.update_types import (
     ERROR_MESSAGES, UPDATE_REPOSITORY, UpdateCandidate, UpdateObservation, UpdateStatus,
@@ -427,7 +428,7 @@ def progress(value: MaintenanceStatus, operation_id: str, now: int) -> tuple[str
 
 def technical(
     worker: UpdateStatus | None, maintenance: MaintenanceStatus | None, error: str | None,
-    csrf: str, *, accepts_timezone: bool | None = None,
+    csrf: str, *, zone: MaintenanceCapabilities | None = None,
 ) -> str:
     """Every internal fact the page used to show at full weight, folded."""
     body = disabled() if worker is None else status(worker) + refresh(ROOT) + controls(worker, csrf)
@@ -435,8 +436,11 @@ def technical(
         body += maintenance_failure(error)
     else:
         body += maintenance_disabled() if maintenance is None else maintenance_status(maintenance)
-    if accepts_timezone is not None:
-        body += facts({"Updater accepts a site time zone": "yes" if accepts_timezone else "no"})
+    if zone is not None:
+        body += facts({
+            "Updater reads a site time zone": "yes" if zone.reads_timezone else "no",
+            "Updater accepts a change of zone": "yes" if zone.accepts_timezone else "no",
+        })
     return disclosure("Technical details", body)
 
 

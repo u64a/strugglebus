@@ -15,6 +15,7 @@ import sys
 from strugglebus.maintenance_types import (
     MAINTENANCE_REQUEST_BYTES,
     MAINTENANCE_RESPONSE_BYTES,
+    MaintenanceCapabilities,
     MaintenanceError,
     MaintenanceRequest,
     MaintenanceStatus,
@@ -103,18 +104,19 @@ class MaintenanceClient:
     async def install(self, operation_id: str, actor_id: str) -> MaintenanceStatus:
         return await self._exchange(MaintenanceRequest("install", operation_id, actor_id))
 
-    async def accepts_timezone(self) -> bool:
-        """Ask whether the supervisor accepts a site time zone.
+    async def capabilities(self) -> MaintenanceCapabilities:
+        """Ask whether the supervisor reads a site time zone, and accepts a change of one.
 
         An older supervisor refuses the probe as it refuses any request it does
-        not know. That, a timeout, or any answer but the exact yes, is no.
+        not know. That, a timeout, or any answer not exactly of the probe's shape, is
+        no to both.
         """
         try:
             return await self._exchange(
                 MaintenanceRequest("capabilities"), capabilities_from_json,
             )
         except (MaintenanceError, UpdateError):
-            return False
+            return MaintenanceCapabilities()
 
     async def _exchange[T](
         self, request: MaintenanceRequest,
@@ -149,9 +151,9 @@ class MaintenanceClient:
             await _close(writer)
 
 
-async def accepts_timezone(socket_path: str | Path) -> bool:
+async def capabilities(socket_path: str | Path) -> MaintenanceCapabilities:
     """The capability probe on a connection of its own; see ``MaintenanceClient``."""
-    return await MaintenanceClient(socket_path).accepts_timezone()
+    return await MaintenanceClient(socket_path).capabilities()
 
 
 def application_uid() -> int:

@@ -1,6 +1,7 @@
-"""Release A of the site time zone: the supervisor and the application accept a zone.
+"""Release A of the site time zone: the supervisor and the application read a zone.
 
-Nothing sends one yet. "Old" here means the maintenance modules exactly as released in
+Nothing sends one, and the supervisor refuses any change of zone: release A reads,
+release B writes. "Old" here means the maintenance modules exactly as released in
 bus 0.2.78, kept in ``tests/data/maintenance_0_2_78`` and loaded under their real module
 names, so an old supervisor or an old application reader runs its own released code.
 """
@@ -8,6 +9,7 @@ names, so an old supervisor or an old application reader runs its own released c
 import asyncio
 import importlib.util
 import json
+import os
 import sys
 import time
 from contextlib import contextmanager
@@ -30,14 +32,19 @@ from test_crap_maintenance_daemon import (  # noqa: F401 (fixtures)
 from test_operator_dashboard import PASSWORD, csrf, login, verifier  # noqa: F401 (fixture)
 
 import strugglebus.maintenance_client as client_module
+import strugglebus.maintenance_daemon as daemon_module
+import strugglebus.maintenance_runtime as runtime_module
 import strugglebus.maintenance_types as types_module
+from strugglebus import update_rendering as ui
 from strugglebus.app import create_app
 from strugglebus.maintenance_client import MaintenanceClient
+from strugglebus.maintenance_runtime import HostReleaseInstaller
 from strugglebus.maintenance_state import MaintenanceJournal, MaintenanceState
 from strugglebus.maintenance_supervisor import MaintenanceController, MaintenanceRunner
 from strugglebus.maintenance_types import (
     MAINTENANCE_REQUEST_BYTES,
     MAINTENANCE_RESPONSE_BYTES,
+    MaintenanceCapabilities,
     MaintenanceError,
     MaintenancePolicy,
     MaintenanceRequest,
@@ -55,6 +62,7 @@ OPERATION = "a" * 32
 ACTOR = "operator:test"
 OLD_DIRECTORY = Path(__file__).parent / "data" / "maintenance_0_2_78"
 OLD_MODULES = ("maintenance_types", "maintenance_state", "maintenance_supervisor", "maintenance_daemon")
+posix_only = pytest.mark.skipif(os.name != "posix", reason="requires symbolic links")
 
 
 def _load_old():
@@ -129,17 +137,60 @@ async def test_supervisor_refuses_a_bad_zone_and_keeps_the_stored_policy(handler
     assert handler.config.state_path.read_bytes() == before
 
 
-async def test_supervisor_stores_and_reports_a_real_zone(handler):
-    writer = await handler.handle(_zoned_configure("Australia/Sydney"))
+def _store(path, zone, last_window=None):
+    """A stored policy built directly: nothing in release A can store a zone but the default."""
+    policy = MaintenancePolicy(enabled=True, hour=1, minute=0, timezone=zone)
+    MaintenanceState(path, "0.2.79")._save(MaintenanceJournal(policy, last_window))
+    return policy
 
-    status = response_from_json(writer.reply())
-    assert status.policy.timezone == "Australia/Sydney"
-    saved = MaintenanceState(handler.config.state_path, "0.2.49").journal.policy
-    assert (saved.enabled, saved.hour, saved.minute, saved.timezone) == (False, 4, 30, "Australia/Sydney")
+
+@pytest.mark.parametrize(
+    ("stored", "sent"),
+    [
+        pytest.param("Australia/Brisbane", "Australia/Sydney", id="brisbane-to-sydney"),
+        pytest.param("Australia/Sydney", "Australia/Brisbane", id="sydney-to-brisbane"),
+        pytest.param("Australia/Sydney", "Europe/London", id="sydney-to-london"),
+    ],
+)
+async def test_supervisor_refuses_any_change_of_zone_and_keeps_everything(handler, stored, sent):
+    _store(handler.config.state_path, stored, last_window="2026-06-14")
+    before = handler.config.state_path.read_bytes()
+
+    writer = await handler.handle(_zoned_configure(sent))
+
+    assert writer.reply() == {"version": 1, "ok": False, "error": "invalid_request", "status": None}
+    # The policy, the journal and the "window used today" are byte for byte as they were.
+    assert handler.config.state_path.read_bytes() == before
+    assert "trigger" not in handler.events
+
+
+@pytest.mark.parametrize("stored", ["Australia/Brisbane", "Australia/Sydney"])
+async def test_configure_may_carry_the_zone_already_stored(handler, stored):
+    _store(handler.config.state_path, stored, last_window="2026-06-14")
+
+    status = response_from_json((await handler.handle(_zoned_configure(stored))).reply())
+
+    assert (status.policy.enabled, status.policy.hour, status.policy.minute) == (False, 4, 30)
+    assert (status.policy.timezone, status.last_window) == (stored, "2026-06-14")
+
+
+def test_controller_refuses_a_change_of_zone_without_writing_or_logging(tmp_path, capsys):
+    path = tmp_path / "maintenance.json"
+    policy = _store(path, "Australia/Brisbane", last_window="2026-06-14")
+    before = path.read_bytes()
+    state = MaintenanceState(path, "0.2.79")
+    controller = MaintenanceController(state, trigger=lambda: None, clock=lambda: utc(2026, 6, 15, 0, 10))
+
+    with pytest.raises(MaintenanceError, match="invalid_request"):
+        controller.dispatch(MaintenanceRequest("configure", OPERATION, ACTOR, True, 1, 0, "Europe/London"))
+
+    assert path.read_bytes() == before
+    assert state.journal == MaintenanceJournal(policy, "2026-06-14")
+    assert capsys.readouterr().err == ""
 
 
 async def test_configure_without_the_key_leaves_the_zone_as_it_is(handler):
-    await handler.handle(_zoned_configure("Australia/Sydney"))
+    _store(handler.config.state_path, "Australia/Sydney")
     frame = encode_frame(
         request_to_json(MaintenanceRequest("configure", OPERATION, ACTOR, True, 2, 0)),
         MAINTENANCE_REQUEST_BYTES,
@@ -269,84 +320,49 @@ def test_the_tz_variable_does_not_move_the_window(monkeypatch):
     assert before[1][0][0] == utc(2026, 10, 3, 16, 0)
 
 
-# --- a change of zone never starts an update by itself -----------------------
-
-
-class _Gateway:
-    def __init__(self):
-        self.calls = 0
-
-    def prepare_latest(self, *, actor_id):
-        self.calls += 1
-
-
-def test_zone_change_into_an_open_window_starts_nothing_until_the_next_day(tmp_path, capsys):
-    state = MaintenanceState(tmp_path / "maintenance.json", "0.2.79")
-    now = utc(2026, 6, 15, 0, 10)  # 01:10 in London, 10:10 in Brisbane
-    assert MaintenancePolicy(timezone="Europe/London").due(now, None) is True
-    controller = MaintenanceController(state, trigger=lambda: None, clock=lambda: now)
-
-    controller.dispatch(MaintenanceRequest("configure", OPERATION, ACTOR, True, 1, 0, "Europe/London"))
-
-    gateway = _Gateway()
-    runner = MaintenanceRunner(state, gateway, None, None, clock=lambda: now, sleep=lambda seconds: None)
-    assert runner.run_pending() is False
-    assert gateway.calls == 0 and state.journal.attempt is None
-    assert state.journal.last_window == "2026-06-15"
-    audit = json.loads(capsys.readouterr().err)
-    assert audit == {
-        "event": "maintenance_timezone_changed", "old": "Australia/Brisbane",
-        "new": "Europe/London", "actor_id": ACTOR,
-    }
-
-    tomorrow = now + timedelta(days=1)
-    runner = MaintenanceRunner(state, gateway, None, None, clock=lambda: tomorrow, sleep=lambda seconds: None)
-    assert runner.run_pending() is True
-    assert gateway.calls == 1
-
-
-def test_configure_that_keeps_the_zone_is_not_audited_and_keeps_the_window(tmp_path, capsys):
-    state = MaintenanceState(tmp_path / "maintenance.json", "0.2.79")
-    now = utc(2026, 6, 15, 0, 10)
-    controller = MaintenanceController(state, trigger=lambda: None, clock=lambda: now)
-    controller.dispatch(MaintenanceRequest("configure", OPERATION, ACTOR, True, 3, 0, "Australia/Brisbane"))
-    controller.dispatch(MaintenanceRequest("configure", OPERATION, ACTOR, True, 4, 0))
-    assert state.journal.last_window is None
-    assert capsys.readouterr().err == ""
-
-
 # --- the capability probe -----------------------------------------------------
 
 
 async def test_new_supervisor_answers_the_probe_without_touching_state(handler):
     frame = encode_frame(request_to_json(MaintenanceRequest("capabilities")), MAINTENANCE_REQUEST_BYTES)
     writer = await handler.handle(frame)
-    assert writer.reply() == capabilities_to_json()
-    assert capabilities_from_json(writer.reply()) is True
+    assert writer.reply() == {
+        "version": 1, "ok": True, "error": None, "reads_timezone": True, "accepts_timezone": False,
+    }
+    assert capabilities_from_json(writer.reply()) == MaintenanceCapabilities(True, False)
     assert handler.events == []
     assert not handler.config.state_path.exists()
+
+
+def test_a_later_supervisor_that_accepts_a_change_is_read_as_such():
+    answer = capabilities_to_json() | {"reads_timezone": True, "accepts_timezone": True}
+    assert capabilities_from_json(answer) == MaintenanceCapabilities(True, True)
 
 
 @pytest.mark.parametrize(
     "answer",
     [
         pytest.param({"version": 1, "ok": False, "error": "invalid_request", "status": None}, id="old-refusal"),
-        pytest.param(capabilities_to_json() | {"accepts_timezone": False}, id="says-no"),
         pytest.param(capabilities_to_json() | {"ok": 1}, id="integer-ok"),
-        pytest.param(capabilities_to_json() | {"accepts_timezone": 1}, id="integer-yes"),
+        pytest.param(capabilities_to_json() | {"reads_timezone": 1}, id="integer-reads"),
+        pytest.param(capabilities_to_json() | {"accepts_timezone": None}, id="null-accepts"),
         pytest.param(capabilities_to_json() | {"version": 2}, id="other-version"),
         pytest.param(capabilities_to_json() | {"extra": True}, id="extra-key"),
-        pytest.param({"version": 1, "ok": True, "error": None}, id="missing-key"),
+        pytest.param({"version": 1, "ok": True, "error": None, "accepts_timezone": True}, id="missing-reads"),
+        pytest.param(
+            capabilities_to_json() | {"reads_timezone": False, "accepts_timezone": True},
+            id="accepts-without-reading",
+        ),
         pytest.param([], id="not-an-object"),
     ],
 )
-def test_any_answer_but_the_exact_yes_is_no(answer):
-    assert capabilities_from_json(answer) is False
+def test_any_answer_but_the_exact_shape_is_no_to_both(answer):
+    assert capabilities_from_json(answer) == MaintenanceCapabilities(False, False)
 
 
-async def test_client_probe_says_yes_only_to_the_new_answer(monkeypatch):
+async def test_client_probe_reads_the_new_answer(monkeypatch):
     supervisor = _Supervisor(monkeypatch, encode_frame(capabilities_to_json(), MAINTENANCE_RESPONSE_BYTES))
-    assert await MaintenanceClient("/run/x/control.sock").accepts_timezone() is True
+    assert await MaintenanceClient("/run/x/control.sock").capabilities() == MaintenanceCapabilities(True, False)
     assert supervisor.request() == MaintenanceRequest("capabilities")
 
 
@@ -361,18 +377,25 @@ async def test_client_probe_says_yes_only_to_the_new_answer(monkeypatch):
 )
 async def test_client_probe_treats_every_other_reply_as_no(monkeypatch, reply):
     _Supervisor(monkeypatch, reply)
-    assert await MaintenanceClient("/run/x/control.sock").accepts_timezone() is False
+    assert await MaintenanceClient("/run/x/control.sock").capabilities() == MaintenanceCapabilities()
 
 
 async def test_client_probe_treats_a_timeout_as_no(monkeypatch):
     supervisor = _Supervisor(monkeypatch)
     supervisor.reader = asyncio.StreamReader()
-    assert await MaintenanceClient("/run/x/control.sock", timeout=0.05).accepts_timezone() is False
+    assert await MaintenanceClient("/run/x/control.sock", timeout=0.05).capabilities() == MaintenanceCapabilities()
 
 
 async def test_probe_with_no_supervisor_is_no(monkeypatch):
     monkeypatch.setattr(client_module.sys, "platform", "win32")
-    assert await client_module.accepts_timezone("/run/x/control.sock") is False
+    assert await client_module.capabilities("/run/x/control.sock") == MaintenanceCapabilities()
+
+
+def test_technical_details_say_what_the_updater_does_with_a_zone():
+    html = ui.technical(None, None, None, "csrf", zone=MaintenanceCapabilities(True, False))
+    assert "<dt>Updater reads a site time zone</dt><dd>yes</dd>" in html
+    assert "<dt>Updater accepts a change of zone</dt><dd>no</dd>" in html
+    assert "zone" not in ui.technical(None, None, None, "csrf")
 
 
 # --- every normal response keeps its exact shape ------------------------------
@@ -396,30 +419,39 @@ def test_every_normal_response_and_request_is_byte_for_byte_the_old_one():
 # --- mixed versions -----------------------------------------------------------
 
 
-@pytest.fixture
-def old_supervisor(config, monkeypatch, peer_credentials):
-    """The 0.2.78 supervisor's request handler, with only its root-only edges recorded."""
+def _supervisor(daemon, version, config, monkeypatch):
+    """A supervisor module's own request handler, with only its root-only edges recorded."""
     events = []
 
     @contextmanager
     def lock(lock_config, *, blocking):
         yield
 
-    monkeypatch.setattr(OLD.daemon, "_state_lock", lock)
-    monkeypatch.setattr(OLD.daemon, "active_application_version", lambda lock_config: "0.2.78")
-    monkeypatch.setattr(OLD.daemon, "_trigger", lambda lock_config: events.append("trigger"))
+    monkeypatch.setattr(daemon, "_state_lock", lock)
+    monkeypatch.setattr(daemon, "active_application_version", lambda lock_config: version)
+    monkeypatch.setattr(daemon, "_trigger", lambda lock_config: events.append("trigger"))
 
     async def handle(data):
         writer = _Writer(_Connection(998))
-        await OLD.daemon._handle(_reader(data), writer, config)
+        await daemon._handle(_reader(data), writer, config)
         return bytes(writer.sent)
 
-    return SimpleNamespace(handle=handle, events=events, config=config)
+    return SimpleNamespace(handle=handle, events=events, config=config, daemon=daemon)
+
+
+@pytest.fixture
+def old_supervisor(config, monkeypatch, peer_credentials):
+    """The 0.2.78 supervisor's request handler."""
+    return _supervisor(OLD.daemon, "0.2.78", config, monkeypatch)
 
 
 @pytest.fixture
 def linked_to_old(monkeypatch, old_supervisor):
-    """The new application's client, connected in-process to the 0.2.78 supervisor."""
+    return _link(monkeypatch, old_supervisor)
+
+
+def _link(monkeypatch, supervisor):
+    """The new application's client, connected in-process to ``supervisor``."""
 
     class Link:
         def __init__(self):
@@ -433,7 +465,7 @@ def linked_to_old(monkeypatch, old_supervisor):
             pass
 
         async def drain(self):
-            self.reader.feed_data(await old_supervisor.handle(bytes(self.sent)))
+            self.reader.feed_data(await supervisor.handle(bytes(self.sent)))
             self.reader.feed_eof()
 
         def close(self):
@@ -449,20 +481,20 @@ def linked_to_old(monkeypatch, old_supervisor):
     monkeypatch.setattr(client_module, "_verify_socket_path", lambda path: (5, 9))
     monkeypatch.setattr(client_module, "_verify_root_peer", lambda writer: None)
     monkeypatch.setattr(client_module.asyncio, "open_unix_connection", connect, raising=False)
-    return old_supervisor
+    return supervisor
 
 
 async def test_old_supervisor_refuses_the_probe_as_any_unknown_request(old_supervisor):
     frame = encode_frame(request_to_json(MaintenanceRequest("capabilities")), MAINTENANCE_REQUEST_BYTES)
     reply = decode_frame(await old_supervisor.handle(frame), MAINTENANCE_RESPONSE_BYTES)
     assert reply == {"version": 1, "ok": False, "error": "invalid_request", "status": None}
-    assert capabilities_from_json(reply) is False
+    assert capabilities_from_json(reply) == MaintenanceCapabilities(False, False)
     assert not old_supervisor.config.state_path.exists()
 
 
 async def test_new_application_with_old_supervisor(linked_to_old):
     client = MaintenanceClient("/run/strugglebus-maintenance/control.sock")
-    assert await client.accepts_timezone() is False
+    assert await client.capabilities() == MaintenanceCapabilities(False, False)
 
     status = await client.configure(OPERATION, ACTOR, enabled=False, hour=3, minute=5)
     assert (status.policy.enabled, status.policy.hour, status.policy.minute) == (False, 3, 5)
@@ -471,14 +503,9 @@ async def test_new_application_with_old_supervisor(linked_to_old):
     assert (saved.enabled, saved.hour, saved.minute) == (False, 3, 5)
 
 
-def _stored_sydney(path):
-    state = MaintenanceState(path, "0.2.79")
-    state.configure(enabled=True, hour=1, minute=0, timezone="Australia/Sydney", now=utc(2026, 6, 1))
-    return state
-
-
 async def test_old_supervisor_meeting_a_stored_zone_fails_closed(old_supervisor, monkeypatch):
-    _stored_sydney(old_supervisor.config.state_path)
+    # Release A cannot store this; the test builds it, as a later release could leave it.
+    _store(old_supervisor.config.state_path, "Australia/Sydney")
 
     with pytest.raises(OLD.types.MaintenanceError, match="state_corrupt"):
         OLD.state.MaintenanceState(old_supervisor.config.state_path, "0.2.78")
@@ -499,7 +526,9 @@ async def test_old_supervisor_meeting_a_stored_zone_fails_closed(old_supervisor,
 
 
 def test_old_application_reading_a_reported_zone_fails_closed(tmp_path):
-    state = _stored_sydney(tmp_path / "maintenance.json")
+    path = tmp_path / "maintenance.json"
+    _store(path, "Australia/Sydney")
+    state = MaintenanceState(path, "0.2.79")
     reply = json.loads(json.dumps(response_to_json(state.status(utc(2026, 6, 1)))))
     assert response_from_json(reply).policy.timezone == "Australia/Sydney"
     with pytest.raises(OLD.types.MaintenanceError, match="invalid_request"):
@@ -515,22 +544,100 @@ def test_old_supervisor_still_reads_brisbane_state_written_by_the_new_one(tmp_pa
     )
 
 
+# --- a failed activation: the link goes back to the old supervisor -----------
+
+
 @pytest.fixture
-def page_with_old_supervisor(app_config, monkeypatch, verifier, linked_to_old):
-    """The new Updates page after the supervisor's activation failed and its link went back."""
+def failed_activation(config, monkeypatch, peer_credentials, tmp_path):
+    """Run the real ``_activate_updater`` while the new supervisor fails to start.
+
+    The failure is injected at the one child command that fails when a new supervisor
+    will not start, ``systemctl restart strugglebus-maintenance.service``, and only
+    while the link names the new release. The link switch, the rollback of the link
+    and the best-effort restarts all run as written. The supervisor driven afterwards
+    is the one the link then names.
+    """
+    installed = replace(
+        config,
+        updater_release_root=tmp_path / "updater" / "releases",
+        updater_current_link=tmp_path / "updater" / "current",
+    )
+    old = installed.updater_release_root / "0.2.78"
+    new = installed.updater_release_root / "0.2.79"
+    old.mkdir(parents=True)
+    new.mkdir()
+    installed.updater_current_link.symlink_to(old, target_is_directory=True)
+    commands = []
+
+    def run(argv, **kwargs):
+        commands.append(argv[1:])
+        if (
+            argv[1:] == ["restart", "strugglebus-maintenance.service"]
+            and installed.updater_current_link.resolve() == new.resolve()
+        ):
+            raise MaintenanceError("installation_failed")
+        return b""
+
+    monkeypatch.setattr(runtime_module, "_run", run)
+    with pytest.raises(MaintenanceError, match="installation_failed"):
+        HostReleaseInstaller(installed)._activate_updater("0.2.79")
+
+    assert installed.updater_current_link.resolve() == old.resolve()
+    assert commands == [
+        ["restart", "strugglebus-updater.service"],
+        ["restart", "strugglebus-maintenance.service"],
+        ["restart", "strugglebus-updater.service"],
+        ["restart", "strugglebus-maintenance.service"],
+    ]
+    releases = {old.resolve(): (OLD.daemon, "0.2.78"), new.resolve(): (daemon_module, "0.2.79")}
+    daemon, version = releases[installed.updater_current_link.resolve()]
+    return _link(monkeypatch, _supervisor(daemon, version, config, monkeypatch))
+
+
+@pytest.fixture
+def page_after_failed_activation(app_config, monkeypatch, verifier, failed_activation):
+    """The new Updates page, after the supervisor's activation failed and its link went back."""
     root = Path(app_config.data_dir.anchor)
     app = replace(app_config, maintenance_socket_path=root / "maintenance-fixture" / "control.sock")
     monkeypatch.setattr("strugglebus.operator_auth.load_password_verifier", lambda path: verifier)
     with TestClient(create_app(config=app), base_url="https://bus.lan", follow_redirects=False) as client:
-        yield client, linked_to_old
+        yield client, failed_activation
 
 
-def test_new_page_with_old_supervisor_still_shows_and_still_updates(page_with_old_supervisor):
-    client, supervisor = page_with_old_supervisor
+@posix_only
+async def test_after_a_failed_activation_the_old_supervisor_reads_new_brisbane_state_as_before(
+    failed_activation, tmp_path,
+):
+    supervisor = failed_activation
+    assert supervisor.daemon is OLD.daemon
+    client = MaintenanceClient("/run/strugglebus-maintenance/control.sock")
+    assert await client.capabilities() == MaintenanceCapabilities(False, False)
+
+    # The same Brisbane policy, stored once by the new version and once by the old.
+    MaintenanceState(supervisor.config.state_path, "0.2.79").configure(enabled=False, hour=2, minute=15)
+    by_old = tmp_path / "old" / "supervisor.json"
+    OLD.state.MaintenanceState(by_old, "0.2.78").configure(enabled=False, hour=2, minute=15)
+    written = supervisor.config.state_path.read_bytes()
+    assert written == by_old.read_bytes()
+
+    status = await client.status()
+    assert (status.policy.enabled, status.policy.hour, status.policy.minute) == (False, 2, 15)
+    assert status.policy.timezone == "Australia/Brisbane"
+    assert OLD.state.MaintenanceState(supervisor.config.state_path, "0.2.78").journal == (
+        OLD.state.MaintenanceState(by_old, "0.2.78").journal
+    )
+    assert supervisor.config.state_path.read_bytes() == written
+
+
+@posix_only
+def test_after_a_failed_activation_the_page_shows_and_updates_still_run(page_after_failed_activation):
+    client, supervisor = page_after_failed_activation
+    assert supervisor.daemon is OLD.daemon
     login(client)
     overview = client.get("/operator/updates")
     assert overview.status_code == 200
-    assert "<dt>Updater accepts a site time zone</dt><dd>no</dd>" in overview.text
+    assert "<dt>Updater reads a site time zone</dt><dd>no</dd>" in overview.text
+    assert "<dt>Updater accepts a change of zone</dt><dd>no</dd>" in overview.text
     assert "Maintenance unavailable" not in overview.text
 
     confirm = client.get("/operator/updates/maintenance/install")
@@ -623,5 +730,5 @@ async def test_without_zone_data_another_zone_is_refused_and_the_policy_kept(han
 async def test_without_zone_data_the_probe_says_no(handler, no_zone_data):
     frame = encode_frame(request_to_json(MaintenanceRequest("capabilities")), MAINTENANCE_REQUEST_BYTES)
     reply = (await handler.handle(frame)).reply()
-    assert reply == {"version": 1, "ok": True, "error": None, "accepts_timezone": False}
-    assert capabilities_from_json(reply) is False
+    assert reply == {"version": 1, "ok": True, "error": None, "reads_timezone": False, "accepts_timezone": False}
+    assert capabilities_from_json(reply) == MaintenanceCapabilities(False, False)
