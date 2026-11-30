@@ -42,6 +42,11 @@ ADMIN_ONLY = (
 )
 
 _COUNT = ("int", 0, 2_000_000_000)
+#: The highest bus message number a host may repeat back: 2^53 - 1, the largest whole number
+#: every reader of the JSON holds exactly (the Windows app and the monitoring included).
+MAX_SEQ = 2**53 - 1
+#: The bus's own number for a message, as a host repeats it back: 1 or more, never a bool.
+SEQ = ("int", 1, MAX_SEQ)
 
 
 def _text(longest: int) -> tuple[str, int]:
@@ -102,6 +107,8 @@ SNAPSHOT: dict[str, object] = {
     "last_command": _maybe({
         "nonce": _maybe(_text(128)), "verb": _maybe(_text(32)),
         "result": _maybe(_text(32)), "reason": _maybe(_text(64)),
+        # The bus's number for the message that carried the command, so two refusals differ.
+        "command_seq": _later(_maybe(SEQ)),
     }),
     "problem": _maybe({"code": _text(64), "text": _text(256)}),
     "warnings": ("list", _text(32), 8),

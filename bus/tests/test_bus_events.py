@@ -26,7 +26,12 @@ PINNED = {
     "batch-unknown-type.json": "0635459985075b2b1347a8bde778a99f2be11f493ce5b1a47a4436e276b46bc5",
     "batch-wrong-agent.json": "7d28fc908d328aabd9b7d19c1940436dd279071a4d9ed79efc3575a8b72b3c9a",
     "expected.json": "fdded42ff4c8d4eee4654a8917cc5c143edf23c577ec7400cff0d3389be5fa55",
+    "batch-command-refused.json": "012413ab19a99a168420b64f9e6900d203051c4f3f5079410252a9af737a969f",
+    "batch-command-refused-no-seq.json": "a3d7674cf69d45b0233ba65125114651ae8d41b93ae5db401a7cbb15a1d218ac",
 }
+#: Types and fields the bus accepts before the worker host sends them (B-82): the bus is released first.
+BUS_FIRST_TYPES = {"command-refused"}
+BUS_FIRST_FIELDS = {"command_seq"}
 EVENTS = "/api/hosts/events"
 LOG = "/api/mobile/admin/logs"
 FULL = "/api/mobile/admin/logs/full"
@@ -126,8 +131,15 @@ def test_the_bus_and_the_host_agree_on_every_type() -> None:
         and node.targets[0].id in {"TYPES", "FIELDS"}
     }
 
-    assert {name: fields for name, (fields, _) in bus_events.HOST_TYPES.items()} == assigned["TYPES"]
-    assert bus_events.HOST_FIELDS == assigned["FIELDS"]
+    bus_types = {name: fields for name, (fields, _) in bus_events.HOST_TYPES.items()}
+    bus_fields = dict(bus_events.HOST_FIELDS)
+    # Once the host sends what the bus took first, the two lists are equal again.
+    for name in BUS_FIRST_TYPES - set(assigned["TYPES"]):
+        del bus_types[name]
+    for name in BUS_FIRST_FIELDS - set(assigned["FIELDS"]):
+        del bus_fields[name]
+    assert bus_types == assigned["TYPES"]
+    assert bus_fields == assigned["FIELDS"]
     assert {level for _, level in bus_events.HOST_TYPES.values()} == {"info", "warning", "error"}
 
 
@@ -157,6 +169,91 @@ def test_the_bus_and_the_host_agree_on_every_type() -> None:
 ])
 def test_a_batch_that_does_not_fit_is_refused_whole(body, reason) -> None:
     assert bus_events.host_batch_refusal(body, HOST) == reason
+
+
+# ---- a refused command ------------------------------------------------------------------------
+
+
+def refused(**fields) -> dict:
+    return batch(event("command-refused", **fields))
+
+
+#: The largest bus number a host may send: 2^53 - 1, held exactly by every reader of the JSON.
+MAX_SEQ = 9_007_199_254_740_991
+
+
+@pytest.mark.parametrize("command_seq", [1, 1_000_001, 30186, MAX_SEQ])
+def test_a_refused_command_with_its_bus_number_is_accepted(command_seq) -> None:
+    assert bus_events.host_batch_refusal(refused(command_seq=command_seq, reason="bad-signature"), HOST) is None
+
+
+@pytest.mark.parametrize("fields,reason", [
+    ({"command_seq": 0, "reason": "bad-signature"}, "bad-value"),
+    ({"command_seq": -1, "reason": "bad-signature"}, "bad-value"),
+    ({"command_seq": True, "reason": "bad-signature"}, "bad-value"),
+    ({"command_seq": "30186", "reason": "bad-signature"}, "bad-value"),
+    ({"command_seq": 30186.0, "reason": "bad-signature"}, "bad-value"),
+    ({"command_seq": MAX_SEQ + 1, "reason": "bad-signature"}, "bad-value"),
+    ({"command_seq": 2**63, "reason": "bad-signature"}, "bad-value"),
+    # A null is refused as a bad value, as a null in every other event field is today.
+    ({"command_seq": None, "reason": "bad-signature"}, "bad-value"),
+    ({"command_seq": 30186, "reason": "Bad Signature"}, "bad-value"),
+    ({"command_seq": 30186, "reason": "bad-signature", "nonce": "abc"}, "unknown-field"),
+])
+def test_a_refused_command_that_does_not_fit_is_refused(fields, reason) -> None:
+    assert bus_events.host_batch_refusal(refused(**fields), HOST) == reason
+
+
+def test_a_refused_command_may_leave_out_either_field_as_any_event_may() -> None:
+    assert bus_events.host_batch_refusal(refused(command_seq=30186), HOST) is None
+    assert bus_events.host_batch_refusal(refused(reason="bad-signature"), HOST) is None
+    assert bus_events.host_batch_refusal(refused(), HOST) is None
+    assert bus_events.host_batch_refusal(batch(event("task-refused")), HOST) is None
+
+
+def test_a_null_in_any_event_field_is_refused_as_a_bad_value() -> None:
+    assert bus_events.host_batch_refusal(batch(event("task-refused", reason=None)), HOST) == "bad-value"
+    assert bus_events.host_batch_refusal(batch(event("restarted-after-crash", exit_code=None)), HOST) == "bad-value"
+
+
+def test_the_bus_number_does_not_loosen_the_int_kind() -> None:
+    assert bus_events.host_batch_refusal(batch(event("restarted-after-crash", exit_code=1_000_001)), HOST) == "bad-value"
+    assert bus_events._value_fits("seq", 1_000_001) and not bus_events._value_fits("int", 1_000_001)
+
+
+def test_two_refusals_in_one_batch_are_both_stored_in_order_as_warnings(log) -> None:
+    client, secret, grant, key, *_ = log
+
+    assert send(client, key, contract_bytes("batch-command-refused.json")).json() == {"stored": 2}
+
+    rows = host_rows(full(client, secret, grant))
+    assert [(row["event"], row["level"], row["detail"]) for row in reversed(rows)] == [
+        ("command-refused", "warning", "command_seq=2000001 reason=bad-signature at=2026-11-30T04:01:00Z"),
+        ("command-refused", "warning", "command_seq=9007199254740991 reason=bad-signature at=2026-11-30T05:01:00Z"),
+    ]
+
+
+def test_two_refusals_without_a_bus_number_are_both_stored_as_warnings(log) -> None:
+    client, secret, grant, key, *_ = log
+
+    assert send(client, key, contract_bytes("batch-command-refused-no-seq.json")).json() == {"stored": 2}
+
+    rows = host_rows(full(client, secret, grant))
+    assert [(row["event"], row["level"], row["detail"]) for row in reversed(rows)] == [
+        ("command-refused", "warning", "reason=bad-signature at=2026-11-30T04:01:00Z"),
+        ("command-refused", "warning", "reason=bad-signature at=2026-11-30T05:01:00Z"),
+    ]
+
+
+def test_the_same_refusal_offered_again_is_stored_once(log) -> None:
+    client, secret, grant, key, _, clock, *_ = log
+    once = event("command-refused", command_seq=2_000_001, reason="bad-signature")
+
+    assert send(client, key, batch(once)).json() == {"stored": 1}
+    clock.forward(3600)
+    assert send(client, key, batch(once)).json() == {"stored": 0}
+
+    assert [row["event"] for row in host_rows(full(client, secret, grant))] == ["command-refused"]
 
 
 def test_an_event_that_is_not_an_object_is_refused() -> None:
@@ -383,3 +480,63 @@ def test_every_stored_event_reaches_the_audit_feed_once(log) -> None:
     plain = json.loads(audit_feed.request_line(ts="t", event="e", status=200, remote_address="a").removeprefix("strugglebus-audit "))
     assert set(records[0]) == set(plain)
     assert (plain["source"], plain["level"], plain["subject"], plain["fields"]) == (None, None, None, None)
+
+
+def audit_records(lines: list[str]) -> list[dict]:
+    return [json.loads(line.removeprefix("strugglebus-audit ")) for line in lines]
+
+
+def offer_and_poll(client, key: str, body: bytes, feed: audit_feed.AuditFeed, lines: list[str]) -> list[dict]:
+    """Offers a batch, lets the audit feed read the table once, and returns the audit lines that made."""
+    before = len(lines)
+    send(client, key, body)
+    feed.poll_once()
+    return audit_records(lines[before:])
+
+
+@pytest.mark.parametrize(("name", "fields"), [
+    ("batch-command-refused.json", [
+        {"command_seq": 2000001, "reason": "bad-signature", "at": "2026-11-30T04:01:00Z"},
+        {"command_seq": 9007199254740991, "reason": "bad-signature", "at": "2026-11-30T05:01:00Z"},
+    ]),
+    ("batch-command-refused-no-seq.json", [
+        {"reason": "bad-signature", "at": "2026-11-30T04:01:00Z"},
+        {"reason": "bad-signature", "at": "2026-11-30T05:01:00Z"},
+    ]),
+])
+def test_two_refusals_make_one_audit_line_each_and_offering_them_again_makes_only_a_request_line(
+    log, monkeypatch, name, fields,
+) -> None:
+    client, _, _, key, target, clock, store, _ = log
+    lines: list[str] = []
+    monkeypatch.setattr("strugglebus.api.emit_audit", lines.append)
+    feed = audit_feed.AuditFeed(store, lines.append)
+    feed.start_at_end()
+    body = contract_bytes(name)
+    request = ("request", "POST /api/hosts/events", None, None)
+
+    first = offer_and_poll(client, key, body, feed, lines)
+    # One line for the request, then one for each newly stored event, in the order they were stored.
+    assert [(r["table"], r["event"], r["level"], r["fields"]) for r in first] == [
+        (*request[:2], None, None),
+        ("bus_events", "command-refused", "warning", fields[0]),
+        ("bus_events", "command-refused", "warning", fields[1]),
+    ]
+    assert (first[0]["status"], first[0]["agent_name"], first[0]["agent_id"]) == (201, HOST, target)
+    assert all(r["subject"] == HOST for r in first[1:])
+    # No line carries the event's id or how many rows were new.
+    assert all("00000000-0000-4000-8000-00000000000" not in json.dumps(r) for r in first)
+    assert all(set(r) == set(first[0]) for r in first)
+
+    clock.forward(2)
+    too_soon = offer_and_poll(client, key, body, feed, lines)
+    assert [(r["table"], r["event"], r["status"], r["outcome"]) for r in too_soon] == [
+        ("request", "POST /api/hosts/events", 429, "refused"),
+    ]
+
+    clock.forward(3600)
+    again = offer_and_poll(client, key, body, feed, lines)
+    assert [(r["table"], r["event"], r["status"], r["outcome"], r["fields"]) for r in again] == [
+        ("request", "POST /api/hosts/events", 201, "ok", None),
+    ]
+    assert [r["event"] for r in audit_records(lines)].count("command-refused") == 2
