@@ -467,57 +467,54 @@
                                 </Grid.RowDefinitions>
                                 <!-- The list: one tab stop, Up and Down move the choice. -->
                                 <Border x:Name="HostsListCard" Style="{StaticResource Card}" Padding="0">
-                                    <!-- The version column gives way first on a narrow list: LayOutHosts sets these from HostsListLogic.ShowsVersion. -->
-                                    <Border.Resources>
-                                        <GridLength x:Key="HostsVersionWidth">104</GridLength>
-                                        <Visibility x:Key="HostsVersionShown">Visible</Visibility>
-                                    </Border.Resources>
+                                    <!-- One definition of the columns for the headings and every line: LayOutHosts puts HostsListLogic's widths here, and hides the columns that give way on a narrow list. -->
                                     <DockPanel>
                                         <TextBlock DockPanel.Dock="Top" Text="ALL HOSTS" Style="{StaticResource Label}" Margin="14,12,14,6"/>
                                         <Grid x:Name="HostsHeadings" DockPanel.Dock="Top" Margin="16,0,16,4">
                                             <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="3*" MinWidth="150"/>
-                                                <ColumnDefinition Width="2*" MinWidth="100"/>
-                                                <ColumnDefinition Width="150"/>
-                                                <ColumnDefinition Width="110"/>
-                                                <ColumnDefinition Width="48"/>
-                                                <ColumnDefinition Width="72"/>
+                                                <ColumnDefinition Width="{DynamicResource HostsIdentityWidth}"/>
+                                                <ColumnDefinition Width="{DynamicResource HostsComputerWidth}"/>
+                                                <ColumnDefinition Width="{DynamicResource HostsStateWidth}"/>
+                                                <ColumnDefinition Width="{DynamicResource HostsWorkersWidth}"/>
+                                                <ColumnDefinition Width="{DynamicResource HostsCpuWidth}"/>
+                                                <ColumnDefinition Width="{DynamicResource HostsMemoryWidth}"/>
                                                 <ColumnDefinition Width="{DynamicResource HostsVersionWidth}"/>
                                             </Grid.ColumnDefinitions>
                                             <Button Grid.Column="0" Style="{StaticResource ColumnHeading}" Tag="{x:Static local:HostColumn.Identity}" Click="HostsSort_Click"/>
-                                            <Button Grid.Column="1" Style="{StaticResource ColumnHeading}" Tag="{x:Static local:HostColumn.Name}" Click="HostsSort_Click"/>
+                                            <Button Grid.Column="1" Style="{StaticResource ColumnHeading}" Tag="{x:Static local:HostColumn.Name}" Click="HostsSort_Click" Visibility="{DynamicResource HostsComputerShown}"/>
                                             <Button Grid.Column="2" Style="{StaticResource ColumnHeading}" Tag="{x:Static local:HostColumn.State}" Click="HostsSort_Click"/>
-                                            <Button Grid.Column="3" Style="{StaticResource ColumnHeading}" Tag="{x:Static local:HostColumn.Workers}" Click="HostsSort_Click"/>
-                                            <Button Grid.Column="4" Style="{StaticResource ColumnHeading}" Tag="{x:Static local:HostColumn.Cpu}" Click="HostsSort_Click"/>
-                                            <Button Grid.Column="5" Style="{StaticResource ColumnHeading}" Tag="{x:Static local:HostColumn.Memory}" Click="HostsSort_Click"/>
+                                            <Button Grid.Column="3" Style="{StaticResource FigureHeading}" Tag="{x:Static local:HostColumn.Workers}" Click="HostsSort_Click"/>
+                                            <Button Grid.Column="4" Style="{StaticResource FigureHeading}" Tag="{x:Static local:HostColumn.Cpu}" Click="HostsSort_Click"/>
+                                            <Button Grid.Column="5" Style="{StaticResource FigureHeading}" Tag="{x:Static local:HostColumn.Memory}" Click="HostsSort_Click" Visibility="{DynamicResource HostsMemoryShown}"/>
                                             <Button Grid.Column="6" Style="{StaticResource ColumnHeading}" Tag="{x:Static local:HostColumn.Version}" Click="HostsSort_Click" Visibility="{DynamicResource HostsVersionShown}"/>
                                         </Grid>
                                         <TextBlock x:Name="HostsNoMatch" DockPanel.Dock="Top" Style="{StaticResource MutedUnlessEmpty}" TextWrapping="Wrap" Margin="16,8,16,12"/>
-                                        <ListBox x:Name="HostsList" SelectionMode="Single" ItemContainerStyle="{StaticResource HostRowItem}" AutomationProperties.Name="Worker hosts" SelectionChanged="HostsList_SelectionChanged" Margin="0,0,0,8">
+                                        <ListBox x:Name="HostsList" SelectionMode="Single" ItemContainerStyle="{StaticResource HostRowItem}" AutomationProperties.Name="Worker hosts" SelectionChanged="HostsList_SelectionChanged" ScrollViewer.ScrollChanged="HostsList_ScrollChanged" Margin="0,0,0,8">
                                             <ListBox.ItemTemplate>
                                                 <DataTemplate>
-                                                    <Grid Margin="14,7">
+                                                    <!-- 14 here and the line's 2 of accent bar: 16 from the list's edge, as the headings are. -->
+                                                    <Grid Margin="14,7,16,7">
                                                         <Grid.ColumnDefinitions>
-                                                            <ColumnDefinition Width="3*" MinWidth="150"/>
-                                                            <ColumnDefinition Width="2*" MinWidth="100"/>
-                                                            <ColumnDefinition Width="150"/>
-                                                            <ColumnDefinition Width="110"/>
-                                                            <ColumnDefinition Width="48"/>
-                                                            <ColumnDefinition Width="72"/>
+                                                            <ColumnDefinition Width="{DynamicResource HostsIdentityWidth}"/>
+                                                            <ColumnDefinition Width="{DynamicResource HostsComputerWidth}"/>
+                                                            <ColumnDefinition Width="{DynamicResource HostsStateWidth}"/>
+                                                            <ColumnDefinition Width="{DynamicResource HostsWorkersWidth}"/>
+                                                            <ColumnDefinition Width="{DynamicResource HostsCpuWidth}"/>
+                                                            <ColumnDefinition Width="{DynamicResource HostsMemoryWidth}"/>
                                                             <ColumnDefinition Width="{DynamicResource HostsVersionWidth}"/>
                                                         </Grid.ColumnDefinitions>
-                                                        <TextBlock Text="{Binding IdentityText}" FontFamily="{StaticResource Mono}" FontSize="13" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                                                        <TextBlock Grid.Column="1" Text="{Binding ComputerText}" FontFamily="{StaticResource Mono}" FontSize="13" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                                                        <TextBlock Grid.Column="2" Text="{Binding StateLabel}" Style="{StaticResource HostStateText}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                                                        <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center">
-                                                            <Border Style="{StaticResource BarTrack}" Width="56">
+                                                        <TextBlock Text="{Binding IdentityText}" Style="{StaticResource HostNameCell}"/>
+                                                        <TextBlock Grid.Column="1" Text="{Binding ComputerText}" Style="{StaticResource HostNameCell}" Visibility="{DynamicResource HostsComputerShown}"/>
+                                                        <TextBlock Grid.Column="2" Text="{Binding StateLabel}" Style="{StaticResource HostStateCell}"/>
+                                                        <DockPanel Grid.Column="3" VerticalAlignment="Center">
+                                                            <Border DockPanel.Dock="Left" Style="{StaticResource BarTrack}" Width="{x:Static local:HostsListLogic.BarLength}">
                                                                 <Border Style="{StaticResource BarFill}" Width="{Binding BusyBarWidth}"/>
                                                             </Border>
-                                                            <TextBlock Text="{Binding BusyText}" FontFamily="{StaticResource Mono}" FontSize="12" Margin="8,0,0,0" VerticalAlignment="Center"/>
-                                                        </StackPanel>
-                                                        <TextBlock Grid.Column="4" Text="{Binding CpuText}" FontFamily="{StaticResource Mono}" FontSize="12" VerticalAlignment="Center"/>
-                                                        <TextBlock Grid.Column="5" Text="{Binding MemoryText}" FontFamily="{StaticResource Mono}" FontSize="12" VerticalAlignment="Center"/>
-                                                        <TextBlock Grid.Column="6" Text="{Binding VersionText}" FontFamily="{StaticResource Mono}" FontSize="12" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Visibility="{DynamicResource HostsVersionShown}"/>
+                                                            <TextBlock Text="{Binding BusyText}" Style="{StaticResource HostFigureCell}" Margin="8,0,16,0"/>
+                                                        </DockPanel>
+                                                        <TextBlock Grid.Column="4" Text="{Binding CpuText}" Style="{StaticResource HostFigureCell}"/>
+                                                        <TextBlock Grid.Column="5" Text="{Binding MemoryText}" Style="{StaticResource HostFigureCell}" Visibility="{DynamicResource HostsMemoryShown}"/>
+                                                        <TextBlock Grid.Column="6" Text="{Binding VersionText}" Style="{StaticResource HostCell}" FontSize="12" Visibility="{DynamicResource HostsVersionShown}"/>
                                                     </Grid>
                                                 </DataTemplate>
                                             </ListBox.ItemTemplate>
@@ -547,8 +544,9 @@
                                                         <Border BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" Padding="0,6">
                                                             <StackPanel>
                                                                 <DockPanel>
+                                                                    <!-- The time stays whole; a long name is cut with an ellipsis, 16 clear of it, and the whole is in its tooltip. -->
                                                                     <TextBlock DockPanel.Dock="Right" Text="{Binding Running}" Style="{StaticResource MutedText}" VerticalAlignment="Center"/>
-                                                                    <TextBlock Text="{Binding Name}" FontFamily="{StaticResource Mono}" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Margin="0,0,8,0"/>
+                                                                    <TextBlock Text="{Binding Name}" Style="{StaticResource HostCell}" FontSize="12" FontWeight="SemiBold"/>
                                                                 </DockPanel>
                                                                 <!-- What the worker is working on goes here: the host does not report it yet (B-87). -->
                                                                 <TextBlock Text="{Binding Task}" FontSize="12" TextWrapping="Wrap" Margin="0,2,0,0" Visibility="{Binding HasTask, Converter={StaticResource BoolToVisibility}}"/>

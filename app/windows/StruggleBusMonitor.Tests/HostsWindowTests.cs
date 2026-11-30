@@ -2,6 +2,7 @@ using System.IO;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Media;
 
 namespace StruggleBusMonitor.Tests;
 
@@ -282,7 +283,7 @@ public sealed class HostsWindowTests(StaWindowAdminFixture sta)
         Assert.Equal((0, 1, 0.0), (Grid.GetColumn(window.HostDetail), Grid.GetRow(window.HostDetail), window.HostsDetailColumn.Width.Value));
         Assert.Equal(ScrollBarVisibility.Auto, window.HostsPage.VerticalScrollBarVisibility);
 
-        Assert.Equal((Visibility.Visible, 104.0), VersionColumn(window));
+        Assert.Equal((Visibility.Visible, HostsListLogic.VersionWidth), VersionColumn(window));
 
         window.LayOutHosts(HostsListLogic.SideBySideFrom);
         Assert.Equal((1, 0, HostsListLogic.DetailWidth), (Grid.GetColumn(window.HostDetail), Grid.GetRow(window.HostDetail), window.HostsDetailColumn.Width.Value));
@@ -297,6 +298,183 @@ public sealed class HostsWindowTests(StaWindowAdminFixture sta)
         window.UpdateLayout();
         return (Heading(window, HostColumn.Version).Visibility, window.HostsHeadings.ColumnDefinitions[6].Width.Value);
     }
+
+    // ---- The list's columns never run into each other ------------------------------------------
+
+    private const string LongName = "w01-a-worker-name-of-forty-characters-xx";
+
+    /// <summary>A host's snapshot with these figures in it.</summary>
+    private static string Busy(string computer, int busy, int max, string state = "online") => Contract("snapshot-v2.json")
+        .Replace("\"host\": \"box1\"", $"\"host\": \"{computer}\"", StringComparison.Ordinal)
+        .Replace("\"state\": \"online\"", $"\"state\": \"{state}\"", StringComparison.Ordinal)
+        .Replace("\"busy\": 2,", $"\"busy\": {busy},", StringComparison.Ordinal)
+        .Replace("\"max\": 12,", $"\"max\": {max},", StringComparison.Ordinal)
+        .Replace("\"cpu_pct\": 37.2", "\"cpu_pct\": 100.0", StringComparison.Ordinal)
+        .Replace("\"ram_free_gb\": 21.0", "\"ram_free_gb\": 1024.0", StringComparison.Ordinal)
+        .Replace("\"version\": \"2026.11.24.2\"", "\"version\": \"2026.11.30.10\"", StringComparison.Ordinal)
+        .Replace("\"slot\": \"w01\"", $"\"slot\": \"{LongName}\"", StringComparison.Ordinal)
+        .Replace("\"minutes\": 42", "\"minutes\": 1439", StringComparison.Ordinal);
+
+    /// <summary>24 of 24 busy, 256 of 256 busy, the longest state, one not reported, and names far too long to fit.</summary>
+    private static void ServeBusyHosts(StaWindowAdminBus bus)
+    {
+        const string At = "2026-11-27T04:00:00Z";
+        var hosts = "{\"now\":\"2026-11-27T04:00:20Z\",\"hosts\":["
+            + Host("a-1", "host-a-bus-identity-much-too-long-to-fit-in-its-column-host", At, Busy("a-computer-name-much-too-long-to-fit-in-its-column", 24, 24)) + ","
+            + Host("a-2", "host-big-host", At, Busy("big", 256, 256)) + ","
+            + Host("a-3", "host-out-host", At, Busy("out", 0, 2, "needs-fleet")) + ","
+            + Host("a-4", "host-new-host", null, null) + "]}";
+        bus.On(WholeRoute, _ => StaWindowAdminBus.Ok(hosts));
+        foreach (var id in new[] { "a-1", "a-2", "a-3", "a-4" })
+            bus.On($"GET /api/mobile/hosts/{id}/status/history", _ => StaWindowAdminBus.Ok("""{"samples":[]}"""));
+    }
+
+    private static IEnumerable<T> Within<T>(DependencyObject root) where T : DependencyObject
+    {
+        for (var index = 0; index < VisualTreeHelper.GetChildrenCount(root); index++)
+        {
+            var child = VisualTreeHelper.GetChild(root, index);
+            if (child is T found) yield return found;
+            foreach (var deeper in Within<T>(child)) yield return deeper;
+        }
+    }
+
+    /// <summary>How wide a text block's text is when drawn whole, in its own font.</summary>
+    private static double Drawn(TextBlock text) => new FormattedText(text.Text, System.Globalization.CultureInfo.InvariantCulture, FlowDirection.LeftToRight,
+        new Typeface(text.FontFamily, text.FontStyle, text.FontWeight, text.FontStretch), text.FontSize, Brushes.Black,
+        VisualTreeHelper.GetDpi(text).PixelsPerDip).WidthIncludingTrailingWhitespace;
+
+    private static double Left(FrameworkElement element, Visual to) => element.TranslatePoint(new Point(0, 0), (UIElement)to).X;
+
+    private const double Px = 0.5;
+
+    /// <summary>Lays the page out this wide. Windows keeps a window within the screen, so the page is sized, not the window.</summary>
+    private static void PageWidth(MainWindow window, double width)
+    {
+        window.HostsPage.Width = width;
+        window.UpdateLayout();
+        Assert.Equal(width, window.HostsPage.ActualWidth, 1);
+    }
+
+    /// <summary>
+    /// Every cell of every line sits inside its column with the gap clear after it, its text drawn
+    /// whole unless it is a name or state cut with an ellipsis; and each heading sits over its column.
+    /// </summary>
+    private static void AssertColumnsClear(MainWindow window)
+    {
+        window.UpdateLayout();
+        var shown = HostsListLogic.Shown(window.HostsPage.ActualWidth);
+        Assert.Equal(shown.Version, Heading(window, HostColumn.Version).IsVisible);
+        Assert.Equal(shown.Memory, Heading(window, HostColumn.Memory).IsVisible);
+        Assert.Equal(shown.Computer, Heading(window, HostColumn.Name).IsVisible);
+        foreach (var card in Cards(window))
+        {
+            var item = (ListBoxItem)window.HostsList.ItemContainerGenerator.ContainerFromItem(card);
+            var line = Within<Grid>(item).First();
+            var cells = LogicalTreeHelper.GetChildren(line).OfType<FrameworkElement>().Where(cell => cell.IsVisible).OrderBy(Grid.GetColumn).ToList();
+            // Bus identity, state, workers and processor always; computer, memory and version while they fit.
+            Assert.Equal(4 + new[] { shown.Computer, shown.Memory, shown.Version }.Count(shows => shows), cells.Count);
+            var lastRight = double.NegativeInfinity;
+            foreach (var cell in cells)
+            {
+                var column = line.ColumnDefinitions[Grid.GetColumn(cell)];
+                // A cell runs from its left edge to the right edge of its text: the workers' bar, then its figure.
+                var last = cell as TextBlock ?? Within<TextBlock>(cell).Last();
+                var (left, right) = (Left(cell, line), Left(last, line) + last.ActualWidth);
+                Assert.True(left >= column.Offset - Px, $"{card.AgentId} column {Grid.GetColumn(cell)} starts before its column");
+                Assert.True(right + HostsListLogic.Gap <= column.Offset + column.ActualWidth + Px, $"{card.AgentId} column {Grid.GetColumn(cell)} leaves no gap");
+                Assert.True(left >= lastRight + HostsListLogic.Gap - Px, $"{card.AgentId} column {Grid.GetColumn(cell)} touches the one before");
+                lastRight = right;
+                var texts = cell is TextBlock own ? [own] : Within<TextBlock>(cell).ToList();
+                foreach (var text in texts.Where(text => text.TextTrimming == TextTrimming.None))
+                    Assert.True(Drawn(text) <= text.ActualWidth + Px, $"{card.AgentId} \"{text.Text}\" is wider than its cell");
+            }
+
+            // The workers' figure never runs onto the bar.
+            var workers = (DockPanel)cells.Single(cell => Grid.GetColumn(cell) == 3);
+            var bar = workers.Children.OfType<Border>().Single();
+            var figure = workers.Children.OfType<TextBlock>().Single();
+            Assert.Equal(HostsListLogic.BarLength, bar.ActualWidth);
+            Assert.True(Left(figure, workers) + figure.ActualWidth - Drawn(figure) >= Left(bar, workers) + bar.ActualWidth + HostsListLogic.BarGap - Px);
+
+            // A name or state cut short says the whole in its tooltip.
+            foreach (var name in cells.OfType<TextBlock>().Where(text => text.TextTrimming != TextTrimming.None && text.Text.Length > 0))
+                Assert.Equal(name.Text, name.ToolTip);
+
+            // Each heading over its column: names, state and version from its left, figures to its right.
+            foreach (var heading in window.HostsHeadings.Children.OfType<Button>().Where(heading => heading.IsVisible))
+            {
+                var index = Grid.GetColumn(heading);
+                var headingColumn = window.HostsHeadings.ColumnDefinitions[index];
+                Assert.Equal(line.ColumnDefinitions[index].Offset + Left(line, window), headingColumn.Offset + Left(window.HostsHeadings, window), 1);
+                Assert.Equal(line.ColumnDefinitions[index].ActualWidth, headingColumn.ActualWidth, 1);
+                Assert.True(heading.ActualWidth + HostsListLogic.Gap <= headingColumn.ActualWidth + Px, $"heading {heading.Content} does not fit");
+                var under = cells.Single(cell => Grid.GetColumn(cell) == index);
+                var value = under is DockPanel ? figure : under;
+                if (index is 3 or 4 or 5)
+                    Assert.Equal(Left(value, window) + value.ActualWidth, Left(heading, window) + heading.ActualWidth, 1);
+                else
+                    Assert.Equal(Left(value, window), Left(heading, window), 1);
+            }
+        }
+    }
+
+    [Fact]
+    public void TheColumnsNeverRunIntoEachOtherHoweverLongTheFigures() => sta.Run(() =>
+    {
+        using var scene = OpenHosts(arrange: ServeBusyHosts);
+        var window = scene.Window;
+        window.Show();
+        StaWindowAdminScene.Until(() => Cards(window).Count == 4, "the hosts");
+        var busy = Cards(window).ToDictionary(card => card.AgentId);
+        Assert.Equal(("24 / 24", "100%", "1024.0 GB", "2026.11.30.10"), (busy["a-1"].BusyText, busy["a-1"].CpuText, busy["a-1"].MemoryText, busy["a-1"].VersionText));
+        Assert.Equal("256 / 256", busy["a-2"].BusyText);
+        Assert.Equal(HostsListLogic.LongestState, busy["a-3"].StateLabel);
+        Assert.Equal("n/a", busy["a-4"].CpuText);
+
+        // At the window's own width, and with each heading carrying its sort arrow.
+        AssertColumnsClear(window);
+        foreach (var column in new[] { HostColumn.Workers, HostColumn.Cpu, HostColumn.Memory, HostColumn.Version, HostColumn.State })
+        {
+            window.HostsSort_Click(Heading(window, column), new RoutedEventArgs());
+            window.HostsSort_Click(Heading(window, column), new RoutedEventArgs());
+            Assert.EndsWith("▼", (string)Heading(window, column).Content, StringComparison.Ordinal);
+            AssertColumnsClear(window);
+        }
+
+        // Side by side at the narrowest, where the details move under the list, and narrower still,
+        // down to where the computer name gives way.
+        foreach (var width in new[] { HostsListLogic.SideBySideFrom, 1204, HostsListLogic.SideBySideFrom - 1, 850, 849, 740, 739, 631, 630 })
+        {
+            PageWidth(window, width);
+            AssertColumnsClear(window);
+        }
+
+        // A page too short for every line: the list shows its scroll bar, and the headings still sit over their columns.
+        window.HostsPage.Height = 300;
+        PageWidth(window, 1300);
+        Assert.Equal(Visibility.Visible, Within<ScrollViewer>(window.HostsList).First().ComputedVerticalScrollBarVisibility);
+        AssertColumnsClear(window);
+    });
+
+    [Fact]
+    public void AWorkersLongNameIsCutShortOfHowLongItHasRun() => sta.Run(() =>
+    {
+        using var scene = OpenHosts(arrange: ServeBusyHosts);
+        var window = scene.Window;
+        window.Show();
+        StaWindowAdminScene.Until(() => Cards(window).Count == 4, "the hosts");
+        window.HostsList.SelectedItem = Cards(window).Single(card => card.AgentId == "a-1");
+        PageWidth(window, HostsListLogic.SideBySideFrom);
+
+        var name = Within<TextBlock>(window.HostDetail).Single(text => text.Text == LongName);
+        var running = Within<TextBlock>(VisualTreeHelper.GetParent(name)).Single(text => text.Text.StartsWith("running ", StringComparison.Ordinal));
+        Assert.Equal("running 23 h 59 min", running.Text);
+        Assert.True(Drawn(running) <= running.ActualWidth + Px);
+        Assert.True(Left(name, window) + name.ActualWidth + HostsListLogic.Gap <= Left(running, window) + running.ActualWidth - Drawn(running) + Px);
+        Assert.True(Drawn(name) > name.ActualWidth, "the name should not fit beside the time at this width");
+        Assert.Equal(LongName, name.ToolTip);
+    });
 
     [Fact]
     public void AddAHostOpensItOnAdmin() => sta.Run(() =>
