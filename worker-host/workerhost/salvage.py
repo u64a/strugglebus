@@ -7,9 +7,12 @@ The rules, strongest first, each one u64-security's:
    leftovers (cleanup keeps those in a local zip).
 3. **Tracked changes only**, never an untracked file: that is where downloads, build outputs and secrets live.
    Untracked work stays in the clone, which is then held locally for a resume.
-4. **Checked before any push:** no known secret shape in the added lines, no binary, nothing over SIZE_CAP. A refusal
-   keeps the commit local and raises the host problem `wip-refused`.
-5. **Only to a private repository.** On a public one a `wip/` branch is public too, so the salvage stays local.
+4. **Checked before any push:** no known secret shape in the added lines, no binary, nothing over SIZE_CAP. What is
+   pushed is ONE new commit (HEAD's tree on the last commit origin has), so no intermediate history travels and the
+   diff checked is exactly what goes out (prox-manager 30119, u64-security 30120). A refusal, or any step of the check
+   failing, keeps the commits local (the clone held) and raises the host problem `wip-refused`.
+5. **Only to a private GitHub repository**, asked of GitHub about the push URL. On a public one a `wip/` branch is
+   public too, and anything not confirmed private (another forge, no answer) counts as public: the salvage stays local.
 """
 from __future__ import annotations
 
@@ -18,7 +21,8 @@ import re
 SIZE_CAP = 2 * 1024 * 1024        # bytes of diff text a salvage push may carry
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 # Known secret shapes, matched in ADDED lines only: GitHub tokens, Anthropic keys, the bus's credentials, private keys,
-# AWS access keys. Prefixes are assembled so this file itself doesn't read as a credential to a scanner.
+# AWS access keys, OpenBao tokens, a credential response's secret, a bearer header (the last three u64-security 30117).
+# Prefixes are assembled so this file itself doesn't read as a credential to a scanner.
 SECRET_RE = re.compile("|".join([
     r"\b" + "gh" + r"[pousr]_[A-Za-z0-9]{30,}",
     r"\b" + "github" + r"_pat_[A-Za-z0-9_]{40,}",
@@ -26,6 +30,9 @@ SECRET_RE = re.compile("|".join([
     r"\b" + "sb1" + r"_[A-Za-z0-9_-]{20,}",
     "-----BEGIN [A-Z ]*" + "PRIVATE " + "KEY-----",
     r"\b" + "AKIA" + r"[0-9A-Z]{16}\b",
+    r"\b" + "hv" + r"[sb]\.[A-Za-z0-9_-]{20,}",                      # OpenBao / Vault tokens
+    r'"credential_' + "secret" + r'"\s*:\s*"[^"]{16,}"',            # a bus credential response
+    r"(?i:authorization:\s*" + "bearer" + r")\s+[A-Za-z0-9._~+/=-]{20,}",  # an Authorization header
 ]))
 
 

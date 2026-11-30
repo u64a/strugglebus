@@ -279,6 +279,11 @@ def origin_log(origin, branch):
     return og(origin, "log", "--format=%s%n%b", branch)
 
 
+def on_origin(origin, obj):
+    """Does origin hold this object at all (reachable or not)?"""
+    return subprocess.run(["git", f"--git-dir={origin}", "cat-file", "-e", obj], capture_output=True).returncode == 0
+
+
 WIP_BRANCH = f"wip/{TASK}"
 
 
@@ -375,8 +380,11 @@ def test_wip_clean_finish_with_its_own_unpushed_commit_goes_to_the_wip_branch_on
     host.supervise()
     body = run.session.posts[-1]
     assert body["type"] == "finished" and body["pushed"] == "wip" and body["wip_branch"] == WIP_BRANCH
-    assert og(origin, "rev-parse", WIP_BRANCH) == tip and og(origin, "rev-parse", "work") == before
-    assert "WIP" not in origin_log(origin, WIP_BRANCH)  # no WIP commit on top
+    assert og(origin, "rev-parse", "work") == before
+    # One squash commit carries the worker's tree; the worker's own commit stays in the clone, never pushed.
+    assert og(origin, "rev-parse", f"{WIP_BRANCH}^{{tree}}") == git(clone, "rev-parse", "HEAD^{tree}")
+    assert og(origin, "rev-parse", f"{WIP_BRANCH}^") == before
+    assert "worker commit" not in origin_log(origin, WIP_BRANCH) and not on_origin(origin, tip)
 
 
 def test_a_public_repository_keeps_the_salvage_local(wip):
@@ -410,6 +418,60 @@ def test_a_salvage_holding_a_secret_shape_is_refused(wip, content, reason):
     assert og(origin, "for-each-ref", "--format=%(refname) %(objectname)") == refs
     assert f"wip-refused" in host_log(host) and f"reason={reason}" in host_log(host)
     assert host.status_facts().wip_refused
+
+
+def test_a_secret_added_then_removed_in_the_workers_history_never_travels(wip):
+    """prox-manager 30119: the check once read only the net diff, while the push sent every commit, so a secret added
+    in one commit and removed in the next went out unseen. Now one squash commit goes out, and it has neither commit,
+    merges included."""
+    host, origin, clone, run = wip
+    secret = "token = " + "gh" + "p_" + "Z" * 36 + "\n"
+    (clone / "README.md").write_text(secret)
+    git(clone, "commit", "-q", "-am", "add it")
+    leaked = git(clone, "rev-parse", "HEAD")
+    leaked_blob = git(clone, "rev-parse", "HEAD:README.md")
+    git(clone, "switch", "-q", "-c", "side")
+    (clone / "side.txt").write_text("side\n")
+    git(clone, "add", "side.txt")
+    git(clone, "commit", "-q", "-m", "side")
+    git(clone, "switch", "-q", "work")
+    git(clone, "merge", "-q", "--no-ff", "-m", "merge side", "side")
+    (clone / "README.md").write_text("clean again\n")
+    git(clone, "commit", "-q", "-am", "remove it")
+    run.code = 1
+    host.supervise()
+    body = run.session.posts[-1]
+    assert body["pushed"] == "wip" and body["wip_branch"] == WIP_BRANCH
+    assert og(origin, "show", f"{WIP_BRANCH}:README.md") == "clean again"
+    assert og(origin, "show", f"{WIP_BRANCH}:side.txt") == "side"
+    assert not on_origin(origin, leaked) and not on_origin(origin, leaked_blob)
+    assert og(origin, "rev-list", "--count", f"work..{WIP_BRANCH}") == "1"
+
+
+@pytest.mark.parametrize("failing", ["commit-tree", "--numstat", "--boundary"])
+def test_a_failed_inspection_pushes_nothing_and_holds_the_clone(wip, monkeypatch, failing):
+    """prox-manager 30119: if any step of the check fails, nothing is pushed and the clone keeps its work, held."""
+    import workerhost.host as host_mod
+
+    host, origin, clone, run = wip
+    refs = og(origin, "for-each-ref", "--format=%(refname) %(objectname)")
+    (clone / "README.md").write_text("changed\n")
+    real = host_mod.subprocess.run
+
+    def run_(cmd, *a, **kw):
+        if isinstance(cmd, list) and failing in cmd[3:]:
+            return subprocess.CompletedProcess(cmd, 128, b"", b"fatal")
+        return real(cmd, *a, **kw)
+
+    monkeypatch.setattr(host_mod.subprocess, "run", run_)
+    run.code = 1
+    host.supervise()
+    monkeypatch.setattr(host_mod.subprocess, "run", real)
+    assert run.session.posts[-1]["pushed"] == "no"
+    assert og(origin, "for-each-ref", "--format=%(refname) %(objectname)") == refs
+    assert "reason=inspect-failed" in host_log(host)
+    assert "core14" in host.held_reasons()
+    assert "WIP (exit)" in git(clone, "log", "-1", "--format=%s")
 
 
 @pytest.mark.parametrize("branch", ["develop", "main", "master"])
@@ -550,9 +612,12 @@ def test_a_sweep_out_of_time_brings_the_next_one_forward(host, tmp_path, monkeyp
 
 # --- B-64 rule 5: is the repository private? ------------------------------------------------------------------------
 
-def _origin(url: str | None):
+def _origin(url: str | None, fetch_url: str = "https://github.com/u64a/private-one"):
+    """A git that answers the push URL with `url` and the fetch URL with something else: only the push URL counts."""
     def git(*args, timeout=60):
-        assert args == ("remote", "get-url", "origin")
+        if args == ("remote", "get-url", "origin"):
+            return subprocess.CompletedProcess(args, 0, fetch_url.encode() + b"\n", b"")
+        assert args == ("remote", "get-url", "--push", "origin")
         if url is None:
             return subprocess.CompletedProcess(args, 2, b"", b"no such remote")
         return subprocess.CompletedProcess(args, 0, url.encode() + b"\n", b"")
@@ -589,5 +654,25 @@ def test_an_origin_the_host_cannot_read_counts_as_public(host, url):
     assert host.repo_is_private(_origin(url)) is False
 
 
-def test_a_lan_forge_counts_as_private(host):
-    assert host.repo_is_private(_origin("https://git.lan/u64a/notes")) is True
+@pytest.mark.parametrize("url", ["https://git.lan/u64a/notes", "https://gitlab.com/u64a/notes"])
+def test_another_forge_counts_as_public(host, monkeypatch, url):
+    """prox-manager 30119: a LAN name is no proof of restricted access. Only GitHub's own "private" pushes."""
+    import workerhost.host as host_mod
+
+    monkeypatch.setattr(host_mod.subprocess, "run", lambda *a, **kw: pytest.fail("no one should be asked"))
+    assert host.repo_is_private(_origin(url)) is False
+
+
+def test_the_push_url_is_what_counts_not_the_fetch_url(host, monkeypatch):
+    """A clone whose fetch URL is private but whose push URL points elsewhere: the push destination decides."""
+    import workerhost.host as host_mod
+
+    asked = []
+
+    def run(cmd, **kw):
+        asked.append(cmd[2])
+        return subprocess.CompletedProcess(cmd, 0, b"false\n", b"")
+
+    monkeypatch.setattr(host_mod.subprocess, "run", run)
+    assert host.repo_is_private(_origin("https://github.com/someone/public-one")) is False
+    assert asked == ["repos/someone/public-one"]

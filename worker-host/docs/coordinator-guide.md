@@ -139,7 +139,7 @@ Every reply is kind `answer`, `reply_to` your task's seq, with `task_id` and the
 | `refuse` | not taken; `reason` (and `field`) say why: see below |
 | `started` | the worker is running: `worker`, `model`, `engine`, `project`, `repo_instructions` |
 | `warning` / `stalled` | 80 % of the time limit used / the worker's log has been silent for 45 minutes (it is not killed) |
-| `finished` / `failed` | the worker exited 0 / non-zero. `pushed` is `yes`, `no` or `wip`; for `wip`, see `wip_branch`: always `wip/<task_id>`, never the task's own branch, and only on a private repository. Also `minutes`, `engine` and `project`, and what it spent: `aic` (Copilot credits) for `ghcp`, `usd` and `by_model_usd` (Claude Code's own cost figures, never added to AIC) for `claude` |
+| `finished` / `failed` | the worker exited 0 / non-zero. `pushed` is `yes`, `no` or `wip`; for `wip`, see `wip_branch`: always `wip/<task_id>`, never the task's own branch, and only on a private GitHub repository; one squash commit, so the worker's own commits stay on the host. Also `minutes`, `engine` and `project`, and what it spent: `aic` (Copilot credits) for `ghcp`, `usd` and `by_model_usd` (Claude Code's own cost figures, never added to AIC) for `claude` |
 | `timed-out` | killed at the time limit (6 hours); its tracked changes were saved to `wip_branch` (`wip/<task_id>`, never the task's branch) if they could be |
 | `interrupted` | the host restarted mid-task; it resumes once, by itself, if it can |
 

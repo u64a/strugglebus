@@ -151,12 +151,17 @@ onto a reviewed pull request):
 3. **Tracked changes only** (`git add -u`, message `WIP (timeout): <worker> <task_id>`, or `WIP (exit)` for any
    other end, trailer `Worker-Host: wip`, as the host's own identity, `--no-verify`). An untracked file is never
    pushed; it stays in the clone, which is held. Untracked work alone is logged `wip-kept-local reason=untracked-only`.
-4. **Checked before any push:** a binary, more than 2 MB of diff, or a known secret shape in an added line (GitHub,
-   Anthropic and bus tokens, private keys, AWS keys) refuses the push: `wip-refused reason=<why>`, the commit stays
-   in the clone, and the host shows the problem `wip-refused` for a day.
-5. **Only to a private repository.** GitHub is asked (`gh api repos/<owner>/<repo>`, as the host's account); a
-   repository on another host is taken as a private LAN forge; anything unknown counts as public. On a public one the
-   salvage stays local: `wip-kept-local reason=public-repository`.
+4. **One squash commit, checked before any push.** What goes out is HEAD's tree as one new commit on a commit origin
+   already has, so no intermediate history travels and the diff checked is exactly what is sent (a secret added in one
+   commit and removed in the next would otherwise go out unseen). A binary, more than 2 MB of diff, or a known secret
+   shape in an added line (GitHub, Anthropic, bus and OpenBao tokens, a credential response's secret, a bearer header,
+   private keys, AWS keys) refuses the push, as does any step of the check failing: `wip-refused reason=<why>` (or
+   `inspect-failed`), the commits stay in the clone, which is held, and the host shows the problem `wip-refused`
+   for a day.
+5. **Only to a private GitHub repository.** GitHub is asked about the push URL (`git remote get-url --push`, then
+   `gh api repos/<owner>/<repo>` as the host's account). Anything not confirmed private counts as public, another
+   forge included (a LAN name is no proof of restricted access), and the salvage stays local:
+   `wip-kept-local reason=public-repository`.
 
 The push is never forced (120 s timeout, `--no-verify`). On `develop`, `main`, `master` or a detached HEAD
 nothing is committed, the envelope says `"pushed": "no"` and the host log has `wip-skipped reason=on-<branch>` (or

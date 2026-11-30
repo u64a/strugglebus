@@ -1430,19 +1430,18 @@ class Host:
             # A wip/ branch on a public repository is public too (rule 5): the commit stays in the clone, held.
             self.log("wip-kept-local", task_id=task_id, worker=worker, reason="public-repository", committed=committed)
             return {"pushed": "no"}
-        parent = git("rev-parse", "--verify", "--quiet", f"{commits[0]}^")
-        base = parent.stdout.decode("ascii", "replace").strip() if parent.returncode == 0 else salvage_mod.EMPTY_TREE
-        numstat = git("diff", "--numstat", base, "HEAD").stdout.decode("utf-8", "replace")
-        diff = git("diff", base, "HEAD").stdout.decode("utf-8", "replace")
-        refused = salvage_mod.refusal(numstat, diff)
+        # What goes out is ONE new commit: HEAD's tree on top of the last commit origin already has, so no intermediate
+        # history travels (a secret added in one commit and removed in the next would otherwise be pushed unseen;
+        # prox-manager 30119, u64-security 30120). Its diff from that base is exactly what the push sends, and that diff
+        # is what is checked (rule 4). Any step failing pushes nothing; the clone keeps its commits and is held.
+        squash, refused = self._squash_and_check(git, commits[0], task_id, worker, why)
         if refused:
-            # Checked before any push (rule 4): keep it local, and say so.
             self.log("wip-refused", task_id=task_id, worker=worker, reason=refused)
             self.st.data["wip_refused_at"] = time.time()
             return {"pushed": "no"}
         ref = salvage_mod.wip_ref(task_id)
         try:
-            push = git("push", "-q", "--no-verify", "origin", f"HEAD:{ref}", timeout=WIP_PUSH_TIMEOUT)
+            push = git("push", "-q", "--no-verify", "origin", f"{squash}:{ref}", timeout=WIP_PUSH_TIMEOUT)
             ok = push.returncode == 0
         except (OSError, subprocess.TimeoutExpired):
             ok = False
@@ -1453,16 +1452,43 @@ class Host:
         self.log("wip-pushed", task_id=task_id, worker=worker, branch=wip_branch, why=why, committed=committed)
         return {"pushed": "wip", "wip_branch": wip_branch}
 
+    def _squash_and_check(self, git, oldest: str, task_id: str, worker: str, why: str) -> tuple[str, str | None]:
+        """(the squash commit, why it must not be pushed or None). The squash is HEAD's tree on a commit origin already
+        has: a boundary of the unpushed history (or no parent, for a clone with nothing on origin). Never the parent of
+        some unpushed commit, which with a merge in the history can itself be unpushed, and would then travel."""
+        def out(r) -> str | None:
+            return r.stdout.decode("utf-8", "replace").strip() if r.returncode == 0 else None
+
+        listing = out(git("rev-list", "--boundary", "HEAD", "--not", "--remotes=origin"))
+        if listing is None or oldest not in listing.split():
+            return "", "inspect-failed"
+        boundary = [ln[1:] for ln in listing.split() if ln.startswith("-")]
+        base = boundary[0] if boundary else None
+        tree = out(git("rev-parse", "--verify", "HEAD^{tree}"))
+        if not tree:
+            return "", "inspect-failed"
+        message = f"WIP ({'timeout' if why == 'timeout' else 'exit'}): {worker} {task_id}\n\nWorker-Host: wip\n"
+        squash = out(git("commit-tree", "--no-gpg-sign", tree, *(("-p", base) if base else ()), "-m", message))
+        if not squash:
+            return "", "inspect-failed"
+        against = base or salvage_mod.EMPTY_TREE
+        flags = ("--no-color", "--no-ext-diff", "--no-textconv", "--no-renames")
+        numstat, diff = git("diff", *flags, "--numstat", against, squash), git("diff", *flags, against, squash)
+        if numstat.returncode != 0 or diff.returncode != 0:
+            return "", "inspect-failed"
+        return squash, salvage_mod.refusal(numstat.stdout.decode("utf-8", "replace"), diff.stdout.decode("utf-8", "replace"))
+
     def repo_is_private(self, git) -> bool:
-        """Is the clone's origin a private repository? GitHub is asked (gh, as the host's account); a LAN forge is taken
-        as private (it isn't on the internet). Anything unknown counts as public, so the salvage stays local."""
-        origin = git("remote", "get-url", "origin")
+        """Is where the salvage would be PUSHED a private GitHub repository? GitHub is asked (gh, as the host's
+        account). Anything else counts as public, so the salvage stays local: a repository on another host (a LAN
+        name is no proof of restricted access; prox-manager 30119), a push URL the host can't read, or no answer."""
+        origin = git("remote", "get-url", "--push", "origin")
         parsed = urls.repo_url(origin.stdout.decode("utf-8", "replace").strip()) if origin.returncode == 0 else None
         if not parsed:
             return False
         host, owner, repo = parsed
         if host != "github.com":
-            return True
+            return False
         try:
             r = subprocess.run([self.cfg.gh_exe, "api", f"repos/{owner}/{repo}", "--jq", ".private"], capture_output=True,
                                timeout=30, stdin=subprocess.DEVNULL)

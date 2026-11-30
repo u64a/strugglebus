@@ -24,6 +24,9 @@ def test_secret_shapes_in_added_lines_are_refused():
         "sb1" + "_" + "D" * 30,
         "-----BEGIN RSA " + "PRIVATE " + "KEY-----",
         "AKIA" + "E" * 16,
+        "hv" + "s." + "F" * 24,
+        '"credential_' + 'secret": "' + "G" * 20 + '"',
+        "Authorization: " + "Bearer " + "H" * 30,
     ]
     for s in shapes:
         assert salvage.refusal("1\t0\tf\n", f"+++ b/f\n+value = {s}\n") == "secret", s
