@@ -34,6 +34,8 @@ public partial class MainWindow
         ShowHostHeadings();
         ClaudeTokenHowTo.Text = ClaudeTokenLogic.HowToMake;
         ClaudeTokenClipboard.Text = ClaudeTokenLogic.ClearClipboard;
+        GitHubTokenHowTo.Text = GitHubTokenLogic.HowToMake;
+        GitHubTokenClipboard.Text = GitHubTokenLogic.ClearClipboard;
     }
 
     private void OnHostsPageShown()

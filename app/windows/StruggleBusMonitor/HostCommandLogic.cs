@@ -58,13 +58,24 @@ internal static partial class HostCommandLogic
     /// <summary>The verb that carries a Claude token sealed to the host (section 4a).</summary>
     public const string SignInClaude = "sign-in-claude";
 
+    /// <summary>The verb that carries a fine-grained GitHub token sealed to the host, for gh, git and Copilot.</summary>
+    public const string SignInGitHubToken = "sign-in-github-token";
+
     /// <summary>
     /// The verbs that carry a sealed token, each with exactly the fields it must carry, in order.
     /// A host refuses one with any field missing or added, so the app refuses it first.
     /// </summary>
     private static readonly Dictionary<string, string[]> SealedFields = new(StringComparer.Ordinal)
     {
-        [SignInClaude] = ["epk", "ct"]
+        [SignInClaude] = ["epk", "ct"],
+        [SignInGitHubToken] = ["epk", "ct"]
+    };
+
+    /// <summary>Each sealed verb's kind of token, for what the card says about the one this app last sent.</summary>
+    private static readonly Dictionary<string, SealedTokenKind> SealedKinds = new(StringComparer.Ordinal)
+    {
+        [SignInClaude] = ClaudeTokenLogic.Kind,
+        [SignInGitHubToken] = GitHubTokenLogic.Kind
     };
 
     public const string NeedsOperator = "Sending a command to a host needs operator access saved on this PC. Save it on Admin first.";
@@ -314,8 +325,8 @@ internal static partial class HostCommandLogic
     public static void Offer(HostCard card, bool operatorAccess, SignedHostCommand? signed, DateTimeOffset now)
     {
         card.CanCommand = operatorAccess && card.Channel.Length > 0;
-        card.CommandText = signed?.Command.Verb == SignInClaude
-            ? ClaudeTokenLogic.Progress(signed, card, now)
+        card.CommandText = signed is not null && SealedKinds.TryGetValue(signed.Command.Verb, out var kind)
+            ? SealedSignIn.Progress(kind, signed, card, now)
             : Progress(signed, card.LastCommand, now);
     }
 }

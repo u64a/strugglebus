@@ -4,7 +4,8 @@ using System.Windows;
 namespace StruggleBusMonitor;
 
 /// <summary>
-/// The Hosts page: give one worker host a Claude token. First the host's sign-in key, checked
+/// The Hosts page: give one worker host a Claude token (and, through the same steps, a GitHub
+/// token: MainWindow.GitHubToken.cs). First the host's sign-in key, checked
 /// against the pin or confirmed against the installer's printout; then the token, in a password
 /// box; then the question, the hardware key, the same checks as any command, Windows Hello and one
 /// post. The token is sealed to the host's key before it leaves the box's own memory as anything
@@ -30,14 +31,24 @@ public partial class MainWindow
     /// </summary>
     private async Task OpenClaudeTokenAsync(HostCard card)
     {
-        CloseClaudeToken();
-        if (!_api.HasOperatorGrant()) throw new InvalidOperationException(HostCommandLogic.NeedsOperator);
-        HostCommandLogic.RequireSealedSendable(card.Agent, ClaudeTokenLogic.Verb, card.Channel);
-        if (!await ConfirmHostKeyAsync(card)) return;
+        if (!await MayOpenTokenBoxAsync(card, ClaudeTokenLogic.Verb)) return;
         _tokenCard = card;
         ClaudeTokenHeading.Text = ClaudeTokenLogic.Heading(HostCommandLogic.HostLabel(card.Name, card.Agent));
         ClaudeTokenPanel.Visibility = Visibility.Visible;
         ClaudeTokenBox.Focus();
+    }
+
+    /// <summary>
+    /// Closes any token box, then refuses in words what would make sending impossible and checks
+    /// the host's key. False when the operator does not confirm the key: no box opens.
+    /// </summary>
+    private async Task<bool> MayOpenTokenBoxAsync(HostCard card, string verb)
+    {
+        CloseClaudeToken();
+        CloseGitHubToken();
+        if (!_api.HasOperatorGrant()) throw new InvalidOperationException(HostCommandLogic.NeedsOperator);
+        HostCommandLogic.RequireSealedSendable(card.Agent, verb, card.Channel);
+        return await ConfirmHostKeyAsync(card);
     }
 
     /// <summary>
@@ -73,11 +84,11 @@ public partial class MainWindow
     {
         if (_tokenCard is not { } card) return;
         byte[] token;
-        using (var secure = ClaudeTokenBox.SecurePassword) token = ClaudeTokenLogic.TokenBytes(secure);
+        using (var secure = ClaudeTokenBox.SecurePassword) token = SealedSignIn.TokenBytes(secure);
         CloseClaudeToken();
         try
         {
-            await SealAndSendAsync(card, token);
+            await SealAndSendAsync(ClaudeTokenLogic.Kind, card, token);
         }
         finally
         {
@@ -86,26 +97,26 @@ public partial class MainWindow
     }
 
     /// <summary>
-    /// The token's form, the pin again, the key and tool, then the question. Only after the Yes is
+    /// For either kind of token: the token's form, the pin again, the key and tool, then the question. Only after the Yes is
     /// a nonce made and the token sealed under it; the bytes are wiped as soon as they are sealed.
     /// </summary>
-    private async Task SealAndSendAsync(HostCard card, byte[] token)
+    private async Task SealAndSendAsync(SealedTokenKind kind, HostCard card, byte[] token)
     {
         SealedToken.RequireToken(token);
         var check = HostKeyPins.Check(card.AgentId, card.SignInKey, HostKeyPinStore.Load());
         if (check.State != HostKeyState.Pinned) throw new InvalidOperationException(HostKeyPins.NotConfirmed);
         var tool = _platform.HardwareSigningTool ?? throw new InvalidOperationException(HostCommandLogic.NoSigningTool);
         var key = KeyToUseHere() ?? throw new InvalidOperationException(HostCommandLogic.NoSigningKey);
-        if (!_platform.Confirm(this, ClaudeTokenLogic.Question(card.Name, card.Agent, card.Channel, key), ClaudeTokenLogic.Caption)) return;
+        if (!_platform.Confirm(this, SealedSignIn.Question(kind, card.Name, card.Agent, card.Channel, key), SealedSignIn.Caption(kind))) return;
 
         var nonce = HostCommandLogic.NewNonce();
-        var sealedSecret = SealedToken.Seal(token, check.Key, card.Agent, nonce, SealedToken.ClaudeInfo);
+        var sealedSecret = SealedToken.Seal(token, check.Key, card.Agent, nonce, kind.Info);
         CryptographicOperations.ZeroMemory(token);
-        var command = ClaudeTokenLogic.Compose(card, nonce, sealedSecret, DateTimeOffset.UtcNow);
+        var command = SealedSignIn.Compose(kind, card, nonce, sealedSecret, DateTimeOffset.UtcNow);
         var signature = (await TouchAsync(tool, key, command.Document, HostCommandLogic.Namespace, HostCommandLogic.NotSigned, HostCommandLogic.Changed)).Replace("\r\n", "\n");
         await VerifiedSignerAsync(command.Document, signature, HostCommandLogic.Purpose);
-        await RequireHelloAsync(ClaudeTokenLogic.HelloPrompt(command));
-        await PostHostCommandAsync(new SignedHostCommand(command, signature, Posted: false), ClaudeTokenLogic.NotSentText);
+        await RequireHelloAsync(SealedSignIn.HelloPrompt(kind, command));
+        await PostHostCommandAsync(new SignedHostCommand(command, signature, Posted: false), sent => SealedSignIn.NotSentText(kind, sent));
     }
 
     /// <summary>Empties the box and puts it away. After sending, after cancelling, and before it opens for another host.</summary>

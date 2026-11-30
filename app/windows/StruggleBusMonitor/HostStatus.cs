@@ -25,7 +25,8 @@ public sealed record HostStatus(
     long? FleetSerial,
     string ProblemText,
     IReadOnlyList<string> Warnings,
-    string ReleaseSource = "");
+    string ReleaseSource = "",
+    string ProblemCode = "");
 
 /// <summary>
 /// Reads a host's status out of untrusted message metadata. Anything missing or of the wrong type
@@ -84,7 +85,8 @@ internal static class HostStatusParser
             FleetSerial: Number(Property(status, "fleet"), "serial"),
             ProblemText: Text(Property(status, "problem"), "text"),
             Warnings: Items(status, "warnings").Select(Clean).Where(warning => warning.Length > 0).ToList(),
-            ReleaseSource: Text(Property(status, "release"), "source"));
+            ReleaseSource: Text(Property(status, "release"), "source"),
+            ProblemCode: Text(Property(status, "problem"), "code"));
     }
 
     private static string State(string state) => KnownStates.Contains(state) ? state : "unknown";
@@ -321,6 +323,7 @@ internal static class HostsLogic
         "not-dedicated" => "Warning: this host runs as a person's own Windows account, so its workers can reach everything that person can.",
         "isolation-weak" => "Warning: the host's account can change programs that other accounts run. Run the isolation check on that PC.",
         "claude-token-old" => ClaudeTokenLogic.OldWarning,
+        GitHubTokenLogic.ExpiringWarning => GitHubTokenLogic.ExpiringText,
         _ => $"Warning: {code}"
     };
 

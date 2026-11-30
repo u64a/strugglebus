@@ -426,8 +426,9 @@
                                 <TextBlock x:Name="HostsSummary" Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,8,0,0"/>
                                 <TextBlock Text="What each PC that runs agent workers last told the bus about itself, refreshed every half minute. Whether a host is reporting comes from the bus's own clock. Everything else is the host's own word." Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,4,0,14"/>
                             </StackPanel>
-                            <!-- The Claude token box: opened from a host's details once its sign-in key is confirmed. Never saved, logged or shown. -->
-                            <Border x:Name="ClaudeTokenPanel" Grid.Row="2" Style="{StaticResource Card}" Visibility="Collapsed">
+                            <!-- The token boxes: each opened from a host's details once its sign-in key is confirmed, one at a time. Never saved, logged or shown. -->
+                            <StackPanel Grid.Row="2">
+                            <Border x:Name="ClaudeTokenPanel" Style="{StaticResource Card}" Visibility="Collapsed">
                                 <StackPanel>
                                     <TextBlock x:Name="ClaudeTokenHeading" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap"/>
                                     <TextBlock x:Name="ClaudeTokenHowTo" Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,8,0,0"/>
@@ -440,6 +441,21 @@
                                     </WrapPanel>
                                 </StackPanel>
                             </Border>
+                            <Border x:Name="GitHubTokenPanel" Style="{StaticResource Card}" Visibility="Collapsed">
+                                <StackPanel>
+                                    <TextBlock x:Name="GitHubTokenHeading" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                                    <TextBlock x:Name="GitHubTokenHowTo" Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,8,0,0"/>
+                                    <Button x:Name="GitHubTokenPage" Content="Open GitHub's token page" Style="{StaticResource BtnOutline}" HorizontalAlignment="Left" Click="GitHubTokenPage_Click" Margin="0,10,0,0" ToolTip="Open GitHub's page for a new fine-grained token in your browser"/>
+                                    <TextBlock Text="GitHub token" Style="{StaticResource FieldLabel}" Margin="0,12,0,0"/>
+                                    <PasswordBox x:Name="GitHubTokenBox" AutomationProperties.Name="GitHub token" Margin="0,4,0,0"/>
+                                    <TextBlock x:Name="GitHubTokenClipboard" Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,6,0,0"/>
+                                    <WrapPanel Margin="0,12,0,0">
+                                        <Button x:Name="GitHubTokenSend" Content="Seal and send" Style="{StaticResource Btn}" Click="GitHubTokenSend_Click" Margin="0,0,8,0" ToolTip="Seal the token so only this host can open it, then sign and send it"/>
+                                        <Button x:Name="GitHubTokenCancel" Content="Cancel" Style="{StaticResource BtnOutline}" Click="GitHubTokenCancel_Click" ToolTip="Empty the box and send nothing"/>
+                                    </WrapPanel>
+                                </StackPanel>
+                            </Border>
+                            </StackPanel>
                             <Grid x:Name="HostsBody" Grid.Row="3">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*"/>
@@ -522,6 +538,7 @@
                                             <TextBlock Text="{Binding Seen}" Style="{StaticResource MutedUnlessEmpty}" TextWrapping="Wrap" Margin="0,8,0,0"/>
                                             <TextBlock Text="{Binding Tasks}" Style="{StaticResource TextUnlessEmpty}" FontSize="12" TextWrapping="Wrap" Margin="0,2,0,0"/>
                                             <TextBlock Text="{Binding Alerts}" Style="{StaticResource TextUnlessEmpty}" Foreground="{DynamicResource Warn}" FontSize="12" TextWrapping="Wrap" Margin="0,8,0,0"/>
+                                            <Button Content="Give this host a new GitHub token" Style="{StaticResource BtnOutline}" HorizontalAlignment="Left" Tag="{Binding}" Click="GitHubToken_Click" Margin="0,6,0,0" Visibility="{Binding ShowGitHubTokenRenew, Converter={StaticResource BoolToVisibility}}" ToolTip="Seal a new GitHub token so only this host can open it, and send it in a signed command."/>
                                             <TextBlock Text="WORKERS" Style="{StaticResource Label}" Margin="0,14,0,0" Visibility="{Binding HasReport, Converter={StaticResource BoolToVisibility}}"/>
                                             <TextBlock Text="{Binding Workers}" Style="{StaticResource TextUnlessEmpty}" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,4,0,0"/>
                                             <ItemsControl ItemsSource="{Binding WorkerBlocks}" Focusable="False" Margin="0,4,0,0">
@@ -570,6 +587,7 @@
                                                 <Button Content="Drain" CommandParameter="drain" Style="{StaticResource BtnOutline}" Tag="{Binding}" Click="HostCommand_Click" Margin="0,0,8,8" Visibility="{Binding ShowDrain, Converter={StaticResource BoolToVisibility}}" ToolTip="Sign a command for this host to take no new work and stay paused when its last worker ends."/>
                                                 <Button Content="Update" CommandParameter="update" Style="{StaticResource BtnOutline}" Tag="{Binding}" Click="HostCommand_Click" Margin="0,0,8,8" Visibility="{Binding ShowUpdate, Converter={StaticResource BoolToVisibility}}" ToolTip="Sign a command for this host to install the newest release signed by the project, once no worker is running."/>
                                                 <Button Content="Give this host a Claude token" Style="{StaticResource BtnOutline}" Tag="{Binding}" Click="ClaudeToken_Click" Margin="0,0,8,8" ToolTip="Seal a Claude token so only this host can open it, and send it in a signed command."/>
+                                                <Button Content="Give this host a GitHub token" Style="{StaticResource BtnOutline}" Tag="{Binding}" Click="GitHubToken_Click" Margin="0,0,8,8" ToolTip="Seal a fine-grained GitHub token so only this host can open it, and send it in a signed command. The host gives it to gh, git and Copilot."/>
                                             </WrapPanel>
                                         </StackPanel>
                                     </ScrollViewer>
