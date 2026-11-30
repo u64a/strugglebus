@@ -148,6 +148,107 @@ public sealed class RestoreKeyTests : IDisposable
         Assert.Equal("Restored 1 key: spare. Each is listed under Keys you already have; it signs nothing until you add it with Add this key.", RestoreKeyLogic.Summary(restored));
     }
 
+    /// <summary>The two names the tool really wrote, from the owner's security key on 2026-11-30: one this app made ("YubiKey-Gold"), one made by hand with no user.</summary>
+    private const string RealNamed = "597562694b65792d476f6c64000e2da8305271d673c11757dc46ef2ccf845be7";
+    private const string RealUnnamed = "bfc8a295fedb3ec52e5191e5da642f89db5dc9f8238781ae1fe4373689dcc4ee";
+
+    /// <summary>A 32-byte user id in the tool's hex: this text, then these bytes, then zeros to fill it.</summary>
+    private static string Id(string text, params byte[] then)
+    {
+        var id = new byte[32];
+        Encoding.ASCII.GetBytes(text).CopyTo(id, 0);
+        then.CopyTo(id, text.Length);
+        return Convert.ToHexStringLower(id);
+    }
+
+    public static TheoryData<string, string?, bool> ToolNames() => new()
+    {
+        { RealNamed, "YubiKey-Gold", true },
+        { RealUnnamed, "key-bfc8a295", false },
+        // A name with nothing after its zero byte.
+        { Id("YubiKey-Gold"), "YubiKey-Gold", true },
+        // A name and then non-zero bytes with no zero between: no name ends, so it has none.
+        { Id("YubiKey-Gold", [.. Enumerable.Repeat((byte)0xff, 20)]), "key-59756269", false },
+        // A real id whose text before the zero is not a name the app gives.
+        { Id("two words", 0, 0x11, 0x22), "key-74776f20", false },
+        { Id("ok", 0x80, 0), "key-6f6b8000", false },
+        { Id(string.Empty, 0, 0x5a), "key-005a0000", false },
+        // Text, as the tool writes it elsewhere, is the name as it stands.
+        { "spare", "spare", true },
+        { "two words", null, false },
+        // The tool writes hex in lower case only; upper case is not its id, and as text no 64-character name passes.
+        { RealNamed.ToUpperInvariant(), null, false },
+        { RealNamed[..63], null, false },
+        { RealNamed + "0", null, false },
+        // The tool drops zero bytes from the end of an id, so an unlucky id is shorter: they are put back.
+        { Id("YubiKey-Gold", [0, .. Enumerable.Repeat((byte)0x5a, 18)])[..62], "YubiKey-Gold", true },
+        { RealUnnamed[..62], "key-bfc8a295", false },
+        { RealNamed[..61], null, false },
+        { "597562694b65792d476f6c6400", "YubiKey-Gold", true },
+        { "6f6b8000000000000000000000", "key-6f6b8000", false },
+        // Hex no longer than a name may be a name typed as text, so it is read as one.
+        { "deadbeefdeadbeefdeadbeef", "deadbeefdeadbeefdeadbeef", true },
+        { "cafe", "cafe", true },
+        { string.Empty, null, false }
+    };
+
+    [Theory]
+    [MemberData(nameof(ToolNames))]
+    public void AKeysNameIsWorkedOutFromWhatTheToolWrote(string written, string? name, bool ownName)
+    {
+        var named = RestoreKeyLogic.NameFrom(written);
+
+        Assert.Equal(name, named?.Name);
+        if (named is null) return;
+        Assert.Equal(ownName, named.OwnName);
+        Assert.Null(NewKeyLogic.NameProblem(named.Name));
+    }
+
+    [Fact]
+    public async Task TheRealNamesAreRestoredOneUnderItsOwnNameAndOneUnderTheAppsName()
+    {
+        var restored = await Restore(Writes(0, [.. Pair(Prefix + RealNamed, PublicA), .. Pair(Prefix + RealUnnamed, PublicB)]));
+
+        Assert.Equal([new RestoredKey("YubiKey-Gold", RestoreResult.Restored), new RestoredKey("key-bfc8a295", RestoreResult.Restored, OwnName: false)], restored);
+        Assert.Equal(PublicA, File.ReadAllText(Path.Combine(Ssh, "id_ed25519_sk_strugglebus_YubiKey-Gold.pub")));
+        Assert.Equal("a key handle " + Prefix + RealUnnamed, File.ReadAllText(Path.Combine(Ssh, "id_ed25519_sk_strugglebus_key-bfc8a295")));
+        Assert.Equal(PublicB, File.ReadAllText(Path.Combine(Ssh, "id_ed25519_sk_strugglebus_key-bfc8a295.pub")));
+        Assert.Equal(4, Directory.EnumerateFiles(Ssh).Count());
+        Assert.True(WorkIsEmpty());
+        Assert.Equal(
+            "Restored 2 keys: YubiKey-Gold, key-bfc8a295. Each is listed under Keys you already have; it signs nothing until you add it with Add this key.\n" +
+            "Made without a name, so this app named the file after the start of the key's id: key-bfc8a295. To tell which key that is, use its fingerprint, shown in the list.",
+            RestoreKeyLogic.Summary(restored));
+    }
+
+    /// <summary>Two keys with no name whose ids start alike would get one name: the second is refused, never put over the first.</summary>
+    [Fact]
+    public async Task TwoUnnamedKeysWhoseIdsStartAlikeNeverShareAFile()
+    {
+        // Sorts after the real one, so the real one is read first.
+        var second = RealUnnamed[..8] + "ff" + RealUnnamed[10..];
+
+        var restored = await Restore(Writes(0, [.. Pair(Prefix + RealUnnamed, PublicA), .. Pair(Prefix + second, PublicB)]));
+
+        Assert.Equal([new RestoredKey("key-bfc8a295", RestoreResult.Restored, OwnName: false), new RestoredKey("key-bfc8a295", RestoreResult.NameTaken, OwnName: false)], restored);
+        Assert.Equal(PublicA, File.ReadAllText(Path.Combine(Ssh, "id_ed25519_sk_strugglebus_key-bfc8a295.pub")));
+        Assert.Equal("a key handle " + Prefix + RealUnnamed, File.ReadAllText(Path.Combine(Ssh, "id_ed25519_sk_strugglebus_key-bfc8a295")));
+        Assert.Equal(2, Directory.EnumerateFiles(Ssh).Count());
+        Assert.True(WorkIsEmpty());
+        Assert.Contains("A different key has this name: key-bfc8a295.", RestoreKeyLogic.Summary(restored));
+    }
+
+    /// <summary>A worked-out name changes nothing else: another application's key under a hex id is still not this app's, and a refused id is named as the tool wrote it.</summary>
+    [Fact]
+    public async Task AHexIdStillPassesEveryOtherCheck()
+    {
+        var restored = await Restore(Writes(0, [.. Pair(Prefix + RealNamed, PublicFile(42, "ssh:strugglebus-signing_x")), .. Pair(Prefix + RealUnnamed.ToUpperInvariant(), PublicA)]));
+
+        Assert.Equal([new RestoredKey("YubiKey-Gold", RestoreResult.NotThisApp), new RestoredKey(RealUnnamed.ToUpperInvariant(), RestoreResult.BadName)], restored.OrderBy(key => key.Result));
+        Assert.True(SshIsEmpty());
+        Assert.True(WorkIsEmpty());
+    }
+
     [Fact]
     public async Task TheSameKeyAlreadyHereIsLeftAlone()
     {

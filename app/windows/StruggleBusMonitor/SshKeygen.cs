@@ -295,22 +295,26 @@ internal static class SshKeygen
     /// <summary>Copies one of this app's pairs into .ssh, when it passes every check and its name is free.</summary>
     private static RestoredKey RestorePair(string publicFile, string sshFolder)
     {
-        var name = Path.GetFileNameWithoutExtension(publicFile)[RestoreKeyLogic.ToolPrefix.Length..];
-        if (PairProblem(name, publicFile) is { } problem) return new(name, problem);
-
-        var keyFile = Path.Combine(sshFolder, NewKeyLogic.FileName(name));
-        if (File.Exists(keyFile) || File.Exists(keyFile + ".pub"))
-        {
-            return new(name, HardwareLineOrNull(keyFile + ".pub") == HardwareLineOrNull(publicFile) ? RestoreResult.AlreadyHere : RestoreResult.NameTaken);
-        }
-
-        return new(name, CopyIn(publicFile, keyFile));
+        var written = Path.GetFileNameWithoutExtension(publicFile)[RestoreKeyLogic.ToolPrefix.Length..];
+        if (RestoreKeyLogic.NameFrom(written) is not { } named) return new(written, RestoreResult.BadName);
+        return PairProblem(publicFile) is { } problem ? new(named.Name, problem) : PlacePair(named, publicFile, sshFolder);
     }
 
-    /// <summary>Why one of this app's pairs is not restored, or null when it can be.</summary>
-    private static RestoreResult? PairProblem(string name, string publicFile)
+    /// <summary>The worked-out name is checked like any other: a different key already under it is never overwritten.</summary>
+    private static RestoredKey PlacePair(ToolName named, string publicFile, string sshFolder)
     {
-        if (NewKeyLogic.NameProblem(name) is not null) return RestoreResult.BadName;
+        var keyFile = Path.Combine(sshFolder, NewKeyLogic.FileName(named.Name));
+        if (File.Exists(keyFile) || File.Exists(keyFile + ".pub"))
+        {
+            return new(named.Name, HardwareLineOrNull(keyFile + ".pub") == HardwareLineOrNull(publicFile) ? RestoreResult.AlreadyHere : RestoreResult.NameTaken, named.OwnName);
+        }
+
+        return new(named.Name, CopyIn(publicFile, keyFile), named.OwnName);
+    }
+
+    /// <summary>Why one of this app's pairs, its name a good one, is not restored, or null when it can be.</summary>
+    private static RestoreResult? PairProblem(string publicFile)
+    {
         if (HardwareLineOrNull(publicFile) is null) return RestoreResult.NotAHardwareKey;
         // A file name could be another application's that ends in "_<name>"; the key itself says which it is.
         if (RestoreKeyLogic.ApplicationOf(File.ReadAllText(publicFile)) != NewKeyLogic.Application) return RestoreResult.NotThisApp;

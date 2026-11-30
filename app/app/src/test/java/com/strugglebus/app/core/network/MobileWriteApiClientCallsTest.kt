@@ -19,7 +19,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
-import org.junit.Ignore
 import org.junit.Test
 import java.io.IOException
 
@@ -380,13 +379,10 @@ class MobileWriteApiClientCallsTest {
     }
 
     /**
-     * MOBILE_API.md: "The client never automatically retries a write." But when a connection the
-     * client has used before drops after the bus has read the request, OkHttp (whose
-     * retryOnConnectionFailure is on in the pinned client too) sends the same POST again on a new
-     * connection. A spent confirmation or a repeated enrollment then turns a write that was
-     * applied into an apparent failure, or loses a secret shown once. Enable this when fixed.
+     * MOBILE_API.md: "The client never automatically retries a write." When a connection the
+     * client has used before drops after the bus has read the request, the POST is not sent
+     * again, and the failure says the app cannot tell whether the bus applied it.
      */
-    @Ignore("Found by B-78a: OkHttp resends a write when a pooled connection drops. Not fixed here; see the PR.")
     @Test
     fun aWriteIsNeverSentAgainWhenAReusedConnectionDrops() {
         bus.answer(200, applied)
@@ -397,5 +393,8 @@ class MobileWriteApiClientCallsTest {
 
         assertEquals("requests the bus received for two calls", 2, bus.requestCount)
         assertTrue(failure is IOException)
+        assertTrue(failure is WriteOutcomeUnknownException)
+        assertTrue(failure!!.message!!.contains("cannot tell whether the bus applied this"))
+        assertTrue(failure.message!!.contains("Refresh and check before trying again"))
     }
 }

@@ -18,6 +18,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.IOException
 
 class MobileWriteApiClient(
     moshi: Moshi,
@@ -272,11 +273,16 @@ class MobileWriteApiClient(
             .header("Accept", JSON_MEDIA_TYPE)
             .post(json.toRequestBody(JSON_MEDIA_TYPE.toMediaType()))
             .build()
-        return clientProvider.client(session.caDer, stream = false).newCall(request).execute().use { response ->
-            if (response.code != expectedStatus && response.code != alsoAccept) {
-                throw ApiException(errorDetails.of(response), response.code)
+        val response = try {
+            clientProvider.writeClient(session.caDer).newCall(request).execute()
+        } catch (failure: IOException) {
+            throw WriteOutcomeUnknownException(failure)
+        }
+        return response.use { completed ->
+            if (completed.code != expectedStatus && completed.code != alsoAccept) {
+                throw ApiException(errorDetails.of(completed), completed.code)
             }
-            parseBody(response, parser)
+            parseBody(completed, parser)
         }
     }
 
@@ -295,3 +301,13 @@ class MobileWriteApiClient(
         const val HUMAN_POST_PATH = "api/mobile/humans/messages"
     }
 }
+
+/**
+ * A write whose answer never arrived: the connection failed after the request may have reached
+ * the bus, so the app cannot tell whether the bus applied it. It is never sent again by itself.
+ */
+class WriteOutcomeUnknownException(cause: IOException) : IOException(
+    "The connection to the bus failed before it answered, so the app cannot tell whether the bus " +
+        "applied this. Refresh and check before trying again.",
+    cause,
+)

@@ -8,6 +8,7 @@ import com.strugglebus.app.core.model.BusMessage
 import com.strugglebus.app.core.model.HumanChannel
 import com.strugglebus.app.core.model.HumanMessageKind
 import com.strugglebus.app.core.network.ApiException
+import com.strugglebus.app.core.network.WriteOutcomeUnknownException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
@@ -198,6 +199,7 @@ class HumansViewModel(
 
     /** What to tell the operator about a failed post, and whether sending it again could work. */
     private fun failureOutcome(status: Int?, failure: Throwable): Pair<String, Boolean> = when (status) {
+        null -> unansweredDetail(failure) to true
         401 -> GRANT_REJECTED to true
         409 -> "The server already holds a different post with this ID. Discard it and write it again." to false
         413 -> "The message is too long for the server." to false
@@ -208,6 +210,13 @@ class HumansViewModel(
     /** The server's own reason for refusing the post, when it gave one. */
     private fun refusalDetail(failure: Throwable): String =
         failure.message?.takeIf(String::isNotBlank) ?: "The server refused this post."
+
+    /**
+     * No answer from the bus. When the post may have reached it, say so: a retry is safe, because
+     * it is sent with the same request ID and the bus will not post it twice.
+     */
+    private fun unansweredDetail(failure: Throwable): String =
+        if (failure is WriteOutcomeUnknownException) MAY_BE_POSTED else unreachableDetail(failure)
 
     /** The failure's message, unless it only repeats its cause, which says nothing to the operator. */
     private fun unreachableDetail(failure: Throwable): String =
@@ -225,6 +234,9 @@ class HumansViewModel(
         const val GRANT_MISSING =
             "Set up operator access on the ADMIN page before posting to #humans. " +
                 "If you set it up before this update, set it up once more to enable chat."
+        const val MAY_BE_POSTED =
+            "The connection failed before the server answered, so this may already be posted. " +
+                "Retry sends it with the same request ID, so it will not be posted twice."
         const val GRANT_REJECTED =
             "Operator access was revoked or replaced. Set it up again on the ADMIN page, then retry."
     }

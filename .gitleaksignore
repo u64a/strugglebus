@@ -8,3 +8,9 @@ f4b7f84984c81021a022dccce1725362d30288c8:app/windows/StruggleBusMonitor.Tests/Ho
 # The SHA-256 pin of contracts/fleet/compose/plain-key.sig (a made-up signature vector, since renamed
 # plain-ed25519.sig so the pin no longer reads like a key) in that commit of PR 74's branch. A digest, not a secret.
 887f7aa6f1a87b937a38964d5c54a7fe27921955:worker-host/tests/vectors.py:generic-api-key:24
+
+# (Pinned to the squash commit on main: a squash merge gives the lines a new commit and new numbers.)
+# Two expected summary sentences in PR 151's restore tests ("Restored 2 keys: YubiKey-Gold, ..."
+# and "...this name: key-bfc8a295."): key names after "keys:" read like a key to the generic rule. Text, not secrets.
+8431940225d7838e6f7214ed789265cea93d3732:app/windows/StruggleBusMonitor.Tests/RestoreKeyTests.cs:generic-api-key:219
+8431940225d7838e6f7214ed789265cea93d3732:app/windows/StruggleBusMonitor.Tests/RestoreKeyTests.cs:generic-api-key:238

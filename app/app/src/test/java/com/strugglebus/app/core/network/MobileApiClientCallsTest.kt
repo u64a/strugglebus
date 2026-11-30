@@ -14,7 +14,6 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
-import org.junit.Ignore
 import org.junit.Test
 import java.io.IOException
 import java.time.Instant
@@ -91,11 +90,7 @@ class MobileApiClientCallsTest {
         assertThrows(EnrollmentStrandedException::class.java) { runBlocking { client.redeem(enrollment, "r") } }
     }
 
-    /**
-     * MOBILE_API.md and STATE-2026-11.md record that a 409 (label taken) gets the same "token
-     * already used" message as a 401, which is wrong for 409. Enable this when that is fixed.
-     */
-    @Ignore("Known wrong (MOBILE_API.md, Redeem enrollment): 409 is told the token was used. Not fixed in B-78a.")
+    /** A 409 means the label is taken; the token was not spent, so it must not be called used. */
     @Test
     fun aTakenLabelIsNotDescribedAsAUsedToken() {
         bus.answer(409, """{"detail":"device label already exists"}""")
@@ -104,7 +99,34 @@ class MobileApiClientCallsTest {
             runBlocking { client.redeem(enrollment, "r") }
         }
 
-        assertFalse(failure.message!!.contains("already been used"))
+        val message = failure.message!!
+        assertFalse(message.contains("already been used"))
+        assertTrue(message.contains("A device with this label is already enrolled"))
+        assertTrue(message.contains("new enrollment with another label"))
+        assertTrue(message.contains("remove the old device first"))
+    }
+
+    @Test
+    fun anInvalidTokenIsStillDescribedAsUsed() {
+        bus.answer(401, """{"detail":"invalid token"}""")
+
+        val failure = assertThrows(EnrollmentStrandedException::class.java) {
+            runBlocking { client.redeem(enrollment, "r") }
+        }
+
+        assertTrue(failure.message!!.contains("already been used"))
+    }
+
+    /** Redemption is a write: it is never sent again, even when a reused connection drops. */
+    @Test
+    fun aRedemptionIsNeverSentAgainWhenAReusedConnectionDrops() {
+        bus.answer(200, """{"api_version":1,"server_time":"2030-01-01T00:00:00Z","state":"available"}""")
+        runBlocking { client.status(bus.session()) }
+        bus.dropConnection()
+
+        assertThrows(EnrollmentStrandedException::class.java) { runBlocking { client.redeem(enrollment, "r") } }
+
+        assertEquals("requests the bus received", 2, bus.requestCount)
     }
 
     @Test
@@ -195,6 +217,18 @@ class MobileApiClientCallsTest {
         bus.dropConnection()
 
         assertThrows(IOException::class.java) { runBlocking { client.status(bus.session()) } }
+    }
+
+    /** A read is safe to repeat, so OkHttp still sends it again when a reused connection drops. */
+    @Test
+    fun aReadIsSentAgainWhenAReusedConnectionDrops() {
+        bus.answer(200, """{"api_version":1,"server_time":"2030-01-01T00:00:00Z","state":"available"}""")
+        runBlocking { client.status(bus.session()) }
+        bus.dropConnection()
+        bus.answer(200, """{"api_version":1,"server_time":"2030-01-01T00:00:00Z","state":"frozen"}""")
+
+        assertEquals(BusStatus.FROZEN, runBlocking { client.status(bus.session()) })
+        assertEquals("requests the bus received", 3, bus.requestCount)
     }
 
     // ---- Snapshot ----
