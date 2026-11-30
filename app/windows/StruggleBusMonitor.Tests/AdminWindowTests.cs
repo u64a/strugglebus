@@ -36,6 +36,7 @@ public class AdminWindowTests(StaWindowAdminFixture sta)
     private static void ServeManagementLists(StaWindowAdminBus bus)
     {
         bus.On("GET /api/mobile/admin/agents", _ => StaWindowAdminBus.Ok(AgentsJson));
+        bus.On("POST /api/mobile/admin/agents", _ => StaWindowAdminBus.Ok(AgentsJson));
         bus.On("GET /api/mobile/admin/devices", _ => StaWindowAdminBus.Ok(DevicesJson));
         bus.On("GET /api/mobile/admin/service-principals", _ => StaWindowAdminBus.Ok(PrincipalsJson));
     }
@@ -59,6 +60,10 @@ public class AdminWindowTests(StaWindowAdminFixture sta)
             throw;
         }
     }
+
+    /// <summary>Every fetch of the agents list, by either route: the operator's POST or the plain GET.</summary>
+    private static List<BusRequest> AgentListRequests(StaWindowAdminScene scene) =>
+        [.. scene.Bus.RequestsTo("POST /api/mobile/admin/agents"), .. scene.Bus.RequestsTo("GET /api/mobile/admin/agents")];
 
     private static AdminNavItem NavItem(MainWindow window, AdminPlace place) =>
         ((System.Collections.IEnumerable)window.AdminNavList.ItemsSource).Cast<AdminNavItem>().Single(item => item.Place == place);
@@ -114,14 +119,15 @@ public class AdminWindowTests(StaWindowAdminFixture sta)
         var window = scene.Window;
 
         Assert.Equal(["prox-manager", "old-runner"], Rows(window.AdminAgentList).Select(row => row.Name));
-        Assert.Equal("2 agents, 1 no longer active.", window.AdminAgentsSummary.Text);
+        Assert.Equal("2 agents, 1 no longer active. 0 made by service principals, 2 enrolled by an operator.", window.AdminAgentsSummary.Text);
         Assert.Equal(["old-phone", "test-pc"], Rows(window.AdminDeviceList).Select(row => row.Name));
         Assert.Equal("2 devices.", window.AdminDevicesSummary.Text);
         Assert.Equal(["nightly-audit"], Rows(window.AdminSpnList).Select(row => row.Name));
         Assert.Equal("1 service principal.", window.AdminSpnSummary.Text);
         Assert.Equal(Visibility.Visible, window.AdminShowRetired.Visibility);
         Assert.Equal("Operator access is saved on this PC, protected for your Windows account. Saving again replaces it.", window.GrantStatusText.Text);
-        Assert.Equal("state=managed&limit=200", scene.Bus.RequestsTo("GET /api/mobile/admin/agents").Single().Query);
+        var list = AgentListRequests(scene).Single();
+        Assert.Equal(("POST", "state=managed&limit=200", "grant-secret"), (list.Method, list.Query, Text(Body(list), "grant_secret")));
     });
 
     [Fact]
@@ -334,7 +340,7 @@ public class AdminWindowTests(StaWindowAdminFixture sta)
         window.AdminAgentFilter.Text = "retired";
 
         Assert.Equal(["old-runner"], Rows(window.AdminAgentList).Select(row => row.Name));
-        Assert.Equal("1 of 2 agents match.", window.AdminAgentsSummary.Text);
+        Assert.Equal("1 of 2 agents match. Of all 2: 0 made by service principals, 2 enrolled by an operator.", window.AdminAgentsSummary.Text);
     });
 
     [Fact]
@@ -346,7 +352,7 @@ public class AdminWindowTests(StaWindowAdminFixture sta)
         window.AdminShowRetired.IsChecked = true;
         StaWindowAdminScene.Until(() => scene.Bus.RequestsTo("GET /api/mobile/admin/service-principals").Count == 2, "the lists to reload");
 
-        Assert.Equal("state=all&limit=200", scene.Bus.RequestsTo("GET /api/mobile/admin/agents")[^1].Query);
+        Assert.Equal("state=all&limit=200", scene.Bus.RequestsTo("POST /api/mobile/admin/agents")[^1].Query);
     });
 
     [Fact]
@@ -358,7 +364,7 @@ public class AdminWindowTests(StaWindowAdminFixture sta)
         Press(scene.Window.AdminReload_Click);
 
         Assert.Equal("No service principals. Create one on Enroll someone new.", scene.Window.AdminSpnSummary.Text);
-        Assert.Equal(2, scene.Bus.RequestsTo("GET /api/mobile/admin/agents").Count);
+        Assert.Equal(2, AgentListRequests(scene).Count);
     });
 
     [Fact]
@@ -383,7 +389,105 @@ public class AdminWindowTests(StaWindowAdminFixture sta)
             Assert.All(tabs, other => Assert.Equal(other.Panel == panel ? Visibility.Visible : Visibility.Collapsed, other.Panel.Visibility));
             Assert.Equal(sharesReason ? Visibility.Visible : Visibility.Collapsed, window.AdminReasonCard.Visibility);
         }
+        Assert.Single(AgentListRequests(scene));
+    });
+
+    // ---- Who created each agent --------------------------------------------------------------
+
+    private const string AgentsWithCreatorsJson = """
+        [{"id":"a1","name":"prox-manager","description":"","host":"pve1","state":"enabled","credential_epoch":3,"last_seen_at":null,
+          "actions":[],"creator_principal_type":"spn","creator_principal_id":"s1"},
+         {"id":"a2","name":"old-runner","description":"","host":"","state":"retired","credential_epoch":9,"last_seen_at":null,
+          "actions":[],"creator_principal_type":null,"creator_principal_id":null},
+         {"id":"a3","name":"desk-agent","description":"","host":"","state":"enabled","credential_epoch":1,"last_seen_at":null,
+          "actions":[],"creator_principal_type":"remote-admin","creator_principal_id":"device-1"}]
+        """;
+
+    private static (string Name, string CreatedBy, string Detail)[] Creators(MainWindow window) =>
+        Rows(window.AdminAgentList).Select(row => (row.Name, row.CreatedBy, row.CreatedByDetail)).ToArray();
+
+    [Fact]
+    public void WithOperatorAccessEachAgentSaysWhoCreatedIt() => sta.Run(() =>
+    {
+        using var scene = OpenAdmin(arrange: bus => bus.On("POST /api/mobile/admin/agents", _ => StaWindowAdminBus.Ok(AgentsWithCreatorsJson)));
+        var window = scene.Window;
+
+        Assert.Equal(
+            [("desk-agent", "Operator enrollment", "An operator enrolled this agent from another computer or device (remote admin)."),
+             ("prox-manager", "Service principal: nightly-audit", "The service principal nightly-audit created this agent. Its id is s1."),
+             ("old-runner", "Not recorded", "The bus holds no record of who created this agent.")],
+            Creators(window));
+        Assert.All(Rows(window.AdminAgentList), row => Assert.True(row.HasCreatedBy));
+        Assert.Equal("3 agents, 1 no longer active. 1 made by a service principal, 2 enrolled by an operator.", window.AdminAgentsSummary.Text);
+        Assert.Equal(Visibility.Visible, window.AdminCreatorFilter.Visibility);
+        Assert.Equal("2", NavItem(window, AdminPlace.Agents).Figure);
+        Assert.Empty(scene.Bus.RequestsTo("GET /api/mobile/admin/agents"));
+        Assert.Equal(string.Empty, scene.Notice);
+        Assert.DoesNotContain("grant-secret", window.AdminAgentsSummary.Text + string.Concat(Creators(window).Select(row => row.Detail)));
+
+        window.AdminAgentFilter.Text = "service principal";
+
+        Assert.Equal(["prox-manager"], Rows(window.AdminAgentList).Select(row => row.Name));
+    });
+
+    [Fact]
+    public void TheCreatorFilterCombinesWithTheFindBoxAndSaysHowManyAreShown() => sta.Run(() =>
+    {
+        using var scene = OpenAdmin(arrange: bus => bus.On("POST /api/mobile/admin/agents", _ => StaWindowAdminBus.Ok(AgentsWithCreatorsJson)));
+        var window = scene.Window;
+        Assert.Equal(["All", "Made by a service principal", "Enrolled by an operator"],
+            window.AdminCreatorFilter.Items.Cast<CreatorFilterChoice>().Select(choice => choice.Label));
+
+        window.AdminCreatorFilter.SelectedIndex = 1;
+
+        Assert.Equal(["prox-manager"], Rows(window.AdminAgentList).Select(row => row.Name));
+        Assert.Equal("1 of 3 agents match. Of all 3: 1 made by a service principal, 2 enrolled by an operator.", window.AdminAgentsSummary.Text);
+
+        window.AdminCreatorFilter.SelectedIndex = 2;
+
+        Assert.Equal(["desk-agent", "old-runner"], Rows(window.AdminAgentList).Select(row => row.Name));
+
+        window.AdminAgentFilter.Text = "operator";
+
+        Assert.Equal(["desk-agent"], Rows(window.AdminAgentList).Select(row => row.Name));
+
+        window.AdminCreatorFilter.SelectedIndex = 0;
+        window.AdminAgentFilter.Text = "nightly-audit";
+
+        Assert.Equal(["prox-manager"], Rows(window.AdminAgentList).Select(row => row.Name));
+    });
+
+    [Fact]
+    public void AnOlderBusIsAskedWithTheGetForTheRestOfTheSessionAndSaysSoOnce() => sta.Run(() =>
+    {
+        using var scene = OpenAdmin(arrange: bus => bus.On("POST /api/mobile/admin/agents", _ => StaWindowAdminBus.UnknownRoute()));
+        var window = scene.Window;
+
+        Assert.Equal("2 agents, 1 no longer active. Created by: Needs bus 0.2.79.", window.AdminAgentsSummary.Text);
+        Assert.Equal(Visibility.Collapsed, window.AdminCreatorFilter.Visibility);
+        Assert.All(Rows(window.AdminAgentList), row => Assert.False(row.HasCreatedBy));
+        Assert.Equal(["prox-manager", "old-runner"], Rows(window.AdminAgentList).Select(row => row.Name));
+        Assert.Equal(string.Empty, scene.Notice);
+
+        Press(window.AdminReload_Click);
+
+        Assert.Single(scene.Bus.RequestsTo("POST /api/mobile/admin/agents"));
+        Assert.Equal(2, scene.Bus.RequestsTo("GET /api/mobile/admin/agents").Count);
+        Assert.Equal("2 agents, 1 no longer active. Created by: Needs bus 0.2.79.", window.AdminAgentsSummary.Text);
+        Assert.Equal(string.Empty, scene.Notice);
+    });
+
+    [Fact]
+    public void WithoutOperatorAccessTheGetIsUsedAndNoCreatorIsShown() => sta.Run(() =>
+    {
+        using var scene = OpenAdmin(withGrant: false);
+        var window = scene.Window;
+
+        Assert.Empty(scene.Bus.RequestsTo("POST /api/mobile/admin/agents"));
         Assert.Single(scene.Bus.RequestsTo("GET /api/mobile/admin/agents"));
+        Assert.All(Rows(window.AdminAgentList), row => Assert.Equal((false, ""), (row.HasCreatedBy, row.CreatedBy)));
+        Assert.Equal("2 agents, 1 no longer active.", window.AdminAgentsSummary.Text);
+        Assert.Equal(Visibility.Collapsed, window.AdminCreatorFilter.Visibility);
     });
 
     // ---- The list down the side ---------------------------------------------------------------
@@ -489,7 +593,7 @@ public class AdminWindowTests(StaWindowAdminFixture sta)
         Assert.Equal("prox-manager: Done.", window.AdminResult.Text);
         Assert.Equal(Visibility.Visible, window.AdminResultPanel.Visibility);
         Assert.Equal(Visibility.Collapsed, window.EnrollResultPanel.Visibility);
-        Assert.Equal(2, scene.Bus.RequestsTo("GET /api/mobile/admin/agents").Count);
+        Assert.Equal(2, AgentListRequests(scene).Count);
     });
 
     [Fact]
@@ -585,7 +689,7 @@ public class AdminWindowTests(StaWindowAdminFixture sta)
         Press(window, ActionOn(window.AdminAgentList, "prox-manager", "block"));
 
         Assert.Equal("prox-manager changed before this ran, so nothing was done. The list has been reloaded.", scene.Notice);
-        Assert.Equal(2, scene.Bus.RequestsTo("GET /api/mobile/admin/agents").Count);
+        Assert.Equal(2, AgentListRequests(scene).Count);
         Assert.Equal(Visibility.Collapsed, window.AdminResultPanel.Visibility);
     });
 
@@ -600,7 +704,7 @@ public class AdminWindowTests(StaWindowAdminFixture sta)
         Press(window, ActionOn(window.AdminAgentList, "prox-manager", "block"));
 
         Assert.Equal("StruggleBus said: Operator grant was revoked.", scene.Notice);
-        Assert.Single(scene.Bus.RequestsTo("GET /api/mobile/admin/agents"));
+        Assert.Single(AgentListRequests(scene));
     });
 
     [Fact]

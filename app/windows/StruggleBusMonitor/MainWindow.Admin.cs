@@ -25,9 +25,14 @@ public partial class MainWindow
     private IReadOnlyList<AdminRow> _adminAgentMatches = [];
     private int _adminAgentsShowing = AdminFlow.AgentPageSize;
 
+    /// <summary>Whether the agents listed say who created each one; when the bus is too old, the summary says so once.</summary>
+    private CreatorsKnown _adminCreators = CreatorsKnown.NoOperatorAccess;
+
     private void InitializeAdmin()
     {
         AdminAgentList.ItemsSource = _adminAgents;
+        AdminCreatorFilter.ItemsSource = AgentCreatorLogic.FilterChoices;
+        AdminCreatorFilter.SelectedIndex = 0;
         AdminDeviceList.ItemsSource = _adminDevices;
         AdminSpnList.ItemsSource = _adminServicePrincipals;
         AdminHostList.ItemsSource = _adminHosts;
@@ -264,6 +269,16 @@ public partial class MainWindow
         ApplyAdminAgentFilter();
     }
 
+    private void AdminCreatorFilter_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!_ready) return;
+        _adminAgentsShowing = AdminFlow.AgentPageSize;
+        ApplyAdminAgentFilter();
+    }
+
+    private CreatorFilter SelectedCreatorFilter =>
+        AdminCreatorFilter.SelectedItem is CreatorFilterChoice choice ? choice.Filter : CreatorFilter.All;
+
     internal void AdminAgentsMore_Click(object sender, RoutedEventArgs e)
     {
         _adminAgentsShowing += AdminFlow.AgentPageSize;
@@ -278,10 +293,13 @@ public partial class MainWindow
         List<AdminRow> principals;
         try
         {
-            var agents = await _api.GetManagedAgentsAsync(AdminShowRetired.IsChecked == true, CancellationToken.None);
+            var agents = await _api.GetManagedAgentsWithCreatorsAsync(AdminShowRetired.IsChecked == true, _api.HasOperatorGrant(), CancellationToken.None);
             devices = (await _api.GetManagedDevicesAsync(CancellationToken.None)).Select(device => AdminLogic.DeviceRow(device, now)).ToList();
-            principals = (await _api.GetManagedServicePrincipalsAsync(CancellationToken.None)).Select(AdminLogic.ServicePrincipalRow).ToList();
-            _adminAgentRows = agents.Select(agent => AdminLogic.AgentRow(agent, now)).ToList();
+            var managedPrincipals = await _api.GetManagedServicePrincipalsAsync(CancellationToken.None);
+            principals = managedPrincipals.Select(AdminLogic.ServicePrincipalRow).ToList();
+            var principalNames = AgentCreatorLogic.PrincipalNames(managedPrincipals);
+            _adminAgentRows = agents.Agents.Select(agent => AdminLogic.AgentRow(agent, now, principalNames)).ToList();
+            _adminCreators = agents.Creators;
             _adminLegacy = false;
         }
         catch (BusApiException error) when (AdminFlow.IsLegacyBus(error))
@@ -307,8 +325,9 @@ public partial class MainWindow
 
     private void ApplyAdminAgentFilter()
     {
-        _adminAgentMatches = AdminLogic.Filter(_adminAgentRows, AdminAgentFilter.Text);
-        AdminAgentsSummary.Text = AdminFlow.AgentsSummary(_adminLegacy, _adminAgentMatches.Count, _adminAgentRows);
+        var showFilter = AgentCreatorLogic.ShowFilter(_adminLegacy, _adminCreators);
+        AdminCreatorFilter.Visibility = VisibleWhen(showFilter);
+        _adminAgentMatches = AgentCreatorLogic.Filter(_adminAgentRows, AdminAgentFilter.Text, SelectedCreatorFilter, showFilter ? _adminCreators : CreatorsKnown.NoOperatorAccess);
         ShowAdminAgentPage();
     }
 
@@ -323,6 +342,7 @@ public partial class MainWindow
         var more = AdminFlow.MoreAgentsLabel(_adminAgents.Count, _adminAgentMatches.Count);
         AdminAgentsMore.Content = more;
         AdminAgentsMore.Visibility = VisibleWhen(more is not null);
+        AdminAgentsSummary.Text = AgentCreatorLogic.AgentsSummary(_adminLegacy, _adminCreators, _adminAgentRows, _adminAgentMatches.Count, _adminAgents.Count);
     }
 
     private static void Replace(ObservableCollection<AdminRow> target, IEnumerable<AdminRow> rows)

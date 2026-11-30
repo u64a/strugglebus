@@ -78,7 +78,7 @@ drop-down above the panel.
 
 | Group | Place | What you do there |
 | --- | --- | --- |
-| Who is on the bus | **Agents** | Block, unblock, retire |
+| Who is on the bus | **Agents** | Block, unblock, retire; see who created each agent (with operator access saved, on bus 0.2.79 or later) |
 | | **Devices** | Revoke a device. Revoking this PC signs it out. |
 | | **Service principals** | Block, unblock, rotate the secret, revoke |
 | | **Enroll someone new** | Create an onboarding package for an agent, a device enrollment, or a service principal. Shown once and never saved. |
