@@ -26,7 +26,8 @@ public sealed record HostSnapshot(
     string Pwsh,
     string UpdateVersion,
     string UpdateWhen,
-    IReadOnlyList<KeyValuePair<string, int>> Tasks);
+    IReadOnlyList<KeyValuePair<string, int>> Tasks,
+    HostLastCommand? LastCommand = null);
 
 /// <summary>One marked host as the bus knows it. <see cref="Snapshot"/> is null until it has reported.</summary>
 public sealed record HostReport(string AgentId, string Agent, DateTimeOffset? ReceivedAt, HostSnapshot? Snapshot);
@@ -71,8 +72,17 @@ internal static class HostsParser
             Pwsh: HostStatusParser.Text(snapshot, "pwsh"),
             UpdateVersion: HostStatusParser.Text(update, "version"),
             UpdateWhen: HostStatusParser.Text(update, "when"),
-            Tasks: Tasks(HostStatusParser.Property(snapshot, "tasks")));
+            Tasks: Tasks(HostStatusParser.Property(snapshot, "tasks")),
+            LastCommand: LastCommand(HostStatusParser.Property(snapshot, "last_command")));
     }
+
+    /// <summary>The host's word on the last signed command it read, or null when it has read none.</summary>
+    private static HostLastCommand? LastCommand(JsonElement? command) =>
+        command is { ValueKind: JsonValueKind.Object }
+            ? new HostLastCommand(
+                HostStatusParser.Text(command, "nonce"), HostStatusParser.Text(command, "verb"),
+                HostStatusParser.Text(command, "result"), HostStatusParser.Text(command, "reason"))
+            : null;
 
     private static HostWorker Worker(JsonElement worker) => new(
         HostStatusParser.Text(worker, "slot"),
@@ -142,6 +152,31 @@ public sealed class HostCard
     public PointCollection CpuLine { get; set; } = HostsPageLogic.NoLine;
     public bool HasHistory { get; set; }
     public string HistoryLabel { get; set; } = string.Empty;
+
+    /// <summary>The host's own bus name: what a signed command names.</summary>
+    public string Agent { get; init; } = string.Empty;
+
+    /// <summary>The host's own channel, where its commands are carried. Reported only with operator access.</summary>
+    public string Channel { get; init; } = string.Empty;
+
+    /// <summary>The state the host reported, as <see cref="HostStatusParser"/> knows it; empty before any report.</summary>
+    public string State { get; init; } = string.Empty;
+
+    /// <summary>The host's word on the last command it read. Shown only for a command this app sent.</summary>
+    public HostLastCommand? LastCommand { get; init; }
+
+    /// <summary>Set by the window: operator access is saved and the host reported a channel.</summary>
+    public bool CanCommand { get; set; }
+
+    /// <summary>What became of the command this app last sent to the host. Empty when it sent none.</summary>
+    public string CommandText { get; set; } = string.Empty;
+    public bool HasCommandText => CommandText.Length > 0;
+
+    // Only the buttons that apply: Resume for a paused host, Pause otherwise; no Drain while it drains or is paused.
+    public bool ShowPause => CanCommand && State != "paused";
+    public bool ShowResume => CanCommand && State == "paused";
+    public bool ShowDrain => CanCommand && State is not ("paused" or "draining");
+    public bool ShowUpdate => CanCommand;
 }
 
 /// <summary>Pure decisions for the Hosts page, kept apart from the window so they can be tested.</summary>
@@ -174,7 +209,8 @@ internal static class HostsPageLogic
             Name = Name(report),
             StateLabel = label,
             Tone = tone,
-            Seen = Seen(report.ReceivedAt, now)
+            Seen = Seen(report.ReceivedAt, now),
+            Agent = report.Agent
         };
         return report.Snapshot is { } snapshot ? Filled(card, snapshot) : card;
     }
@@ -187,6 +223,10 @@ internal static class HostsPageLogic
         StateLabel = card.StateLabel,
         Tone = card.Tone,
         Seen = card.Seen,
+        Agent = card.Agent,
+        Channel = snapshot.Channel,
+        State = snapshot.Basic.State,
+        LastCommand = snapshot.LastCommand,
         // A host that has stopped reporting is not known to be doing this now.
         Workers = (card.Tone == "Off" ? "When it last reported: " : string.Empty) + $"{snapshot.Basic.Busy} of {snapshot.Basic.Max} workers busy",
         Running = string.Join(Environment.NewLine, snapshot.Running.Select(WorkerLine)),
