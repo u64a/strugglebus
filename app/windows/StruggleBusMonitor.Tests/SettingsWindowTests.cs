@@ -476,4 +476,112 @@ public class SettingsWindowTests(StaWindowAdminFixture sta)
         Assert.Equal("Connected to the bus.", log[1]);
         Assert.Equal("limit=1", scene.Bus.RequestsTo("GET /api/mobile/admin/logs").Single().Query);
     });
+
+    // ---- Layout: the tabs stay clear of the page, and cards have room top and bottom (B-99) --------
+
+    /// <summary>Where an element is drawn, in the Settings page's own coordinates.</summary>
+    private static Rect Bounds(FrameworkElement element, MainWindow window) =>
+        element.TransformToAncestor(window.SettingsPage).TransformBounds(new Rect(element.RenderSize));
+
+    /// <summary>
+    /// Shows the window where no screen is, then sizes the Settings page as it is in a window this
+    /// big: less the window's own frame, the navigation rail (76) and the header (52). Windows keeps
+    /// a window within the screen, which on a test machine may be smaller, so the page is sized, not the window.
+    /// </summary>
+    private static void ShowAt(MainWindow window, double width, double height)
+    {
+        (window.WindowStartupLocation, window.Left, window.Top) = (WindowStartupLocation.Manual, -20000, -20000);
+        (window.ShowActivated, window.ShowInTaskbar) = (false, false);
+        window.Show();
+        StaWindowAdminFixture.Drain();
+        window.UpdateLayout();
+        var inside = (FrameworkElement)window.Content;
+        (window.SettingsPage.Width, window.SettingsPage.Height) =
+            (width - (window.ActualWidth - inside.ActualWidth) - 76, height - (window.ActualHeight - inside.ActualHeight) - 52);
+        window.UpdateLayout();
+        Assert.Equal(window.SettingsPage.Height, window.SettingsGeneralPanel.ActualHeight + window.SettingsTabHeader.ActualHeight, 1);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void TheTabStripSitsClearAboveTheScrollingPage(bool smallest) => sta.Run(() =>
+    {
+        using var scene = new StaWindowAdminScene().Enroll().Open();
+        var window = scene.Window;
+        window.SettingsNav.IsChecked = true;
+        window.SettingsTabGeneral.IsChecked = true;
+        // The smallest the window can be, or the size it opens at.
+        if (smallest) ShowAt(window, window.MinWidth, window.MinHeight);
+        else ShowAt(window, 1280, 820);
+
+        var strip = Bounds(window.SettingsTabStrip, window);
+        var heading = Bounds(window.SettingsGeneralHeading, window);
+        var body = Bounds(window.SettingsGeneralPanel, window);
+        Assert.True(strip.Height > 0 && body.Height > 0, "the page is laid out");
+
+        // The tabs are outside the scrolling area, with a clear gap of 8 to 12 under them.
+        Assert.False(strip.IntersectsWith(body), $"the tabs {strip} overlap the scrolling area {body}");
+        Assert.InRange(body.Top - strip.Bottom, 8, 12);
+        // Unscrolled, the whole heading is below the tabs and inside the scrolling area.
+        Assert.True(heading.Top >= strip.Bottom, $"the heading {heading} reaches up under the tabs {strip}");
+        Assert.True(body.Contains(heading), $"the heading {heading} is not wholly inside the scrolling area {body}");
+
+        // Scrolled, the page moves inside the scrolling area, which clips it at its own top edge:
+        // nothing is drawn at or above the tabs.
+        Assert.True(window.SettingsGeneralPanel.ScrollableHeight > 0, "the page is long enough to scroll");
+        window.SettingsGeneralPanel.ScrollToVerticalOffset(window.SettingsGeneralPanel.ScrollableHeight / 2);
+        window.UpdateLayout();
+        Assert.True(window.SettingsGeneralPanel.VerticalOffset > 0);
+        var scrolled = Bounds(window.SettingsGeneralPanel, window);
+        Assert.Equal(body, scrolled);
+        Assert.False(Bounds(window.SettingsTabStrip, window).IntersectsWith(scrolled));
+        // A scroll content presenter clips its content to its own bounds: the page's top has moved
+        // above it and is cut there, 8 or more below the tabs.
+        var viewport = Assert.IsAssignableFrom<ScrollContentPresenter>(
+            window.SettingsGeneralPanel.Template.FindName("PART_ScrollContentPresenter", window.SettingsGeneralPanel));
+        var clip = Bounds(viewport, window);
+        Assert.True(Bounds(window.SettingsGeneralHeading, window).Top < clip.Top, "the heading has scrolled up out of view");
+        Assert.True(clip.Top >= strip.Bottom + 8, $"what is scrolled is cut at {clip.Top}, not clear of the tabs at {strip.Bottom}");
+
+        // The other two tabs start below the same gap.
+        window.SettingsTabAppearance.IsChecked = true;
+        window.UpdateLayout();
+        Assert.InRange(Bounds(window.SettingsAppearancePanel, window).Top - strip.Bottom, 8, 12);
+        window.SettingsTabLogs.IsChecked = true;
+        window.UpdateLayout();
+        Assert.True(Bounds(window.SettingsLogsPanel, window).Top >= strip.Bottom + 8, "the logs start clear of the tabs");
+    });
+
+    private static bool RoomTopAndBottom(Thickness padding) =>
+        Math.Min(padding.Top, padding.Bottom) >= Math.Max(padding.Left, padding.Right);
+
+    [Fact]
+    public void CardsHaveAsMuchRoomTopAndBottomAsAtTheSides() => sta.Run(() =>
+    {
+        using var scene = new StaWindowAdminScene().Open();
+        var window = scene.Window;
+
+        var card = (Style)window.FindResource("Card");
+        var padding = (Thickness)card.Setters.OfType<Setter>().Single(setter => setter.Property == Border.PaddingProperty).Value;
+        Assert.True(padding.Left > 0, "the shared card style has padding");
+        Assert.True(RoomTopAndBottom(padding), $"the shared card style's padding {padding} is tighter top or bottom than at the sides");
+
+        // A card that sets its own padding keeps to the same rule. Padding 0 means the card's
+        // content brings its own margins (a list that runs to the card's edges).
+        var cards = Logical<Border>(window).Where(border => border.Style == card).ToList();
+        Assert.Contains(window.AdminReasonCard, cards);
+        var tight = cards.Where(border => border.Padding != new Thickness(0) && !RoomTopAndBottom(border.Padding))
+            .Select(border => $"{border.Name} {border.Padding}").ToList();
+        Assert.Empty(tight);
+    });
+
+    private static IEnumerable<T> Logical<T>(DependencyObject root) where T : DependencyObject
+    {
+        foreach (var child in LogicalTreeHelper.GetChildren(root).OfType<DependencyObject>())
+        {
+            if (child is T found) yield return found;
+            foreach (var deeper in Logical<T>(child)) yield return deeper;
+        }
+    }
 }

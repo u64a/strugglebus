@@ -91,6 +91,8 @@
         <Setter Property="Padding" Value="6,0"/>
         <Setter Property="VerticalAlignment" Value="Center"/>
     </Style>
+    <!-- Every card and panel: top and bottom padding never less than the sides, so no text sits close to an edge.
+         A card that sets its own padding keeps to the same rule (SettingsWindowTests checks both). -->
     <Style x:Key="Card" TargetType="Border">
         <Setter Property="Background" Value="{DynamicResource S1}"/>
         <Setter Property="BorderBrush" Value="{DynamicResource Line}"/>
