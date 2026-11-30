@@ -6,12 +6,13 @@ import androidx.biometric.BiometricPrompt
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -28,6 +29,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -40,6 +42,7 @@ import com.strugglebus.app.core.model.OperatorAction
 import com.strugglebus.app.ui.theme.RetroAmber
 import com.strugglebus.app.ui.theme.RetroRed
 import com.strugglebus.app.ui.theme.RetroTealMuted
+import java.time.Instant
 
 @Composable
 fun AdminScreen(
@@ -62,71 +65,94 @@ fun AdminScreen(
         if (state.deviceRevoked) onDeviceRevoked()
     }
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
+    val search = remember(state.agents, state.agentQuery) {
+        AgentSearch.search(state.agents, state.agentQuery)
+    }
+    val now = remember(state.agents) { Instant.now() }
+
+    // One lazy list for the whole tab: a lazy list cannot sit inside a scrolling column.
+    LazyColumn(
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text("OPERATOR CONTROLS", style = MaterialTheme.typography.headlineSmall, color = RetroAmber)
-        Text(
-            "Every write is bound to an exact target, reviewed, and authorized with this phone's biometric or screen lock.",
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-
-        if (state.isFrozen) {
-            AdminPanel(
-                "FROZEN — monitoring and existing operator controls remain available. New operator grants cannot be created.",
-                error = true,
+        item { Text("OPERATOR CONTROLS", style = MaterialTheme.typography.headlineSmall, color = RetroAmber) }
+        item {
+            Text(
+                "Every write is bound to an exact target, reviewed, and authorized with this phone's biometric or screen lock.",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        state.error?.let { AdminPanel(it, error = true) }
-        state.detail?.let { AdminPanel(it, error = false) }
 
-        Surface(
-            color = MaterialTheme.colorScheme.surface,
-            shape = MaterialTheme.shapes.medium,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("OPERATOR GRANT", style = MaterialTheme.typography.labelLarge, color = RetroAmber)
-                Text(
-                    if (state.grantConfigured) "Configured and protected by Android Keystore"
-                    else "Not configured — write actions are unavailable",
+        if (state.isFrozen) {
+            item {
+                AdminPanel(
+                    "FROZEN — monitoring and existing operator controls remain available. New operator grants cannot be created.",
+                    error = true,
                 )
-                if (!state.grantConfigured) {
-                    Button(
-                        enabled = !state.loading && !state.isFrozen,
-                        onClick = { showGrantSetup = true },
-                    ) { Text("SET UP OPERATOR ACCESS") }
+            }
+        }
+        state.error?.let { item { AdminPanel(it, error = true) } }
+        state.detail?.let { item { AdminPanel(it, error = false) } }
+
+        item {
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                shape = MaterialTheme.shapes.medium,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("OPERATOR GRANT", style = MaterialTheme.typography.labelLarge, color = RetroAmber)
+                    Text(
+                        if (state.grantConfigured) "Configured and protected by Android Keystore"
+                        else "Not configured — write actions are unavailable",
+                    )
+                    if (!state.grantConfigured) {
+                        Button(
+                            enabled = !state.loading && !state.isFrozen,
+                            onClick = { showGrantSetup = true },
+                        ) { Text("SET UP OPERATOR ACCESS") }
+                    }
                 }
             }
         }
 
-        EnrollSection(viewModel, state)
+        item { EnrollSection(viewModel, state) }
 
-        Text("BUS CONTAINMENT", style = MaterialTheme.typography.labelLarge, color = RetroAmber)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(
-                enabled = state.grantConfigured && !state.loading && !state.isFrozen,
-                onClick = {
-                    viewModel.requestAction(OperatorAction.ACTIVATE_FREEZE, GLOBAL_TARGET_ID)
-                },
-            ) { Text("ACTIVATE FREEZE") }
-            OutlinedButton(
-                enabled = state.grantConfigured && !state.loading && state.isFrozen,
-                onClick = {
-                    viewModel.requestAction(OperatorAction.CLEAR_FREEZE, GLOBAL_TARGET_ID)
-                },
-            ) { Text("CLEAR FREEZE") }
+        item { Text("BUS CONTAINMENT", style = MaterialTheme.typography.labelLarge, color = RetroAmber) }
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    enabled = state.grantConfigured && !state.loading && !state.isFrozen,
+                    onClick = {
+                        viewModel.requestAction(OperatorAction.ACTIVATE_FREEZE, GLOBAL_TARGET_ID)
+                    },
+                ) { Text("ACTIVATE FREEZE") }
+                OutlinedButton(
+                    enabled = state.grantConfigured && !state.loading && state.isFrozen,
+                    onClick = {
+                        viewModel.requestAction(OperatorAction.CLEAR_FREEZE, GLOBAL_TARGET_ID)
+                    },
+                ) { Text("CLEAR FREEZE") }
+            }
         }
 
-        Text("AGENT CONTAINMENT", style = MaterialTheme.typography.labelLarge, color = RetroAmber)
+        item { Text("AGENT CONTAINMENT", style = MaterialTheme.typography.labelLarge, color = RetroAmber) }
         if (state.agents.isEmpty()) {
-            Text("No agents available", color = RetroTealMuted)
+            item { Text("No agents available", color = RetroTealMuted) }
         } else {
-            state.agents.forEach { agent ->
+            item {
+                OutlinedTextField(
+                    value = state.agentQuery,
+                    onValueChange = viewModel::setAgentQuery,
+                    label = { Text("Find an agent by name or host") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            item { Text(search.text, style = MaterialTheme.typography.bodySmall, color = RetroTealMuted) }
+            items(search.matches, key = { it.id }) { agent ->
+                val seen = FeedLogic.lastSeen(agent)
                 Surface(
                     color = MaterialTheme.colorScheme.surface,
                     shape = MaterialTheme.shapes.medium,
@@ -134,11 +160,19 @@ fun AdminScreen(
                 ) {
                     Row(
                         modifier = Modifier.padding(12.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        PresenceDot(FeedLogic.presence(seen, now))
                         Column(Modifier.weight(1f)) {
                             Text(agent.name)
-                            Text(agent.host, style = MaterialTheme.typography.bodySmall, color = RetroTealMuted)
+                            Text(
+                                listOf(agent.host, FeedLogic.presenceLabel(seen, now))
+                                    .filter(String::isNotEmpty)
+                                    .joinToString("  ·  "),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = RetroTealMuted,
+                            )
                         }
                         OutlinedButton(
                             enabled = state.grantConfigured && !state.loading,
@@ -151,31 +185,37 @@ fun AdminScreen(
             }
         }
 
-        Text("DEVICE CONTAINMENT", style = MaterialTheme.typography.labelLarge, color = RetroAmber)
-        OutlinedButton(
-            enabled = state.grantConfigured && !state.loading && state.deviceId != null,
-            onClick = {
-                state.deviceId?.let {
-                    viewModel.requestAction(OperatorAction.REVOKE_DEVICE, it)
-                }
-            },
-        ) {
-            Text("REVOKE THIS DEVICE", color = RetroRed)
+        item { Text("DEVICE CONTAINMENT", style = MaterialTheme.typography.labelLarge, color = RetroAmber) }
+        item {
+            OutlinedButton(
+                enabled = state.grantConfigured && !state.loading && state.deviceId != null,
+                onClick = {
+                    state.deviceId?.let {
+                        viewModel.requestAction(OperatorAction.REVOKE_DEVICE, it)
+                    }
+                },
+            ) {
+                Text("REVOKE THIS DEVICE", color = RetroRed)
+            }
         }
-        Text(
-            "Revocation immediately removes this phone's monitor and operator access and requires fresh enrollment.",
-            style = MaterialTheme.typography.bodySmall,
-            color = RetroTealMuted,
-        )
+        item {
+            Text(
+                "Revocation immediately removes this phone's monitor and operator access and requires fresh enrollment.",
+                style = MaterialTheme.typography.bodySmall,
+                color = RetroTealMuted,
+            )
+        }
 
-        if (state.loading) CircularProgressIndicator()
+        if (state.loading) item { CircularProgressIndicator() }
 
-        Text(
-            "APP ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})  •  MOBILE API $MOBILE_API_VERSION",
-            modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
-            style = MaterialTheme.typography.bodySmall,
-            color = RetroTealMuted,
-        )
+        item {
+            Text(
+                "APP ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})  •  MOBILE API $MOBILE_API_VERSION",
+                modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
+                style = MaterialTheme.typography.bodySmall,
+                color = RetroTealMuted,
+            )
+        }
     }
 
     if (showGrantSetup && !state.grantConfigured) {

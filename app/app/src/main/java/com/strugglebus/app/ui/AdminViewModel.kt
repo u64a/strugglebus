@@ -25,6 +25,8 @@ data class AdminUiState(
     val loading: Boolean = false,
     val isFrozen: Boolean = false,
     val agents: List<BusAgent> = emptyList(),
+    /** What the operator typed to find an agent to block. Nothing is listed while it is empty. */
+    val agentQuery: String = "",
     val confirmation: ActionConfirmation? = null,
     val detail: String? = null,
     val error: String? = null,
@@ -106,6 +108,12 @@ class AdminViewModel(
                     _uiState.update { it.copy(loading = false, error = failure.safeMessage()) }
                 }
         }
+    }
+
+    /** Sets the agent search text, refusing anything longer than the box accepts. */
+    fun setAgentQuery(typed: String) {
+        if (typed.length > AgentSearch.MAX_TYPED) return
+        _uiState.update { it.copy(agentQuery = typed) }
     }
 
     fun createAuthenticationCipher(): Cipher = repository.createGrantDecryptionCipher()
