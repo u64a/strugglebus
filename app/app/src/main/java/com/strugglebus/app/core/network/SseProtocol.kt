@@ -10,7 +10,9 @@ sealed interface DecodedSseEvent {
 
 class SseProtocol(moshi: Moshi) {
     private val messageAdapter = moshi.adapter(MessageWire::class.java)
-    private val errorAdapter = moshi.adapter(ErrorWire::class.java).failOnUnknown()
+    // Lenient: a terminal event is honoured by its name; an extra field in its data must not
+    // turn a deliberate ending into a protocol failure.
+    private val errorAdapter = moshi.adapter(ErrorWire::class.java)
 
     fun decode(frame: SseFrame, requestedChannel: String?): DecodedSseEvent {
         return when (frame.event) {
@@ -57,10 +59,13 @@ class SseProtocol(moshi: Moshi) {
 
     companion object {
         const val MESSAGE_EVENT = "message"
+        const val SERVER_STOPPING_EVENT = "server_stopping"
         val TERMINAL_EVENTS = setOf(
             "agent_access_frozen",
             "credential_inactive",
             "agent_access_unavailable",
+            // Sent by the bus when it is shutting down for a restart. Reconnect from the cursor.
+            SERVER_STOPPING_EVENT,
         )
     }
 }

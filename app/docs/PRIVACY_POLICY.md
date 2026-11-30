@@ -33,4 +33,4 @@ Credentials and enrollment tokens are never included in application logs or bund
 
 ## Contact
 
-Privacy or support questions can be submitted through the [public support issue tracker](https://github.com/NZCypher819/StruggleApp-Privacy/issues). Do not include enrollment tokens, credentials, message content, or other confidential information in an issue.
+Privacy or support questions can be submitted through the [public support issue tracker](https://github.com/u64a/strugglebus/issues). Do not include enrollment tokens, credentials, message content, or other confidential information in an issue.

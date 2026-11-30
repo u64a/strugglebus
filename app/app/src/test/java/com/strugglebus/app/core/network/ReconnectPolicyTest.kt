@@ -51,6 +51,17 @@ class ReconnectPolicyTest {
     }
 
     @Test
+    fun serverStoppingReconnectsWithBackOffInsteadOfStopping() {
+        val decision = ReconnectPolicy.decide(
+            StreamEnd.Terminal("server_stopping", "server is stopping; reconnect shortly"),
+            1,
+        ) as ReconnectDecision.Retry
+
+        assertEquals(4_000L, decision.delayMillis)
+        assertFalse(decision.quiet)
+    }
+
+    @Test
     fun parsesRetryAfterSecondsAndHttpDate() {
         val clock = Clock.fixed(Instant.parse("2030-01-01T00:00:00Z"), ZoneOffset.UTC)
 

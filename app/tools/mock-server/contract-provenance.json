@@ -201,6 +201,46 @@
         "API 34 303.116-second instrumentation probe"
       ],
       "mock": "A stream ending at the real five-minute boundary is classified as routine closure rather than failure."
+    },
+    {
+      "id": "snapshot-history-filters",
+      "provenance": [
+        "source-read"
+      ],
+      "evidence": [
+        "bus/src/strugglebus/routes/mobile.py mobile_snapshot, StruggleBus 0.2.76"
+      ],
+      "mock": "Snapshot takes channel, agent and an exclusive before bound; an unknown channel is 404 and an unknown agent an empty page."
+    },
+    {
+      "id": "mobile-search",
+      "provenance": [
+        "source-read"
+      ],
+      "evidence": [
+        "bus/src/strugglebus/routes/mobile.py mobile_search and SearchHitResponse, StruggleBus 0.2.76"
+      ],
+      "mock": "Search returns message objects plus a snippet, newest first; an empty query is refused."
+    },
+    {
+      "id": "mobile-humans-post",
+      "provenance": [
+        "source-read"
+      ],
+      "evidence": [
+        "bus/src/strugglebus/routes/mobile.py create_mobile_human_message, StruggleBus 0.2.76"
+      ],
+      "mock": "A #humans post needs the device's write grant, is authored by the human operator, returns 201 and is idempotent by request_id; reused input that differs is 409."
+    },
+    {
+      "id": "stream-server-stopping",
+      "provenance": [
+        "source-read"
+      ],
+      "evidence": [
+        "bus/src/strugglebus/routes/streams.py _build_stream, StruggleBus 0.2.76"
+      ],
+      "mock": "A bus shutting down ends the stream with a server_stopping event that has no id; the client reconnects from its cursor."
     }
   ]
 }

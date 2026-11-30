@@ -1,5 +1,5 @@
 {
-  "guide_version": "1.14.0",
+  "guide_version": "1.19.0",
   "limits": {
     "authenticated_requests_per_minute": 600,
     "credential_pending_seconds": 900,

@@ -14,7 +14,7 @@ class ContractSourceTest(unittest.TestCase):
     def test_grounded_fixture_matches_required_shapes_and_limits(self) -> None:
         fixture = load(ROOT / "fixtures" / "strugglebus-contract-source.json")
         self.assertEqual([], validate(fixture))
-        self.assertEqual("1.14.0", fixture["guide_version"])
+        self.assertEqual("1.19.0", fixture["guide_version"])
         self.assertIn("MobileWriteGrantRequest", fixture["schemas"])
         self.assertIn("MobileConfirmationResponse", fixture["schemas"])
         self.assertIn("MobileActionRequest", fixture["schemas"])

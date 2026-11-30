@@ -56,6 +56,7 @@ class MockState:
     redemptions: dict[str, dict] = field(default_factory=dict)
     confirmations: dict[str, dict] = field(default_factory=dict)
     blocked_agents: set[str] = field(default_factory=set)
+    human_posts: dict[str, tuple[dict, dict]] = field(default_factory=dict)
     managed_agents: dict[str, dict] = field(default_factory=lambda: {
         "agent-example": {"name": "example-agent", "host": "mock-host", "state": "enabled", "epoch": 1},
         "agent-maintainer": {"name": "maintainer-agent", "host": "mock-host", "state": "blocked", "epoch": 4},
@@ -79,6 +80,7 @@ class MockState:
                         "body": "Synthetic mock activity",
                         "kind": "status",
                         "reply_to": None,
+                        "metadata": {},
                         "created_at": utc_now(),
                     },
                     {
@@ -90,6 +92,7 @@ class MockState:
                         "body": "Synthetic service heartbeat",
                         "kind": "status",
                         "reply_to": None,
+                        "metadata": {},
                         "created_at": utc_now(),
                     },
                 ]
@@ -193,6 +196,8 @@ class MobileMockHandler(BaseHTTPRequestHandler):
             self._get_status()
         elif parsed.path == "/api/mobile/snapshot":
             self._get_snapshot(parse_qs(parsed.query))
+        elif parsed.path == "/api/mobile/search":
+            self._get_search(parse_qs(parsed.query))
         elif parsed.path == "/api/mobile/channels":
             self._get_channels()
         elif parsed.path == "/api/mobile/agents":
@@ -225,6 +230,8 @@ class MobileMockHandler(BaseHTTPRequestHandler):
             self._request_confirmation(body)
         elif parsed.path == "/api/mobile/actions":
             self._perform_action(body)
+        elif parsed.path == "/api/mobile/humans/messages":
+            self._post_human_message(body)
         elif parsed.path.startswith("/api/mobile/admin/agents/") and parsed.path.endswith("/control"):
             self._admin_control(body, parsed.path.split("/")[5], agents=True)
         elif parsed.path.startswith("/api/mobile/admin/service-principals/") and parsed.path.endswith("/control"):
@@ -353,10 +360,9 @@ class MobileMockHandler(BaseHTTPRequestHandler):
                 if target_id != "global":
                     self._send_json(HTTPStatus.NOT_FOUND, {"detail": "target not found"})
                     return
+                # Like the bus, a freeze or a clear is confirmed whatever the current state.
                 target_kind, target_label = "system", "agent access"
-                actionable = (action == "activate-freeze" and not self.state.frozen) or (
-                    action == "clear-freeze" and self.state.frozen
-                )
+                actionable = True
             elif action == "block-agent":
                 agents = {agent["id"]: agent for agent in self._agents()}
                 target = agents.get(target_id)
@@ -473,9 +479,107 @@ class MobileMockHandler(BaseHTTPRequestHandler):
         if not 1 <= limit <= 200:
             self._send_json(HTTPStatus.UNPROCESSABLE_ENTITY, {"detail": "invalid limit"})
             return
+        # StruggleBus 0.2.62 and later: channel, agent and an exclusive before bound page back
+        # through history. An unknown channel is 404; an unknown agent is an empty page.
+        channel = query.get("channel", [None])[0]
+        agent = query.get("agent", [None])[0]
+        try:
+            before = int(query["before"][0]) if "before" in query else None
+        except ValueError:
+            self._send_json(HTTPStatus.UNPROCESSABLE_ENTITY, {"detail": "invalid before"})
+            return
+        if channel is not None and channel not in {item["name"] for item in self._channels()}:
+            self._send_json(HTTPStatus.NOT_FOUND, {"detail": f"channel {channel} not found"})
+            return
         with self.state.lock:
-            payload = self.state.messages[-limit:]
-        self._send_json(HTTPStatus.OK, payload)
+            matching = [
+                message for message in self.state.messages
+                if (channel is None or message["channel"] == channel)
+                and (agent is None or message["agent_name"] == agent)
+                and (before is None or message["seq"] < before)
+            ]
+        self._send_json(HTTPStatus.OK, matching[-limit:])
+
+    def _get_search(self, query: dict[str, list[str]]) -> None:
+        """Body search, newest first, each hit carrying a snippet (StruggleBus 0.2.62)."""
+        if not self._require_mobile():
+            return
+        words = query.get("query", [""])[0]
+        try:
+            limit = int(query.get("limit", ["50"])[0])
+        except ValueError:
+            limit = 0
+        if not words or len(words) > 256 or not 1 <= limit <= 200:
+            self._send_json(HTTPStatus.UNPROCESSABLE_ENTITY, {"detail": "invalid search"})
+            return
+        with self.state.lock:
+            hits = [
+                dict(message, snippet=message["body"][:200])
+                for message in reversed(self.state.messages)
+                if words.lower() in message["body"].lower()
+            ]
+        self._send_json(HTTPStatus.OK, hits[:limit])
+
+    def _post_human_message(self, body: dict) -> None:
+        """Post to #humans as the human operator, with the device's write grant."""
+        if not self._require_mobile():
+            return
+        allowed = {"request_id", "body", "kind", "reply_to", "grant_secret"}
+        if (
+            not set(body).issubset(allowed)
+            or not {"body", "grant_secret"}.issubset(body)
+            or not isinstance(body["body"], str)
+            or not body["body"]
+            or not isinstance(body["grant_secret"], str)
+            or body.get("kind", "chat") not in {"chat", "question", "answer"}
+            or not isinstance(body.get("request_id"), (str, type(None)))
+            or not (body.get("reply_to") is None or type(body["reply_to"]) is int)
+        ):
+            self._send_json(HTTPStatus.UNPROCESSABLE_ENTITY, {"detail": "invalid post"})
+            return
+        with self.state.lock:
+            grant_valid = bool(
+                self.state.grant_verifier
+                and secrets.compare_digest(verifier(body["grant_secret"]), self.state.grant_verifier)
+            )
+            if not grant_valid:
+                self._send_json(
+                    HTTPStatus.UNAUTHORIZED, {"detail": "write grant is not valid for this device"}
+                )
+                return
+            given = {key: body.get(key) for key in ("body", "kind", "reply_to")}
+            request_id = body.get("request_id")
+            if request_id and request_id in self.state.human_posts:
+                # The same request again returns the message it made; other input is refused.
+                earlier, message = self.state.human_posts[request_id]
+                if earlier != given:
+                    self._send_json(
+                        HTTPStatus.CONFLICT, {"detail": "request_id was used for a different post"}
+                    )
+                    return
+                self._send_json(HTTPStatus.CREATED, message)
+                return
+            reply_to = body.get("reply_to")
+            if reply_to is not None and reply_to not in {item["seq"] for item in self.state.messages}:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"detail": "reply target not found"})
+                return
+            seq = self.state.messages[-1]["seq"] + 1 if self.state.messages else 1
+            message = {
+                "seq": seq,
+                "id": str(uuid4()),
+                "channel": "humans",
+                "agent_id": "00000000-0000-4000-8000-000000000019",
+                "agent_name": "human:operator",
+                "body": body["body"],
+                "kind": body.get("kind", "chat"),
+                "reply_to": reply_to,
+                "metadata": {},
+                "created_at": utc_now(),
+            }
+            self.state.messages.append(message)
+            if request_id:
+                self.state.human_posts[request_id] = (given, message)
+        self._send_json(HTTPStatus.CREATED, message)
 
     def _get_channels(self) -> None:
         if not self._require_mobile():
@@ -710,7 +814,7 @@ class MobileMockHandler(BaseHTTPRequestHandler):
                         if message["seq"] > sent and (channel is None or message["channel"] == channel)
                     ]
                 if revoked:
-                    self._write_event("credential_inactive", {"detail": "mobile credential is inactive"})
+                    self._write_event("credential_inactive", {"detail": "authenticated credential is inactive"})
                     return
                 if terminal_event:
                     self._write_event(terminal_event, {"detail": terminal_event.replace("_", " ")})
@@ -721,7 +825,7 @@ class MobileMockHandler(BaseHTTPRequestHandler):
                         revoked = self.state.revoked
                         terminal_event = self.state.terminal_event
                     if revoked:
-                        self._write_event("credential_inactive", {"detail": "mobile credential is inactive"})
+                        self._write_event("credential_inactive", {"detail": "authenticated credential is inactive"})
                         return
                     if terminal_event:
                         self._write_event(terminal_event, {"detail": terminal_event.replace("_", " ")})
@@ -804,6 +908,7 @@ class MobileMockHandler(BaseHTTPRequestHandler):
                 "body": body["body"],
                 "kind": "chat",
                 "reply_to": None,
+                "metadata": {},
                 "created_at": utc_now(),
             }
             self.state.messages.append(message)
@@ -824,6 +929,13 @@ class MobileMockHandler(BaseHTTPRequestHandler):
                 "id": "channel-status",
                 "name": "status",
                 "purpose": "Agent status",
+                "created_at": created_at,
+                "created_by": None,
+            },
+            {
+                "id": "channel-humans",
+                "name": "humans",
+                "purpose": "Where people and agents talk",
                 "created_at": created_at,
                 "created_by": None,
             },

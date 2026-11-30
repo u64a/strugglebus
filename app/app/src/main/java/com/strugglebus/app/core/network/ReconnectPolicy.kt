@@ -39,7 +39,7 @@ object ReconnectPolicy {
         is StreamEnd.Terminal -> when (end.event) {
             "agent_access_frozen" -> ReconnectDecision.Stop(TerminalState.FROZEN, end.detail)
             "credential_inactive" -> ReconnectDecision.Stop(TerminalState.REVOKED, end.detail)
-            "agent_access_unavailable" -> ReconnectDecision.Retry(
+            "agent_access_unavailable", SseProtocol.SERVER_STOPPING_EVENT -> ReconnectDecision.Retry(
                 delayMillis = exponentialDelay(consecutiveFailures),
                 quiet = false,
             )

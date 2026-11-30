@@ -69,6 +69,31 @@ data: {"seq":7,"id":"m","channel":"announce","agent_id":"a","agent_name":"agent"
     }
 
     @Test
+    fun serverStoppingIsATerminalEventNotAProtocolFailure() {
+        val frames = mutableListOf<SseFrame>()
+        SseParser(frames::add).feed(
+            "event: server_stopping\ndata: {\"detail\":\"server is stopping; reconnect shortly\"}\n\n".toByteArray(),
+        )
+
+        val decoded = protocol.decode(frames.single(), null) as DecodedSseEvent.Terminal
+        assertEquals("server_stopping", decoded.name)
+        assertEquals("server is stopping; reconnect shortly", decoded.detail)
+    }
+
+    @Test
+    fun toleratesFieldsANewerBusAdds() {
+        val message = SseFrame(
+            id = "3",
+            event = "message",
+            data = """{"seq":3,"id":"m","channel":"announce","agent_id":"a","agent_name":"agent","body":"x","kind":"status","reply_to":null,"metadata":{"k":"v"},"created_at":"2030-01-01T00:00:00Z","new_field":1}""",
+        )
+        assertEquals(3L, (protocol.decode(message, null) as DecodedSseEvent.Message).message.sequence)
+
+        val terminal = SseFrame(id = null, event = "credential_inactive", data = """{"detail":"inactive","code":"x"}""")
+        assertEquals("inactive", (protocol.decode(terminal, null) as DecodedSseEvent.Terminal).detail)
+    }
+
+    @Test
     fun rejectsMessageOutsideRequestedChannel() {
         val frame = SseFrame(
             id = "1",
