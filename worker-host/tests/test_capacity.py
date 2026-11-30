@@ -66,10 +66,11 @@ def test_a_set_that_can_never_admit_is_reported_and_never_changed():
 
 
 def test_the_problem_says_what_would_fit():
-    text = hoststatus.cannot_admit_text({"installed_gb": 16, "reserve_gb": 8, "floor_gb": 6, "fits_reserve_gb": 4,
+    text = hoststatus.cannot_admit_text({"installed_gb": 16, "idle_gb": 3, "reserve_gb": 8, "floor_gb": 6, "fits_reserve_gb": 4,
                                          "fits_floor_gb": 3})
-    assert text == ("This machine cannot run a worker at its settings: 16 GB installed, 8 GB reserved per worker, "
-                    "6 GB must stay free. Settings that fit: 4 GB per worker, 3 GB free.")
+    assert text == ("By estimate, this machine cannot run a worker at its settings: 16 GB installed, about 3 GB "
+                    "used by Windows at idle, 8 GB reserved per worker, 6 GB to stay free. Settings that fit: 4 GB "
+                    "per worker, 3 GB free.")
     assert len(text) <= 256
 
 @pytest.mark.parametrize("gb,commit_limit,reserve,floor,why", [
@@ -110,3 +111,12 @@ def test_the_commit_refusal_reads_with_its_figures():
 
 def test_a_memory_refusal_without_its_figures_keeps_the_fixed_sentence():
     assert hoststatus.memory_text({"rule": "ram", "free_gb": 6.3}) is None
+
+
+def test_an_old_snapshot_without_limits_is_unchanged_and_an_older_bus_never_sees_them():
+    """prox-manager 30397: a host with no limits to report sends exactly what it sent before; limits are in
+    NEWER_FIELDS (stripped for a bus before 0.2.78) and operator-only."""
+    assert "limits" in hoststatus.NEWER_FIELDS and ("limits",) in hoststatus.ADMIN_ONLY
+    snap = {"v": 2, "state": "online", "limits": {"max_workers": 2}}
+    assert hoststatus.has_newer(snap) and "limits" not in hoststatus.without_newer(snap)
+    assert hoststatus.limits_field(None) is None

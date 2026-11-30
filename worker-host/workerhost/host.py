@@ -665,6 +665,7 @@ class Host:
             return None
         r = self.cfg.resources
         return {"reason": choice.cannot_admit, "installed_gb": getattr(self, "capacity_memory_gb", None),
+                "idle_gb": capacity_mod.IDLE_ALLOWANCE_GB,
                 "reserve_gb": r.worker_commit_gb, "floor_gb": r.min_free_ram_gb,
                 "fits_reserve_gb": choice.fits["worker_commit_gb"], "fits_floor_gb": choice.fits["min_free_ram_gb"]}
 

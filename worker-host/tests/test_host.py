@@ -506,8 +506,8 @@ def test_a_set_that_can_never_admit_is_said_with_what_would_fit_and_nothing_is_c
     assert "limits-cannot-admit reason=ram installed_gb=16" in host_log(h)
     status = hoststatus.build_v2(h.status_facts())
     assert status["problem"] == {"code": "limits-cannot-admit", "text": (
-        "This machine cannot run a worker at its settings: 16 GB installed, 8 GB reserved per worker, "
-        "6 GB must stay free. Settings that fit: 4 GB per worker, 3 GB free.")}
+        "By estimate, this machine cannot run a worker at its settings: 16 GB installed, about 3 GB used by "
+        "Windows at idle, 8 GB reserved per worker, 6 GB to stay free. Settings that fit: 4 GB per worker, 3 GB free.")}
     assert status["limits"]["chosen"] == dict.fromkeys(keys, "config")
     assert [e["type"] for e in h.log.events.load()].count("limits-cannot-admit") == 1
 

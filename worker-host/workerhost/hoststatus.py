@@ -42,7 +42,7 @@ PROBLEMS = {  # code -> the one plain sentence the App shows
     "leaf-expiring": "The host's leaf certificate is close to expiring and its renewal is failing.",
     "disk-low": "Disk space on the workers' drive is below the safe limit.",
     "memory-high": "Not enough memory free for another worker; no new tasks until more is free.",
-    "limits-cannot-admit": "This machine cannot run a worker at its memory settings; they need changing.",
+    "limits-cannot-admit": "By estimate, this machine cannot run a worker at its memory settings; they need changing.",
 }
 WARNINGS = ("not-dedicated", "isolation-weak", "claude-token-old",  # claude-token-old: rotate it (section 4a, 335 days)
             "events-refused")  # events the bus refused are kept (hostevents.Park) until a bus takes them
@@ -52,7 +52,8 @@ TASK_OUTCOMES = ("finished", "failed", "timed-out", "interrupted", "refused", "y
 # Windows account and its weaknesses map the weakest machine, and a host's channel may be private.
 ADMIN_ONLY = (("account",), ("dedicated",), ("warnings",), ("bus", "channel"), ("bus", "channel_state"),
               ("sign_in",), ("sign_in_key",), ("claude_token_since",),  # section 4a
-              ("signers",), ("signers_total",))  # the keys this host pins, so the App can warn on a difference
+              ("signers",), ("signers_total",),
+              ("limits",))  # operator-only to start (prox-manager #humans-work 30397); wider is a decision  # the keys this host pins, so the App can warn on a difference
 
 
 @dataclass
@@ -311,8 +312,9 @@ def memory_text(d: dict) -> str | None:
 def cannot_admit_text(d: dict) -> str | None:
     """Pure: the limits-cannot-admit sentence with its figures and the settings that would fit (bus-dev 30385)."""
     try:
-        return (f"This machine cannot run a worker at its settings: {float(d['installed_gb']):g} GB installed, "
-                f"{float(d['reserve_gb']):g} GB reserved per worker, {float(d['floor_gb']):g} GB must stay free. "
+        return (f"By estimate, this machine cannot run a worker at its settings: {float(d['installed_gb']):g} GB "
+                f"installed, about {float(d.get('idle_gb', 3)):g} GB used by Windows at idle, "
+                f"{float(d['reserve_gb']):g} GB reserved per worker, {float(d['floor_gb']):g} GB to stay free. "
                 f"Settings that fit: {float(d['fits_reserve_gb']):g} GB per worker, {float(d['fits_floor_gb']):g} GB free.")
     except (KeyError, TypeError, ValueError):
         return None
