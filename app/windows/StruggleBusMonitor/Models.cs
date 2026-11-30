@@ -37,7 +37,24 @@ public sealed record SiteDocument(string Name, long Serial, byte[] Body, string 
 
 /// <summary>An action the bus currently allows on a listed target, with its effect in words.</summary>
 public sealed record AdminActionOption(string Action, string Effect);
-public sealed record ManagedAgent(string Id, string Name, string Description, string Host, string State, int CredentialEpoch, DateTimeOffset? LastSeenAt, IReadOnlyList<AdminActionOption> Actions);
+/// <summary><see cref="Creator"/> is set only when the list came from the operator's route; otherwise the app does not know.</summary>
+public sealed record ManagedAgent(string Id, string Name, string Description, string Host, string State, int CredentialEpoch, DateTimeOffset? LastSeenAt, IReadOnlyList<AdminActionOption> Actions, AgentCreator? Creator = null);
+
+/// <summary>Who created an agent, as the bus recorded it: a type and an id, both null when the bus holds no record.</summary>
+public sealed record AgentCreator(string? Type, string? Id);
+
+/// <summary>Whether a list of agents says who created each one, and why not when it does not.</summary>
+public enum CreatorsKnown
+{
+    Yes,
+    /// <summary>No operator access is saved on this PC, so the app asked with its read credential alone.</summary>
+    NoOperatorAccess,
+    /// <summary>The bus is older than 0.2.79 and has no route for it.</summary>
+    BusTooOld
+}
+
+/// <summary>The managed agents and whether they say who created each one.</summary>
+public sealed record ManagedAgentList(List<ManagedAgent> Agents, CreatorsKnown Creators);
 public sealed record ManagedDevice(string Id, string Label, string Status, DateTimeOffset? LastSeenAt, bool HasWriteGrant, bool ThisDevice, IReadOnlyList<AdminActionOption> Actions);
 /// <summary>
 /// <see cref="HostRedeemRequestId"/> and <see cref="HostRedeemedFrom"/> are set only for a worker host

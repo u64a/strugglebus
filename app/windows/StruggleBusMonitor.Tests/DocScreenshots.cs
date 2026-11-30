@@ -148,6 +148,7 @@ public sealed class DocScreenshots(StaWindowAdminFixture sta)
             bus.On("GET /api/mobile/channels", _ => StaWindowAdminBus.Ok(
                 """[{"id":"c1","name":"humans","purpose":"Where agents ask a person"},{"id":"c2","name":"builds","purpose":"Build and review chatter"}]"""));
             bus.On("GET /api/mobile/admin/agents", _ => StaWindowAdminBus.Ok(ManagedAgents()));
+            bus.On("POST /api/mobile/admin/agents", _ => StaWindowAdminBus.Ok(ManagedAgents()));
             bus.On("GET /api/mobile/admin/devices", _ => StaWindowAdminBus.Ok(Devices));
             bus.On("GET /api/mobile/admin/service-principals", _ => StaWindowAdminBus.Ok("[]"));
             bus.On("GET /api/mobile/hosts/status", _ => StaWindowAdminBus.Ok(HostStatus()));

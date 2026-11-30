@@ -60,6 +60,7 @@ public sealed class BusApi
         var session = new Session(payload.BaseUrl.TrimEnd('/'), body.CredentialSecret, ca, body.DeviceId, body.DeviceLabel);
         _session = session;
         ResetCursor();
+        _noCreatorRoute = false;
         SessionStore.SaveToPath(_sessionPath, session);
         return session;
     }
@@ -355,14 +356,49 @@ public sealed class BusApi
     // ---- Operator management (bus 0.2.64 and later) ------------------------------------------
 
     /// <summary>Every managed agent, including blocked ones; retired ones too when asked.</summary>
-    public async Task<List<ManagedAgent>> GetManagedAgentsAsync(bool includeRetired, CancellationToken cancellationToken)
+    public Task<List<ManagedAgent>> GetManagedAgentsAsync(bool includeRetired, CancellationToken cancellationToken) =>
+        GetAgentPagesAsync(path => GetAsync<List<ManagedAgentResponse>>(path, cancellationToken), includeRetired, MapManagedAgent);
+
+    /// <summary>
+    /// Set when this bus answered the operator's agents route as a bus that does not have it
+    /// (older than 0.2.79). The app then uses the plain list until it is enrolled again.
+    /// </summary>
+    private bool _noCreatorRoute;
+
+    /// <summary>
+    /// The managed agents, with who created each one when <paramref name="operatorAccess"/> is true
+    /// and the bus is 0.2.79 or later. That list is sent as a POST so the operator grant travels in
+    /// the body; a bus too old to have it is asked with the plain GET instead, now and for the rest
+    /// of this enrollment, and that is never reported as an error.
+    /// </summary>
+    public async Task<ManagedAgentList> GetManagedAgentsWithCreatorsAsync(bool includeRetired, bool operatorAccess, CancellationToken cancellationToken)
+    {
+        if (!operatorAccess) return new(await GetManagedAgentsAsync(includeRetired, cancellationToken), CreatorsKnown.NoOperatorAccess);
+        if (!_noCreatorRoute)
+        {
+            try
+            {
+                var grant = new { grant_secret = RequireGrant() };
+                var agents = await GetAgentPagesAsync(path => PostAsync<List<ManagedAgentResponse>>(path, grant, cancellationToken), includeRetired, MapManagedAgentWithCreator);
+                return new(agents, CreatorsKnown.Yes);
+            }
+            catch (BusApiException error) when (AdminFlow.IsLegacyBus(error))
+            {
+                _noCreatorRoute = true;
+            }
+        }
+        return new(await GetManagedAgentsAsync(includeRetired, cancellationToken), CreatorsKnown.BusTooOld);
+    }
+
+    /// <summary>Follows the pages, each named by the last name on the one before, until a short one.</summary>
+    private static async Task<List<ManagedAgent>> GetAgentPagesAsync(Func<string, Task<List<ManagedAgentResponse>>> fetch, bool includeRetired, Func<ManagedAgentResponse, ManagedAgent> map)
     {
         var all = new List<ManagedAgent>();
         string? after = null;
         for (var page = 0; page < 25; page++)
         {
-            var rows = await GetAsync<List<ManagedAgentResponse>>(BuildManagedAgentsPath(includeRetired, after), cancellationToken);
-            all.AddRange(rows.Select(MapManagedAgent));
+            var rows = await fetch(BuildManagedAgentsPath(includeRetired, after));
+            all.AddRange(rows.Select(map));
             if (rows.Count < ManagedPageSize) break;
             after = rows[^1].Name;
         }
@@ -458,6 +494,10 @@ public sealed class BusApi
 
     private static ManagedAgent MapManagedAgent(ManagedAgentResponse x) =>
         new(x.Id, x.Name, x.Description ?? "", x.Host ?? "", x.State, x.CredentialEpoch, x.LastSeenAt, MapOptions(x.Actions));
+
+    /// <summary>An agent from the operator's list: a creator always, with both parts null when the bus has no record.</summary>
+    private static ManagedAgent MapManagedAgentWithCreator(ManagedAgentResponse x) =>
+        MapManagedAgent(x) with { Creator = new AgentCreator(x.CreatorPrincipalType, x.CreatorPrincipalId) };
 
     private static ManagedDevice MapManagedDevice(ManagedDeviceResponse x) =>
         new(x.Id, x.Label, x.Status, x.LastSeenAt, x.HasWriteGrant, x.ThisDevice, MapOptions(x.Actions));
@@ -842,7 +882,7 @@ public sealed class BusApi
     private sealed record ConfirmationResponse([property: JsonPropertyName("confirmation_id")] string ConfirmationId, string Action, [property: JsonPropertyName("target_id")] string TargetId, [property: JsonPropertyName("target_label")] string TargetLabel, string Effect);
     private sealed record ActionResponse(bool Applied, string Detail, [property: JsonPropertyName("target_label")] string TargetLabel);
     private sealed record ActionOptionResponse(string Action, string? Effect);
-    private sealed record ManagedAgentResponse(string Id, string Name, string? Description, string? Host, string State, [property: JsonPropertyName("credential_epoch")] int CredentialEpoch, [property: JsonPropertyName("last_seen_at")] DateTimeOffset? LastSeenAt, List<ActionOptionResponse>? Actions);
+    private sealed record ManagedAgentResponse(string Id, string Name, string? Description, string? Host, string State, [property: JsonPropertyName("credential_epoch")] int CredentialEpoch, [property: JsonPropertyName("last_seen_at")] DateTimeOffset? LastSeenAt, List<ActionOptionResponse>? Actions, [property: JsonPropertyName("creator_principal_type")] string? CreatorPrincipalType = null, [property: JsonPropertyName("creator_principal_id")] string? CreatorPrincipalId = null);
     private sealed record ManagedDeviceResponse(string Id, string Label, string Status, [property: JsonPropertyName("last_seen_at")] DateTimeOffset? LastSeenAt, [property: JsonPropertyName("has_write_grant")] bool HasWriteGrant, [property: JsonPropertyName("this_device")] bool ThisDevice, List<ActionOptionResponse>? Actions);
     private sealed record ManagedServicePrincipalResponse(string Id, string Name, [property: JsonPropertyName("agent_name_prefix")] string AgentNamePrefix, string Status, int Version, List<ActionOptionResponse>? Actions, [property: JsonPropertyName("host_redeem_request_id")] string? HostRedeemRequestId = null, [property: JsonPropertyName("host_redeemed_from")] string? HostRedeemedFrom = null);
     private sealed record ControlResponse(bool Applied, string Detail, [property: JsonPropertyName("target_label")] string TargetLabel, string State, string? Secret);

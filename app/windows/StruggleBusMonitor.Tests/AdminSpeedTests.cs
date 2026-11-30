@@ -33,18 +33,21 @@ public class AdminSpeedWindowTests(StaWindowAdminFixture sta)
         $$"""{"id":"a{{index}}","name":"worker-{{index:D4}}","description":"","host":"box-{{index % 7}}","state":"enabled","credential_epoch":1,"last_seen_at":null,"actions":[{"action":"block","effect":"Block."}]}""";
 
     /// <summary>Serves the agents 200 at a time, by the name after which the next page starts, as the bus does.</summary>
-    private static StaWindowAdminScene Open(int agents = Agents)
+    private static StaWindowAdminScene Open(int agents = Agents, bool creatorRoute = true)
     {
         var scene = new StaWindowAdminScene().Enroll();
         try
         {
             var all = Enumerable.Range(1, agents).Select(index => (Name: $"worker-{index:D4}", Json: AgentJson(index))).ToList();
-            scene.Bus.On("GET /api/mobile/admin/agents", request =>
+            BusReply Page(BusRequest request)
             {
                 var after = Uri.UnescapeDataString(request.Query.Split('&').FirstOrDefault(part => part.StartsWith("after=", StringComparison.Ordinal))?[6..] ?? string.Empty);
                 var page = all.Where(agent => string.CompareOrdinal(agent.Name, after) > 0).Take(200);
                 return StaWindowAdminBus.Ok("[" + string.Join(",", page.Select(agent => agent.Json)) + "]");
-            });
+            }
+            // The operator's list (with who created each agent) pages exactly as the plain one does.
+            scene.Bus.On("GET /api/mobile/admin/agents", Page);
+            if (creatorRoute) scene.Bus.On("POST /api/mobile/admin/agents", Page);
             scene.Bus.On("GET /api/mobile/admin/devices", _ => StaWindowAdminBus.Ok("[]"));
             scene.Bus.On("GET /api/mobile/admin/service-principals", _ => StaWindowAdminBus.Ok("[]"));
             scene.Open();
@@ -59,7 +62,8 @@ public class AdminSpeedWindowTests(StaWindowAdminFixture sta)
         }
     }
 
-    private static int AgentRequests(StaWindowAdminScene scene) => scene.Bus.RequestsTo("GET /api/mobile/admin/agents").Count;
+    private static int AgentRequests(StaWindowAdminScene scene) =>
+        scene.Bus.RequestsTo("GET /api/mobile/admin/agents").Count + scene.Bus.RequestsTo("POST /api/mobile/admin/agents").Count;
 
     [Fact]
     public void OnlyTheFirstHundredRowsAreBuiltAndTheRestAreAButtonAway() => sta.Run(() =>
@@ -97,6 +101,32 @@ public class AdminSpeedWindowTests(StaWindowAdminFixture sta)
         window.AdminAgentFilter.Text = string.Empty;
 
         Assert.Equal(100, window.AdminAgentList.Items.Count);
+    });
+
+    [Fact]
+    public void TheOperatorsListIsFetchedInPagesAsThePlainOneIs() => sta.Run(() =>
+    {
+        using var scene = Open();
+
+        var pages = scene.Bus.RequestsTo("POST /api/mobile/admin/agents");
+        Assert.Equal(5, pages.Count);
+        Assert.Equal("state=managed&limit=200&after=worker-0200", pages[1].Query);
+        Assert.Empty(scene.Bus.RequestsTo("GET /api/mobile/admin/agents"));
+        Assert.Equal("Show 100 more (822 not shown)", scene.Window.AdminAgentsMore.Content);
+    });
+
+    [Fact]
+    public void OnAnOlderBusShowMoreWorksJustTheSame() => sta.Run(() =>
+    {
+        using var scene = Open(creatorRoute: false);
+        var window = scene.Window;
+
+        Assert.Single(scene.Bus.RequestsTo("POST /api/mobile/admin/agents"));
+        Assert.Equal(5, scene.Bus.RequestsTo("GET /api/mobile/admin/agents").Count);
+        Assert.Equal(100, window.AdminAgentList.Items.Count);
+        StaWindowAdminScene.Click(window.AdminAgentsMore);
+        Assert.Equal(200, window.AdminAgentList.Items.Count);
+        Assert.Equal("Show 100 more (722 not shown)", window.AdminAgentsMore.Content);
     });
 
     [Fact]

@@ -25,6 +25,9 @@ public partial class MainWindow
     private IReadOnlyList<AdminRow> _adminAgentMatches = [];
     private int _adminAgentsShowing = AdminFlow.AgentPageSize;
 
+    /// <summary>Whether the agents listed say who created each one; when the bus is too old, the summary says so once.</summary>
+    private CreatorsKnown _adminCreators = CreatorsKnown.NoOperatorAccess;
+
     private void InitializeAdmin()
     {
         AdminAgentList.ItemsSource = _adminAgents;
@@ -278,10 +281,13 @@ public partial class MainWindow
         List<AdminRow> principals;
         try
         {
-            var agents = await _api.GetManagedAgentsAsync(AdminShowRetired.IsChecked == true, CancellationToken.None);
+            var agents = await _api.GetManagedAgentsWithCreatorsAsync(AdminShowRetired.IsChecked == true, _api.HasOperatorGrant(), CancellationToken.None);
             devices = (await _api.GetManagedDevicesAsync(CancellationToken.None)).Select(device => AdminLogic.DeviceRow(device, now)).ToList();
-            principals = (await _api.GetManagedServicePrincipalsAsync(CancellationToken.None)).Select(AdminLogic.ServicePrincipalRow).ToList();
-            _adminAgentRows = agents.Select(agent => AdminLogic.AgentRow(agent, now)).ToList();
+            var managedPrincipals = await _api.GetManagedServicePrincipalsAsync(CancellationToken.None);
+            principals = managedPrincipals.Select(AdminLogic.ServicePrincipalRow).ToList();
+            var principalNames = AgentCreatorLogic.PrincipalNames(managedPrincipals);
+            _adminAgentRows = agents.Agents.Select(agent => AdminLogic.AgentRow(agent, now, principalNames)).ToList();
+            _adminCreators = agents.Creators;
             _adminLegacy = false;
         }
         catch (BusApiException error) when (AdminFlow.IsLegacyBus(error))
@@ -308,7 +314,8 @@ public partial class MainWindow
     private void ApplyAdminAgentFilter()
     {
         _adminAgentMatches = AdminLogic.Filter(_adminAgentRows, AdminAgentFilter.Text);
-        AdminAgentsSummary.Text = AdminFlow.AgentsSummary(_adminLegacy, _adminAgentMatches.Count, _adminAgentRows);
+        AdminAgentsSummary.Text = AdminFlow.AgentsSummary(_adminLegacy, _adminAgentMatches.Count, _adminAgentRows) +
+            (_adminLegacy ? string.Empty : AgentCreatorLogic.SummaryNote(_adminCreators));
         ShowAdminAgentPage();
     }
 
