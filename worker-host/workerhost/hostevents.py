@@ -72,6 +72,10 @@ TYPES = {
     "sign-in-done": ("code",),
     "sign-in-failed": ("reason",),
     "claude-token-stored": (),  # a sealed Claude token was opened and kept (never the token)
+    "github-token-stored": (),  # a sealed GitHub token was opened and kept (never the token; B-94)
+    # Copilot uses its own sign-in here from now on, and the GitHub token is no longer exported (B-93, B-94): `code`
+    # is "device". A work-account sign-in reaches every repository the account can (u64-security 30768).
+    "copilot-auth": ("code",),
     # The machine's engine updater, on a dedicated host (engineupdate, setup\Update-Engines.ps1): the tool in `code`.
     # A tool-update-failed reason of publisher-mismatch means the new program wasn't the pinned publisher's and the
     # old one was put back (u64-security alerts on it, #humans 29444).
@@ -406,6 +410,8 @@ SIMPLE = {
     "sign-in-done": ("sign-in-done", {"code": "tool"}),
     "sign-in-failed": ("sign-in-failed", {"reason": "reason"}),
     "claude-token-stored": ("claude-token-stored", {}),
+    "github-token-stored": ("github-token-stored", {}),
+    "copilot-auth": ("copilot-auth", {"code": "auth"}),
     "limits-cannot-admit": ("limits-cannot-admit", {"reason": "reason"}),
 }
 

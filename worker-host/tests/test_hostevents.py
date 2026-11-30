@@ -56,6 +56,11 @@ VECTORS = {
          "reason": "bad-signature"},
         {"id": "00000000-0000-4000-8000-000000000002", "type": "command-refused", "at": "2026-11-30T05:01:00Z",
          "reason": "bad-signature"}]), None),
+    # B-94 (bus-dev 30797): a sealed GitHub token kept, then Copilot's own sign-in taking over from it (B-93).
+    "batch-copilot-sign-in.json": (batch([
+        {"id": "00000000-0000-4000-8000-000000000001", "type": "github-token-stored", "at": "2026-12-01T04:01:00Z"},
+        {"id": "00000000-0000-4000-8000-000000000002", "type": "copilot-auth", "at": "2026-12-01T05:01:00Z",
+         "code": "device"}]), None),
 }
 
 
@@ -89,8 +94,9 @@ def test_the_reference_check_gives_each_vector_its_expected_answer(name):
 
 def test_every_type_and_field_is_in_the_fixed_lists():
     # 22 agreed in 1b, plus section 4a's 4 device-code sign-in types and claude-token-stored, plus the machine's
-    # engine updater's tool-updated and tool-update-failed (#humans 29444), plus command-refused (#humans 30190), plus limits-cannot-admit (#humans-work 30385).
-    assert len(hostevents.TYPES) == 31
+    # engine updater's tool-updated and tool-update-failed (#humans 29444), plus command-refused (#humans 30190), plus limits-cannot-admit (#humans-work 30385), plus github-token-stored and
+    # copilot-auth (B-94, bus-dev 30797).
+    assert len(hostevents.TYPES) == 33
     assert all(f in hostevents.FIELDS for fields in hostevents.TYPES.values() for f in fields)
 
 
