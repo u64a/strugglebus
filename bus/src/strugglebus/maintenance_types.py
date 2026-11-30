@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta, timezone, tzinfo
 from functools import cache
-from zoneinfo import ZoneInfo, available_timezones
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError, available_timezones
 
 from strugglebus.update_types import (
     JsonObject,
@@ -47,6 +47,10 @@ MAINTENANCE_ACTIONS = frozenset({"status", "configure", "install", "capabilities
 REQUEST_KEYS = frozenset({"version", "action", "operation_id", "actor_id", "enabled", "hour", "minute"})
 CAPABILITIES_KEYS = frozenset({"version", "ok", "error", "accepts_timezone"})
 DEFAULT_TIMEZONE = "Australia/Brisbane"
+# The default needs nothing from the machine. Queensland has had no daylight saving
+# since 1992, so the real zone and this fixed UTC+10 give the same instant for every
+# date the bus will meet. It stands in only when the machine has no zone data.
+_DEFAULT_FIXED = timezone(timedelta(hours=10), "AEST")
 DEFAULT_WINDOW_MINUTES = 30
 DEFAULT_NOTICE_SECONDS = 300
 
@@ -83,19 +87,32 @@ def _zone_shaped(value: JsonValue) -> bool:
     )
 
 
+def has_zone_data() -> bool:
+    """Whether this machine has a zone database; without one only the default resolves."""
+    return bool(_zone_names())
+
+
 def require_timezone(value: JsonValue) -> str:
-    """A zone is a key the zone database names, never a path."""
+    """A zone is a key the zone database names, never a path; the default always is."""
+    if value == DEFAULT_TIMEZONE:
+        return DEFAULT_TIMEZONE
     if not _zone_shaped(value) or value not in _zone_names():
         raise MaintenanceError("invalid_request")
     return value
 
 
-def _zone(name: str) -> ZoneInfo:
+def _zone(name: str) -> tzinfo:
     # Only the validated key; never TZ, the environment or the machine's own zone.
-    return ZoneInfo(require_timezone(name))
+    key = require_timezone(name)
+    try:
+        return ZoneInfo(key)
+    except ZoneInfoNotFoundError:
+        if key != DEFAULT_TIMEZONE:
+            raise MaintenanceError("invalid_request") from None
+        return _DEFAULT_FIXED
 
 
-def _first_after_gap(earlier: datetime, later: datetime, zone: ZoneInfo) -> datetime:
+def _first_after_gap(earlier: datetime, later: datetime, zone: tzinfo) -> datetime:
     """The first second on the far side of a clock change between two instants."""
     low, high = int(earlier.timestamp()), int(later.timestamp())
     offset = later.astimezone(zone).utcoffset()
@@ -108,7 +125,7 @@ def _first_after_gap(earlier: datetime, later: datetime, zone: ZoneInfo) -> date
     return datetime.fromtimestamp(high, UTC)
 
 
-def _start(day: date, hour: int, minute: int, zone: ZoneInfo) -> datetime:
+def _start(day: date, hour: int, minute: int, zone: tzinfo) -> datetime:
     """When a wall-clock time on a day first happens, as an instant in UTC.
 
     A time the clocks repeat starts at its first occurrence. A time the clocks
@@ -365,14 +382,20 @@ def request_from_json(value: JsonValue) -> MaintenanceRequest:
     )
 
 
+_CAPABLE: JsonObject = {
+    "version": MAINTENANCE_PROTOCOL_VERSION,
+    "ok": True,
+    "error": None,
+    "accepts_timezone": True,
+}
+
+
 def capabilities_to_json() -> JsonObject:
-    """The supervisor's answer to the capability probe; no other response changes shape."""
-    return {
-        "version": MAINTENANCE_PROTOCOL_VERSION,
-        "ok": True,
-        "error": None,
-        "accepts_timezone": True,
-    }
+    """The supervisor's answer to the capability probe; no other response changes shape.
+
+    A machine with no zone data could resolve only the default, so it says no.
+    """
+    return _CAPABLE | {"accepts_timezone": has_zone_data()}
 
 
 def capabilities_from_json(value: JsonValue) -> bool:
@@ -381,7 +404,7 @@ def capabilities_from_json(value: JsonValue) -> bool:
         return False
     return all(
         type(value[key]) is type(expected) and value[key] == expected
-        for key, expected in capabilities_to_json().items()
+        for key, expected in _CAPABLE.items()
     )
 
 

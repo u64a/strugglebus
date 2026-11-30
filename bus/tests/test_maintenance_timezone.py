@@ -544,3 +544,84 @@ def test_new_page_with_old_supervisor_still_shows_and_still_updates(page_with_ol
     assert supervisor.events == ["trigger"]
     attempt = OLD.state.MaintenanceState(supervisor.config.state_path, "0.2.78").journal.attempt
     assert (attempt.mode, attempt.phase) == ("manual", "accepted")
+
+
+# --- a machine with no zone data ----------------------------------------------
+
+
+def _no_such_zone(key):
+    raise types_module.ZoneInfoNotFoundError(key)
+
+
+@pytest.fixture
+def no_zone_data(monkeypatch):
+    """No system zone data and no tzdata package: no names, and no zone resolves."""
+    monkeypatch.setattr(types_module, "available_timezones", set)
+    monkeypatch.setattr(types_module, "ZoneInfo", _no_such_zone)
+    types_module._zone_names.cache_clear()
+    yield
+    monkeypatch.undo()
+    types_module._zone_names.cache_clear()
+
+
+BRISBANE_DAYS = [
+    # (an instant inside the 01:00 window, when it opens, its local date)
+    pytest.param(utc(2027, 1, 14, 15, 5), utc(2027, 1, 14, 15, 0), "2027-01-15", id="summer"),
+    pytest.param(utc(2026, 6, 14, 15, 5), utc(2026, 6, 14, 15, 0), "2026-06-15", id="winter"),
+    pytest.param(utc(2026, 10, 3, 15, 5), utc(2026, 10, 3, 15, 0), "2026-10-04", id="sydney-forward-change"),
+    pytest.param(utc(2026, 4, 4, 15, 5), utc(2026, 4, 4, 15, 0), "2026-04-05", id="sydney-back-change"),
+]
+
+
+def _brisbane_answers(inside, opens, identity):
+    policy = MaintenancePolicy()
+    assert policy.window(inside) == (opens, opens + timedelta(minutes=30), identity)
+    assert policy.due(inside, None) is True
+    assert policy.due(opens - timedelta(seconds=1), None) is False
+    assert policy.due(inside, identity) is False
+    assert policy.next_window(opens - timedelta(hours=14)) == int(opens.timestamp())
+    assert policy.next_window(opens + timedelta(minutes=30)) == int((opens + timedelta(days=1)).timestamp())
+
+
+@pytest.mark.parametrize(("inside", "opens", "identity"), BRISBANE_DAYS)
+def test_brisbane_needs_no_zone_data(no_zone_data, inside, opens, identity):
+    _brisbane_answers(inside, opens, identity)
+
+
+@pytest.mark.parametrize(("inside", "opens", "identity"), BRISBANE_DAYS)
+def test_brisbane_gives_the_same_instants_with_zone_data(inside, opens, identity):
+    _brisbane_answers(inside, opens, identity)
+    real = types_module.ZoneInfo("Australia/Brisbane")
+    for instant in (inside, opens + timedelta(days=1), opens - timedelta(days=1)):
+        assert instant.astimezone(real).utcoffset() == instant.astimezone(types_module._DEFAULT_FIXED).utcoffset()
+
+
+def test_default_and_stored_brisbane_policies_load_without_zone_data(no_zone_data, tmp_path):
+    assert require_timezone("Australia/Brisbane") == "Australia/Brisbane"
+    assert MaintenancePolicy().timezone == "Australia/Brisbane"
+    state = MaintenanceState(tmp_path / "maintenance.json", "0.2.79")
+    state._save(MaintenanceJournal(MaintenancePolicy(enabled=False, hour=3, minute=15)))
+    saved = MaintenanceState(tmp_path / "maintenance.json", "0.2.79").journal.policy
+    assert (saved.enabled, saved.hour, saved.minute, saved.timezone) == (False, 3, 15, "Australia/Brisbane")
+
+
+async def test_without_zone_data_another_zone_is_refused_and_the_policy_kept(handler, no_zone_data):
+    status = response_from_json(
+        (await handler.handle(encode_frame(request_to_json(MaintenanceRequest("status")), MAINTENANCE_REQUEST_BYTES))).reply()
+    )
+    assert status.policy.timezone == "Australia/Brisbane"
+    before = handler.config.state_path.read_bytes()
+
+    writer = await handler.handle(_zoned_configure("Australia/Sydney"))
+
+    assert writer.reply() == {"version": 1, "ok": False, "error": "invalid_request", "status": None}
+    assert handler.config.state_path.read_bytes() == before
+    with pytest.raises(MaintenanceError, match="invalid_request"):
+        MaintenancePolicy(timezone="Australia/Sydney")
+
+
+async def test_without_zone_data_the_probe_says_no(handler, no_zone_data):
+    frame = encode_frame(request_to_json(MaintenanceRequest("capabilities")), MAINTENANCE_REQUEST_BYTES)
+    reply = (await handler.handle(frame)).reply()
+    assert reply == {"version": 1, "ok": True, "error": None, "accepts_timezone": False}
+    assert capabilities_from_json(reply) is False
