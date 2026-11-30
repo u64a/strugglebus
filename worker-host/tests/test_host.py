@@ -469,6 +469,8 @@ def copilot_home(tmp_path, monkeypatch, copilot_log: str, host=None):
 
     if host is not None:  # Copilot installed, through the host's own signed-out filter (conftest stubs the rest)
         monkeypatch.setattr(host_mod.Host, "available_engines", lambda self: self.without_signed_out(["ghcp"]))
+        # Copilot installed, as on a real host: the CI runner has none, so the status would list no ghcp engine.
+        monkeypatch.setattr(host_mod.engines_mod, "resolve", lambda name: "C:\\copilot.exe")
 
     home = tmp_path / "copilot-home"
     logs = home / ".copilot" / "logs"
