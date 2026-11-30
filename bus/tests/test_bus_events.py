@@ -29,9 +29,10 @@ PINNED = {
     "batch-command-refused.json": "012413ab19a99a168420b64f9e6900d203051c4f3f5079410252a9af737a969f",
     "batch-command-refused-no-seq.json": "a3d7674cf69d45b0233ba65125114651ae8d41b93ae5db401a7cbb15a1d218ac",
     "batch-limits-cannot-admit.json": "fc04d1f016dc040cc28086515d53a01bb84775c7487d6f68b457300da7cf1ec1",
+    "batch-copilot-signin.json": "7449977f5e5d85005849b23b174f8d72839b86cc4ea7906d2fb168ec53c3b3df",
 }
 #: Types and fields the bus accepts before the worker host sends them (B-82): the bus is released first.
-BUS_FIRST_TYPES = {"command-refused", "limits-cannot-admit"}
+BUS_FIRST_TYPES = {"command-refused", "limits-cannot-admit", "github-token-stored", "copilot-auth"}
 BUS_FIRST_FIELDS = {"command_seq"}
 EVENTS = "/api/hosts/events"
 LOG = "/api/mobile/admin/logs"
@@ -310,6 +311,66 @@ def test_the_same_limits_event_offered_again_is_stored_once(log) -> None:
     assert [row["event"] for row in host_rows(full(client, secret, grant))] == ["limits-cannot-admit"]
 
 
+# ---- a GitHub token arrived, and which sign-in Copilot uses ------------------------------------
+
+
+@pytest.mark.parametrize("code", ["device", "token", "none"])
+def test_which_sign_in_copilot_uses_is_accepted_with_each_code(code) -> None:
+    assert bus_events.host_batch_refusal(batch(event("copilot-auth", code=code)), HOST) is None
+
+
+@pytest.mark.parametrize("type_name", ["copilot-auth", "github-token-stored"])
+def test_the_copilot_events_may_be_sent_without_fields(type_name) -> None:
+    assert bus_events.host_batch_refusal(batch(event(type_name)), HOST) is None
+
+
+@pytest.mark.parametrize(("fields", "reason"), [
+    ({"code": "device", "reason": "switched"}, "unknown-field"),
+    ({"code": "device", "account": "someone"}, "unknown-field"),
+    ({"code": "Device Sign-In"}, "bad-value"),
+    ({"code": None}, "bad-value"),
+    ({"code": 1}, "bad-value"),
+])
+def test_which_sign_in_copilot_uses_that_does_not_fit_is_refused(fields, reason) -> None:
+    assert bus_events.host_batch_refusal(batch(event("copilot-auth", **fields)), HOST) == reason
+
+
+@pytest.mark.parametrize("fields", [{"code": "github"}, {"reason": "sealed"}, {"version": "2026.12.01"}])
+def test_a_stored_github_token_carries_no_field(fields) -> None:
+    assert bus_events.host_batch_refusal(batch(event("github-token-stored", **fields)), HOST) == "unknown-field"
+
+
+def test_the_copilot_events_are_information() -> None:
+    assert bus_events.HOST_TYPES["github-token-stored"] == ((), "info")
+    assert bus_events.HOST_TYPES["copilot-auth"] == (("code",), "info")
+
+
+def test_a_stored_token_and_copilots_sign_in_in_one_batch_are_both_stored_in_order(log) -> None:
+    client, secret, grant, key, *_ = log
+
+    assert send(client, key, contract_bytes("batch-copilot-signin.json")).json() == {"stored": 2}
+
+    rows = host_rows(full(client, secret, grant))
+    assert [(row["event"], row["level"], row["detail"]) for row in reversed(rows)] == [
+        ("github-token-stored", "info", "at=2026-12-01T04:01:00Z"),
+        ("copilot-auth", "info", "code=device at=2026-12-01T05:01:00Z"),
+    ]
+
+
+@pytest.mark.parametrize("once", [
+    {"id": "00000000-0000-4000-8000-0000000000a1", "type": "github-token-stored", "at": "2026-12-01T04:01:00Z"},
+    {"id": "00000000-0000-4000-8000-0000000000a2", "type": "copilot-auth", "at": "2026-12-01T04:01:00Z", "code": "token"},
+])
+def test_the_same_copilot_event_offered_again_is_stored_once(log, once) -> None:
+    client, secret, grant, key, _, clock, *_ = log
+
+    assert send(client, key, batch(once)).json() == {"stored": 1}
+    clock.forward(3600)
+    assert send(client, key, batch(once)).json() == {"stored": 0}
+
+    assert [row["event"] for row in host_rows(full(client, secret, grant))] == [once["type"]]
+
+
 def test_an_event_that_is_not_an_object_is_refused() -> None:
     assert bus_events._host_event_fault("started") == "bad-batch"
     assert bus_events._host_event_fault({"id": "x"}) == "unknown-type"
@@ -548,22 +609,26 @@ def offer_and_poll(client, key: str, body: bytes, feed: audit_feed.AuditFeed, li
     return audit_records(lines[before:])
 
 
-@pytest.mark.parametrize(("name", "fields"), [
+@pytest.mark.parametrize(("name", "stored"), [
+    ("batch-copilot-signin.json", [
+        ("github-token-stored", "info", {"at": "2026-12-01T04:01:00Z"}),
+        ("copilot-auth", "info", {"code": "device", "at": "2026-12-01T05:01:00Z"}),
+    ]),
     ("batch-limits-cannot-admit.json", [
-        {"reason": "ram", "at": "2026-11-30T04:01:00Z"},
-        {"reason": "commit", "at": "2026-11-30T05:01:00Z"},
+        ("limits-cannot-admit", "warning", {"reason": "ram", "at": "2026-11-30T04:01:00Z"}),
+        ("limits-cannot-admit", "warning", {"reason": "commit", "at": "2026-11-30T05:01:00Z"}),
     ]),
     ("batch-command-refused.json", [
-        {"command_seq": 2000001, "reason": "bad-signature", "at": "2026-11-30T04:01:00Z"},
-        {"command_seq": 9007199254740991, "reason": "bad-signature", "at": "2026-11-30T05:01:00Z"},
+        ("command-refused", "warning", {"command_seq": 2000001, "reason": "bad-signature", "at": "2026-11-30T04:01:00Z"}),
+        ("command-refused", "warning", {"command_seq": 9007199254740991, "reason": "bad-signature", "at": "2026-11-30T05:01:00Z"}),
     ]),
     ("batch-command-refused-no-seq.json", [
-        {"reason": "bad-signature", "at": "2026-11-30T04:01:00Z"},
-        {"reason": "bad-signature", "at": "2026-11-30T05:01:00Z"},
+        ("command-refused", "warning", {"reason": "bad-signature", "at": "2026-11-30T04:01:00Z"}),
+        ("command-refused", "warning", {"reason": "bad-signature", "at": "2026-11-30T05:01:00Z"}),
     ]),
 ])
 def test_two_events_make_one_audit_line_each_and_offering_them_again_makes_only_a_request_line(
-    log, monkeypatch, name, fields,
+    log, monkeypatch, name, stored,
 ) -> None:
     client, _, _, key, target, clock, store, _ = log
     lines: list[str] = []
@@ -571,15 +636,13 @@ def test_two_events_make_one_audit_line_each_and_offering_them_again_makes_only_
     feed = audit_feed.AuditFeed(store, lines.append)
     feed.start_at_end()
     body = contract_bytes(name)
-    kind = json.loads(body)["events"][0]["type"]
     request = ("request", "POST /api/hosts/events", None, None)
 
     first = offer_and_poll(client, key, body, feed, lines)
     # One line for the request, then one for each newly stored event, in the order they were stored.
     assert [(r["table"], r["event"], r["level"], r["fields"]) for r in first] == [
         (*request[:2], None, None),
-        ("bus_events", kind, "warning", fields[0]),
-        ("bus_events", kind, "warning", fields[1]),
+        *(("bus_events", *line) for line in stored),
     ]
     assert (first[0]["status"], first[0]["agent_name"], first[0]["agent_id"]) == (201, HOST, target)
     assert all(r["subject"] == HOST for r in first[1:])
@@ -598,4 +661,5 @@ def test_two_events_make_one_audit_line_each_and_offering_them_again_makes_only_
     assert [(r["table"], r["event"], r["status"], r["outcome"], r["fields"]) for r in again] == [
         ("request", "POST /api/hosts/events", 201, "ok", None),
     ]
-    assert [r["event"] for r in audit_records(lines)].count(kind) == 2
+    events = [r["event"] for r in audit_records(lines) if r["table"] == "bus_events"]
+    assert events == [kind for kind, *_ in stored]

@@ -41,6 +41,9 @@ ADMIN_ONLY = (
     ("github_token_since",), ("github_token_expires",),
     # The limits a host uses and the figures behind its problem describe the machine's memory.
     ("limits",), ("problem_detail",),
+    # Which sign-in the host's Copilot uses: its own device sign-in may reach every private
+    # repository the account it signed in with can.
+    ("copilot_auth",),
 )
 
 _COUNT = ("int", 0, 2_000_000_000)
@@ -85,6 +88,9 @@ CHOSEN = ("max_workers", "worker_commit_gb", "min_free_ram_gb", "guard_free_gb")
 #: Where: `table`, the host's table for the machine's size; `config`, the owner's own setting;
 #: `migrated`, a table value the owner accepted from the App.
 SOURCES = ("table", "config", "migrated")
+#: How the host's Copilot is signed in: `device`, its own device sign-in (which wins when both
+#: are there); `token`, the GitHub token sealed to the host; `none`, neither.
+COPILOT_AUTH = ("device", "token", "none")
 _GB = _between(0, 1024)
 _PCT = _between(1, 100)
 
@@ -183,6 +189,9 @@ SNAPSHOT: dict[str, object] = {
     # The day the GitHub token delivered from the App arrived, and the day it runs out.
     "github_token_since": _later(_match(_DATE)),
     "github_token_expires": _later(_match(_DATE)),
+    # Which sign-in the host's Copilot uses (COPILOT_AUTH). Never null: a host that does not know
+    # leaves it out.
+    "copilot_auth": _later(("one-of", COPILOT_AUTH)),
 }
 
 

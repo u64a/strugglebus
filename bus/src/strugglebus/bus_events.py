@@ -93,6 +93,10 @@ HOST_TYPES: dict[str, tuple[tuple[str, ...], str]] = {
     "sign-in-done": (("code",), "info"),
     "sign-in-failed": (("reason",), "warning"),
     "claude-token-stored": ((), "info"),
+    # A GitHub token sealed to the host from the App arrived and was stored.
+    "github-token-stored": ((), "info"),
+    # The sign-in the host's Copilot uses changed, or was first known: `device`, `token` or `none` in `code`.
+    "copilot-auth": (("code",), "info"),
     # The machine's engine updater on a dedicated host (worker-host setup\Update-Engines.ps1): the tool in `code`.
     "tool-updated": (("code", "tool_version"), "info"),
     "tool-update-failed": (("code", "reason"), "warning"),

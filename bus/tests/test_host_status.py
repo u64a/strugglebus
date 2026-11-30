@@ -28,6 +28,7 @@ PINNED = {
     "sample-v2.json": "f0377cc9142d2c9a2382d18ae9d9c5eaeb2d89a5815077964f45b238fa1e3ca3",
     "snapshot-v2-command-seq.json": "43ba0c9e412c3254c7d7bbe967a58fc6c363fb8247f04c2e1d5cf1deb3454a61",
     "snapshot-v2-limits.json": "84810d151b5b7d9628b849ec159c4af560bfdd602c8cc07487d51567649b1fc5",
+    "snapshot-v2-copilot-signin.json": "4286d005530da0c895d033373f8a5d73081b9afabf3b02e90124f7872da9d8a3",
 }
 STATUS = "/api/hosts/status"
 HOSTS = "/api/mobile/hosts/status"
@@ -378,6 +379,58 @@ def test_limits_that_are_not_an_object_are_refused(limits) -> None:
 def test_the_limits_do_not_loosen_the_other_numbers() -> None:
     assert host_status.refusal(snapshot(machine={**contract("snapshot-v2.json")["machine"], "cpu_pct": True}), HOST) == "bad-value:machine.cpu_pct"
     assert host_status.refusal(snapshot(workers={**contract("snapshot-v2.json")["workers"], "max": 2.0}), HOST) == "bad-value:workers.max"
+
+
+# ---- which sign-in the host's Copilot uses -----------------------------------------------------
+
+
+def test_the_contract_snapshot_with_copilot_auth_is_accepted_and_shown_to_an_operator_only(hosts) -> None:
+    client, secret, grant, key, target, *_ = hosts
+    whole = contract("snapshot-v2-copilot-signin.json")
+
+    assert set(whole) - set(contract("snapshot-v2.json")) == {"copilot_auth"}
+    assert whole["copilot_auth"] == "device"
+    assert host_status.refusal(whole, HOST) is None
+    assert host_status.for_device(whole) == contract("snapshot-v2-device.json")
+    assert report(client, key, whole).status_code == 201
+
+    # A device without the operator grant: the field is not there, nor its value anywhere in the answer.
+    answer = client.get(HOSTS, headers=_auth(secret))
+    shown = answer.json()["hosts"][0]["snapshot"]
+    assert "copilot_auth" not in shown
+    assert shown == contract("snapshot-v2-device.json")
+    assert "copilot_auth" not in answer.text and '"device"' not in answer.text
+    # An operator, with the grant: the whole snapshot, the field with it.
+    admin = client.post(ADMIN_HOSTS, json={"grant_secret": grant}, headers=_auth(secret)).json()["hosts"][0]["snapshot"]
+    assert admin == whole
+    # A chart has no use for it, so the history sample leaves it out.
+    [kept] = history(client, secret, target).json()["samples"]
+    assert "copilot_auth" not in kept
+
+
+@pytest.mark.parametrize("value", ["device", "token", "none"])
+def test_each_copilot_sign_in_is_accepted_and_reaches_an_operator_alone(hosts, value) -> None:
+    client, secret, grant, key, *_ = hosts
+
+    assert host_status.refusal(snapshot(copilot_auth=value), HOST) is None
+    assert report(client, key, copilot_auth=value).status_code == 201
+
+    shown = client.get(HOSTS, headers=_auth(secret)).json()["hosts"][0]["snapshot"]
+    assert "copilot_auth" not in shown
+    admin = client.post(ADMIN_HOSTS, json={"grant_secret": grant}, headers=_auth(secret)).json()["hosts"][0]["snapshot"]
+    assert admin["copilot_auth"] == value
+
+
+def test_a_status_without_copilot_auth_is_accepted_as_before() -> None:
+    assert "copilot_auth" not in contract("snapshot-v2.json")
+    assert host_status.refusal(snapshot(), HOST) is None
+
+
+# Refused like the other `_later` fields of fixed words (`limits.profile`, `sign_in.state`): a null is
+# refused too, since a host that does not know leaves the field out.
+@pytest.mark.parametrize("value", ["Device", "token ", "", "github", "oauth", 1, 0, True, False, None, ["device"], {"device": True}])
+def test_a_copilot_sign_in_outside_the_three_words_is_refused(value) -> None:
+    assert host_status.refusal(snapshot(copilot_auth=value), HOST) == "bad-value:copilot_auth"
 
 
 FINGERPRINT = "SHA256:" + "A" * 43
