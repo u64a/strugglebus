@@ -501,6 +501,20 @@ def test_the_park_is_bounded_by_count_and_age_and_keeps_security_events_longest(
     assert events == [] and len(too_old) == he.PARK_MAX and park.count() == 0  # and nothing outlives the age limit
 
 
+def test_a_refused_command_is_among_the_last_events_a_full_park_drops(tmp_path):
+    """u64-security 30287: if the park fills (an older bus, a long outage), a refused signed command is evicted last."""
+    he = hostevents_mod()
+    park = he.Park(tmp_path)
+    now = 1_800_000_000.0
+    refused = he.make("command-refused", at=now, command_seq=30068, reason="bad-signature")
+    assert "command-refused" in he.SECURITY and park.add(refused, now) == []
+    dropped = []
+    for i in range(he.PARK_MAX):
+        dropped += park.add(he.make("pressure", at=now + i), now + i)
+    assert dropped == ["pressure"]                                    # an ordinary event went first
+    assert park.load()[0]["event"] == refused                         # the refusal is still there, unchanged
+
+
 def test_a_change_of_problem_is_raised_and_cleared_once(events_host):
     h, pushes, answer, clock = events_host
     h.track_problem()
