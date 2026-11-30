@@ -1,0 +1,9 @@
+{
+  "v": 1,
+  "about": "Commands the Windows App composes (HostCommandLogic.Document), each with the exact inputs that must reproduce one signed document in this folder byte for byte. The host's tests check each document reads back as these inputs and is accepted (expected.json); the App's tests check Document(host, verb, nonce, issued_at) gives exactly the document's bytes. Together: what the App signs is what a host accepts. B-01 piece 1 (bus-dev #humans 29850, sbworkerhost-project 29816, u64-security 29854).",
+  "lifetime_seconds": 300,
+  "cases": [
+    {"host": "host-office1-host", "verb": "pause", "nonce": "5f0c2b8e9d4a4e17b3c1a6f2e8d90b44", "issued_at": "2026-11-24T14:02:11Z", "document": "cmd-pause.json"},
+    {"host": "host-office1-host", "verb": "update", "nonce": "0b9e6f3a2c1d4e5f8a7b6c5d4e3f2a1b", "issued_at": "2026-11-24T14:02:11Z", "document": "cmd-update.json"}
+  ]
+}

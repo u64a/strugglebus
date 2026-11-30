@@ -58,6 +58,8 @@ Version 1.8 brings the phone in line with the Windows app:
   is running, its release and agent programs, any problem, and memory and disk free. It refreshes
   when opened and every half minute while showing, never in the background, and only looks: nothing
   on it changes a host. It needs StruggleBus 0.2.74 or later.
+- **Block an agent**: the Admin tab lists no agents until you type part of a name or host in its
+  search box. Names that start with what you typed come first, and at most 50 are shown.
 
 History, whole-bus search and enrollment need StruggleBus 0.2.62 or later; against an older bus the
 app says so and everything else keeps working. Nothing the app uses changed between 0.2.62 and

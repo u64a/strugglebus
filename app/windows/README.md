@@ -113,6 +113,11 @@ prepares each change and asks the key to sign it; it holds no key and never sees
   `id_ed25519_sk_strugglebus_<name>` in your `.ssh` folder. The app never overwrites a key file.
 - **Keys you already have.** Hardware keys whose public files are in `.ssh` are listed with an
   **Add this key** button. **Choose a key file from somewhere else** takes any other `.pub` file.
+- **Restore a key's file from the key.** On a new PC, or when `.ssh` was lost, this reads the app's
+  keys back from the YubiKey (`ssh-keygen -K`) into `.ssh` as `id_ed25519_sk_strugglebus_<name>`,
+  never overwriting a file. Windows first asks for permission, because reading keys back from a
+  security key needs administrator rights on Windows; then a console asks for the PIN, which the app
+  never sees. A restored key is only listed: adding it is still **Add this key**.
 - **Adding or removing a key** shows its fingerprint and needs Windows Hello. Only a hardware key
   (`sk-ssh-ed25519`) is accepted. One key is enough, and the app never
   removes the last one. With only one, it says what that costs: if the key is lost or broken, nothing
@@ -183,6 +188,36 @@ signing on the PC that has one, and the fleet card publishes a `fleet.toml` with
 ![Admin, Add a host](../../docs/images/app-admin-add-host.png)
 
 The host's side of this is in [`worker-host/README.md`](../../worker-host/README.md).
+
+### Commands to a host (Hosts page)
+
+With operator access saved, each host that reports its channel has a row of buttons at the foot of
+its card: **Pause** (or **Resume** when it is paused), **Drain** and **Update**.
+
+- **Pause:** it takes no new work until you resume it. Workers that are running carry on.
+- **Drain:** no new work; when its last worker ends it stays running and paused, so you can resume
+  it from here.
+- **Update:** it installs the newest release signed by the project, as soon as no worker is running.
+  The app cannot choose a version.
+
+Each press is one small signed command for that one host
+([the specification](../../worker-host/docs/app-host-integration.md), section 4):
+
+1. The app asks the question in words first.
+2. It composes the command: one line of JSON naming the host and the verb, a fresh random nonce,
+   and a life of five minutes.
+3. The hardware key signs it for the purpose `strugglebus-host-command` (PIN and touch), and the
+   signature gets exactly the checks a fleet signature gets (see How the app signs).
+4. Windows Hello, then the bus carries it to the host's channel.
+
+The card then says "waiting for the host", and then what the host says it did: done, or refused and
+why. Only an answer naming the nonce this app sent counts. If none comes within the five minutes,
+the card says so: the host may be off or its clock wrong, and that command can no longer be used.
+
+The nonces the app sent are held in memory only, never on disk, so after a restart you send again.
+A command the bus did not take can be sent again, unchanged, while it is still in time; the host
+carries it out at most once. On a PC with no key file the app says so and sends nothing: a command
+lives five minutes, so it is not saved for signing elsewhere.
 
 ## Updates, and why they can be trusted
 

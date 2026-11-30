@@ -38,6 +38,26 @@ def test_every_command_vector_gives_the_expected_result(tmp_path):
     assert got == EXPECTED["commands"]
 
 
+APP_COMPOSED = json.loads(vectors.path("host-command", "app-composed.json").read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("case", APP_COMPOSED["cases"], ids=lambda c: c["document"])
+def test_what_the_app_composes_is_a_document_the_host_accepts(case):
+    """B-01 piece 1: the App's HostCommandLogic.Document(host, verb, nonce, issued_at) must give exactly this signed
+    document's bytes (the App's tests check that); here, the document reads back as exactly those inputs, with the
+    five-minute lifetime, in the App's key order, and the host accepts it (expected.json, through the real verifier
+    in the test above)."""
+    raw = vectors.path("host-command", case["document"]).read_bytes()
+    doc = json.loads(raw)
+    issued = dt.datetime.strptime(case["issued_at"], "%Y-%m-%dT%H:%M:%SZ")
+    expires = (issued + dt.timedelta(seconds=APP_COMPOSED["lifetime_seconds"])).strftime("%Y-%m-%dT%H:%M:%SZ")
+    assert doc == {"v": 1, "type": "sb-host-command", "host": case["host"], "verb": case["verb"],
+                   "nonce": case["nonce"], "issued_at": case["issued_at"], "expires_at": expires}
+    assert list(doc) == ["v", "type", "host", "verb", "nonce", "issued_at", "expires_at"]   # the App's order
+    assert raw == json.dumps(doc, separators=(",", ":")).encode("ascii")                    # one line, no spaces
+    assert EXPECTED["commands"][case["document"]] == "accept"
+
+
 # --- the edges, with a stand-in verifier ----------------------------------------------------------------------------
 
 def ok(doc, sig):

@@ -255,6 +255,9 @@ internal static partial class FleetCompose
             : throw new FleetRefusedException(FleetRefusal.BadValue, "The owner's name may hold letters, digits, spaces, full stops, apostrophes and hyphens, 40 at most.", "owner");
     }
 
+    /// <summary>True for a worker host's own bus name, as the fleet names it. A signed host command names its host the same way.</summary>
+    public static bool IsHostName(string agentName) => HostName().IsMatch(agentName);
+
     /// <summary>Why this name and id cannot be a host entry, or null.</summary>
     public static string? HostProblem(string agentName, string agentId)
     {

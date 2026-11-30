@@ -21,6 +21,21 @@ internal sealed record SignerRow(SiteSigner Signer, string Name)
 /// <summary>A fleet document and signature that passed every check the app can make without running a program.</summary>
 internal sealed record SignedFleet(byte[] Body, string Signature, long Serial, SiteSigner Signer);
 
+/// <summary>
+/// What a signature is for, and what to say when one fails a check for it. The checks themselves
+/// (a held signer listed for this namespace, a hardware key, touch and PIN, Windows' ssh-keygen on
+/// the exact bytes) are the same for every purpose; only the namespace and the words differ.
+/// </summary>
+internal sealed record SignaturePurpose(
+    string Namespace,
+    string WrongPurpose,
+    string UnknownSigner,
+    string NotAHardwareKey,
+    string NoTouchAndPin,
+    string BadSignature,
+    string NoTool,
+    string UntrustedTool);
+
 /// <summary>What <c>ssh-keygen -Y verify</c> said.</summary>
 internal enum SshVerdict
 {
@@ -64,6 +79,9 @@ internal static partial class FleetPublishLogic
     public const string BadSignature = "The signature does not verify for these exact bytes. The file was changed after it was signed, or the signature belongs to another file. It is not published.";
     public const string NoTool = @"Windows' own ssh-keygen was not found (System32\OpenSSH\ssh-keygen.exe), so the signature could not be checked and nothing is published. Add it in Windows Settings > System > Optional features > OpenSSH Client.";
     public const string UntrustedTool = @"The ssh-keygen in System32\OpenSSH on this PC is not validly signed by Microsoft, so the app will not take its word that a signature verifies. Nothing is published. Repair it in Windows Settings > System > Optional features > OpenSSH Client.";
+    /// <summary>A fleet signature, in the words the fleet's checks have always used.</summary>
+    public static readonly SignaturePurpose Fleet = new(Namespace, WrongPurpose, UnknownSigner, NotAHardwareKey, NoTouchAndPin, BadSignature, NoTool, UntrustedTool);
+
     public const string NoSerial = "The document does not have exactly one serial line before its first table, so the app cannot tell its serial. It is not published.";
 
     [GeneratedRegex(@"\A(?<principal>[A-Za-z0-9][A-Za-z0-9._@-]{0,63}) namespaces=""(?<namespaces>[a-z,-]+)"" (?<type>[a-z0-9@.-]+) (?<key>[A-Za-z0-9+/]+={0,2})( [A-Za-z0-9._@-]{1,64})?\z")]
@@ -127,28 +145,31 @@ internal static partial class FleetPublishLogic
     /// The held signer that made this signature, after the checks on what the signature says about
     /// itself. Throws with the reason in words when any fails.
     /// </summary>
-    public static SiteSigner SignerOf(string? signatureText, IReadOnlyList<SiteSigner> held)
+    public static SiteSigner SignerOf(string? signatureText, IReadOnlyList<SiteSigner> held) => SignerOf(signatureText, held, Fleet);
+
+    /// <summary>The same checks for any purpose the app signs for: the namespace and the words come from <paramref name="purpose"/>.</summary>
+    public static SiteSigner SignerOf(string? signatureText, IReadOnlyList<SiteSigner> held, SignaturePurpose purpose)
     {
         if (held.Count == 0) throw new InvalidOperationException(NoSigners);
         var signature = SshSignature.Read(signatureText) ?? throw new InvalidOperationException(NotASignature);
-        var signer = HeldSignerOf(signature, held);
-        if (KeyProblem(signature) is { } problem) throw new InvalidOperationException(problem);
+        var signer = HeldSignerOf(signature, held, purpose);
+        if (KeyProblem(signature, purpose) is { } problem) throw new InvalidOperationException(problem);
         return signer;
     }
 
-    /// <summary>The held line whose key made a signature for fleets. A key held only for commands does not count.</summary>
-    private static SiteSigner HeldSignerOf(SshSignature signature, IReadOnlyList<SiteSigner> held)
+    /// <summary>The held line whose key made a signature for this purpose. A key held only for another purpose does not count.</summary>
+    private static SiteSigner HeldSignerOf(SshSignature signature, IReadOnlyList<SiteSigner> held, SignaturePurpose purpose)
     {
-        if (signature.Namespace != Namespace) throw new InvalidOperationException(WrongPurpose);
-        return held.FirstOrDefault(candidate => candidate.KeyBase64 == signature.KeyBase64 && candidate.Namespaces.Contains(Namespace))
-            ?? throw new InvalidOperationException(UnknownSigner);
+        if (signature.Namespace != purpose.Namespace) throw new InvalidOperationException(purpose.WrongPurpose);
+        return held.FirstOrDefault(candidate => candidate.KeyBase64 == signature.KeyBase64 && candidate.Namespaces.Contains(purpose.Namespace))
+            ?? throw new InvalidOperationException(purpose.UnknownSigner);
     }
 
-    /// <summary>Hosts accept a fleet only from a hardware key that recorded a touch and its PIN.</summary>
-    private static string? KeyProblem(SshSignature signature)
+    /// <summary>Hosts accept a signature only from a hardware key that recorded a touch and its PIN.</summary>
+    private static string? KeyProblem(SshSignature signature, SignaturePurpose purpose)
     {
-        if (signature.KeyType != HardwareKeyType) return NotAHardwareKey;
-        return signature.Flags == TouchAndPin ? null : NoTouchAndPin;
+        if (signature.KeyType != HardwareKeyType) return purpose.NotAHardwareKey;
+        return signature.Flags == TouchAndPin ? null : purpose.NoTouchAndPin;
     }
 
     /// <summary>Everything checked before <c>ssh-keygen</c> is asked: the bytes, their serial, and the signature's own claims.</summary>
@@ -161,12 +182,15 @@ internal static partial class FleetPublishLogic
     }
 
     /// <summary>Why <c>ssh-keygen</c>'s answer stops the publish, or null when the signature verified.</summary>
-    public static string? VerdictProblem(SshVerdict verdict) => verdict switch
+    public static string? VerdictProblem(SshVerdict verdict) => VerdictProblem(verdict, Fleet);
+
+    /// <summary>The same, in the words for <paramref name="purpose"/>.</summary>
+    public static string? VerdictProblem(SshVerdict verdict, SignaturePurpose purpose) => verdict switch
     {
         SshVerdict.Good => null,
-        SshVerdict.NoTool => NoTool,
-        SshVerdict.UntrustedTool => UntrustedTool,
-        _ => BadSignature
+        SshVerdict.NoTool => purpose.NoTool,
+        SshVerdict.UntrustedTool => purpose.UntrustedTool,
+        _ => purpose.BadSignature
     };
 
     /// <summary>Why this serial cannot be published over what the bus holds, or null. The bus refuses it too; saying so first spares the Windows Hello prompt.</summary>

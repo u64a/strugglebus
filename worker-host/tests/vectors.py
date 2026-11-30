@@ -55,6 +55,7 @@ PINNED = {
     "fleet/fleet.toml": "bc1ace56aca1c25b0431de9d0a0cc7425b2eb8f76a46acbae24825ee5184fc16",
     "fleet/fleet.toml.sig": "c7a16db52385e014545cb3f9a48f660815480f861a21adbaff366960de93c377",
     "host-command/allowed_signers": "ce7633fea544aca440d9e3bf8f8e59bacbfc67f3883109af2f9883e4e18a6e84",
+    "host-command/app-composed.json": "ea5e00962d084aa4c78e5d761c7b31346f67ef197816e5126bd813e0818598af",  # gitleaks:allow
     "host-command/cmd-bad-verb.json": "4903f095e401b6a1a1a227f05f61f1f80363602f536ba2c394664781564888d2",
     "host-command/cmd-bad-verb.json.sig": "4654a31f15ec8be721eca2fb5256ecac5cec10beb003889a352cef78903819e8",
     "host-command/cmd-duplicate-key.json": "6abccbb02715cb52fcbb4acbe8dced669fb30e8487caec1e7639254c806ba894",  # gitleaks:allow

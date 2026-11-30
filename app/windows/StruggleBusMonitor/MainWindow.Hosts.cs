@@ -46,7 +46,8 @@ public partial class MainWindow
 
     /// <summary>
     /// Every marked host with its last report and history. With operator access saved the bus sends
-    /// each report whole; without it the account, warnings and channel are left out.
+    /// each report whole; without it the account, warnings and channel are left out,
+    /// and so are the signed commands, which need both.
     /// </summary>
     private async Task LoadHostsPageAsync()
     {
@@ -65,6 +66,8 @@ public partial class MainWindow
         var cards = status.Hosts.Select(host => HostsPageLogic.Card(host, status.Now)).ToList();
         foreach (var card in cards)
             HostsPageLogic.Draw(card, await _api.GetHostHistoryAsync(card.AgentId, CancellationToken.None), status.Now);
+        foreach (var card in cards)
+            HostCommandLogic.Offer(card, whole, _hostCommands.GetValueOrDefault(card.AgentId), DateTimeOffset.UtcNow);
         ShowHosts(cards, HostsPageLogic.Summary(cards, whole));
         _hostsLoadedAt = DateTimeOffset.Now;
     }

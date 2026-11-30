@@ -149,11 +149,14 @@ internal static class FleetSignLogic
     public static string AddsHost(string agentName) => $"adds worker host {agentName}";
 
     /// <summary>What to say when ssh-keygen fails: which key was asked for and what the tool said, kept short.</summary>
-    public static string NotSignedText(SigningKey key, string toolSaid)
+    public static string NotSignedText(SigningKey key, string toolSaid) => NotSignedText(key, toolSaid, NotSigned);
+
+    /// <summary>The same, led by the words for what was not done (published, or sent).</summary>
+    public static string NotSignedText(SigningKey key, string toolSaid, string lead)
     {
         var said = toolSaid.Replace("\r\n", "\n").Trim();
         var detail = said.Length == 0 ? string.Empty : "\n\nssh-keygen said: " + (said.Length > 400 ? said[..400] : said);
-        return $"{NotSigned} {key.Signer.Fingerprint} ({Path.GetFileName(key.KeyFile)}).{detail}";
+        return $"{lead} {key.Signer.Fingerprint} ({Path.GetFileName(key.KeyFile)}).{detail}";
     }
 
     public static string SignedReason(long serial, string change)
