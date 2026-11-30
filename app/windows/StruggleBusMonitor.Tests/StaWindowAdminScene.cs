@@ -99,6 +99,17 @@ internal sealed class StaWindowAdminPlatform : IWindowPlatform
         return NewKey is null ? Task.FromException<string>(new SshSigningException("Key enrollment failed: invalid format")) : Task.FromResult(NewKey(name));
     }
 
+    /// <summary>What "reading keys back" does: what became of each key. Null means it fails as <see cref="RestoreFailure"/>.</summary>
+    public Func<IReadOnlyList<RestoredKey>>? Restore { get; set; }
+    public Exception RestoreFailure { get; set; } = new InvalidOperationException(RestoreKeyLogic.Failed(255));
+    public List<string> RestoresAsked { get; } = [];
+
+    public Task<IReadOnlyList<RestoredKey>> RestoreHardwareKeysAsync(string tool)
+    {
+        RestoresAsked.Add(tool);
+        return Restore is null ? Task.FromException<IReadOnlyList<RestoredKey>>(RestoreFailure) : Task.FromResult(Restore());
+    }
+
     /// <summary>Key files "on this PC" beyond the real ones.</summary>
     public HashSet<string> KeyFiles { get; } = new(StringComparer.OrdinalIgnoreCase);
 

@@ -127,7 +127,11 @@ card with six steps and a button for each:
 
 The secret half of a hardware key never leaves the YubiKey, and the app never
 sees its PIN. Keys already in your `.ssh` folder are listed on **Security**
-with an **Add this key** button. The full journey, and what to do when a key
+with an **Add this key** button. On a new PC, or if a key's file was lost,
+**Restore a key's file from the key** reads it back from the YubiKey into
+`.ssh`; Windows asks for permission first, because reading keys back from a
+security key needs administrator rights, and then a console window asks for
+the PIN. The full journey, and what to do when a key
 or a PC is lost, is in the project's `docs/OPERATOR_JOURNEY.md` and
 `worker-host/README.md`.
 

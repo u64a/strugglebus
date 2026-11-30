@@ -37,6 +37,13 @@ internal interface IWindowPlatform
     /// </summary>
     Task<string> CreateHardwareKeyAsync(string tool, string name);
 
+    /// <summary>
+    /// Reads this app's keys back from the plugged-in security key into the operator's .ssh
+    /// folder, never overwriting a file, and says what became of each. Windows asks for
+    /// permission, then the tool's own console for the PIN. See <see cref="SshKeygen.RestoreKeysAsync(string, string, string)"/>.
+    /// </summary>
+    Task<IReadOnlyList<RestoredKey>> RestoreHardwareKeysAsync(string tool);
+
     /// <summary>Whether a file is on this PC.</summary>
     bool FileExists(string path);
 
@@ -137,6 +144,10 @@ internal sealed class WindowPlatform : IWindowPlatform
 
     public Task<string> CreateHardwareKeyAsync(string tool, string name) =>
         SshKeygen.CreateKeyAsync(tool, SshFolder, name, TimeSpan.FromMinutes(3));
+
+    /// <summary>The tool writes into a folder made inside the operator's own profile, never a shared temporary place.</summary>
+    public Task<IReadOnlyList<RestoredKey>> RestoreHardwareKeysAsync(string tool) =>
+        SshKeygen.RestoreKeysAsync(tool, SshFolder, System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "StruggleBusMonitor"));
 
     public IReadOnlyList<(string Path, string Text)> PublicKeyFiles() => PublicKeyFilesIn(SshFolder);
 

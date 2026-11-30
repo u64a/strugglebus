@@ -96,4 +96,30 @@ public partial class MainWindow
             NewKeyText.Text = string.Empty;
         }
     }
+
+    internal async void RestoreKey_Click(object sender, RoutedEventArgs e) => await RunBusy(RestoreKeysAsync, sender);
+
+    /// <summary>
+    /// Reads this app's keys back from the security key, for a new PC or a lost .ssh folder, and
+    /// says what happened. Restoring trusts nothing: a restored key only joins the list of keys
+    /// found on this PC, and becomes a signer the usual way, with Add this key.
+    /// </summary>
+    private async Task RestoreKeysAsync()
+    {
+        if (_platform.HardwareSigningTool is not { } tool) throw new InvalidOperationException(RestoreKeyLogic.NoTool);
+        RestoreKeyText.Text = RestoreKeyLogic.WaitText;
+        try
+        {
+            RestoreKeyText.Text = RestoreKeyLogic.Summary(await _platform.RestoreHardwareKeysAsync(tool));
+        }
+        catch
+        {
+            RestoreKeyText.Text = string.Empty;
+            throw;
+        }
+        finally
+        {
+            ShowFoundKeys();
+        }
+    }
 }

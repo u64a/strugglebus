@@ -113,6 +113,11 @@ prepares each change and asks the key to sign it; it holds no key and never sees
   `id_ed25519_sk_strugglebus_<name>` in your `.ssh` folder. The app never overwrites a key file.
 - **Keys you already have.** Hardware keys whose public files are in `.ssh` are listed with an
   **Add this key** button. **Choose a key file from somewhere else** takes any other `.pub` file.
+- **Restore a key's file from the key.** On a new PC, or when `.ssh` was lost, this reads the app's
+  keys back from the YubiKey (`ssh-keygen -K`) into `.ssh` as `id_ed25519_sk_strugglebus_<name>`,
+  never overwriting a file. Windows first asks for permission, because reading keys back from a
+  security key needs administrator rights on Windows; then a console asks for the PIN, which the app
+  never sees. A restored key is only listed: adding it is still **Add this key**.
 - **Adding or removing a key** shows its fingerprint and needs Windows Hello. Only a hardware key
   (`sk-ssh-ed25519`) is accepted. One key is enough, and the app never
   removes the last one. With only one, it says what that costs: if the key is lost or broken, nothing
