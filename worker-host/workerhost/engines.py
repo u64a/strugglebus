@@ -46,7 +46,11 @@ from pathlib import Path
 from . import models as models_mod
 
 ENGINES = ("ghcp", "claude")
-CLAUDE_ALLOWED_TOOLS = "Bash,WebFetch,WebSearch"
+# Claude Code's PowerShell tool adds no capability (Bash, allowed already, can start powershell.exe as the same account),
+# but lets a brief's "run this in PowerShell" be followed as written (bus-dev 30036; u64-security 30050). Never a tool
+# that reaches beyond the account's own rights (an MCP server with other credentials, a tool that talks to the bus as
+# the host), and the permission mode stays acceptEdits, never bypassPermissions.
+CLAUDE_ALLOWED_TOOLS = "Bash,PowerShell,WebFetch,WebSearch"
 CLAUDE_DEFAULTS = {"exe": "claude", "default_model": "opus",
                    "allowed": ["opus", "sonnet", "fable", "haiku", "claude-*"], "denied": []}
 CLAUDE_KEYS = {"exe", "default_model", "allowed", "denied"}

@@ -64,7 +64,10 @@ def test_the_claude_command_line():
     assert cmd[cmd.index("--output-format") + 1] == "stream-json" and "--verbose" in cmd
     assert cmd[cmd.index("--model") + 1] == "opus"
     assert cmd[cmd.index("--permission-mode") + 1] == "acceptEdits"
-    assert cmd[cmd.index("--allowedTools") + 1] == "Bash,WebFetch,WebSearch"
+    # PowerShell added (u64-security 30050): no more than Bash already gives; never bypassPermissions, never an MCP
+    # server (--strict-mcp-config below, with no config given)
+    assert cmd[cmd.index("--allowedTools") + 1] == "Bash,PowerShell,WebFetch,WebSearch"
+    assert "bypassPermissions" not in cmd and "--dangerously-skip-permissions" not in cmd
     # No settings source at all: a repository's .claude/settings*.json must never act (sec-agent, PR #91 review;
     # proven live: "project,local" let a planted settings.local.json env value into the worker's shell).
     assert cmd[cmd.index("--setting-sources") + 1] == "" and "--strict-mcp-config" in cmd
