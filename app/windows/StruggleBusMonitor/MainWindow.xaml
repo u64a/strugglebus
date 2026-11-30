@@ -407,17 +407,27 @@
                         </StackPanel>
                     </ScrollViewer>
 
-                    <!-- Hosts -->
-                    <ScrollViewer x:Name="HostsPage" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
-                        <StackPanel MaxWidth="940" Margin="28,22">
+                    <!-- Hosts: one line per host, and the chosen host's details beside the list (under it on a narrow window). -->
+                    <ScrollViewer x:Name="HostsPage" Visibility="Collapsed" VerticalScrollBarVisibility="Disabled" SizeChanged="HostsPage_SizeChanged">
+                        <Grid MaxWidth="1500" Margin="28,22">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="*"/>
+                            </Grid.RowDefinitions>
                             <DockPanel>
                                 <Button x:Name="HostsReload" DockPanel.Dock="Right" Content="Reload" Style="{StaticResource BtnGhost}" Click="HostsReload_Click"/>
+                                <Button x:Name="HostsAddHost" DockPanel.Dock="Right" Content="Add a host" Style="{StaticResource BtnGhost}" Click="HostsAddHost_Click" Margin="0,0,8,0" ToolTip="Open Admin, Add a host"/>
+                                <TextBox x:Name="HostsFind" DockPanel.Dock="Right" Width="220" Padding="8,3" Tag="Find a host" AutomationProperties.Name="Find a host by name, state or version" TextChanged="HostsFind_TextChanged" Margin="0,0,8,0"/>
                                 <TextBlock Text="WORKER HOSTS" Style="{StaticResource Label}" VerticalAlignment="Center"/>
                             </DockPanel>
-                            <TextBlock x:Name="HostsSummary" Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,8,0,0"/>
-                            <TextBlock Text="What each PC that runs agent workers last told the bus about itself, refreshed every half minute. Whether a host is reporting comes from the bus's own clock. Everything else is the host's own word." Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,4,0,14"/>
-                            <!-- The Claude token box: opened from a host's card once its sign-in key is confirmed. Never saved, logged or shown. -->
-                            <Border x:Name="ClaudeTokenPanel" Style="{StaticResource Card}" Visibility="Collapsed">
+                            <StackPanel Grid.Row="1">
+                                <TextBlock x:Name="HostsSummary" Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,8,0,0"/>
+                                <TextBlock Text="What each PC that runs agent workers last told the bus about itself, refreshed every half minute. Whether a host is reporting comes from the bus's own clock. Everything else is the host's own word." Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,4,0,14"/>
+                            </StackPanel>
+                            <!-- The Claude token box: opened from a host's details once its sign-in key is confirmed. Never saved, logged or shown. -->
+                            <Border x:Name="ClaudeTokenPanel" Grid.Row="2" Style="{StaticResource Card}" Visibility="Collapsed">
                                 <StackPanel>
                                     <TextBlock x:Name="ClaudeTokenHeading" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap"/>
                                     <TextBlock x:Name="ClaudeTokenHowTo" Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,8,0,0"/>
@@ -430,112 +440,132 @@
                                     </WrapPanel>
                                 </StackPanel>
                             </Border>
-                            <ItemsControl x:Name="HostsList" Focusable="False">
-                                <ItemsControl.ItemTemplate>
-                                    <DataTemplate>
-                                        <Border Style="{StaticResource Card}">
-                                            <StackPanel>
-                                                <StackPanel Orientation="Horizontal">
-                                                    <TextBlock Text="{Binding Name}" FontFamily="{StaticResource Mono}" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center"/>
-                                                    <Border Style="{StaticResource KindBadge}" Margin="10,0,0,0">
-                                                    <TextBlock Text="{Binding StateLabel}" FontFamily="{StaticResource Mono}" FontSize="11">
-                                                        <TextBlock.Style>
-                                                            <Style TargetType="TextBlock">
-                                                                <Setter Property="Foreground" Value="{DynamicResource Muted}"/>
-                                                                <Style.Triggers>
-                                                                    <DataTrigger Binding="{Binding Tone}" Value="Ok"><Setter Property="Foreground" Value="{DynamicResource Ok}"/></DataTrigger>
-                                                                    <DataTrigger Binding="{Binding Tone}" Value="Warn"><Setter Property="Foreground" Value="{DynamicResource Warn}"/></DataTrigger>
-                                                                </Style.Triggers>
-                                                            </Style>
-                                                        </TextBlock.Style>
-                                                    </TextBlock>
-                                                </Border>
-                                                    <TextBlock Text="{Binding Seen}" Style="{StaticResource MutedText}" VerticalAlignment="Center" Margin="12,0,0,0"/>
-                                                </StackPanel>
-                                                <TextBlock Text="{Binding Alerts}" Foreground="{DynamicResource Warn}" FontSize="12" TextWrapping="Wrap" Margin="0,8,0,0">
-                                                    <TextBlock.Style>
-                                                    <Style TargetType="TextBlock">
-                                                        <Style.Triggers>
-                                                            <DataTrigger Binding="{Binding HasAlerts}" Value="False"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
-                                                        </Style.Triggers>
-                                                    </Style>
-                                                </TextBlock.Style>
-                                                </TextBlock>
-                                                <TextBlock Text="{Binding Workers}" FontWeight="SemiBold" Margin="0,10,0,0">
-                                                    <TextBlock.Style>
-                                                        <Style TargetType="TextBlock">
-                                                            <Style.Triggers>
-                                                                <Trigger Property="Text" Value=""><Setter Property="Visibility" Value="Collapsed"/></Trigger>
-                                                            </Style.Triggers>
-                                                        </Style>
-                                                    </TextBlock.Style>
-                                                </TextBlock>
-                                                <TextBlock Text="{Binding Running}" FontFamily="{StaticResource Mono}" FontSize="12" TextWrapping="Wrap" Margin="0,4,0,0">
-                                                    <TextBlock.Style>
-                                                    <Style TargetType="TextBlock">
-                                                        <Style.Triggers>
-                                                            <DataTrigger Binding="{Binding HasRunning}" Value="False"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
-                                                        </Style.Triggers>
-                                                    </Style>
-                                                </TextBlock.Style>
-                                                </TextBlock>
-                                                <TextBlock Text="{Binding Machine}" TextWrapping="Wrap" Margin="0,8,0,0">
-                                                    <TextBlock.Style>
-                                                        <Style TargetType="TextBlock">
-                                                            <Style.Triggers>
-                                                                <Trigger Property="Text" Value=""><Setter Property="Visibility" Value="Collapsed"/></Trigger>
-                                                            </Style.Triggers>
-                                                        </Style>
-                                                    </TextBlock.Style>
-                                                </TextBlock>
-                                                <TextBlock Text="{Binding Tasks}" TextWrapping="Wrap" Margin="0,4,0,0">
-                                                    <TextBlock.Style>
-                                                        <Style TargetType="TextBlock">
-                                                            <Style.Triggers>
-                                                                <Trigger Property="Text" Value=""><Setter Property="Visibility" Value="Collapsed"/></Trigger>
-                                                            </Style.Triggers>
-                                                        </Style>
-                                                    </TextBlock.Style>
-                                                </TextBlock>
-                                                <TextBlock Text="{Binding Details}" TextWrapping="Wrap" Margin="0,6,0,0">
-                                                    <TextBlock.Style>
-                                                        <Style TargetType="TextBlock" BasedOn="{StaticResource MutedText}">
-                                                            <Style.Triggers>
-                                                                <Trigger Property="Text" Value=""><Setter Property="Visibility" Value="Collapsed"/></Trigger>
-                                                            </Style.Triggers>
-                                                        </Style>
-                                                    </TextBlock.Style>
-                                                </TextBlock>
-                                                <Border BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" Width="260" Height="34" HorizontalAlignment="Left" Margin="0,12,0,0" Visibility="{Binding HasHistory, Converter={StaticResource BoolToVisibility}}">
-                                                    <Grid>
-                                                        <Polyline Points="{Binding CpuLine}" Stroke="{DynamicResource Muted}" StrokeThickness="1"/>
-                                                        <Polyline Points="{Binding BusyLine}" Stroke="{DynamicResource Accent}" StrokeThickness="1.5"/>
+                            <Grid x:Name="HostsBody" Grid.Row="3">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition x:Name="HostsDetailColumn" Width="340"/>
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="*"/>
+                                    <RowDefinition Height="Auto"/>
+                                </Grid.RowDefinitions>
+                                <!-- The list: one tab stop, Up and Down move the choice. -->
+                                <Border x:Name="HostsListCard" Style="{StaticResource Card}" Padding="0">
+                                    <DockPanel>
+                                        <TextBlock DockPanel.Dock="Top" Text="ALL HOSTS" Style="{StaticResource Label}" Margin="14,12,14,6"/>
+                                        <Grid x:Name="HostsHeadings" DockPanel.Dock="Top" Margin="16,0,16,4">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" MinWidth="100"/>
+                                                <ColumnDefinition Width="150"/>
+                                                <ColumnDefinition Width="110"/>
+                                                <ColumnDefinition Width="48"/>
+                                                <ColumnDefinition Width="72"/>
+                                                <ColumnDefinition Width="104"/>
+                                            </Grid.ColumnDefinitions>
+                                            <Button Grid.Column="0" Style="{StaticResource ColumnHeading}" Tag="{x:Static local:HostColumn.Name}" Click="HostsSort_Click"/>
+                                            <Button Grid.Column="1" Style="{StaticResource ColumnHeading}" Tag="{x:Static local:HostColumn.State}" Click="HostsSort_Click"/>
+                                            <Button Grid.Column="2" Style="{StaticResource ColumnHeading}" Tag="{x:Static local:HostColumn.Workers}" Click="HostsSort_Click"/>
+                                            <Button Grid.Column="3" Style="{StaticResource ColumnHeading}" Tag="{x:Static local:HostColumn.Cpu}" Click="HostsSort_Click"/>
+                                            <Button Grid.Column="4" Style="{StaticResource ColumnHeading}" Tag="{x:Static local:HostColumn.Memory}" Click="HostsSort_Click"/>
+                                            <Button Grid.Column="5" Style="{StaticResource ColumnHeading}" Tag="{x:Static local:HostColumn.Version}" Click="HostsSort_Click"/>
+                                        </Grid>
+                                        <TextBlock x:Name="HostsNoMatch" DockPanel.Dock="Top" Style="{StaticResource MutedUnlessEmpty}" TextWrapping="Wrap" Margin="16,8,16,12"/>
+                                        <ListBox x:Name="HostsList" SelectionMode="Single" ItemContainerStyle="{StaticResource HostRowItem}" AutomationProperties.Name="Worker hosts" SelectionChanged="HostsList_SelectionChanged" Margin="0,0,0,8">
+                                            <ListBox.ItemTemplate>
+                                                <DataTemplate>
+                                                    <Grid Margin="14,7">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*" MinWidth="100"/>
+                                                            <ColumnDefinition Width="150"/>
+                                                            <ColumnDefinition Width="110"/>
+                                                            <ColumnDefinition Width="48"/>
+                                                            <ColumnDefinition Width="72"/>
+                                                            <ColumnDefinition Width="104"/>
+                                                        </Grid.ColumnDefinitions>
+                                                        <TextBlock Text="{Binding Name}" FontFamily="{StaticResource Mono}" FontSize="13" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                                        <TextBlock Grid.Column="1" Text="{Binding StateLabel}" Style="{StaticResource HostStateText}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                                        <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                                                            <Border Style="{StaticResource BarTrack}" Width="56">
+                                                                <Border Style="{StaticResource BarFill}" Width="{Binding BusyBarWidth}"/>
+                                                            </Border>
+                                                            <TextBlock Text="{Binding BusyText}" FontFamily="{StaticResource Mono}" FontSize="12" Margin="8,0,0,0" VerticalAlignment="Center"/>
+                                                        </StackPanel>
+                                                        <TextBlock Grid.Column="3" Text="{Binding CpuText}" FontFamily="{StaticResource Mono}" FontSize="12" VerticalAlignment="Center"/>
+                                                        <TextBlock Grid.Column="4" Text="{Binding MemoryText}" FontFamily="{StaticResource Mono}" FontSize="12" VerticalAlignment="Center"/>
+                                                        <TextBlock Grid.Column="5" Text="{Binding VersionText}" FontFamily="{StaticResource Mono}" FontSize="12" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
                                                     </Grid>
+                                                </DataTemplate>
+                                            </ListBox.ItemTemplate>
+                                        </ListBox>
+                                    </DockPanel>
+                                </Border>
+                                <!-- The chosen host's details: its words, workers, chart, facts and every button its card had. -->
+                                <Border x:Name="HostDetail" Grid.Column="1" Style="{StaticResource Card}" Padding="0" Margin="14,0,0,14" Visibility="Collapsed">
+                                    <ScrollViewer x:Name="HostDetailScroll" VerticalScrollBarVisibility="Auto" Focusable="False" AutomationProperties.Name="Details of the chosen host">
+                                        <StackPanel Margin="18,16">
+                                            <WrapPanel>
+                                                <TextBlock Text="{Binding Name}" FontFamily="{StaticResource Mono}" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                                <Border Style="{StaticResource KindBadge}">
+                                                    <TextBlock Text="{Binding StateLabel}" Style="{StaticResource HostStateText}"/>
                                                 </Border>
-                                                <TextBlock Text="{Binding HistoryLabel}" FontSize="11" Margin="0,4,0,0">
-                                                    <TextBlock.Style>
-                                                        <Style TargetType="TextBlock" BasedOn="{StaticResource MutedText}">
-                                                            <Style.Triggers>
-                                                                <Trigger Property="Text" Value=""><Setter Property="Visibility" Value="Collapsed"/></Trigger>
-                                                            </Style.Triggers>
-                                                        </Style>
-                                                    </TextBlock.Style>
-                                                </TextBlock>
-                                                <!-- Signed commands: last on the card and quiet, shown only with operator access and a channel the host reported. -->
-                                                <TextBlock Text="{Binding CommandText}" FontSize="12" TextWrapping="Wrap" Margin="0,12,0,0" Visibility="{Binding HasCommandText, Converter={StaticResource BoolToVisibility}}"/>
-                                                <WrapPanel Margin="0,10,0,0" Visibility="{Binding CanCommand, Converter={StaticResource BoolToVisibility}}">
-                                                    <Button Content="Pause" CommandParameter="pause" Style="{StaticResource BtnOutline}" Tag="{Binding}" Click="HostCommand_Click" Margin="0,0,8,0" Visibility="{Binding ShowPause, Converter={StaticResource BoolToVisibility}}" ToolTip="Sign a command for this host to take no new work. Running workers carry on."/>
-                                                    <Button Content="Resume" CommandParameter="resume" Style="{StaticResource BtnOutline}" Tag="{Binding}" Click="HostCommand_Click" Margin="0,0,8,0" Visibility="{Binding ShowResume, Converter={StaticResource BoolToVisibility}}" ToolTip="Sign a command for this host to take new work again."/>
-                                                    <Button Content="Drain" CommandParameter="drain" Style="{StaticResource BtnOutline}" Tag="{Binding}" Click="HostCommand_Click" Margin="0,0,8,0" Visibility="{Binding ShowDrain, Converter={StaticResource BoolToVisibility}}" ToolTip="Sign a command for this host to take no new work and stay paused when its last worker ends."/>
-                                                    <Button Content="Update" CommandParameter="update" Style="{StaticResource BtnOutline}" Tag="{Binding}" Click="HostCommand_Click" Margin="0,0,8,0" Visibility="{Binding ShowUpdate, Converter={StaticResource BoolToVisibility}}" ToolTip="Sign a command for this host to install the newest release signed by the project, once no worker is running."/>
-                                                    <Button Content="Give this host a Claude token" Style="{StaticResource BtnOutline}" Tag="{Binding}" Click="ClaudeToken_Click" ToolTip="Seal a Claude token so only this host can open it, and send it in a signed command."/>
-                                                </WrapPanel>
-                                            </StackPanel>
-                                        </Border>
-                                    </DataTemplate>
-                                </ItemsControl.ItemTemplate>
-                            </ItemsControl>
-                        </StackPanel>
+                                            </WrapPanel>
+                                            <TextBlock Text="{Binding Seen}" Style="{StaticResource MutedUnlessEmpty}" TextWrapping="Wrap" Margin="0,8,0,0"/>
+                                            <TextBlock Text="{Binding Tasks}" Style="{StaticResource TextUnlessEmpty}" FontSize="12" TextWrapping="Wrap" Margin="0,2,0,0"/>
+                                            <TextBlock Text="{Binding Alerts}" Style="{StaticResource TextUnlessEmpty}" Foreground="{DynamicResource Warn}" FontSize="12" TextWrapping="Wrap" Margin="0,8,0,0"/>
+                                            <TextBlock Text="WORKERS" Style="{StaticResource Label}" Margin="0,14,0,0" Visibility="{Binding HasReport, Converter={StaticResource BoolToVisibility}}"/>
+                                            <TextBlock Text="{Binding Workers}" Style="{StaticResource TextUnlessEmpty}" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                                            <ItemsControl ItemsSource="{Binding WorkerBlocks}" Focusable="False" Margin="0,4,0,0">
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate>
+                                                        <Border BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" Padding="0,6">
+                                                            <StackPanel>
+                                                                <DockPanel>
+                                                                    <TextBlock DockPanel.Dock="Right" Text="{Binding Running}" Style="{StaticResource MutedText}" VerticalAlignment="Center"/>
+                                                                    <TextBlock Text="{Binding Name}" FontFamily="{StaticResource Mono}" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Margin="0,0,8,0"/>
+                                                                </DockPanel>
+                                                                <!-- What the worker is working on goes here: the host does not report it yet (B-87). -->
+                                                                <TextBlock Text="{Binding Task}" FontSize="12" TextWrapping="Wrap" Margin="0,2,0,0" Visibility="{Binding HasTask, Converter={StaticResource BoolToVisibility}}"/>
+                                                                <TextBlock Text="{Binding Engine}" Style="{StaticResource MutedUnlessEmpty}" TextWrapping="Wrap" Margin="0,2,0,0"/>
+                                                            </StackPanel>
+                                                        </Border>
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+                                            <Border BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" Width="260" Height="34" HorizontalAlignment="Left" Margin="0,14,0,0" Visibility="{Binding HasHistory, Converter={StaticResource BoolToVisibility}}">
+                                                <Grid>
+                                                    <Polyline Points="{Binding CpuLine}" Stroke="{DynamicResource Muted}" StrokeThickness="1"/>
+                                                    <Polyline Points="{Binding BusyLine}" Stroke="{DynamicResource Accent}" StrokeThickness="1.5"/>
+                                                </Grid>
+                                            </Border>
+                                            <TextBlock Text="{Binding HistoryLabel}" Style="{StaticResource MutedUnlessEmpty}" FontSize="11" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                                            <ItemsControl ItemsSource="{Binding Facts}" Focusable="False" Margin="0,12,0,0">
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate>
+                                                        <Grid Margin="0,2">
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="104"/>
+                                                                <ColumnDefinition Width="*"/>
+                                                            </Grid.ColumnDefinitions>
+                                                            <TextBlock Text="{Binding Label}" Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,0,8,0"/>
+                                                            <TextBlock Grid.Column="1" Text="{Binding Value}" FontSize="12" TextWrapping="Wrap"/>
+                                                        </Grid>
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+                                            <!-- Signed commands: shown only with operator access and a channel the host reported. -->
+                                            <TextBlock Text="{Binding CommandText}" FontSize="12" TextWrapping="Wrap" Margin="0,12,0,0" Visibility="{Binding HasCommandText, Converter={StaticResource BoolToVisibility}}"/>
+                                            <WrapPanel Margin="0,10,0,0" Visibility="{Binding CanCommand, Converter={StaticResource BoolToVisibility}}">
+                                                <Button Content="Pause" CommandParameter="pause" Style="{StaticResource BtnOutline}" Tag="{Binding}" Click="HostCommand_Click" Margin="0,0,8,8" Visibility="{Binding ShowPause, Converter={StaticResource BoolToVisibility}}" ToolTip="Sign a command for this host to take no new work. Running workers carry on."/>
+                                                <Button Content="Resume" CommandParameter="resume" Style="{StaticResource BtnOutline}" Tag="{Binding}" Click="HostCommand_Click" Margin="0,0,8,8" Visibility="{Binding ShowResume, Converter={StaticResource BoolToVisibility}}" ToolTip="Sign a command for this host to take new work again."/>
+                                                <Button Content="Drain" CommandParameter="drain" Style="{StaticResource BtnOutline}" Tag="{Binding}" Click="HostCommand_Click" Margin="0,0,8,8" Visibility="{Binding ShowDrain, Converter={StaticResource BoolToVisibility}}" ToolTip="Sign a command for this host to take no new work and stay paused when its last worker ends."/>
+                                                <Button Content="Update" CommandParameter="update" Style="{StaticResource BtnOutline}" Tag="{Binding}" Click="HostCommand_Click" Margin="0,0,8,8" Visibility="{Binding ShowUpdate, Converter={StaticResource BoolToVisibility}}" ToolTip="Sign a command for this host to install the newest release signed by the project, once no worker is running."/>
+                                                <Button Content="Give this host a Claude token" Style="{StaticResource BtnOutline}" Tag="{Binding}" Click="ClaudeToken_Click" Margin="0,0,8,8" ToolTip="Seal a Claude token so only this host can open it, and send it in a signed command."/>
+                                            </WrapPanel>
+                                        </StackPanel>
+                                    </ScrollViewer>
+                                </Border>
+                            </Grid>
+                        </Grid>
                     </ScrollViewer>
 
                     <!-- Admin -->

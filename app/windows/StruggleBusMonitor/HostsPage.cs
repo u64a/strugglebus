@@ -145,7 +145,7 @@ internal static class HostsParser
 }
 
 /// <summary>One host on the Hosts page.</summary>
-public sealed class HostCard
+public sealed partial class HostCard
 {
     public required string AgentId { get; init; }
     public required string Name { get; init; }
@@ -261,7 +261,15 @@ internal static class HostsPageLogic
         Machine = MachineLine(snapshot.Machine),
         Tasks = TasksLine(snapshot.Tasks),
         Details = Joined(Details(snapshot)),
-        Alerts = string.Join(Environment.NewLine, Alerts(snapshot))
+        Alerts = string.Join(Environment.NewLine, Alerts(snapshot)),
+        HasReport = true,
+        Busy = snapshot.Basic.Busy,
+        Max = snapshot.Basic.Max,
+        CpuPct = snapshot.Machine.CpuPct,
+        RamFreeGb = snapshot.Machine.RamFreeGb,
+        Version = snapshot.Basic.Version,
+        WorkerBlocks = snapshot.Running.Select(HostsListLogic.Block).ToList(),
+        Facts = HostsListLogic.Facts(snapshot)
     };
 
     /// <summary>The PC's own name when it has reported one; otherwise its bus name.</summary>
@@ -331,20 +339,9 @@ internal static class HostsPageLogic
     public static string Summary(IReadOnlyCollection<HostCard> cards, bool whole)
     {
         if (cards.Count == 0) return "No worker hosts are marked on this bus yet. Mark one on Admin, Worker hosts.";
-        var hosts = Counted(cards);
+        var hosts = HostsListLogic.Counted(cards);
         return whole ? hosts : hosts + " Save operator access on Admin to also see each host's account, warnings and channel.";
     }
-
-    private static string Counted(IReadOnlyCollection<HostCard> cards)
-    {
-        var silent = cards.Count(card => card.Tone == "Off");
-        var attention = cards.Count(NeedsAttention);
-        return $"{cards.Count} host{(cards.Count == 1 ? "" : "s")}{Note(silent, "not reporting")}{Note(attention, "needing attention")}.";
-    }
-
-    private static bool NeedsAttention(HostCard card) => card.Tone == "Warn" || (card.HasAlerts && card.Tone == "Ok");
-
-    private static string Note(int count, string what) => count > 0 ? $", {count} {what}" : string.Empty;
 
     public const string Unsupported = "This bus does not keep worker host reports yet. It needs StruggleBus 0.2.74 or newer.";
 
