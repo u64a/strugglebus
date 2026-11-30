@@ -777,4 +777,19 @@ public sealed class MonitorWindowTests(StaWindowAdminFixture ui)
         Assert.DoesNotContain(harness.Bus.Requests, request => request.StartsWith("POST", StringComparison.Ordinal));
         return Task.CompletedTask;
     }, SmallBoard);
+
+    [Fact]
+    public void MessageRow_QuoteThatWouldOverfillTheBoxLeavesTheDraftAndSaysWhy() => Run(harness =>
+    {
+        var window = harness.Window;
+        var entry = window.ActivityList.Items.Cast<ActivityEntry>().Single(item => item.Sequence == 2);
+        var nearlyFull = new string('x', HumansLogic.MaxBodyChars - 10);
+        window.HumansComposer.Text = nearlyFull;
+
+        harness.InvokeRowHandler("QuoteMessage_Click", entry);
+
+        Assert.Equal(nearlyFull, window.HumansComposer.Text);
+        Assert.Contains("too long to add that message", harness.Notice);
+        return Task.CompletedTask;
+    }, SmallBoard);
 }

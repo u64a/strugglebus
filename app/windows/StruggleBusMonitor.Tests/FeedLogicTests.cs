@@ -94,6 +94,10 @@ public class FeedLogicTests
     [InlineData("mail a@pro", 10)]
     [InlineData("hello pro", 9)]
     [InlineData("@pro done", 9)]
+    // An "@" defused in a quote (followed by a zero-width space) does not open the pop-up, wherever the caret is.
+    [InlineData("> @\u200Bagent-two", 13)]
+    [InlineData("> @\u200B", 4)]
+    [InlineData("> @\u200B", 3)]
     public void ActiveMentionToken_IgnoresTextThatIsNotAMention(string text, int caret) =>
         Assert.Null(FeedLogic.ActiveMentionToken(text, caret));
 
@@ -141,6 +145,15 @@ public class FeedLogicTests
         var expanded = FeedLogic.ExpandEveryone("@everyone stop", agents, Now);
 
         Assert.Equal(FeedLogic.MaxMentionsPerMessage, expanded.Count(c => c == '@'));
+    }
+
+    [Fact]
+    public void ExpandEveryone_LeavesADefusedEveryoneAlone()
+    {
+        var agents = new[] { Agent("net-watch", 1) };
+
+        Assert.Equal("> @\u200Beveryone look", FeedLogic.ExpandEveryone("> @\u200Beveryone look", agents, Now));
+        Assert.Equal("> @\u200Beveryone look\n@net-watch", FeedLogic.ExpandEveryone("> @\u200Beveryone look\n@everyone", agents, Now));
     }
 
     [Fact]

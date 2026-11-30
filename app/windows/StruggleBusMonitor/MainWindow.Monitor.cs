@@ -454,9 +454,16 @@ public partial class MainWindow
     private void HandOffToHumans(BusMessage message, bool quote)
     {
         HumansNav.IsChecked = true;
+        var draft = ReplyHandOff.Merge(HumansComposer.Text, quote ? ReplyHandOff.QuoteDraft(message) : ReplyHandOff.ReplyDraft(message));
+        // The box limits only what is typed, so a hand-off could otherwise fill it past what can be sent.
+        if (!ReplyHandOff.Fits(draft))
+        {
+            ShowNotice("The draft is too long to add that message. Shorten it first.");
+            return;
+        }
         // The bus links a reply only to a message in the same channel, and the operator posts in #humans.
         if (!quote && ReplyHandOff.CanLink(message)) StartReply(message);
-        HumansComposer.Text = ReplyHandOff.Merge(HumansComposer.Text, quote ? ReplyHandOff.QuoteDraft(message) : ReplyHandOff.ReplyDraft(message));
+        HumansComposer.Text = draft;
         HumansComposer.CaretIndex = HumansComposer.Text.Length;
         HumansComposer.Focus();
     }
