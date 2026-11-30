@@ -297,6 +297,11 @@ large, with **Copy**, the tool and the host named, "Approve only at https://gith
 and check GitHub names GitHub CLI or GitHub Copilot", a button for that page and how long the code
 has left; signed in; or what went wrong, with **Try again** (`DeviceSignInLogic.cs`).
 
+- **What it grants is said first.** Beside each button, in its question and beside its code: the
+  sign-in is your GitHub account's own, not limited to the tool; it can read and change every
+  repository your account can reach, private ones included; every worker on the host can use it; and
+  it is taken back by removing "GitHub Copilot CLI" or "GitHub CLI" under Authorized OAuth Apps in
+  your GitHub settings. No permission scope is named, since GitHub may change them.
 - **A code is shown only for the command this PC sent:** the same nonce, the same tool, under 15
   minutes after the command and before the code runs out. The nonce is kept in memory only, for
   those 15 minutes. Any other code is never shown; the details say "Another console started a

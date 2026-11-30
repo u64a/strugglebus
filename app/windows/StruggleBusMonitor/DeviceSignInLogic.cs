@@ -16,7 +16,8 @@ public sealed record HostDeviceCode(string Code, string ExpiresAt);
 /// <param name="Program">The name GitHub shows when the code is approved.</param>
 /// <param name="Short">What the button and the sentences call it.</param>
 /// <param name="Done">What the details say when the host is signed in.</param>
-internal sealed record DeviceSignInTool(string Verb, string Tool, string Program, string Short, string Done);
+/// <param name="Grants">What the sign-in gives the host, said beside its button before it is pressed, in its question, and beside its code.</param>
+internal sealed record DeviceSignInTool(string Verb, string Tool, string Program, string Short, string Done, string Grants);
 
 /// <summary>
 /// What the details say about a device sign-in. <see cref="Code"/> is empty unless the code may be
@@ -24,7 +25,7 @@ internal sealed record DeviceSignInTool(string Verb, string Tool, string Program
 /// the code; <see cref="ClearAt"/> is when a shown code must leave the screen.
 /// </summary>
 internal sealed record DeviceSignInView(
-    string Text, string Code = "", string CodeFor = "", string TimeLeft = "", string RetryVerb = "", string Dropped = "", DateTimeOffset? ClearAt = null)
+    string Text, string Code = "", string CodeFor = "", string TimeLeft = "", string RetryVerb = "", string Dropped = "", DateTimeOffset? ClearAt = null, string Grants = "")
 {
     public static readonly DeviceSignInView None = new(string.Empty);
 }
@@ -52,11 +53,17 @@ internal static partial class DeviceSignInLogic
     /// <summary>How long this app remembers the nonce of a sign-in it sent, and the longest a code is shown after it.</summary>
     public static readonly TimeSpan NonceLife = TimeSpan.FromMinutes(15);
 
+    // What each sign-in grants, in the security reviewer's words (bus-dev's note 30771 on B-93). No
+    // permission scope is named: GitHub may change them.
     public static readonly DeviceSignInTool Copilot = new(
-        HostCommandLogic.SignInCopilot, "copilot", "GitHub Copilot", "Copilot", "This host is signed in to Copilot.");
+        HostCommandLogic.SignInCopilot, "copilot", "GitHub Copilot", "Copilot", "This host is signed in to Copilot.",
+        "Signing in gives this host your GitHub account's Copilot sign-in. That sign-in is not limited to Copilot: it can also read and change every repository your account can reach, private ones included. " +
+        "Every worker on this host can use it. To take it back, remove \"GitHub Copilot CLI\" under Authorized OAuth Apps in your GitHub settings.");
 
     public static readonly DeviceSignInTool GitHub = new(
-        HostCommandLogic.SignInGh, "gh", "GitHub CLI", "GitHub", "This host is signed in to GitHub. gh and git on it use the account you approved.");
+        HostCommandLogic.SignInGh, "gh", "GitHub CLI", "GitHub", "This host is signed in to GitHub. gh and git on it use the account you approved.",
+        "Signing in gives this host your GitHub account's GitHub CLI sign-in. It grants what the GitHub CLI asks for, repositories included: it can read and change every repository your account can reach, private ones included. " +
+        "Every worker on this host can use it. To take it back, remove \"GitHub CLI\" under Authorized OAuth Apps in your GitHub settings.");
 
     private static readonly DeviceSignInTool[] Tools = [Copilot, GitHub];
 
@@ -99,6 +106,8 @@ internal static partial class DeviceSignInLogic
         $"Sign host {HostCommandLogic.HostLabel(name, host)} in to {tool.Short}?",
         "",
         $"The host starts {tool.Program}'s own sign-in and reports a one-time code. This app shows it here, and you approve it on GitHub with the account the host should use. A sign-in still running on the host is stopped.",
+        "",
+        tool.Grants,
         "",
         $"Your hardware key signs this one command, for this host only. Windows will ask for the key's PIN and a touch, then Windows Hello, and the app sends it to the host's channel #{channel}. It can be used for five minutes.",
         "",
@@ -207,7 +216,8 @@ internal static partial class DeviceSignInLogic
             Code: code.Code,
             CodeFor: $"{tool.Program} on host {hostLabel}",
             TimeLeft: TimeLeft(until, now),
-            ClearAt: until);
+            ClearAt: until,
+            Grants: tool.Grants);
     }
 
     private static DateTimeOffset Until(HostCommand command, HostDeviceCode code)
@@ -247,6 +257,7 @@ internal static partial class DeviceSignInLogic
         card.SignInCodeFor = view.CodeFor;
         card.SignInTimeLeft = view.TimeLeft;
         card.SignInRetryVerb = view.RetryVerb;
+        card.SignInGrants = view.Grants;
         return view;
     }
 }
@@ -266,6 +277,13 @@ public sealed partial class HostCard
     public string SignInCodeFor { get; set; } = string.Empty;
     public string SignInTimeLeft { get; set; } = string.Empty;
     public string SignInApprove => DeviceSignInLogic.Approve;
+
+    /// <summary>What the sign-in whose code is shown grants, kept beside the code until it is approved.</summary>
+    public string SignInGrants { get; set; } = string.Empty;
+
+    /// <summary>What each sign-in grants, beside its button before it is pressed.</summary>
+    public string CopilotGrants => DeviceSignInLogic.Copilot.Grants;
+    public string GitHubGrants => DeviceSignInLogic.GitHub.Grants;
 
     /// <summary>The verb the Try again button sends. Empty when there is nothing to try again.</summary>
     public string SignInRetryVerb { get; set; } = string.Empty;

@@ -74,6 +74,38 @@ public sealed class DeviceSignInLogicTests
     }
 
     [Fact]
+    public void EachSignInSaysWhatItGrantsInTheReviewersWordsWithoutNamingScopes()
+    {
+        Assert.Equal(
+            "Signing in gives this host your GitHub account's Copilot sign-in. That sign-in is not limited to Copilot: it can also read and change every repository your account can reach, private ones included. " +
+            "Every worker on this host can use it. To take it back, remove \"GitHub Copilot CLI\" under Authorized OAuth Apps in your GitHub settings.",
+            DeviceSignInLogic.Copilot.Grants);
+        Assert.Equal(
+            "Signing in gives this host your GitHub account's GitHub CLI sign-in. It grants what the GitHub CLI asks for, repositories included: it can read and change every repository your account can reach, private ones included. " +
+            "Every worker on this host can use it. To take it back, remove \"GitHub CLI\" under Authorized OAuth Apps in your GitHub settings.",
+            DeviceSignInLogic.GitHub.Grants);
+        foreach (var scope in new[] { "repo", "read:org", "gist", "workflow", "scope" })
+            Assert.DoesNotContain($" {scope} ", " " + DeviceSignInLogic.Copilot.Grants + " " + DeviceSignInLogic.GitHub.Grants + " ");
+
+        // Before anything is signed: in the question, which comes before the key is asked.
+        var key = new SigningKey(FleetPublishLogic.Signers(SshSignatureMaker.SignerLine(SshSignatureMaker.Key()))[0], @"C:\keys\k");
+        Assert.Contains(DeviceSignInLogic.Copilot.Grants, DeviceSignInLogic.Question(DeviceSignInLogic.Copilot, "box1", "host-box1-host", "worker-hosts", key));
+        Assert.Contains(DeviceSignInLogic.GitHub.Grants, DeviceSignInLogic.Question(DeviceSignInLogic.GitHub, "box1", "host-box1-host", "worker-hosts", key));
+
+        // Beside the buttons, on every card, before anything is pressed.
+        var card = Card(null, null);
+        Assert.Equal((DeviceSignInLogic.Copilot.Grants, DeviceSignInLogic.GitHub.Grants), (card.CopilotGrants, card.GitHubGrants));
+
+        // Beside the code while it waits to be approved, and gone with it.
+        Assert.Equal(DeviceSignInLogic.GitHub.Grants, View(Sent("sign-in-gh"), SignIn("code", tool: "gh"), Code()).Grants);
+        var shown = Card(SignIn("code"), Code());
+        DeviceSignInLogic.Offer(shown, Sent(), Issued.AddMinutes(1));
+        Assert.Equal(DeviceSignInLogic.Copilot.Grants, shown.SignInGrants);
+        DeviceSignInLogic.Offer(shown, Sent(), Issued.AddMinutes(13));
+        Assert.Equal(string.Empty, shown.SignInGrants);
+    }
+
+    [Fact]
     public void BeforeTheHostStartsItTheDetailsSayItIsWaiting()
     {
         Assert.Equal(DeviceSignInLogic.Waiting, View(Sent(), null).Text);
@@ -436,6 +468,49 @@ public sealed class DeviceSignInWindowTests(StaWindowAdminFixture sta)
         Assert.Equal(("This host is signed in to Copilot.", string.Empty), (card.SignInText, card.SignInCode));
         Assert.Null(card.DeviceCode);
         Assert.Equal(string.Empty, scene.Notice);
+    });
+
+    private static List<string> DetailTexts(StaWindowAdminScene scene)
+    {
+        scene.Window.HostDetail.UpdateLayout();
+        var texts = new List<string>();
+        // Walks only what is not collapsed, so a text inside a hidden panel is not counted.
+        var pending = new Stack<DependencyObject>([scene.Window.HostDetail]);
+        while (pending.Count > 0)
+        {
+            var node = pending.Pop();
+            if (node is UIElement { Visibility: not Visibility.Visible }) continue;
+            if (node is TextBlock text) texts.Add(text.Text);
+            foreach (var child in LogicalTreeHelper.GetChildren(node).OfType<DependencyObject>()) pending.Push(child);
+        }
+        return texts;
+    }
+
+    [Fact]
+    public void WhatEachSignInGrantsIsBesideItsButtonBeforeItIsPressedAndBesideItsCode() => sta.Run(() =>
+    {
+        using var scene = Open();
+        var before = DetailTexts(scene);
+        Assert.Contains(DeviceSignInLogic.Copilot.Grants, before);
+        Assert.Contains(DeviceSignInLogic.GitHub.Grants, before);
+        Assert.Empty(scene.Platform.Signed);
+
+        scene.Platform.ConfirmAnswer = false;
+        Press(scene, "sign-in-gh");
+        Assert.Contains(DeviceSignInLogic.GitHub.Grants, Assert.Single(scene.Platform.Confirmations).Message);
+        Assert.Empty(scene.Platform.Signed);
+
+        scene.Platform.ConfirmAnswer = true;
+        Press(scene, "sign-in-gh");
+        scene.Bus.On(WholeRoute, _ => StaWindowAdminBus.Ok(Hosts(SignIn(SentNonce(scene), "code", tool: "gh",
+            extra: $",\"code\":\"{FakeCode}\",\"expires_at\":\"{HostCommandLogic.Time(DateTimeOffset.UtcNow.AddMinutes(10))}\""))));
+        StaWindowAdminScene.ClickAndWait(scene.Window.HostsReload);
+        Assert.Equal(DeviceSignInLogic.GitHub.Grants, TheCard(scene).SignInGrants);
+        Assert.Equal(2, DetailTexts(scene).Count(text => text == DeviceSignInLogic.GitHub.Grants));
+
+        // Without operator access there are no buttons, and nothing beside them.
+        using var without = Open(withGrant: false);
+        Assert.DoesNotContain(DeviceSignInLogic.Copilot.Grants, DetailTexts(without));
     });
 
     [Fact]
