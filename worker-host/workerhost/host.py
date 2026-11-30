@@ -28,6 +28,7 @@ from . import engineupdate
 from . import commands as commands_mod
 from . import signin as signin_mod
 from . import claudesignin as claudesignin_mod
+from . import enginefail as enginefail_mod
 from . import sealed as sealed_mod
 from . import engines as engines_mod
 from . import models as models_mod
@@ -65,6 +66,7 @@ EVENTS_PATH = "/api/hosts/events"
 EVENTS_MIN_GAP = 5           # the bus takes one call per 5 s per host
 IDENTITY_RETIRE_GAP = 60     # seconds between two idle-identity retires: the SPN's ~10 calls a minute are shared
 IDENTITY_RETRY_SECONDS = 900 # a retire that failed is tried again after this
+GHCP_RETRY_SECONDS = 1800  # after Copilot said it isn't signed in, one task is let through this often (B-89)
 
 
 # Fixed wording: security monitoring may match it. Keep it stable.
@@ -159,6 +161,17 @@ def save_pins(cfg: Config, coordinator: Pin | None = None, host: Pin | None = No
     atomic_write_json(path, data)
     creds.owner_only(path)
 
+
+
+def tail_text(path: Path, limit: int) -> str:
+    """The last limit bytes of a text file, decoded leniently; empty if it can't be read."""
+    try:
+        with open(path, "rb") as fh:
+            fh.seek(0, os.SEEK_END)
+            fh.seek(max(0, fh.tell() - limit))
+            return fh.read().decode("utf-8", "replace")
+    except OSError:
+        return ""
 
 @dataclass
 class Pending:
@@ -528,7 +541,16 @@ class Host:
                                                  engines_mod.Engines(self.cfg.default_engine, self.cfg.claude),
                                                  token=self.signin_store.has(claudesignin_mod.TOKEN_NAME)))
             self._engines_cache = cached
-        return list(cached[1])
+        return self.without_signed_out(list(cached[1]))
+
+    def without_signed_out(self, engines: list[str]) -> list[str]:
+        """Copilot said it isn't signed in (engine_failure): no Copilot task for GHCP_RETRY_SECONDS, then one is let
+        through, so a sign-in made by hand at the machine restores it without a command or a restart (prox-manager
+        30446). If that one fails the same way, the block starts again. A sign-in command clears it at once."""
+        if getattr(self, "ghcp_signed_out", False) and time.time() - getattr(self, "ghcp_signed_out_at", 0.0) >= GHCP_RETRY_SECONDS:
+            self.ghcp_signed_out = False
+            self.log("engine-usable", engine="ghcp", reason="retry")
+        return [e for e in engines if not (e == "ghcp" and getattr(self, "ghcp_signed_out", False))]
 
     def current_models(self) -> models_mod.Models:
         return models_mod.Models(self.cfg.default_model, tuple(self.cfg.allowed_models), tuple(self.cfg.denied_models))
@@ -1395,6 +1417,8 @@ class Host:
         peak = self.peak_commit_mb(run)
         if peak is not None:  # left out, never zero, when it can't be read (prox-manager 30364)
             extra["peak_commit_mb"] = peak
+        if code != 0 and getattr(run, "engine", "ghcp") == "ghcp":
+            extra.update(self.engine_failure(task_id, run))
         if code == 0:
             try:
                 ahead = cleanup.unpushed(Path(self.cfg.workers_root) / run.worker, self.cfg.git_exe)
@@ -1418,6 +1442,43 @@ class Host:
         except Exception:  # noqa: BLE001 - a missing figure must never fail a finish
             return None
         return None if not peak else max(1, round(peak / (1024 * 1024)))
+
+    def copilot_signed_in_again(self) -> None:
+        """A Copilot sign-in that succeeded (the sign-in-copilot command) makes the engine usable again (B-89). A sign-in
+        made by hand at the machine takes effect when the host restarts."""
+        a = self.signins.current
+        if getattr(self, "ghcp_signed_out", False) and a is not None and a.tool == "copilot" and a.state == "done":
+            self.ghcp_signed_out = False
+            self._engines_cache = None
+            self.log("engine-usable", engine="ghcp", reason="signed-in")
+
+    def engine_failure(self, task_id: str, run) -> dict:
+        """Why a Copilot worker failed, when Copilot itself says (enginefail; B-89). A sign-in failure makes the engine
+        unusable here until a Copilot sign-in succeeds; a refused model fails only this task. Envelope keys, or {}."""
+        worker_log = tail_text(Path(run.log), 8192)
+        # Copilot's own log for THIS run only: Copilot names it process-<time>-<its pid>.log, and the host started
+        # Copilot itself, so the pid is this worker's. Another worker's log, or an older one, never decides it
+        # (prox-manager 30446). No match: the worker's own log alone decides.
+        copilot_log = ""
+        pid = getattr(getattr(run, "proc", None), "pid", None)
+        if isinstance(pid, int):
+            try:
+                mine = sorted((Path.home() / ".copilot" / "logs").glob(f"process-*-{pid}.log"),
+                              key=lambda p: p.stat().st_mtime)
+            except OSError:
+                mine = []
+            if mine:
+                copilot_log = tail_text(mine[-1], 65536)
+        found = enginefail_mod.classify(worker_log, copilot_log)
+        if not found:
+            return {}
+        kind, model = found
+        self.log("engine-refused", task_id=task_id, worker=run.worker, reason=kind, model=model or "-")
+        if kind == "engine-sign-in":
+            self.ghcp_signed_out = True
+            self.ghcp_signed_out_at = time.time()
+            self._engines_cache = None
+        return {"failure": kind, **({"failure_model": model} if model else {})}
 
     def save_wip(self, task_id: str, run, why: str, clean: bool = False) -> dict | None:
         """B-64: the host never stages, commits or pushes what a worker left behind, and runs no git command in its
@@ -1625,7 +1686,8 @@ class Host:
         """What the App's hosts page needs (docs/app-host-integration.md section 1), from what the host already has."""
         inst = update_mod.installed(self.app_dir)
         usable = set(self.available_engines())
-        engines = [{"name": "ghcp", "version": self.ghcp_version, "signed_in": None, "usable": "ghcp" in usable,
+        engines = [{"name": "ghcp", "version": self.ghcp_version,
+                    "signed_in": False if getattr(self, "ghcp_signed_out", False) else None, "usable": "ghcp" in usable,
                     "default": self.cfg.default_engine == "ghcp", "installed": bool(engines_mod.resolve(
                         self.cfg.copilot_exe))}]
         if self.cfg.claude is not None:
@@ -2603,6 +2665,7 @@ class Host:
         self.flush_outbox()
         self.heartbeat_if_due()
         self.signins.poll(time.time())
+        self.copilot_signed_in_again()
         self.status_if_changed()
         self.push_status_if_due()
         self.track_problem()
