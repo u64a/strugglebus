@@ -11,3 +11,7 @@
   this repository (`worker-host/release.toml` at the time it was copied), signed with the same
   hardware keys in the worker host's namespace, `strugglebus-release`. The tests use it to show
   that a genuine signature for one product is refused for the other.
+- `maintenance_0_2_78/`: the maintenance supervisor's types, state, supervisor and daemon
+  modules exactly as released in bus 0.2.78, the last release before a site time zone. The
+  mixed-version tests load them under their real module names to stand in for an old
+  supervisor or an old application reader. Never edit them.
