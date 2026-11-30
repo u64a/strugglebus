@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
+import hmac
 import io
 import json
 import os
@@ -12,10 +14,11 @@ import stat
 import sys
 import tempfile
 import time
+import tomllib
 import uuid
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import BinaryIO, TextIO
 from urllib.error import HTTPError, URLError
@@ -40,12 +43,16 @@ from strugglebus.config import AppConfig
 from strugglebus.errors import (
     AgentNotFoundError,
     ConfigurationError,
+    CredentialConflictError,
+    DomainValidationError,
+    ProtectionsChangedError,
     StrugglebusError,
 )
+from strugglebus.migrations import LATEST_SCHEMA_VERSION
 from strugglebus.models import Agent, AgentCredential, LifecycleActor
 from strugglebus.reconnect import NoRedirectHandler as _NoRedirectHandler
 from strugglebus.service import MAX_SEQUENCE, BoardService
-from strugglebus.store import SQLiteStore
+from strugglebus.store import SYSTEM_AUTHOR_IDS, SQLiteStore, _audit_text
 from strugglebus.store import utc_now
 from strugglebus.spn import ServicePrincipalService
 
@@ -232,6 +239,7 @@ def _parser() -> _ArgumentParser:
     revoke = agent_commands.add_parser("revoke", help="revoke an agent by name")
     revoke.add_argument("name")
     revoke.set_defaults(handler=_agent_revoke)
+    _add_retire_commands(agent_commands)
     recover = agent_commands.add_parser(
         "recover",
         help="revoke all credentials and issue a pending replacement locally",
@@ -1185,6 +1193,779 @@ def _agent_revoke(
         + "\n"
     )
     return EXIT_OK
+
+
+# ---- Retiring many idle agents ---------------------------------------------
+#
+# Two steps on purpose. `retire-plan` reads and writes a plan file; it never
+# changes the bus. `retire-apply` retires only what an approved plan names,
+# through the same AgentService.transition_agent the console's "Retire
+# permanently" uses. Each agent is checked just before, and its name, epoch,
+# "not seen since the plan" and the plan's protections digest (marked hosts and
+# fleet document) are checked again inside the retire's own transaction. The
+# exclusion file a dry run showed is bound to the real run by --keep-sha256.
+# There is no way to retire by pattern without a plan, and no flag that skips a
+# check.
+
+RETIRE_PLAN_KIND = "strugglebus-agent-retire-plan"
+RETIRE_RESULT_KIND = "strugglebus-agent-retire-result"
+RETIRE_PLAN_MAX_AGE = timedelta(hours=24)
+_RETIRE_CLOCK_SKEW = timedelta(minutes=5)
+_RETIRE_PLAN_MAX_BYTES = 16 * 1024 * 1024
+_RETIRE_EXCLUDE_MAX_BYTES = 1024 * 1024
+_RETIRE_MAX_IDLE_DAYS = 36_500
+_RETIRE_SHOWN_NAMES = 5
+#: Why an agent that matches a prefix is left out, in the order checked.
+_RETIRE_RULES = {
+    "reserved": "reserved by the bus",
+    "not-enabled": "already blocked or retired",
+    "worker-host": "a worker host's own identity",
+    "coordinator": "a coordinator in the fleet document",
+    "excluded": "named with --exclude",
+    "not-idle": "seen within the idle days",
+}
+_RETIRE_PLAN_FIELDS: dict[str, type | tuple[type, ...]] = {
+    "kind": str, "made_at": str, "bus": dict, "name_prefixes": list,
+    "idle_days": int, "idle_cutoff": str, "exclude": list, "left_out": dict,
+    "protections_sha256": str, "agents": list, "plan_sha256": str,
+}
+_RETIRE_BUS_FIELDS: dict[str, type | tuple[type, ...]] = {"base_url": str, "version": str}
+_RETIRE_ENTRY_FIELDS: dict[str, type | tuple[type, ...]] = {
+    "id": str, "name": str, "created_at": str, "last_seen_at": (str, type(None)),
+    "credential_epoch": int,
+}
+_RETIRE_PLAN_DESCRIPTION = """\
+List the idle agents that `retire-apply` would retire, and write that list to
+a plan file. This changes nothing on the bus.
+
+An agent is in the plan only if its name starts with one of the prefixes,
+exactly as written, and it has not been seen for --idle-days or more (an agent
+that never connected counts from when it was created). Never in the plan,
+whatever the prefix: an agent already blocked or retired; a worker host's own
+identity (a name ending -host, or an agent the bus has marked as a host); a
+coordinator named in the stored fleet document; human:operator and the bus's
+other reserved identities; and every name given with --exclude.
+
+The plan also records a SHA-256 of what protects agents now: the marked
+worker hosts and the stored fleet document. If either changes before the plan
+is applied, nothing more is retired and you make a new plan.
+
+The plan file is created readable only by you, and is never overwritten. Its
+SHA-256 covers the whole plan. Read the summary and the plan's full list of
+ids, then run `strugglebus agent retire-apply --dry-run` with that SHA-256.
+"""
+_RETIRE_APPLY_DESCRIPTION = """\
+Retire the agents an approved plan names, one at a time, through the same
+step as the console's Retire permanently. Retiring cannot be undone: the
+agent's keys stop working and its name can never be used again.
+
+Nothing is retired unless --confirm is the plan's full SHA-256, the plan is
+unchanged since it was made, and it was made by this bus, at this version,
+less than 24 hours ago. Nothing is retired either if a worker host has been
+marked or unmarked, or the fleet document changed, since the plan was made:
+make a new plan.
+
+--exclude-file is required. It lists agents to keep even though the plan
+names them, one exact name or id per line (blank lines and lines starting #
+are ignored; the file may be empty). The bus cannot tell which agents a
+worker host still holds or runs, so get this list from that host's operator
+immediately before you apply.
+
+Run with --dry-run first. It makes every check, retires nothing, lists every
+agent it would retire and every entry it keeps, and prints the exclusion
+file's SHA-256. The real run needs that value as --keep-sha256, so it keeps
+exactly the list the dry run showed: if the file was edited since, nothing is
+retired and you run the dry run again.
+
+Just before each agent is retired it is checked again: it must not be in the
+exclusion file, must still exist with the same id and name, still be enabled,
+have the same credential epoch, not have been seen since the plan was made,
+and still pass every rule the plan used. The name, the epoch, "not seen, and
+no new key, since the plan", and the marked worker hosts and fleet document
+are checked once more in the same database step that retires it. An agent
+that fails a check is skipped and the rest carry on; a change to the marked
+hosts or the fleet document stops the run.
+
+This does not need agent access frozen, and works either way. Whether to
+freeze first (`strugglebus access-freeze freeze --reason ...`) is your own,
+separate decision.
+
+The real run writes its result beside the plan as <plan>.result.json. Exit
+status 0 means nothing failed; a skipped agent is not a failure.
+"""
+
+
+def _add_retire_commands(agent_commands) -> None:
+    plan = agent_commands.add_parser(
+        "retire-plan",
+        help="list idle agents that would be retired, into a plan file; changes nothing",
+        description=_RETIRE_PLAN_DESCRIPTION,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    plan.add_argument(
+        "--name-prefix", dest="name_prefixes", action="append", required=True,
+        type=_retire_prefix, help="start of the names to retire (repeatable)",
+    )
+    plan.add_argument(
+        "--idle-days", required=True, type=_retire_idle_days,
+        help="only agents not seen for this many days or more",
+    )
+    plan.add_argument(
+        "--exclude", dest="excludes", action="append", default=[],
+        type=_retire_prefix, help="an exact agent name never to retire (repeatable)",
+    )
+    plan.add_argument("--out", required=True, type=Path, help="new plan file to write")
+    plan.set_defaults(handler=_agent_retire_plan)
+    apply = agent_commands.add_parser(
+        "retire-apply",
+        help="retire only the agents an approved plan names, checking each again",
+        description=_RETIRE_APPLY_DESCRIPTION,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    apply.add_argument("--plan", required=True, type=Path, help="plan file from retire-plan")
+    apply.add_argument(
+        "--exclude-file", required=True, type=Path,
+        help="agents to keep, from the worker host's operator: one name or id per line",
+    )
+    apply.add_argument(
+        "--reason", required=True, type=_retire_reason,
+        help="why, recorded in every agent's audit record",
+    )
+    apply.add_argument("--confirm", required=True, help="the plan's full SHA-256")
+    apply.add_argument(
+        "--keep-sha256",
+        help="the exclusion file's SHA-256, as the dry run printed it (required unless --dry-run)",
+    )
+    apply.add_argument("--dry-run", action="store_true", help="check everything, retire nothing")
+    apply.set_defaults(handler=_agent_retire_apply)
+
+
+def _retire_prefix(value: str) -> str:
+    if not value:
+        raise argparse.ArgumentTypeError("must not be empty")
+    if len(value) > 128 or not value.isprintable():
+        raise argparse.ArgumentTypeError("must be at most 128 printable characters")
+    return value
+
+
+def _retire_idle_days(value: str) -> int:
+    parsed = _positive_integer(value)
+    if parsed > _RETIRE_MAX_IDLE_DAYS:
+        raise argparse.ArgumentTypeError(f"must not exceed {_RETIRE_MAX_IDLE_DAYS}")
+    return parsed
+
+
+def _retire_reason(value: str) -> str:
+    try:
+        return _audit_text(value)
+    except DomainValidationError:
+        raise argparse.ArgumentTypeError(
+            "must be 1 to 256 printable characters, without leading or trailing spaces"
+        ) from None
+
+
+def _shown(text: str) -> str:
+    """An agent's name is its own word: show it, never let it steer the terminal."""
+    return "".join(char if char.isprintable() else "?" for char in text)
+
+
+def _iso(value: datetime | None) -> str | None:
+    return None if value is None else value.isoformat()
+
+
+def _require_current_schema(store: SQLiteStore) -> None:
+    """Refuse an absent or differently-versioned database without writing to it."""
+    if not store.database_path.is_file():
+        raise ConfigurationError(f"there is no bus database at {store.database_path}")
+    with store._read_transaction() as connection:
+        version = int(connection.execute("PRAGMA user_version").fetchone()[0])
+    if version != LATEST_SCHEMA_VERSION:
+        raise ConfigurationError(
+            "the bus database is not at this bus version's schema; start the bus "
+            "once so it upgrades, then try again"
+        )
+
+
+def _fleet_coordinators(body: bytes | None) -> frozenset[str]:
+    """The ids and names of every coordinator the stored fleet document lists."""
+    if body is None:
+        return frozenset()
+    unreadable = ConfigurationError(
+        "the stored fleet document cannot be read, so the bus cannot tell which "
+        "agents are coordinators; nothing was done"
+    )
+    try:
+        entries = tomllib.loads(body.decode("utf-8")).get("coordinator", [])
+    except (UnicodeDecodeError, tomllib.TOMLDecodeError):
+        raise unreadable from None
+    if not isinstance(entries, list) or not all(isinstance(item, dict) for item in entries):
+        raise unreadable
+    return frozenset(
+        item[key] for item in entries for key in ("agent_id", "agent_name")
+        if isinstance(item.get(key), str)
+    )
+
+
+@dataclass(frozen=True)
+class _Protected:
+    """Marked worker hosts and coordinators, read together, with their SHA-256."""
+
+    hosts: frozenset[str]
+    coordinators: frozenset[str]
+    sha256: str
+
+
+def _retire_protected(store: SQLiteStore) -> _Protected:
+    """Marked worker hosts, and coordinators, as the bus records them now."""
+    protections = store.retire_protections()
+    return _Protected(
+        frozenset(protections.marked_host_ids),
+        _fleet_coordinators(protections.fleet_body), protections.sha256,
+    )
+
+
+_PROTECTIONS_CHANGED = (
+    "a worker host has been marked or unmarked, or the fleet document has changed, "
+    "since the plan was made, so the bus can no longer be sure which agents are "
+    "protected"
+)
+
+
+def _retire_reserved(agent_id: str, name: str) -> bool:
+    return agent_id in SYSTEM_AUTHOR_IDS or ":" in name
+
+
+def _retire_left_out(
+    agent: Agent, excludes: frozenset[str], protected: _Protected,
+) -> str | None:
+    hosts, coordinators = protected.hosts, protected.coordinators
+    rules = (
+        ("reserved", _retire_reserved(agent.id, agent.name)),
+        ("not-enabled", agent.state != "enabled"),
+        ("worker-host", agent.name.endswith("-host") or agent.id in hosts),
+        ("coordinator", agent.id in coordinators or agent.name in coordinators),
+        ("excluded", agent.name in excludes),
+    )
+    return next((rule for rule, applies in rules if applies), None)
+
+
+def _retire_idle(agent: Agent, cutoff: datetime) -> bool:
+    return (agent.last_seen_at or agent.created_at) <= cutoff
+
+
+def _every_agent(agents: AgentService) -> Iterator[Agent]:
+    after_name = None
+    while True:
+        page = agents.list_managed_agents(
+            state="all", after_name=after_name, limit=200, require_access=False,
+        )
+        yield from page
+        if len(page) < 200:
+            return
+        after_name = page[-1].name
+
+
+def _retire_candidates(
+    agents: AgentService, *, prefixes: tuple[str, ...], excludes: frozenset[str],
+    protected: _Protected, cutoff: datetime,
+) -> tuple[list[Agent], dict[str, int], set[str]]:
+    chosen: list[Agent] = []
+    left_out = dict.fromkeys(_RETIRE_RULES, 0)
+    matched: set[str] = set()
+    for agent in _every_agent(agents):
+        if not agent.name.startswith(prefixes):
+            continue
+        matched.add(agent.name)
+        rule = _retire_left_out(agent, excludes, protected)
+        if rule is None and not _retire_idle(agent, cutoff):
+            rule = "not-idle"
+        if rule is None:
+            chosen.append(agent)
+        else:
+            left_out[rule] += 1
+    return chosen, left_out, matched
+
+
+def _retire_plan_sha256(plan: dict) -> str:
+    """SHA-256 over the whole plan in one fixed byte form.
+
+    Every field but the hash itself, keys sorted, no spaces, UTF-8, and the
+    agents in id order. Changing any field changes the hash.
+    """
+    body = {key: value for key, value in plan.items() if key != "plan_sha256"}
+    body["agents"] = sorted(body["agents"], key=lambda entry: entry["id"])
+    canonical = json.dumps(body, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(canonical.encode("utf-8", "surrogatepass")).hexdigest()
+
+
+def _retire_entry(agent: Agent) -> dict[str, object]:
+    return {
+        "id": agent.id, "name": agent.name, "created_at": agent.created_at.isoformat(),
+        "last_seen_at": _iso(agent.last_seen_at), "credential_epoch": agent.credential_epoch,
+    }
+
+
+def _agent_retire_plan(
+    args: argparse.Namespace, *, stdout: TextIO, stderr: TextIO,
+) -> int:
+    del stderr
+    out = args.out.absolute()
+    if os.path.lexists(out):
+        raise ConfigurationError(f"{out} already exists; choose a new file for the plan")
+    config = AppConfig.from_env()
+    _authorize_local_admin(config)
+    agents, _ = _services(config)
+    _require_current_schema(agents.store)
+    made_at = utc_now()
+    cutoff = made_at - timedelta(days=args.idle_days)
+    prefixes = tuple(dict.fromkeys(args.name_prefixes))
+    excludes = sorted(set(args.excludes))
+    protected = _retire_protected(agents.store)
+    chosen, left_out, matched = _retire_candidates(
+        agents, prefixes=prefixes, excludes=frozenset(excludes),
+        protected=protected, cutoff=cutoff,
+    )
+    if agents.store.retire_protections().sha256 != protected.sha256:
+        raise ConfigurationError(
+            f"{_PROTECTIONS_CHANGED} while the plan was being made; no plan was "
+            "written. Try again"
+        )
+    plan: dict = {
+        "kind": RETIRE_PLAN_KIND, "made_at": made_at.isoformat(),
+        "bus": {"base_url": config.public_base_url, "version": __version__},
+        "name_prefixes": list(prefixes), "idle_days": args.idle_days,
+        "idle_cutoff": cutoff.isoformat(), "exclude": excludes, "left_out": left_out,
+        "protections_sha256": protected.sha256,
+        "agents": [_retire_entry(agent) for agent in chosen],
+    }
+    plan["plan_sha256"] = _retire_plan_sha256(plan)
+    _write_protected_file(
+        out, (json.dumps(plan, ensure_ascii=True, indent=1) + "\n").encode("ascii"),
+        description="plan file", strict_parent=False,
+    )
+    unused = [name for name in excludes if name not in matched]
+    stdout.write("\n".join(_retire_plan_summary(plan, out, unused, protected)) + "\n")
+    return EXIT_OK
+
+
+def _retire_seen_lines(entries: list[dict]) -> list[str]:
+    seen = sorted(
+        (entry["last_seen_at"] for entry in entries if entry["last_seen_at"]),
+        key=datetime.fromisoformat,
+    )
+    lines = [f"  never seen (counted from when they were created): {len(entries) - len(seen)}"]
+    if seen:
+        lines.insert(0, f"  last seen, oldest: {seen[0]}  newest: {seen[-1]}")
+    return lines
+
+
+def _retire_name_lines(entries: list[dict]) -> list[str]:
+    names = [_shown(entry["name"]) for entry in entries]
+    if len(names) <= 2 * _RETIRE_SHOWN_NAMES:
+        return ["Names:"] + [f"  {name}" for name in names]
+    return (
+        [f"First {_RETIRE_SHOWN_NAMES} names:"]
+        + [f"  {name}" for name in names[:_RETIRE_SHOWN_NAMES]]
+        + [f"Last {_RETIRE_SHOWN_NAMES} names:"]
+        + [f"  {name}" for name in names[-_RETIRE_SHOWN_NAMES:]]
+    )
+
+
+def _retire_plan_summary(
+    plan: dict, path: Path, unused: list[str], protected: _Protected,
+) -> list[str]:
+    entries = plan["agents"]
+    lines = [
+        f"Wrote the plan to {path}. Nothing has been retired.",
+        f"Agents in the plan: {len(entries)}",
+        *_retire_seen_lines(entries),
+        "Per prefix:",
+        *(f"  {_shown(prefix)}: {sum(entry['name'].startswith(prefix) for entry in entries)}"
+          for prefix in plan["name_prefixes"]),
+        *_retire_name_lines(entries),
+        "Left out, by rule:",
+        *(f"  {text}: {plan['left_out'][rule]}" for rule, text in _RETIRE_RULES.items()),
+    ]
+    if unused:
+        lines.append("These --exclude names match no agent under the prefixes (check the spelling):")
+        lines.extend(f"  {_shown(name)}" for name in unused)
+    lines += [
+        f"Protected now: {len(protected.hosts)} marked worker hosts, "
+        f"{len(protected.coordinators)} coordinator names and ids in the fleet document. "
+        "If either changes, this plan retires nothing more.",
+        f"Plan SHA-256: {plan['plan_sha256']}",
+        "",
+        "This summary is not enough on its own: read the full list of ids and names",
+        f"in {path}. If it is right, get the list of agents to keep from the worker",
+        "host's operator into a file (one name or id per line; it may be empty), and",
+        "check with:",
+        f'  strugglebus agent retire-apply --plan {path} --exclude-file <file> '
+        f'--reason "<why>" --confirm {plan["plan_sha256"]} --dry-run',
+        "The dry run prints the rest of the command to retire.",
+        "Retiring cannot be undone. The plan can be applied for 24 hours.",
+    ]
+    return lines
+
+
+def _has_fields(value: object, fields: dict[str, type | tuple[type, ...]]) -> bool:
+    return (
+        isinstance(value, dict) and set(value) == set(fields)
+        and all(
+            isinstance(value[key], kind) and not isinstance(value[key], bool)
+            for key, kind in fields.items()
+        )
+    )
+
+
+def _load_retire_plan(path: Path) -> dict:
+    not_a_plan = ConfigurationError(
+        f"{path} is not a plan made by `strugglebus agent retire-plan`"
+    )
+    try:
+        with path.open("rb") as handle:
+            raw = handle.read(_RETIRE_PLAN_MAX_BYTES + 1)
+        plan = json.loads(raw)
+    except OSError:
+        raise ConfigurationError(f"the plan file {path} cannot be read") from None
+    except (ValueError, RecursionError):
+        raise not_a_plan from None
+    if len(raw) > _RETIRE_PLAN_MAX_BYTES or not _is_retire_plan(plan):
+        raise not_a_plan
+    return plan
+
+
+def _is_retire_plan(plan: object) -> bool:
+    return (
+        _has_fields(plan, _RETIRE_PLAN_FIELDS) and plan["kind"] == RETIRE_PLAN_KIND
+        and _has_fields(plan["bus"], _RETIRE_BUS_FIELDS)
+        and _retire_plan_entries_ok(plan["agents"])
+        and _retire_plan_lists_ok(plan)
+        and re.fullmatch(r"[0-9a-f]{64}", plan["protections_sha256"]) is not None
+    )
+
+
+def _retire_plan_lists_ok(plan: dict) -> bool:
+    return (
+        all(isinstance(item, str) and item for item in plan["name_prefixes"])
+        and all(isinstance(item, str) for item in plan["exclude"])
+    )
+
+
+def _retire_plan_entries_ok(entries: list) -> bool:
+    return (
+        all(_has_fields(entry, _RETIRE_ENTRY_FIELDS) for entry in entries)
+        and len({entry["id"] for entry in entries}) == len(entries)
+    )
+
+
+def _read_retire_exclusions(path: Path) -> frozenset[str]:
+    """The names and ids to keep, one per line. Blank lines and # lines are ignored."""
+    try:
+        with path.open("rb") as handle:
+            raw = handle.read(_RETIRE_EXCLUDE_MAX_BYTES + 1)
+        text = raw.decode("utf-8-sig")
+    except OSError:
+        raise ConfigurationError(f"the exclusion file {path} cannot be read") from None
+    except UnicodeDecodeError:
+        raise ConfigurationError(f"the exclusion file {path} is not UTF-8 text") from None
+    if len(raw) > _RETIRE_EXCLUDE_MAX_BYTES:
+        raise ConfigurationError(f"the exclusion file {path} is larger than 1 MiB")
+    lines = (line.strip() for line in text.splitlines())
+    return frozenset(line for line in lines if line and not line.startswith("#"))
+
+
+def _retire_keep_sha256(keep: frozenset[str]) -> str:
+    """SHA-256 over the exclusion file's normalised entries.
+
+    Each entry trimmed, blank lines and # lines dropped, duplicates removed,
+    sorted, each followed by one newline, UTF-8. Comments, spacing, order and
+    line endings do not change it; any added, removed or edited entry does.
+    """
+    text = "".join(f"{entry}\n" for entry in sorted(keep))
+    return hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()
+
+
+def _check_retire_keep(keep_sha256: str, given: str | None, *, dry_run: bool) -> None:
+    if given is None:
+        if dry_run:
+            return
+        raise ConfigurationError(
+            "--keep-sha256 is required; nothing was retired. Run the same command "
+            "with --dry-run, check the agents it keeps, and copy its exclusion file "
+            "SHA-256"
+        )
+    if not hmac.compare_digest(keep_sha256.encode(), given.encode("utf-8", "surrogatepass")):
+        raise ConfigurationError(
+            "the exclusion file is not the one the dry run checked (its entries "
+            "have changed, or --keep-sha256 is wrong); nothing was retired. Run "
+            "--dry-run again and check the agents it keeps"
+        )
+
+
+def _retire_plan_time(text: str) -> datetime:
+    try:
+        value = datetime.fromisoformat(text)
+    except ValueError:
+        value = None
+    if value is None or value.tzinfo is None:
+        raise ConfigurationError("the plan's time is not readable; make a new plan")
+    return value
+
+
+def _check_retire_plan(
+    plan: dict, *, confirm: str, base_url: str, now: datetime,
+) -> tuple[datetime, datetime]:
+    """Refuse the whole plan before anything is retired. Returns when it was made, and its cut-off."""
+    digest = _retire_plan_sha256(plan)
+    if not hmac.compare_digest(digest.encode(), plan["plan_sha256"].encode()):
+        raise ConfigurationError(
+            "the plan does not match its SHA-256, so it has been changed since it "
+            "was made; nothing was retired. Make a new plan"
+        )
+    if not hmac.compare_digest(digest.encode(), confirm.encode()):
+        raise ConfigurationError(
+            "--confirm is not this plan's SHA-256; nothing was retired. Copy the "
+            "whole SHA-256 from the plan's summary"
+        )
+    if plan["bus"] != {"base_url": base_url, "version": __version__}:
+        raise ConfigurationError(
+            f"the plan was made by {plan['bus']['base_url']!r} at version "
+            f"{plan['bus']['version']!r}, and this is {base_url!r} at version "
+            f"{__version__}; make a new plan on this bus"
+        )
+    made_at = _retire_plan_time(plan["made_at"])
+    if not now - RETIRE_PLAN_MAX_AGE <= made_at <= now + _RETIRE_CLOCK_SKEW:
+        raise ConfigurationError(
+            "the plan is more than 24 hours old, or dated in the future; make a new plan"
+        )
+    return made_at, _retire_plan_time(plan["idle_cutoff"])
+
+
+def _retire_changed(agent: Agent, entry: dict, made_at: datetime) -> str | None:
+    seen_since = (
+        _iso(agent.last_seen_at) != entry["last_seen_at"]
+        or (agent.last_seen_at is not None and agent.last_seen_at >= made_at)
+    )
+    checks = (
+        (agent.name != entry["name"], "its name is not the one in the plan"),
+        (agent.state != "enabled", f"it is {agent.state} now"),
+        (agent.credential_epoch != entry["credential_epoch"],
+         "its credential epoch changed since the plan was made (new key or reconnect)"),
+        (seen_since, "it has been seen since the plan was made"),
+    )
+    return next((reason for applies, reason in checks if applies), None)
+
+
+def _retire_rule_broken(
+    agent: Agent, plan: dict, cutoff: datetime, protected: _Protected,
+) -> str | None:
+    rule = _retire_left_out(agent, frozenset(plan["exclude"]), protected)
+    if rule is not None:
+        return f"it is now left out: {_RETIRE_RULES[rule]}"
+    if not agent.name.startswith(tuple(plan["name_prefixes"])):
+        return "its name does not start with any of the plan's prefixes"
+    if not _retire_idle(agent, cutoff):
+        return "it was not idle for the plan's idle days"
+    return None
+
+
+@dataclass(frozen=True)
+class _RetireRun:
+    agents: AgentService
+    plan: dict
+    made_at: datetime
+    cutoff: datetime
+    keep: frozenset[str]
+    reason: str
+    dry_run: bool
+    #: Checked to be the plan's own protections before anything was done.
+    protected: _Protected
+
+
+class _ProtectionsChanged(Exception):
+    """The marked hosts or the fleet document changed during the run: stop."""
+
+
+def _retire_skip_reason(run: _RetireRun, entry: dict) -> str | None:
+    """Everything checked again, just before this agent is retired."""
+    if entry["id"] in run.keep or entry["name"] in run.keep:
+        return "it is named in the exclusion file"
+    if _retire_reserved(entry["id"], entry["name"]):
+        return f"it is {_RETIRE_RULES['reserved']}"
+    if run.agents.store.retire_protections().sha256 != run.protected.sha256:
+        raise _ProtectionsChanged
+    try:
+        agent = run.agents.get_managed_agent(entry["id"], require_access=False)
+    except AgentNotFoundError:
+        return "it no longer exists"
+    return _retire_changed(agent, entry, run.made_at) or _retire_rule_broken(
+        agent, run.plan, run.cutoff, run.protected,
+    )
+
+
+def _retire_item(entry: dict, **extra: object) -> dict[str, object]:
+    return {"id": entry["id"], "name": entry["name"], **extra}
+
+
+def _retire_one(run: _RetireRun, entry: dict, outcome: dict) -> str | None:
+    """Retire one agent, if it is still exactly as planned. Returns why it failed, or None."""
+    request_id = str(uuid.uuid4())
+    try:
+        run.agents.transition_agent(
+            entry["id"], action="retire",
+            expected_credential_epoch=entry["credential_epoch"],
+            expected_name=entry["name"], not_seen_since=run.made_at,
+            expected_protections_sha256=run.protected.sha256,
+            request_id=request_id, reason=run.reason, actor=_local_actor(),
+        )
+    except ProtectionsChangedError:
+        raise _ProtectionsChanged from None
+    except (AgentNotFoundError, CredentialConflictError) as error:
+        outcome["skipped"].append(_retire_item(
+            entry, reason=f"it changed while it was being retired ({error})",
+        ))
+        return None
+    except KeyboardInterrupt:
+        return "interrupted; check this agent in the console"
+    except StrugglebusError as error:
+        return str(error) or type(error).__name__
+    outcome["retired"].append(_retire_item(entry, request_id=request_id))
+    return None
+
+
+def _apply_retire_plan(run: _RetireRun) -> dict:
+    outcome: dict = {
+        "retired": [], "would_retire": [], "skipped": [], "failed": [],
+        "not_attempted": [], "stopped_at": None,
+    }
+    entries = run.plan["agents"]
+    for index, entry in enumerate(entries):
+        try:
+            skip = _retire_skip_reason(run, entry)
+            if skip is not None:
+                outcome["skipped"].append(_retire_item(entry, reason=skip))
+                continue
+            if run.dry_run:
+                outcome["would_retire"].append(_retire_item(entry))
+                continue
+            error = _retire_one(run, entry, outcome)
+        except _ProtectionsChanged:
+            error = f"not retired: {_PROTECTIONS_CHANGED}. Make a new plan"
+        if error is not None:
+            outcome["failed"].append(_retire_item(entry, error=error))
+            outcome["stopped_at"] = _retire_item(entry, number=index + 1, of=len(entries))
+            outcome["not_attempted"] = [_retire_item(item) for item in entries[index + 1:]]
+            break
+    return outcome
+
+
+def _retire_outcome_lines(outcome: dict, *, dry_run: bool) -> list[str]:
+    done = (
+        f"Would retire: {len(outcome['would_retire'])}" if dry_run
+        else f"Retired: {len(outcome['retired'])}"
+    )
+    lines = [
+        "Dry run: every check was made and nothing was retired." if dry_run
+        else "Retiring has finished.",
+        done,
+        f"Skipped: {len(outcome['skipped'])}",
+        *(f"  {_shown(item['name'])} ({item['id']}): {item['reason']}"
+          for item in outcome["skipped"]),
+        f"Failed: {len(outcome['failed'])}",
+        *(f"  {_shown(item['name'])} ({item['id']}): {_shown(item['error'])}"
+          for item in outcome["failed"]),
+    ]
+    stopped = outcome["stopped_at"]
+    if stopped is not None:
+        lines.append(
+            f"Stopped at {_shown(stopped['name'])} ({stopped['id']}), number "
+            f"{stopped['number']} of {stopped['of']}. Every agent before it was "
+            f"{'checked' if dry_run else 'retired or skipped'} as listed; the "
+            f"{len(outcome['not_attempted'])} after it were not tried. Make a new plan "
+            "to deal with the rest."
+        )
+    return lines
+
+
+def _retire_dry_run_lines(run: _RetireRun, outcome: dict, args: argparse.Namespace) -> list[str]:
+    """Everything the operator must read before the real run, and the command for it."""
+    keep_sha256 = _retire_keep_sha256(run.keep)
+    lines = [
+        f"Every agent the real run would retire, {len(outcome['would_retire'])}, by id and name:",
+        *(f"  {item['id']}  {_shown(item['name'])}" for item in outcome["would_retire"]),
+        f"The exclusion file keeps {len(run.keep)} entries:",
+        *(f"  {_shown(entry)}" for entry in sorted(run.keep)),
+        f"Exclusion file SHA-256: {keep_sha256}",
+    ]
+    if outcome["failed"]:
+        return lines
+    return lines + [
+        "",
+        "If these lists are right, retire with:",
+        f"  strugglebus agent retire-apply --plan {args.plan.absolute()} "
+        f"--exclude-file {args.exclude_file.absolute()} --reason \"<why>\" "
+        f"--confirm {run.plan['plan_sha256']} --keep-sha256 {keep_sha256}",
+        "If the exclusion file is edited after this, the real run retires nothing.",
+        "Retiring cannot be undone.",
+    ]
+
+
+def _agent_retire_apply(
+    args: argparse.Namespace, *, stdout: TextIO, stderr: TextIO,
+) -> int:
+    del stderr
+    plan_path = args.plan.absolute()
+    result_path = plan_path.with_name(plan_path.name + ".result.json")
+    if not args.dry_run and os.path.lexists(result_path):
+        raise ConfigurationError(
+            f"{result_path} already exists, so this plan has been applied before; "
+            "make a new plan"
+        )
+    config = AppConfig.from_env()
+    _authorize_local_admin(config)
+    agents, _ = _services(config)
+    _require_current_schema(agents.store)
+    plan = _load_retire_plan(plan_path)
+    made_at, cutoff = _check_retire_plan(
+        plan, confirm=args.confirm, base_url=config.public_base_url, now=utc_now(),
+    )
+    # Before anything is retired, so a fleet document that no longer reads stops it here.
+    protected = _retire_protected(agents.store)
+    if not hmac.compare_digest(protected.sha256, plan["protections_sha256"]):
+        raise ConfigurationError(f"{_PROTECTIONS_CHANGED}; nothing was retired. Make a new plan")
+    keep = _read_retire_exclusions(args.exclude_file)
+    _check_retire_keep(_retire_keep_sha256(keep), args.keep_sha256, dry_run=args.dry_run)
+    run = _RetireRun(
+        agents, plan, made_at, cutoff, keep, args.reason, args.dry_run, protected,
+    )
+    outcome = _apply_retire_plan(run)
+    lines = _retire_outcome_lines(outcome, dry_run=args.dry_run)
+    status = EXIT_SERVER if outcome["failed"] else EXIT_OK
+    if args.dry_run:
+        stdout.write("\n".join([*lines, *_retire_dry_run_lines(run, outcome, args)]) + "\n")
+        return status
+    stdout.write("\n".join([*lines, f"The result is in {result_path}"]) + "\n")
+    _write_retire_result(result_path, plan_path, args.exclude_file.absolute(), run, outcome)
+    return status
+
+
+def _write_retire_result(
+    result_path: Path, plan_path: Path, exclude_path: Path, run: _RetireRun, outcome: dict,
+) -> None:
+    result = {
+        "kind": RETIRE_RESULT_KIND, "plan": str(plan_path),
+        "plan_sha256": run.plan["plan_sha256"], "finished_at": utc_now().isoformat(),
+        "bus_version": __version__, "reason": run.reason,
+        "exclude_file": str(exclude_path), "exclude_file_entries": len(run.keep),
+        "keep_sha256": _retire_keep_sha256(run.keep), "keep_entries": sorted(run.keep),
+        "protections_sha256": run.protected.sha256,
+        **{key: value for key, value in outcome.items() if key != "would_retire"},
+    }
+    _write_protected_file(
+        result_path,
+        (json.dumps(result, ensure_ascii=True, indent=1) + "\n").encode("ascii"),
+        description="result file", strict_parent=False,
+    )
 
 
 def _agent_recover(

@@ -53,6 +53,10 @@ class CredentialConflictError(StorageError):
     """A credential lifecycle request conflicts with current state."""
 
 
+class ProtectionsChangedError(StorageError):
+    """The marked worker hosts or the fleet document are not the ones expected."""
+
+
 class CredentialLimitError(StorageError):
     """A credential lifecycle safety limit was reached."""
 

@@ -79,6 +79,109 @@ While access is frozen you can still block and retire agents, but you cannot
 unblock one, enroll one or issue a reconnect package. Clean-up does nothing
 until the freeze is cleared.
 
+## Retiring many idle agents at once
+
+When a worker host is replaced, the agents it ran stay enrolled, and each one
+is a key that still works. The console and the Windows app retire one agent
+at a time. To retire many, use two commands on the bus machine: the first
+lists exactly which agents would be retired and changes nothing, the second
+retires only what that list names.
+
+**Retiring cannot be undone.** A retired agent's keys stop working for good,
+and its name can never be used again.
+
+**1. Make a plan.** This example lists every agent whose name starts with
+`host-office1-` and that has not been seen for 30 days:
+
+- **Proxmox / Debian:**
+  `strugglebus-admin agent retire-plan --name-prefix host-office1- --idle-days 30 --out /var/lib/strugglebus/retire-plan.json`
+- **Docker:**
+  `docker compose exec bus strugglebus agent retire-plan --name-prefix host-office1- --idle-days 30 --out /data/retire-plan.json`
+
+The prefix must match the start of the name exactly. Give `--name-prefix`
+more than once for several prefixes, and `--exclude <name>` for an agent to
+keep. An agent that has never connected counts as idle from when it was
+added. These are never in a plan, whatever the prefix: an agent that is
+already blocked or retired, a worker host's own agent (its name ends
+`-host`), a coordinator named in the fleet, and `human:operator`.
+
+**2. Read the summary, then the full list.** In the summary, check:
+
+- **Agents in the plan:** the number you expect.
+- **Last seen, oldest and newest:** the newest should be about when the old
+  host stopped, not yesterday.
+- **The first and last names, and the count per prefix:** only agents you
+  mean to retire.
+- **Left out, by rule:** for example, how many were seen recently and were
+  kept.
+- A warning that an `--exclude` name matches no agent means it is probably
+  misspelt.
+
+The summary is not enough on its own. Read the full list of exact ids and
+names in the plan file, one agent per entry, and make sure every one is an
+agent you mean to retire (the dry run in step 4 prints the same list again).
+If anything looks wrong, make a new plan with a new file name. Nothing has
+changed yet.
+
+The plan also records which worker hosts are marked and what the fleet
+document says now. If a host is marked or unmarked, or the fleet document
+changes, before you apply, nothing more is retired and you make a new plan.
+
+**3. Ask the worker host's operator which agents to keep.** The bus cannot
+tell which agents a worker host still holds or runs; a quiet agent is not
+proof that nothing uses it. Just before you apply, ask the person who runs
+that host for every agent that must stay, and put them in a file, one exact
+name or id per line. Blank lines and lines starting `#` are ignored. If there
+are none, the file is empty, but it must exist:
+
+- **Proxmox / Debian:** `/var/lib/strugglebus/retire-keep.txt`
+- **Docker:** `/data/retire-keep.txt`, for example written with
+  `docker compose exec -T bus sh -c 'cat > /data/retire-keep.txt' < retire-keep.txt`
+
+**4. Do a dry run.** The summary ends with the plan's SHA-256 and the dry
+run command. The dry run makes every check and retires nothing:
+
+- **Proxmox / Debian:**
+  `strugglebus-admin agent retire-apply --plan /var/lib/strugglebus/retire-plan.json --exclude-file /var/lib/strugglebus/retire-keep.txt --reason "office1 host replaced" --confirm <plan SHA-256> --dry-run`
+- **Docker:**
+  `docker compose exec bus strugglebus agent retire-apply --plan /data/retire-plan.json --exclude-file /data/retire-keep.txt --reason "office1 host replaced" --confirm <plan SHA-256> --dry-run`
+
+It prints every agent it would retire, by exact id and name, every entry the
+keep file keeps, and the keep file's SHA-256. Read both lists in full.
+
+**5. Retire.** The dry run ends with the command to retire: the same command
+without `--dry-run`, and with `--keep-sha256 <keep file SHA-256>` added:
+
+- **Proxmox / Debian:**
+  `strugglebus-admin agent retire-apply --plan /var/lib/strugglebus/retire-plan.json --exclude-file /var/lib/strugglebus/retire-keep.txt --reason "office1 host replaced" --confirm <plan SHA-256> --keep-sha256 <keep file SHA-256>`
+- **Docker:**
+  `docker compose exec bus strugglebus agent retire-apply --plan /data/retire-plan.json --exclude-file /data/retire-keep.txt --reason "office1 host replaced" --confirm <plan SHA-256> --keep-sha256 <keep file SHA-256>`
+
+`--keep-sha256` makes sure the real run keeps exactly the list the dry run
+showed you. If the keep file was changed since (an entry added, removed or
+edited), nothing is retired: do the dry run again and read it again.
+Comments, blank lines and the order of the lines do not count as a change.
+
+The plan's SHA-256 covers the whole plan, so a plan edited after it was made
+is refused. Nothing is retired unless `--confirm` is that whole SHA-256, the
+plan is less than 24 hours old, it was made by this bus at the version that
+is running, and the marked worker hosts and the fleet document are as they
+were. Just before each agent is retired it is checked again, and its name,
+its key, "not seen since the plan", and the marked hosts and fleet document
+are checked once more in the same step that retires it. An agent in the keep
+file, or one that has connected since the plan was made, has a new key, or
+has been blocked or retired meanwhile, is skipped, and the rest carry on. The
+reason is recorded against every agent retired.
+
+The tool does not need agent access frozen, and works either way. Whether to
+freeze first (see above) is your own, separate decision.
+
+**6. Read the result.** It is printed, and written beside the plan as
+`retire-plan.json.result.json`: what was retired, what was skipped and why,
+what failed, and the keep file's SHA-256 and entries. If something failed, it
+says where it stopped; everything before that point is done. Make a new plan
+for the rest.
+
 ## Forgotten operator password
 
 There is no "forgot password" link. Reset it on the bus machine:
