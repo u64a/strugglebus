@@ -112,10 +112,37 @@ prepares each change and asks the key to sign it; it holds no key and never sees
 ### Hardware keys (Admin, Signing keys)
 
 - **Set up a new hardware key.** Plug the YubiKey in, give the key a short name (for example `A` or
-  `spare`) and press the button. Windows asks for the YubiKey's PIN and a touch. The secret half is
-  made on the YubiKey and never leaves it. The key is resident (its file can be recovered from the
-  YubiKey), needs PIN and touch for every signature, and its file is named
-  `id_ed25519_sk_strugglebus_<name>` in your `.ssh` folder. The app never overwrites a key file.
+  `spare`) and press the button. The page lists the steps before anything starts:
+  1. A console window opens: Windows' own `ssh-keygen`, started as you (not as an administrator),
+     so you can see and answer everything it asks. The app only waits for it to finish; it never
+     types into it.
+  2. Windows asks for the YubiKey's PIN. The app never sees it.
+  3. Touch the key when it flashes. Windows gives up after a short while if nothing happens.
+  4. **If the console asks "Overwrite key in token (y/n)?"**: some versions of Windows' OpenSSH
+     (seen on `OpenSSH_for_Windows_9.5p2`) ask this even when the key holds nothing by that name.
+     Answer `y` only if this security key has no signing key of that name that any site still
+     trusts: on a key where the clash is real, `y` destroys a key that hosts trust. If you are not
+     sure, answer `n` and choose another name.
+
+  While it runs the page says it is waiting for the console window (look behind the app if you
+  cannot see it). Afterwards it says, in one sentence, what happened, worked out from the tool's
+  exit code and the files it left: the key was made (its name and fingerprint); the console was
+  closed; or `ssh-keygen` ended with an error, with the usual causes (answering `n` to the
+  overwrite question ends it the same way as any other error). Each attempt is written to
+  **Settings > Logs**: the name, the tool's path and version, its exit code and the outcome; never
+  a PIN, which the app never has, and never the console's text.
+
+  Before starting, the app asks Windows whether a FIDO2 security key is plugged in, from Windows'
+  own device list, without opening the key. If none is listed it asks whether to carry on, since
+  Windows may still find one. Whether the key has a PIN cannot be checked without asking the key
+  itself, which Windows allows only an administrator, so the app does not check it.
+
+  The secret half is made on the YubiKey and never leaves it. The key is resident (its file can be
+  recovered from the YubiKey), needs PIN and touch for every signature, and its file is named
+  `id_ed25519_sk_strugglebus_<name>` in your `.ssh` folder. A name whose file is already there is
+  refused before anything starts: the app never overwrites a key file. A new key is only listed
+  and offered; it is added as a site signer only if you say so, with its fingerprint and Windows
+  Hello.
 - **Keys you already have.** Hardware keys whose public files are in `.ssh` are listed with an
   **Add this key** button. **Choose a key file from somewhere else** takes any other `.pub` file.
 - **Restore a key's file from the key.** On a new PC, or when `.ssh` was lost, this reads the app's

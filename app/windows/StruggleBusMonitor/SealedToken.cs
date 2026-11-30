@@ -77,7 +77,7 @@ internal static class SealedToken
 
     /// <summary>
     /// The same with the one-off scalar and the IV given: for the fixed vector in the tests only,
-    /// as <see cref="SshKeygen.CreateKeyAsync(string, string, string, TimeSpan)"/> takes its runner.
+    /// as <see cref="SshKeygen.CreateKeyAsync(string, string, string)"/> takes its runner.
     /// </summary>
     internal static SealedSecret Seal(
         ReadOnlySpan<byte> token, ReadOnlySpan<byte> hostPublic, string agent, string nonce, string info,

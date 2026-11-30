@@ -32,10 +32,16 @@ internal interface IWindowPlatform
     Task<string> SignWithHardwareKeyAsync(string tool, string keyFile, string purpose, byte[] document);
 
     /// <summary>
-    /// Makes a new signing key on the plugged-in security key, in the operator's .ssh folder, and
-    /// returns its public file's path. Windows prompts for the PIN and a touch. See <see cref="SshKeygen.CreateKeyAsync(string, string, string, TimeSpan)"/>.
+    /// Makes a new signing key on the plugged-in security key, in the operator's .ssh folder, in a
+    /// console window the owner answers, and says what came of it. See <see cref="SshKeygen.CreateKeyAsync(string, string, string)"/>.
     /// </summary>
-    Task<string> CreateHardwareKeyAsync(string tool, string name);
+    Task<NewKeyResult> CreateHardwareKeyAsync(string tool, string name);
+
+    /// <summary>The tool's version as its file says. See <see cref="SshKeygen.VersionOf"/>.</summary>
+    string ToolVersion(string tool);
+
+    /// <summary>Whether Windows lists a FIDO2 security key plugged in; null when it could not say. See <see cref="SecurityKeyPresence"/>.</summary>
+    Task<bool?> SecurityKeyPluggedInAsync();
 
     /// <summary>
     /// Reads this app's keys back from the plugged-in security key into the operator's .ssh
@@ -142,8 +148,11 @@ internal sealed class WindowPlatform : IWindowPlatform
 
     private static string SshFolder => System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".ssh");
 
-    public Task<string> CreateHardwareKeyAsync(string tool, string name) =>
-        SshKeygen.CreateKeyAsync(tool, SshFolder, name, TimeSpan.FromMinutes(3));
+    public Task<NewKeyResult> CreateHardwareKeyAsync(string tool, string name) => SshKeygen.CreateKeyAsync(tool, SshFolder, name);
+
+    public string ToolVersion(string tool) => SshKeygen.VersionOf(tool);
+
+    public Task<bool?> SecurityKeyPluggedInAsync() => SecurityKeyPresence.PluggedInAsync();
 
     /// <summary>The tool writes into a folder made inside the operator's own profile, never a shared temporary place.</summary>
     public Task<IReadOnlyList<RestoredKey>> RestoreHardwareKeysAsync(string tool) =>
