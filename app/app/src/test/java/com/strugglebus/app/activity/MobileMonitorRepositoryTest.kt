@@ -2,15 +2,8 @@ package com.strugglebus.app.activity
 
 import com.strugglebus.app.core.EnrollmentParser
 import com.strugglebus.app.core.MobileService
-import com.strugglebus.app.core.model.BusAgent
-import com.strugglebus.app.core.model.BusChannel
-import com.strugglebus.app.core.model.BusMessage
 import com.strugglebus.app.core.model.BusStatus
 import com.strugglebus.app.core.model.EnrollmentPayload
-import com.strugglebus.app.core.model.HostsStatus
-import com.strugglebus.app.core.model.MobileDevice
-import com.strugglebus.app.core.model.SnapshotResult
-import com.strugglebus.app.core.network.EnrollmentResult
 import com.strugglebus.app.core.network.StreamEnd
 import com.strugglebus.app.core.security.StoredMobileSession
 import com.strugglebus.app.core.security.TestCertificates
@@ -97,7 +90,8 @@ class MobileMonitorRepositoryTest {
     }
 
     @Test
-    fun readsPassTheStoredSessionAndTheirArguments() = runBlocking {
+    fun readsPassTheirArgumentsAndHandBackTheAnswers() = runBlocking {
+        // Which credential each read sends is CredentialEndingsTest's; this checks the rest.
         assertTrue(repository.isEnrolled())
         assertEquals(BusStatus.FROZEN, repository.status())
         assertEquals(service.channelList, repository.channels())
@@ -108,8 +102,6 @@ class MobileMonitorRepositoryTest {
         assertEquals(listOf("disk full", 10), service.searchArguments)
         assertSame(service.hostsStatus, repository.hosts())
         assertEquals(41L, repository.lastAcceptedSequence())
-        assertTrue(service.sessions.all { it === testSession })
-        assertEquals(6, service.sessions.size)
     }
 
     @Test
@@ -185,67 +177,5 @@ class MobileMonitorRepositoryTest {
         }
         assertThrows(UnsupportedOperationException::class.java) { runBlocking { bare.search(testSession, "x", 1) } }
         assertThrows(UnsupportedOperationException::class.java) { runBlocking { bare.hostsStatus(testSession) } }
-    }
-
-    private class RecordingService : MobileService {
-        val sessions = mutableListOf<StoredMobileSession>()
-        var redeemed: EnrollmentPayload? = null
-        var redeemRequestId: String? = null
-        var historyArguments: List<Any?>? = null
-        var searchArguments: List<Any?>? = null
-        var streamCursor: Long? = null
-        val channelList = listOf(BusChannel("ch_1", "ops", "operations"))
-        val agentList = listOf(BusAgent("agent_1", "test-agent", "", "host-1", "active", "active", "2026-11-30T10:00:00Z"))
-        val page = listOf(testMessage(5))
-        val hostsStatus = HostsStatus(Instant.parse("2026-11-30T10:00:00Z"), emptyList())
-
-        override suspend fun redeem(payload: EnrollmentPayload, requestId: String): EnrollmentResult {
-            redeemed = payload
-            redeemRequestId = requestId
-            return EnrollmentResult(MobileDevice("dev_1", "test phone", "active", "2026-11-30T10:00:00Z"), "test-new-credential")
-        }
-
-        override suspend fun status(session: StoredMobileSession) = BusStatus.FROZEN.also { sessions += session }
-
-        override suspend fun snapshot(session: StoredMobileSession) =
-            SnapshotResult(77L, channelList, agentList, emptyList()).also { sessions += session }
-
-        override suspend fun channels(session: StoredMobileSession) = channelList.also { sessions += session }
-
-        override suspend fun agents(session: StoredMobileSession) = agentList.also { sessions += session }
-
-        override suspend fun history(
-            session: StoredMobileSession,
-            channel: String?,
-            agent: String?,
-            before: Long?,
-            limit: Int,
-        ): List<BusMessage> {
-            sessions += session
-            historyArguments = listOf(channel, agent, before, limit)
-            return page
-        }
-
-        override suspend fun search(session: StoredMobileSession, query: String, limit: Int): List<BusMessage> {
-            sessions += session
-            searchArguments = listOf(query, limit)
-            return page
-        }
-
-        override suspend fun hostsStatus(session: StoredMobileSession) = hostsStatus.also { sessions += session }
-
-        override suspend fun stream(
-            session: StoredMobileSession,
-            cursor: Long,
-            channel: String?,
-            onOpen: () -> Unit,
-            onMessage: (BusMessage) -> Unit,
-        ): StreamEnd {
-            streamCursor = cursor
-            onOpen()
-            onMessage(testMessage(42))
-            onMessage(testMessage(43))
-            return StreamEnd.RoutineClosure
-        }
     }
 }

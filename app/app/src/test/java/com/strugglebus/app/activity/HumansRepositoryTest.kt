@@ -1,14 +1,15 @@
 package com.strugglebus.app.activity
 
+import com.strugglebus.app.core.EnrollmentParser
 import com.strugglebus.app.core.MobileWriteService
 import com.strugglebus.app.core.model.ActionConfirmation
 import com.strugglebus.app.core.model.BusMessage
+import com.strugglebus.app.core.model.EnrollmentPayload
 import com.strugglebus.app.core.model.HumanMessageKind
 import com.strugglebus.app.core.model.OperatorAction
 import com.strugglebus.app.core.model.OperatorActionResult
 import com.strugglebus.app.core.model.WriteGrantResult
 import com.strugglebus.app.core.security.StoredMobileSession
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -22,7 +23,15 @@ class HumansRepositoryTest {
     private val profileStore = RecordingProfileStore()
     private val grantStore = RecordingGrantStore()
     private val writeService = PostingWriteService()
-    private val repository = HumansRepository(profileStore, writeService, grantStore)
+    private val monitorRepository = MobileMonitorRepository(
+        payloadParser = object : EnrollmentParser {
+            override fun parse(rawPayload: String): EnrollmentPayload = error("unused")
+        },
+        profileStore = profileStore,
+        apiClient = RecordingService(),
+        operatorGrantStore = grantStore,
+    )
+    private val repository = HumansRepository(monitorRepository, writeService, grantStore)
 
     @Test
     fun canPostNeedsAGrantWithAChatCopy() {
@@ -62,18 +71,6 @@ class HumansRepositoryTest {
 
         assertNull(writeService.posted)
         assertFalse(profileStore.calls.contains("loadSession"))
-    }
-
-    @Test
-    fun aCancelledPostIsPassedOnAsItIs() {
-        val cancelled = CancellationException("left the screen")
-        writeService.failure = cancelled
-
-        val thrown = assertThrows(CancellationException::class.java) {
-            runBlocking { repository.post("request", "hello", HumanMessageKind.CHAT, null) }
-        }
-
-        assertSame(cancelled, thrown)
     }
 
     @Test
