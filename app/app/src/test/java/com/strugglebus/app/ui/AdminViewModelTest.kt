@@ -59,7 +59,6 @@ class AdminViewModelTest {
     private val writer = FakeWriteService()
     private val profileStore = FakeProfileStore()
     private val repository = AdminRepository(
-        profileStore = profileStore,
         monitorRepository = MobileMonitorRepository(
             payloadParser = object : EnrollmentParser {
                 override fun parse(rawPayload: String): EnrollmentPayload = error("unused")

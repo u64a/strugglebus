@@ -11,8 +11,13 @@ import com.strugglebus.app.core.model.BusStatus
 import com.strugglebus.app.core.model.EnrollmentPayload
 import com.strugglebus.app.core.model.HostsStatus
 import com.strugglebus.app.core.model.SnapshotResult
+import com.strugglebus.app.core.network.CredentialEndedException
 import com.strugglebus.app.core.network.StreamEnd
+import com.strugglebus.app.core.network.endsCredential
 import com.strugglebus.app.core.security.CaCertificate
+import com.strugglebus.app.core.security.StoredMobileSession
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 
 interface MonitorRepository {
     fun isEnrolled(): Boolean
@@ -36,6 +41,9 @@ interface MonitorRepository {
     ): StreamEnd
     fun flushCursor()
     fun clearEnrollment()
+
+    /** One item each time the bus ends the credential this phone holds. See [CredentialEndings]. */
+    val credentialEndings: Flow<Unit> get() = emptyFlow()
 }
 
 class MobileMonitorRepository(
@@ -43,8 +51,36 @@ class MobileMonitorRepository(
     private val profileStore: ProfileStore,
     private val apiClient: MobileService,
     private val operatorGrantStore: OperatorGrantStore? = null,
+    private val endings: CredentialEndings = CredentialEndings(),
 ) : MonitorRepository {
+    override val credentialEndings: Flow<Unit> = endings.events
+
     override fun isEnrolled(): Boolean = profileStore.isEnrolled()
+
+    /**
+     * Runs [call] with the stored session. Every request that sends this phone's credential goes
+     * through here, the Admin and Humans tabs' writes too. A credential the bus has already ended
+     * is not sent again, and a call the bus answers by ending it is reported to [CredentialEndings].
+     */
+    suspend fun <T> withSession(call: suspend (StoredMobileSession) -> T): T {
+        val session = profileStore.loadSession()
+        if (endings.hasEnded(session.credential)) {
+            throw CredentialEndedException(CredentialEndings.ENDED_SENTENCE)
+        }
+        try {
+            return call(session)
+        } catch (failure: CredentialEndedException) {
+            reportEnded(session)
+            throw failure
+        }
+    }
+
+    /** Reports [session]'s credential as ended, unless the phone holds another one by now. */
+    private fun reportEnded(session: StoredMobileSession) {
+        if (profileStore.isEnrolled() && profileStore.loadSession().credential == session.credential) {
+            endings.report(session.credential)
+        }
+    }
 
     override suspend fun enroll(rawPayload: String) {
         val payload: EnrollmentPayload = payloadParser.parse(rawPayload)
@@ -57,26 +93,25 @@ class MobileMonitorRepository(
         profileStore.saveEnrollment(payload.endpoint, result.credential, caDer)
     }
 
-    override suspend fun status(): BusStatus = apiClient.status(profileStore.loadSession())
+    override suspend fun status(): BusStatus = withSession { session -> apiClient.status(session) }
 
     override suspend fun snapshot(): SnapshotResult {
-        val result = apiClient.snapshot(profileStore.loadSession())
+        val result = withSession { session -> apiClient.snapshot(session) }
         profileStore.updateLastAcceptedSequence(result.latestSequence)
         return result
     }
 
-    override suspend fun channels(): List<BusChannel> =
-        apiClient.channels(profileStore.loadSession())
+    override suspend fun channels(): List<BusChannel> = withSession { session -> apiClient.channels(session) }
 
-    override suspend fun agents(): List<BusAgent> = apiClient.agents(profileStore.loadSession())
+    override suspend fun agents(): List<BusAgent> = withSession { session -> apiClient.agents(session) }
 
     override suspend fun history(channel: String?, agent: String?, before: Long?, limit: Int): List<BusMessage> =
-        apiClient.history(profileStore.loadSession(), channel, agent, before, limit)
+        withSession { session -> apiClient.history(session, channel, agent, before, limit) }
 
     override suspend fun search(query: String, limit: Int): List<BusMessage> =
-        apiClient.search(profileStore.loadSession(), query, limit)
+        withSession { session -> apiClient.search(session, query, limit) }
 
-    override suspend fun hosts(): HostsStatus = apiClient.hostsStatus(profileStore.loadSession())
+    override suspend fun hosts(): HostsStatus = withSession { session -> apiClient.hostsStatus(session) }
 
     override fun lastAcceptedSequence(): Long = profileStore.loadSession().lastAcceptedSequence
 
@@ -85,16 +120,20 @@ class MobileMonitorRepository(
         channel: String?,
         onOpen: () -> Unit,
         onMessage: (BusMessage) -> Unit,
-    ): StreamEnd = apiClient.stream(
-        session = profileStore.loadSession(),
-        cursor = cursor,
-        channel = channel,
-        onOpen = onOpen,
-        onMessage = { message ->
-            profileStore.updateLastAcceptedSequence(message.sequence)
-            onMessage(message)
-        },
-    )
+    ): StreamEnd = withSession { session ->
+        val end = apiClient.stream(
+            session = session,
+            cursor = cursor,
+            channel = channel,
+            onOpen = onOpen,
+            onMessage = { message ->
+                profileStore.updateLastAcceptedSequence(message.sequence)
+                onMessage(message)
+            },
+        )
+        if (end.endsCredential()) reportEnded(session)
+        end
+    }
 
     override fun flushCursor() = profileStore.flushLastAcceptedSequence()
 

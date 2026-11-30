@@ -9,6 +9,12 @@ sealed interface StreamEnd {
     data class ProtocolFailure(val detail: String) : StreamEnd
 }
 
+/** True when the bus ended the stream because this phone's credential has ended. */
+fun StreamEnd.endsCredential(): Boolean =
+    this is StreamEnd.Unauthorized || (this is StreamEnd.Terminal && event == CREDENTIAL_INACTIVE_EVENT)
+
+internal const val CREDENTIAL_INACTIVE_EVENT = "credential_inactive"
+
 sealed interface ReconnectDecision {
     data class Retry(val delayMillis: Long, val quiet: Boolean) : ReconnectDecision
     data class Stop(val state: TerminalState, val detail: String) : ReconnectDecision
@@ -43,7 +49,7 @@ object ReconnectPolicy {
     private fun decideTerminal(end: StreamEnd.Terminal, consecutiveFailures: Int): ReconnectDecision =
         when (end.event) {
             "agent_access_frozen" -> ReconnectDecision.Stop(TerminalState.FROZEN, end.detail)
-            "credential_inactive" -> ReconnectDecision.Stop(TerminalState.REVOKED, end.detail)
+            CREDENTIAL_INACTIVE_EVENT -> ReconnectDecision.Stop(TerminalState.REVOKED, end.detail)
             "agent_access_unavailable", SseProtocol.SERVER_STOPPING_EVENT -> ReconnectDecision.Retry(
                 delayMillis = exponentialDelay(consecutiveFailures),
                 quiet = false,

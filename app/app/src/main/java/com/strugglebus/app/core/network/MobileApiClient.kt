@@ -273,7 +273,7 @@ class MobileApiClient(
             .header("Accept", JSON_MEDIA_TYPE)
             .build()
         return clientProvider.client(session.caDer, stream = false).newCall(request).execute().use { response ->
-            if (!response.isSuccessful) throw ApiException(errorDetails.of(response), response.code)
+            if (!response.isSuccessful) throw errorDetails.failure(response)
             parseBody(response, adapter::fromJson)
         }
     }
@@ -402,7 +402,15 @@ internal fun AgentWire.toBusAgent() = BusAgent(
     lastSeenAt = lastSeenAt.orEmpty(),
 )
 
-class ApiException(message: String, val statusCode: Int) : IllegalStateException(message)
+open class ApiException(message: String, val statusCode: Int) : IllegalStateException(message)
+
+/**
+ * The bus has ended this phone's credential: it was revoked, it expired, or the bus no longer
+ * knows it. The bus says so with a 401 that carries its `WWW-Authenticate: Bearer` challenge, which
+ * only its device-credential check sends. The phone must be enrolled again; the credential is
+ * never sent again.
+ */
+class CredentialEndedException(message: String) : ApiException(message, 401)
 
 /**
  * Enrollment could not be completed and must not be retried. The one-time token may already

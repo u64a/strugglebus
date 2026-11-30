@@ -280,7 +280,7 @@ class MobileWriteApiClient(
         }
         return response.use { completed ->
             if (completed.code != expectedStatus && completed.code != alsoAccept) {
-                throw ApiException(errorDetails.of(completed), completed.code)
+                throw errorDetails.failure(completed)
             }
             parseBody(completed, parser)
         }
