@@ -17,7 +17,12 @@ import strugglebus.cli as cli
 from strugglebus import __version__
 from strugglebus.auth import AgentService
 from strugglebus.cli import EXIT_CONFIG, EXIT_OK, EXIT_SERVER, EXIT_USAGE, main
-from strugglebus.errors import CredentialConflictError, StorageError
+from strugglebus.errors import (
+    CredentialConflictError,
+    DomainValidationError,
+    ProtectionsChangedError,
+    StorageError,
+)
 from strugglebus.models import LifecycleActor
 from strugglebus.site_documents import SiteDocumentService
 from strugglebus.store import HUMAN_OPERATOR_AGENT_ID, MAINTENANCE_SYSTEM_AGENT_ID, SQLiteStore, utc_now
@@ -127,14 +132,23 @@ def plan(tmp_path: Path, *extra: str, prefix: str = "host-office1-", days: int =
     return path, document
 
 
+def keep_sha256(text: str) -> str:
+    """The exclusion file's SHA-256, worked out here independently of the bus's code."""
+    entries = {line.strip() for line in text.lstrip("﻿").splitlines()}
+    entries = sorted(entry for entry in entries if entry and not entry.startswith("#"))
+    return hashlib.sha256("".join(f"{entry}\n" for entry in entries).encode()).hexdigest()
+
+
 def apply(
     path: Path, digest: str, *extra: str, reason: str = "old host replaced", keep: str = "",
 ) -> tuple[int, str, str]:
+    """Run retire-apply; a real run is given the keep-file's correct SHA-256."""
     exclusions = path.with_name(f"keep-{uuid.uuid4().hex[:8]}.txt")
     exclusions.write_text(keep, encoding="utf-8")
+    bound = [] if "--dry-run" in extra else ["--keep-sha256", keep_sha256(keep)]
     return run(
         "retire-apply", "--plan", str(path), "--exclude-file", str(exclusions),
-        "--reason", reason, "--confirm", digest, *extra,
+        "--reason", reason, "--confirm", digest, *bound, *extra,
     )
 
 
@@ -432,7 +446,14 @@ def test_missing_confirm_reason_or_exclusion_file_retires_nothing(bus: Bus, tmp_
         with pytest.raises(SystemExit) as exited:
             main(["agent", "retire-apply", *arguments])
         assert exited.value.code == EXIT_USAGE
+    # A real run without the keep-file's SHA-256 retires nothing.
+    code, _, diagnostics = run(
+        "retire-apply", "--plan", str(path), "--exclude-file", str(keep),
+        "--reason", "r", "--confirm", digest,
+    )
+    assert code == EXIT_CONFIG and "--keep-sha256 is required" in diagnostics
     assert bus.get(target).state == "enabled"
+    assert not Path(f"{path}.result.json").exists()
 
 
 @pytest.mark.parametrize("field, change", [
@@ -451,6 +472,7 @@ def test_missing_confirm_reason_or_exclusion_file_retires_nothing(bus: Bus, tmp_
     ("the bus", lambda plan: plan["bus"].update(base_url="https://other.lan")),
     ("the version", lambda plan: plan["bus"].update(version="0.0.1")),
     ("the counts", lambda plan: plan["left_out"].update(reserved=3)),
+    ("the protections", lambda plan: plan.update(protections_sha256="0" * 64)),
     ("the hash", lambda plan: plan.update(plan_sha256="0" * 64)),
 ])
 def test_a_plan_edited_after_it_was_made_is_refused(bus: Bus, tmp_path: Path, field: str, change) -> None:
@@ -510,6 +532,8 @@ def test_a_sealed_plan_with_a_bad_time_is_refused(bus: Bus, tmp_path: Path, made
     lambda plan: plan.update(name_prefixes=[""]),
     lambda plan: plan.update(exclude=[1]),
     lambda plan: plan.update(bus={"base_url": BASE_URL}),
+    lambda plan: plan.update(protections_sha256="not-a-hash"),
+    lambda plan: plan.pop("protections_sha256"),
 ])
 def test_a_damaged_plan_is_refused(bus: Bus, tmp_path: Path, change) -> None:
     bus.agent("host-office1-w01")
@@ -603,8 +627,6 @@ def test_an_agent_seen_between_plan_and_apply_is_skipped(bus: Bus, tmp_path: Pat
     ("retired", "it is retired now"),
     ("rekeyed", "credential epoch changed"),
     ("rotated", "credential epoch changed"),
-    ("marked-host", "worker host"),
-    ("coordinator", "coordinator"),
 ])
 def test_an_agent_changed_between_plan_and_apply_is_skipped(
     bus: Bus, tmp_path: Path, change: str, reason: str,
@@ -623,10 +645,6 @@ def test_an_agent_changed_between_plan_and_apply_is_skipped(
         )
     elif change == "rotated":
         bus.rotate(target)
-    elif change == "marked-host":
-        bus.mark_host(target)
-    elif change == "coordinator":
-        bus.fleet(f'[[coordinator]]\nagent_name = "{agent.name}"\n'.encode())
 
     code, output, _ = apply(path, document["plan_sha256"])
 
@@ -816,10 +834,219 @@ def test_names_are_shown_without_terminal_controls() -> None:
     assert cli._shown("host-\x1b[2Jx") == "host-?[2Jx"
 
 
-def test_help_says_which_freeze_state_to_prefer_and_where_exclusions_come_from(capsys) -> None:
+def test_help_says_freezing_is_not_needed_and_where_exclusions_come_from(capsys) -> None:
     with pytest.raises(SystemExit):
         main(["agent", "retire-apply", "--help"])
-    text = capsys.readouterr().out
-    assert "frozen" in text and "Freezing first is better" in text
+    text = " ".join(capsys.readouterr().out.split())
+    assert "does not need agent access frozen" in text and "separate decision" in text
     assert "cannot be undone" in text
     assert "immediately before you apply" in text
+    assert "--keep-sha256" in text
+
+
+# ---- the protections: marked worker hosts and the fleet's coordinators ----
+
+
+@pytest.mark.parametrize("change", [
+    "coordinator-by-name", "coordinator-by-id", "fleet-other-edit", "marked-candidate", "marked-other",
+])
+def test_a_protection_change_between_plan_and_apply_retires_nothing(
+    bus: Bus, tmp_path: Path, change: str,
+) -> None:
+    """Fail closed: the plan's protections digest no longer matches, so no agent is retired."""
+    target = bus.agent("host-office1-w01")
+    other = bus.agent("host-office1-w02")
+    unrelated = bus.agent("other-office-w01", days_old=1)
+    path, document = plan(tmp_path)
+    {
+        "coordinator-by-name": lambda: bus.fleet(b'[[coordinator]]\nagent_name = "host-office1-w01"\n'),
+        "coordinator-by-id": lambda: bus.fleet(f'[[coordinator]]\nagent_id = "{target}"\n'.encode()),
+        "fleet-other-edit": lambda: bus.fleet(b"# no coordinators\n"),
+        "marked-candidate": lambda: bus.mark_host(target),
+        "marked-other": lambda: bus.mark_host(unrelated),
+    }[change]()
+
+    for extra in (["--dry-run"], []):
+        code, _, diagnostics = apply(path, document["plan_sha256"], *extra)
+        assert code == EXIT_CONFIG, change
+        assert "nothing was retired" in diagnostics and "Make a new plan" in diagnostics
+    assert [bus.get(agent_id).state for agent_id in (target, other)] == ["enabled", "enabled"]
+    assert not Path(f"{path}.result.json").exists()
+
+
+@pytest.mark.parametrize("change", ["coordinator", "marked-host"])
+def test_a_protection_change_during_the_run_is_caught_by_the_retire_itself(
+    bus: Bus, tmp_path: Path, monkeypatch, change: str,
+) -> None:
+    """The fleet or a host marker changes after the second agent's last check but before
+    its retire: the retire's own transaction sees it, and the run stops there."""
+    ids = [bus.agent(f"host-office1-w0{number}") for number in range(1, 4)]
+    path, document = plan(tmp_path)
+    real = AgentService.transition_agent
+    calls = []
+
+    def change_then_retire(self, agent_id, **kwargs):
+        calls.append(agent_id)
+        if len(calls) == 2:
+            if change == "coordinator":
+                bus.fleet(f'[[coordinator]]\nagent_id = "{agent_id}"\n'.encode())
+            else:
+                bus.mark_host(agent_id)
+        return real(self, agent_id, **kwargs)
+
+    monkeypatch.setattr(AgentService, "transition_agent", change_then_retire)
+    code, output, _ = apply(path, document["plan_sha256"])
+
+    assert code == EXIT_SERVER
+    assert [bus.get(agent_id).state for agent_id in ids] == ["retired", "enabled", "enabled"]
+    assert calls == ids[:2]
+    assert "fleet document has changed" in output and "number 2 of 3" in output
+    result = result_of(path)
+    assert [item["id"] for item in result["retired"]] == ids[:1]
+    assert [item["id"] for item in result["failed"]] == ids[1:2]
+    assert "Make a new plan" in result["failed"][0]["error"]
+    assert [item["id"] for item in result["not_attempted"]] == ids[2:]
+    assert result["protections_sha256"] == document["protections_sha256"]
+
+
+def test_a_protection_change_between_two_agents_stops_before_the_next(
+    bus: Bus, tmp_path: Path, monkeypatch,
+) -> None:
+    ids = [bus.agent(f"host-office1-w0{number}") for number in range(1, 4)]
+    path, document = plan(tmp_path)
+    real = AgentService.transition_agent
+
+    def retire_then_mark(self, agent_id, **kwargs):
+        retired = real(self, agent_id, **kwargs)
+        bus.mark_host(ids[2])
+        return retired
+
+    monkeypatch.setattr(AgentService, "transition_agent", retire_then_mark)
+    code, _, _ = apply(path, document["plan_sha256"])
+    assert code == EXIT_SERVER
+    assert [bus.get(agent_id).state for agent_id in ids] == ["retired", "enabled", "enabled"]
+    assert result_of(path)["stopped_at"]["id"] == ids[1]
+
+
+def test_the_service_method_refuses_changed_protections_in_its_own_transaction(bus: Bus) -> None:
+    target = bus.agent("host-office1-w01")
+    before = bus.store.retire_protections().sha256
+    bus.fleet(b"# changed\n")
+    assert bus.store.retire_protections().sha256 != before
+
+    def retire(protections: str) -> None:
+        bus.agents.transition_agent(
+            target, action="retire", expected_credential_epoch=bus.get(target).credential_epoch,
+            request_id=str(uuid.uuid4()), reason="test", actor=ACTOR,
+            expected_protections_sha256=protections,
+        )
+
+    with pytest.raises(ProtectionsChangedError):
+        retire(before)
+    with pytest.raises(DomainValidationError):
+        retire("not-a-hash")
+    assert bus.get(target).state == "enabled"
+    retire(bus.store.retire_protections().sha256)
+    assert bus.get(target).state == "retired"
+
+
+def test_the_plan_records_the_protections_it_was_made_with(bus: Bus, tmp_path: Path) -> None:
+    host = bus.agent("host-office1-w09")
+    bus.mark_host(host)
+    bus.fleet(b'[[coordinator]]\nagent_name = "host-office1-w08"\n')
+    bus.agent("host-office1-w08")
+    bus.agent("host-office1-w01")
+    _, document = plan(tmp_path)
+    assert names(document) == ["host-office1-w01"]
+    assert document["protections_sha256"] == bus.store.retire_protections().sha256
+
+
+def test_a_protection_change_while_the_plan_is_made_writes_no_plan(
+    bus: Bus, tmp_path: Path, monkeypatch,
+) -> None:
+    target = bus.agent("host-office1-w01")
+    listed = cli._retire_candidates
+
+    def list_then_mark(*args, **kwargs):
+        chosen = listed(*args, **kwargs)
+        bus.mark_host(target)
+        return chosen
+
+    monkeypatch.setattr(cli, "_retire_candidates", list_then_mark)
+    out = tmp_path / "plan.json"
+    code, _, diagnostics = run(
+        "retire-plan", "--name-prefix", "host-office1-", "--idle-days", "30", "--out", str(out),
+    )
+    assert code == EXIT_CONFIG and "no plan was written" in diagnostics
+    assert not out.exists()
+
+
+# ---- the exclusion file is bound to the confirmation ----------------------
+
+
+def test_the_dry_run_lists_every_id_and_prints_the_keep_sha256(bus: Bus, tmp_path: Path) -> None:
+    ids = [bus.agent(f"host-office1-w{number:02}") for number in range(1, 14)]
+    path, document = plan(tmp_path)
+    text = "# from the host's operator\nhost-office1-w13\n"
+    code, output, _ = apply(path, document["plan_sha256"], "--dry-run", keep=text)
+    assert code == EXIT_OK
+    assert all(agent_id in output for agent_id in ids[:12])
+    assert f"Exclusion file SHA-256: {keep_sha256(text)}" in output
+    assert f"--keep-sha256 {keep_sha256(text)}" in output
+    assert "  host-office1-w13" in output
+
+
+def test_a_keep_file_edited_between_the_dry_run_and_the_real_run_is_refused(
+    bus: Bus, tmp_path: Path,
+) -> None:
+    held = bus.agent("host-office1-w01")
+    other = bus.agent("host-office1-w02")
+    path, document = plan(tmp_path)
+    keep = tmp_path / "keep.txt"
+    keep.write_text("host-office1-w01\n", encoding="utf-8")
+    common = ["retire-apply", "--plan", str(path), "--exclude-file", str(keep),
+              "--reason", "r", "--confirm", document["plan_sha256"]]
+    code, output, _ = run(*common, "--dry-run")
+    assert code == EXIT_OK
+    reviewed = output.split("Exclusion file SHA-256: ")[1].split()[0]
+
+    keep.write_text("", encoding="utf-8")  # the held worker taken out of the file
+    code, _, diagnostics = run(*common, "--keep-sha256", reviewed)
+    assert code == EXIT_CONFIG and "not the one the dry run checked" in diagnostics
+    code, _, diagnostics = run(*common, "--dry-run", "--keep-sha256", reviewed)
+    assert code == EXIT_CONFIG and "nothing was retired" in diagnostics
+    assert [bus.get(agent_id).state for agent_id in (held, other)] == ["enabled", "enabled"]
+    assert not Path(f"{path}.result.json").exists()
+
+    # Comments, spacing, order and line endings are not a change to the keep-set.
+    keep.write_text("# re-saved\r\n\r\n   host-office1-w01   \r\n", encoding="utf-8")
+    code, _, _ = run(*common, "--keep-sha256", reviewed)
+    assert code == EXIT_OK
+    assert [bus.get(agent_id).state for agent_id in (held, other)] == ["enabled", "retired"]
+
+
+@pytest.mark.parametrize("given", ["0" * 64, "", "abc"])
+def test_a_wrong_keep_sha256_retires_nothing(bus: Bus, tmp_path: Path, given: str) -> None:
+    target = bus.agent("host-office1-w01")
+    path, document = plan(tmp_path)
+    keep = tmp_path / "keep.txt"
+    keep.write_text("", encoding="utf-8")
+    code, _, diagnostics = run(
+        "retire-apply", "--plan", str(path), "--exclude-file", str(keep), "--reason", "r",
+        "--confirm", document["plan_sha256"], "--keep-sha256", given,
+    )
+    assert code == EXIT_CONFIG and "nothing was retired" in diagnostics
+    assert bus.get(target).state == "enabled"
+
+
+def test_the_keep_set_and_its_digest_are_in_the_result_file(bus: Bus, tmp_path: Path) -> None:
+    kept = bus.agent("host-office1-w01")
+    bus.agent("host-office1-w02")
+    path, document = plan(tmp_path)
+    text = f"# held\n{kept}\nhost-office1-w05\n\nhost-office1-w05\n"
+    code, _, _ = apply(path, document["plan_sha256"], keep=text)
+    assert code == EXIT_OK
+    result = result_of(path)
+    assert result["keep_sha256"] == keep_sha256(text)
+    assert result["keep_entries"] == sorted([kept, "host-office1-w05"])
+    assert bus.get(kept).state == "enabled"
