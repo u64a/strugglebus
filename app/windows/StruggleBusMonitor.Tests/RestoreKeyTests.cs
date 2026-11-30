@@ -501,7 +501,7 @@ public sealed class RestoreKeyWindowTests(StaWindowAdminFixture sta)
             scene.Bus.On("GET /api/mobile/site-documents/fleet", _ => StaWindowAdminBus.Fail(404, "Not found."));
             scene.Open();
             scene.Window.AdminNav.IsChecked = true;
-            scene.Window.AdminTabSecurity.IsChecked = true;
+            scene.Window.ShowAdminPlace(AdminPlace.SigningKeys);
             return scene;
         }
         catch

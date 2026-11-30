@@ -162,7 +162,7 @@ public sealed class FleetJoinWindowTests(StaWindowAdminFixture sta)
             Scene.Open();
             Scene.Window.HostSigners.Text = SshSignatureMaker.SignerLine(Key);
             Scene.Window.AdminNav.IsChecked = true;
-            Scene.Window.AdminTabHosts.IsChecked = true;
+            Scene.Window.ShowAdminPlace(AdminPlace.Hosts);
             StaWindowAdminScene.Until(() => Scene.Window.AdminHostsSummary.Text.Length > 0, "the worker hosts");
         }
 

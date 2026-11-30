@@ -169,7 +169,7 @@ public sealed class FleetTakeOverWindowTests(StaWindowAdminFixture sta)
             var window = scene.Window;
             window.HostSigners.Text = SshSignatureMaker.SignerLine(Key);
             window.AdminNav.IsChecked = true;
-            window.AdminTabFleet.IsChecked = true;
+            window.ShowAdminPlace(AdminPlace.WhoMayTask);
             StaWindowAdminScene.Until(() => window.FleetAccessSummary.Text.Length > 0, "the fleet card");
             return scene;
         }
