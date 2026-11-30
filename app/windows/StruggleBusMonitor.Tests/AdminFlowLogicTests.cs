@@ -50,7 +50,7 @@ public class AdminFlowLogicTests
         Assert.Equal("1 device.", AdminFlow.DevicesSummary(false, one));
         Assert.Equal(AdminFlow.LegacyLists, AdminFlow.DevicesSummary(true, one));
         Assert.Equal("1 service principal.", AdminFlow.ServicePrincipalsSummary(false, one));
-        Assert.Equal("No service principals. Create one on the Enroll tab.", AdminFlow.ServicePrincipalsSummary(false, []));
+        Assert.Equal("No service principals. Create one on Enroll someone new.", AdminFlow.ServicePrincipalsSummary(false, []));
         Assert.Equal(AdminFlow.LegacyLists, AdminFlow.ServicePrincipalsSummary(true, []));
     }
 
@@ -70,7 +70,7 @@ public class AdminFlowLogicTests
     public void ADirectActionNeedsAReasonThenTheOperatorGrant()
     {
         Assert.Equal("Enter an audit reason before requesting an action.", Refused(() => AdminFlow.RequireControl("   ", hasGrant: false)));
-        Assert.Equal("Save operator access on the Access tab first.", Refused(() => AdminFlow.RequireControl("cleanup", hasGrant: false)));
+        Assert.Equal("Save operator access on Access and freeze first.", Refused(() => AdminFlow.RequireControl("cleanup", hasGrant: false)));
         Assert.Equal("cleanup", AdminFlow.RequireControl("  cleanup ", hasGrant: true));
     }
 

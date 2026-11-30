@@ -76,7 +76,7 @@ public sealed class HostsWindowTests(StaWindowAdminFixture sta)
         Assert.Contains("channel #worker-hosts", card.Details);
         Assert.True(card.HasAlerts && card.HasHistory);
         Assert.Equal(2, card.BusyLine.Count);
-        Assert.Equal("1 host, 1 needing attention.", window.HostsSummary.Text);
+        Assert.Equal("1 host. 1 is taking work, 1 is busy. 1 needs a look.", window.HostsSummary.Text);
         Assert.Equal("grant-secret", Body(scene.Bus.RequestsTo(WholeRoute).Single()).GetProperty("grant_secret").GetString());
         Assert.Empty(scene.Bus.RequestsTo(DeviceRoute));
         Assert.Equal(string.Empty, scene.Notice);
@@ -159,6 +159,142 @@ public sealed class HostsWindowTests(StaWindowAdminFixture sta)
         // Coming back starts waiting again.
         window.HostsNav.IsChecked = true;
         StaWindowAdminScene.Until(() => scene.Platform.Delays.Count == 4, "a new wait after coming back");
+    });
+
+    // ---- The list and the chosen host's details ----------------------------------------------
+
+    private static string Host(string id, string agent, string? receivedAt, string? snapshot) =>
+        $$"""{"agent_id":"{{id}}","agent":"{{agent}}","marked_at":"x","received_at":{{(receivedAt is null ? "null" : $"\"{receivedAt}\"")}},"snapshot":{{snapshot ?? "null"}}}""";
+
+    /// <summary>Three hosts: box1 with a warning, calm with none, and one that has not reported yet.</summary>
+    private static string ThreeHosts() => "{\"now\":\"2026-11-27T04:00:20Z\",\"hosts\":["
+        + Host("a-1", "host-box1-host", "2026-11-27T04:00:00Z", Contract("snapshot-v2.json")) + ","
+        + Host("a-2", "host-calm-host", "2026-11-27T04:00:00Z", Contract("snapshot-v2-device.json").Replace("\"host\": \"box1\"", "\"host\": \"calm\"", StringComparison.Ordinal)) + ","
+        + Host("a-3", "host-new-host", null, null) + "]}";
+
+    private static void ServeThreeHosts(StaWindowAdminBus bus)
+    {
+        bus.On(WholeRoute, _ => StaWindowAdminBus.Ok(ThreeHosts()));
+        bus.On(HistoryRoute, _ => StaWindowAdminBus.Ok(History));
+        bus.On("GET /api/mobile/hosts/a-2/status/history", _ => StaWindowAdminBus.Ok("""{"samples":[]}"""));
+        bus.On("GET /api/mobile/hosts/a-3/status/history", _ => StaWindowAdminBus.Ok("""{"samples":[]}"""));
+    }
+
+    private static string[] Listed(MainWindow window) => Cards(window).Select(card => card.Name).ToArray();
+
+    private static HostCard? Chosen(MainWindow window) => window.HostsList.SelectedItem as HostCard;
+
+    private static Button Heading(MainWindow window, HostColumn column) =>
+        window.HostsHeadings.Children.OfType<Button>().Single(button => Equals(button.Tag, column));
+
+    [Fact]
+    public void EachHostIsOneLineAndTheFirstThatNeedsALookIsShownInTheDetails() => sta.Run(() =>
+    {
+        using var scene = OpenHosts(arrange: ServeThreeHosts);
+        var window = scene.Window;
+
+        Assert.Equal(["box1", "host-new-host", "calm"], Listed(window));
+        Assert.Equal("3 hosts. 2 are taking work, 2 are busy. 2 need a look.", window.HostsSummary.Text);
+        Assert.Equal("a-1", Chosen(window)!.AgentId);
+        Assert.Same(Chosen(window), window.HostDetail.DataContext);
+        Assert.Equal(Visibility.Visible, window.HostDetail.Visibility);
+        Assert.Equal(2, Chosen(window)!.WorkerBlocks.Count);
+        Assert.Equal("HOST", Heading(window, HostColumn.Name).Content);
+        Assert.Equal("Sort by host name", System.Windows.Automation.AutomationProperties.GetName(Heading(window, HostColumn.Name)));
+        Assert.Equal(string.Empty, window.HostsNoMatch.Text);
+    });
+
+    [Fact]
+    public void TheOwnersChoiceIsKeptThroughAReloadAndWhileTheFindBoxHidesIt() => sta.Run(() =>
+    {
+        using var scene = OpenHosts(arrange: ServeThreeHosts);
+        var window = scene.Window;
+
+        window.HostsList.SelectedItem = Cards(window).Single(card => card.Name == "calm");
+        Assert.Equal("calm", ((HostCard)window.HostDetail.DataContext).Name);
+
+        StaWindowAdminScene.ClickAndWait(window.HostsReload);
+        Assert.Equal(2, scene.Bus.RequestsTo(WholeRoute).Count);
+        Assert.Equal("a-2", Chosen(window)!.AgentId);
+
+        window.HostsFind.Text = "box";
+        Assert.Equal(["box1"], Listed(window));
+        Assert.Equal("a-1", Chosen(window)!.AgentId);
+
+        window.HostsFind.Text = "zz";
+        Assert.Empty(Cards(window));
+        Assert.Equal("No host matches \"zz\".", window.HostsNoMatch.Text);
+        Assert.Equal(Visibility.Collapsed, window.HostDetail.Visibility);
+
+        window.HostsFind.Text = "";
+        Assert.Equal("a-2", Chosen(window)!.AgentId);
+    });
+
+    [Fact]
+    public void AHeadingSortsTheListAndSaysSo() => sta.Run(() =>
+    {
+        using var scene = OpenHosts(arrange: ServeThreeHosts);
+        var window = scene.Window;
+
+        window.HostsSort_Click(Heading(window, HostColumn.Name), new RoutedEventArgs());
+        Assert.Equal(["box1", "calm", "host-new-host"], Listed(window));
+        Assert.Equal("HOST ▲", Heading(window, HostColumn.Name).Content);
+
+        window.HostsSort_Click(Heading(window, HostColumn.Name), new RoutedEventArgs());
+        Assert.Equal(["host-new-host", "calm", "box1"], Listed(window));
+        // Until the owner chooses, the first host that needs a look in the new order is shown.
+        Assert.Equal("a-3", Chosen(window)!.AgentId);
+
+        window.HostsSort_Click(new Button { Tag = "not a column" }, new RoutedEventArgs());
+        Assert.Equal(["host-new-host", "calm", "box1"], Listed(window));
+    });
+
+    [Fact]
+    public void TheKeyboardStaysOnTheListWhenItIsMadeAgain() => sta.Run(() =>
+    {
+        using var scene = OpenHosts(arrange: ServeThreeHosts);
+        var window = scene.Window;
+        // Keyboard focus needs a window on screen; the scene's own is never shown.
+        window.Show();
+        window.Activate();
+        window.UpdateLayout();
+        ((ListBoxItem)window.HostsList.ItemContainerGenerator.ContainerFromItem(Chosen(window))).Focus();
+        Assert.True(window.HostsList.IsKeyboardFocusWithin);
+
+        window.HostsSort_Click(Heading(window, HostColumn.Cpu), new RoutedEventArgs());
+        Assert.True(window.HostsList.IsKeyboardFocusWithin);
+
+        // With nothing listed the keyboard stays on the list itself.
+        window.HostsList.Focus();
+        window.HostsFind.Text = "zz";
+        Assert.True(window.HostsList.IsKeyboardFocused);
+    });
+
+    [Fact]
+    public void OnANarrowPageTheDetailsGoUnderTheList() => sta.Run(() =>
+    {
+        using var scene = OpenHosts(arrange: ServeThreeHosts);
+        var window = scene.Window;
+
+        window.LayOutHosts(HostsListLogic.SideBySideFrom - 1);
+        Assert.Equal((0, 1, 0.0), (Grid.GetColumn(window.HostDetail), Grid.GetRow(window.HostDetail), window.HostsDetailColumn.Width.Value));
+        Assert.Equal(ScrollBarVisibility.Auto, window.HostsPage.VerticalScrollBarVisibility);
+
+        window.LayOutHosts(HostsListLogic.SideBySideFrom);
+        Assert.Equal((1, 0, HostsListLogic.DetailWidth), (Grid.GetColumn(window.HostDetail), Grid.GetRow(window.HostDetail), window.HostsDetailColumn.Width.Value));
+        Assert.Equal(ScrollBarVisibility.Disabled, window.HostsPage.VerticalScrollBarVisibility);
+    });
+
+    [Fact]
+    public void AddAHostOpensItOnAdmin() => sta.Run(() =>
+    {
+        using var scene = OpenHosts(arrange: ServeThreeHosts);
+        var window = scene.Window;
+
+        window.HostsAddHost_Click(window.HostsAddHost, new RoutedEventArgs());
+
+        Assert.True(window.AdminNav.IsChecked == true && window.ChosenAdminPlace == AdminPlace.AddHost);
+        Assert.Equal(Visibility.Visible, window.AdminAddHostPanel.Visibility);
     });
 
     [Fact]

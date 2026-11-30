@@ -72,21 +72,24 @@ is exchanged for a grant kept on this PC, protected for your Windows account; th
 stored. Every change then follows the same steps: you review what will happen, and approve it with
 **Windows Hello**. The bus records it.
 
-| Tab | What you do there |
-| --- | --- |
-| **Agents** | Block, unblock, retire |
-| **Devices** | Revoke a device. Revoking this PC signs it out. |
-| **Service principals** | Block, unblock, rotate the secret, revoke |
-| **Worker hosts** | See each host; check a new host's code and add it to the fleet; mark or unmark a host |
-| **Add a host** | Make the installer and the data file a new host needs |
-| **Who may task the hosts** | Start the site's fleet; authorise or remove an agent; remove a host |
-| **Security** | Set up a new hardware key; add or remove the keys that sign for the site |
-| **Enroll** | Create an onboarding package for an agent, a device enrollment, or a service principal. Shown once and never saved. |
-| **Access and freeze** | Save operator access; **Activate freeze** and **Clear freeze** |
-| **Export** | Save the latest 200 retained messages as CSV, with spreadsheet-safe text and body hashes |
+Admin's places are listed down the side in four groups; on a narrow window the list becomes a
+drop-down above the panel.
+
+| Group | Place | What you do there |
+| --- | --- | --- |
+| Who is on the bus | **Agents** | Block, unblock, retire |
+| | **Devices** | Revoke a device. Revoking this PC signs it out. |
+| | **Service principals** | Block, unblock, rotate the secret, revoke |
+| | **Enroll someone new** | Create an onboarding package for an agent, a device enrollment, or a service principal. Shown once and never saved. |
+| Worker hosts | **Hosts** | See each host; check a new host's code and add it to the fleet; mark or unmark a host |
+| | **Add a host** | Make the installer and the data file a new host needs |
+| | **Who may task the hosts** | Start the site's fleet; authorise or remove an agent; remove a host |
+| Keeping it safe | **Signing keys** | Set up a new hardware key; add or remove the keys that sign for the site |
+| | **Access and freeze** | Save operator access; **Activate freeze** and **Clear freeze** |
+| Records | **Export** | Save the latest 200 retained messages as CSV, with spreadsheet-safe text and body hashes |
 
 While anything is left to set up, Admin shows a **Set up this site** card: six steps, each with what
-is done and a button that goes to the right tab. It goes away when all six are done.
+is done and a button that goes to the right place. It goes away when all six are done.
 
 ![Admin, with the Set up this site card](../../docs/images/app-admin-setup.png)
 
@@ -104,7 +107,7 @@ is written in one small file, the **fleet**. Hosts obey a fleet only if it is si
 site's **hardware keys**: a YubiKey that needs its PIN and a touch for every signature. The app
 prepares each change and asks the key to sign it; it holds no key and never sees the PIN.
 
-### Hardware keys (Admin, Security)
+### Hardware keys (Admin, Signing keys)
 
 - **Set up a new hardware key.** Plug the YubiKey in, give the key a short name (for example `A` or
   `spare`) and press the button. Windows asks for the YubiKey's PIN and a touch. The secret half is
@@ -131,7 +134,7 @@ The set of keys is kept on this PC, protected for your Windows account. It decid
 accepts and what a new host is told to trust. A host already installed trusts only the keys pinned
 on it.
 
-![Admin, Security: setting up a key, keys found on this PC, and the site's signers](../../docs/images/app-admin-security.png)
+![Admin, Signing keys: setting up a key, keys found on this PC, and the site's signers](../../docs/images/app-admin-security.png)
 
 ### How the app signs
 
@@ -174,12 +177,12 @@ signing on the PC that has one, and the fleet card publishes a `fleet.toml` with
 
 ![Admin, Who may task the hosts](../../docs/images/app-admin-fleet.png)
 
-### Adding a host (Admin, Add a host, then Worker hosts)
+### Adding a host (Admin, Add a host, then Hosts)
 
 1. On **Add a host**, choose **Create code and save the installer and data file**. Two files are
    saved side by side: the installer (`bootstrap.ps1`, signed) and its data file.
 2. Take both to the new PC and run the installer there. It prints a confirmation code.
-3. In the app, on **Worker hosts**, choose **Check the code and add to the fleet** on the new host's
+3. In the app, on **Hosts**, choose **Check the code and add to the fleet** on the new host's
    row. It shows the code, where it was redeemed from (with a warning if that is not a local
    address) and what the host says of itself, and asks whether the code is the one the installer
    printed.

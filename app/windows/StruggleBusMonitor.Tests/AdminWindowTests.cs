@@ -357,7 +357,7 @@ public class AdminWindowTests(StaWindowAdminFixture sta)
 
         Press(scene.Window.AdminReload_Click);
 
-        Assert.Equal("No service principals. Create one on the Enroll tab.", scene.Window.AdminSpnSummary.Text);
+        Assert.Equal("No service principals. Create one on Enroll someone new.", scene.Window.AdminSpnSummary.Text);
         Assert.Equal(2, scene.Bus.RequestsTo("GET /api/mobile/admin/agents").Count);
     });
 
@@ -535,7 +535,7 @@ public class AdminWindowTests(StaWindowAdminFixture sta)
 
         Press(window, ActionOn(window.AdminAgentList, "prox-manager", "block"));
 
-        Assert.Equal("Save operator access on the Access tab first.", scene.Notice);
+        Assert.Equal("Save operator access on Access and freeze first.", scene.Notice);
         Assert.Empty(scene.Platform.Confirmations);
         Assert.Empty(scene.Platform.HelloPrompts);
         Assert.Empty(scene.Bus.RequestsTo("POST /api/mobile/admin/agents/a1/control"));

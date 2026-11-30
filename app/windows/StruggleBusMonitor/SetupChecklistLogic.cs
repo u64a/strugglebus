@@ -49,8 +49,8 @@ internal static class SetupChecklistLogic
         Title = "Register a hardware key",
         Detail = signers switch
         {
-            0 => "On Security. Set up a new key on a YubiKey, or add one you already have. One is enough; a second means losing one does not lock the site out.",
-            1 => "One is registered, which is enough. A second, on Security, means losing one does not lock the site out.",
+            0 => "On Signing keys. Set up a new key on a YubiKey, or add one you already have. One is enough; a second means losing one does not lock the site out.",
+            1 => "One is registered, which is enough. A second, on Signing keys, means losing one does not lock the site out.",
             _ => $"{signers} are registered."
         }
     };
@@ -79,7 +79,7 @@ internal static class SetupChecklistLogic
         Title = "Add your first worker host",
         Detail = hosts > 0
             ? $"The fleet lists {Count(hosts, "worker host")}."
-            : "On Add a host: create the installer and data file, run them on the new PC, then check its code on Worker hosts."
+            : "On Add a host: create the installer and data file, run them on the new PC, then check its code on Hosts."
     };
 
     private static SetupItem FirstAgent(int agents) => new()

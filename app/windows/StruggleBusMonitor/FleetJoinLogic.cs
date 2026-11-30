@@ -111,8 +111,8 @@ internal static class FleetJoinLogic
         $"Add a host: confirmation code for {join.AgentName} did not match the installer's";
 
     public static string RetiredText(HostJoin join, bool principalRevoked, bool agentRetired) =>
-        $"The code did not match. Service principal {join.Principal.Name}: {(principalRevoked ? "revoked" : "NOT revoked, the bus offers no revoke for it; do it on the Service principals tab")}. " +
-        $"Agent {join.AgentName}: {(agentRetired ? "retired" : "NOT retired, the bus offers no retire for it; do it on the Agents tab")}. The fleet was not changed.\n\n" +
+        $"The code did not match. Service principal {join.Principal.Name}: {(principalRevoked ? "revoked" : "NOT revoked, the bus offers no revoke for it; do it on Admin, Service principals")}. " +
+        $"Agent {join.AgentName}: {(agentRetired ? "retired" : "NOT retired, the bus offers no retire for it; do it on Admin, Agents")}. The fleet was not changed.\n\n" +
         OtherAgentsWarning(join);
 
     /// <summary>
@@ -132,7 +132,7 @@ internal static class FleetJoinLogic
         "",
         "Every other byte is kept.",
         "",
-        "The app cannot ask a hardware key to sign it on this PC: it found no key file here for any of the site's signers (Admin, Security says which key it would use). So you save it, sign it with the site's hardware key, and then publish it here.",
+        "The app cannot ask a hardware key to sign it on this PC: it found no key file here for any of the site's signers (Admin, Signing keys says which key it would use). So you save it, sign it with the site's hardware key, and then publish it here.",
         "",
         "Save the new fleet document?"
     ]);

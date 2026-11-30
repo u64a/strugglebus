@@ -69,7 +69,7 @@ internal static class AdminFlow
     {
         if (legacy) return LegacyLists;
         return principals.Count == 0
-            ? "No service principals. Create one on the Enroll tab."
+            ? "No service principals. Create one on Enroll someone new."
             : AdminLogic.Summary(principals, "service principal");
     }
 
@@ -87,7 +87,7 @@ internal static class AdminFlow
 
     public static string KindNoun(AdminRowKind kind) => kind == AdminRowKind.Agent ? "agent" : "service principal";
 
-    public const string GrantNeeded = "Save operator access on the Access tab first.";
+    public const string GrantNeeded = "Save operator access on Access and freeze first.";
 
     /// <summary>The trimmed audit reason for a direct action, once it and the operator grant are in place.</summary>
     public static string RequireControl(string reasonText, bool hasGrant)
