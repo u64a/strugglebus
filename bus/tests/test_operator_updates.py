@@ -1,7 +1,9 @@
 """Synthetic worker, real HTTP admission, session and password boundary tests."""
 
 from dataclasses import replace
+from html import escape
 from pathlib import Path
+import re
 import time
 from uuid import uuid4
 
@@ -11,8 +13,10 @@ from fastapi.testclient import TestClient
 from strugglebus import __version__
 from strugglebus.app import create_app
 from strugglebus.dashboard import DASHBOARD_STYLESHEET_PATH
+from strugglebus import update_rendering as ui
 from strugglebus.maintenance_types import (
     MaintenanceAttempt,
+    MaintenanceError,
     MaintenancePolicy,
     MaintenanceStatus,
 )
@@ -662,3 +666,292 @@ def test_real_unreachable_client_does_not_block_startup_or_bus_health(app_config
         assert str(socket_path) not in response.text
         assert "worker is unavailable" in response.text
         assert client.get("/healthz").status_code == 200
+
+
+# The Updates page a person reads: summary, Update now, and its progress page.
+
+STARTED = 1796009580  # 13:33 on 30 Nov 2026, Brisbane time
+
+
+def attempt(phase="running", **more):
+    finished = STARTED + 420 if phase in {"succeeded", "failed"} else None
+    values = {"finished_at": finished, "candidate_version": "0.2.28"} | more
+    return MaintenanceAttempt("c" * 32, "manual", "operator:synthetic", phase, STARTED, **values)
+
+
+def maintained(**more):
+    return replace(MaintenanceStatus(MaintenancePolicy(), __version__, None, STARTED + 3600, None), **more)
+
+
+def sentences(html):
+    return [found for found in re.findall(r"<p>(.*?)</p>", html) if found]
+
+
+def assert_scriptless(html):
+    assert "<script" not in html.lower()
+    assert re.search(r"\son[a-z]+\s*=", html, re.IGNORECASE) is None
+    assert "http://" not in html and "https://" not in html
+
+
+@pytest.mark.parametrize(("state", "first", "expected"), [
+    ("up to date", False, "It is up to date: no newer version was found"),
+    ("newer", False, "<strong>Version 0.2.28 is available.</strong>"),
+    ("under way", True, "<strong>An update to version 0.2.28 is under way.</strong> It started at 13:33"),
+    ("failed", True, "did not finish.</strong> Installation failed."),
+    ("paused", False, "Automatic updates are paused. You can still update by hand with Update now."),
+    ("not set up", False, "Updates are not set up on this bus."),
+])
+def test_summary_says_where_the_bus_stands(app_config, state, first, expected):
+    worker = observed(app_config)
+    maintenance = maintained()
+    if state == "up to date":
+        worker = replace(worker, observation=replace(
+            worker.observation, discovery=UpdateDiscovery(None, True, 1, None, None),
+        ))
+    elif state == "under way":
+        maintenance = maintained(attempt=attempt())
+    elif state == "failed":
+        maintenance = maintained(attempt=attempt("failed", error="installation_failed"))
+    elif state == "paused":
+        maintenance = maintained(policy=MaintenancePolicy(enabled=False))
+    elif state == "not set up":
+        worker = maintenance = None
+    html = ui.summary(worker, maintenance, None)
+    said = sentences(html)
+    assert any(expected in sentence for sentence in said), said
+    assert (expected in said[0]) is first
+    assert f"This bus is on version {__version__}." in said
+    assert ("Update now</a>" in html) is (state not in {"under way", "not set up"})
+    assert_scriptless(html)
+
+
+def test_summary_failure_names_its_code_and_what_to_do():
+    html = ui.summary(None, maintained(attempt=attempt("failed", error="installation_failed")), None)
+    assert ui.MAINTENANCE_MESSAGES["installation_failed"] in html
+    assert "Do not try again until whoever runs the bus machine has looked at it." in html
+    assert "(code: <code>installation_failed</code>)" in html
+    unreachable = ui.summary(None, None, "unavailable")
+    assert "(code: <code>unavailable</code>)" in unreachable and "Update now</a>" not in unreachable
+    nothing = attempt("succeeded", candidate_version=None)
+    assert "found nothing newer" in ui.summary(None, maintained(attempt=nothing), None)
+    finished = ui.summary(None, maintained(attempt=attempt("succeeded")), None)
+    assert sentences(finished)[-2].startswith("The last update to version 0.2.28 finished at 13:40 on")
+    idle = UpdateStatus("idle", __version__, POLICY, None, None, None, True)
+    lonely = ui.summary(idle, None, None)
+    assert "not set up to install updates by itself" in lonely
+    assert "has not checked for a newer version yet" in lonely
+
+
+def test_overview_folds_every_technical_fact(maintenance_console):
+    client, maintenance = maintenance_console
+    maintenance.value = replace(maintenance.value, attempt=attempt("failed", error="installation_failed"))
+    login(client)
+    page = client.get(ROOT)
+    assert page.status_code == 200
+    html = page.text
+    assert_scriptless(html)
+    summary = html.index("Where this bus stands")
+    schedule = html.index("<summary>Change the schedule or pause automatic updates</summary>")
+    fold = html.index("<summary>Technical details</summary>")
+    assert summary < schedule < fold
+    for form in ("/maintenance/toggle", "/maintenance/schedule"):
+        assert schedule < html.index(form) < fold
+    assert html.count('name="password"') == 2
+    for fact in (
+        "Current state", "Worker version", "Verifier policy", POLICY, "Operation ID", "c" * 32,
+        "Deciding identity", "operator:synthetic", "Candidate version", "Failure code",
+        "Tag object", "Source tree", "Exact candidate digest", "Five verified-file identities",
+        "SHA256SUMS", "a" * 64, "Last release observation", "Check published releases",
+        "Review exact release", "Last maintenance attempt",
+    ):
+        assert html.find(fact, fold) > fold, fact
+    for word in ("candidate", "observation", "reconcile", "Deciding identity"):
+        assert word not in html[:fold], word
+
+
+def test_schedule_fold_gives_the_next_window_in_words_and_the_raw_time_only_in_technical_details():
+    value = maintained()
+    raw = ui._time(value.next_window)
+    fold = ui.maintenance_controls(value, "x" * 32)
+    assert "<dt>Next window</dt><dd>14:33 on 30 Nov 2026 (Brisbane time)</dd>" in fold
+    assert raw not in fold
+    technical = ui.technical(None, value, None, "x" * 32)
+    assert f"<dt>Next window</dt><dd>{raw}</dd>" in technical
+
+
+def test_brisbane_words_are_true_because_the_schedule_zone_is_fixed():
+    # The page says "Brisbane time" and "Brisbane hour" because no other zone can be configured.
+    assert MaintenancePolicy().timezone == "Australia/Brisbane"
+    with pytest.raises(MaintenanceError):
+        MaintenancePolicy(timezone="Europe/London")
+
+
+def test_update_pages_do_not_repeat_their_heading_or_emit_an_empty_paragraph():
+    confirm = ui.install_confirm(maintained(), "x" * 32)
+    assert "<h2>What happens</h2>" in confirm
+    running, _ = ui.progress(maintained(attempt=attempt()), "c" * 32, STARTED)
+    assert "<h2>How it is going</h2>" in running
+    finished, _ = ui.progress(maintained(attempt=attempt("succeeded")), "c" * 32, STARTED)
+    assert "<h2>How it went</h2>" in finished
+    for html in (confirm, running, finished, ui.summary(None, maintained(), None)):
+        assert "<p></p>" not in html
+        assert "<h2>Update now</h2>" not in html and "<h2>Update progress</h2>" not in html
+
+
+def test_overview_shows_a_supervisor_failure_in_words_and_in_the_fold(maintenance_console):
+    client, maintenance = maintenance_console
+
+    async def unavailable():
+        raise MaintenanceError("unavailable")
+
+    maintenance.status = unavailable
+    login(client)
+    page = client.get(ROOT)
+    assert page.status_code == 200
+    fold = page.text.index("<summary>Technical details</summary>")
+    assert "could not be reached" in page.text[:fold]
+    assert "Maintenance unavailable" in page.text[fold:]
+    assert "Update now</a>" not in page.text
+
+
+def test_update_now_asks_for_the_password_then_shows_its_progress(maintenance_console):
+    client, maintenance = maintenance_console
+    login(client)
+    overview = client.get(ROOT)
+    assert f'href="{ROOT}/maintenance/install"' in overview.text
+    confirm = client.get(ROOT + "/maintenance/install")
+    assert confirm.status_code == 200
+    assert_scriptless(confirm.text)
+    assert "posts a notice in #announce, waits 5 minutes" in confirm.text
+    assert "stops for about a minute" in confirm.text
+    assert confirm.text.count('name="password"') == 1
+    response = client.post(
+        ROOT + "/maintenance/install", data={"csrf": csrf(confirm), "password": PASSWORD}, headers=ORIGIN,
+    )
+    assert response.status_code == 303
+    operation_id = maintenance.calls[-1][1]
+    location = ROOT + "/maintenance/attempts/" + operation_id
+    assert response.headers["location"] == location
+    progress = client.get(location)
+    assert progress.status_code == 200
+    assert_scriptless(progress.text)
+    assert re.search(r"Update accepted at \d\d:\d\d", progress.text)
+    assert f'<meta http-equiv="refresh" content="{ui.PROGRESS_REFRESH_SECONDS}">' in progress.text
+    assert "this page cannot reload itself" in progress.text
+    assert "already under way" in client.get(ROOT + "/maintenance/install").text
+
+
+@pytest.mark.parametrize(("phase", "refreshes", "words"), [
+    ("running", True, ("Update to version 0.2.28 accepted at 13:33", "<strong>Now:</strong> Wait 5 minutes")),
+    ("succeeded", False, ("This bus is now on version 0.2.28.", "<strong>Done:</strong> Back on version 0.2.28.")),
+    ("failed", False, (
+        "The update stopped at 13:40", "<strong>Stopped here:</strong> Install it.",
+        ui.MAINTENANCE_MESSAGES["installation_failed"], "(code: <code>installation_failed</code>)",
+    )),
+])
+def test_progress_page_refreshes_only_while_running(maintenance_console, monkeypatch, phase, refreshes, words):
+    client, maintenance = maintenance_console
+    error = "installation_failed" if phase == "failed" else None
+    maintenance.value = replace(maintenance.value, attempt=attempt(phase, error=error))
+    monkeypatch.setattr(client.app.state.updater, "_wall_clock", lambda: STARTED + 30)
+    login(client)
+    page = client.get(ROOT + "/maintenance/attempts/" + "c" * 32)
+    assert page.status_code == 200
+    assert ('http-equiv="refresh"' in page.text) is refreshes
+    for word in words:
+        assert word in page.text, word
+    assert "<summary>Technical details</summary>" in page.text and "operator:synthetic" in page.text
+    assert_scriptless(page.text)
+
+
+def test_progress_steps_follow_the_recorded_attempt():
+    policy = MaintenancePolicy()
+    checking = ui.progress(maintained(attempt=attempt(candidate_version=None)), "c" * 32, STARTED + 10)[0]
+    assert "<strong>Now:</strong> Find and check" in checking and "its version shows here" in checking
+    waiting = ui.progress(maintained(attempt=attempt()), "c" * 32, STARTED + 70)[0]
+    assert "starts at 13:38 at the earliest, about 4 minutes from now" in waiting
+    assert "less than a minute" in ui._steps(attempt(), policy, STARTED + 250)
+    installing = ui.progress(maintained(attempt=attempt()), "c" * 32, STARTED + 400)[0]
+    assert "<strong>Now:</strong> Install it." in installing
+    nothing = ui.progress(maintained(attempt=attempt("succeeded", candidate_version=None)), "c" * 32, STARTED)
+    assert "nothing was installed" in nothing[0] and nothing[1] is False
+    automatic = replace(attempt(), mode="automatic")
+    assert "started at 13:33" in ui.progress(maintained(attempt=automatic), "c" * 32, STARTED)[0]
+    other, running = ui.progress(maintained(attempt=attempt()), "d" * 32, STARTED)
+    assert "This is not the latest update" in other and running is False
+    assert "update stopped for a reason" in ui.failure_sentence("internal_error")
+
+
+def test_progress_and_confirm_pages_need_maintenance_and_a_valid_id(maintenance_console):
+    client, _ = maintenance_console
+    login(client)
+    assert client.get(ROOT + "/maintenance/attempts/not-an-id").status_code == 400
+    client.app.state.updater.maintenance = None
+    for path in ("/maintenance/install", "/maintenance/attempts/" + "c" * 32):
+        refused = client.get(ROOT + path)
+        assert refused.status_code == 400
+        assert "not configured" in refused.text
+
+
+@pytest.mark.parametrize("path", ["/maintenance/install", "/maintenance/attempts/" + "c" * 32])
+def test_progress_and_confirm_pages_show_a_supervisor_failure(maintenance_console, path):
+    client, maintenance = maintenance_console
+
+    async def unavailable():
+        raise MaintenanceError("unavailable")
+
+    maintenance.status = unavailable
+    login(client)
+    response = client.get(ROOT + path)
+    assert response.status_code == 503
+    assert "Maintenance unavailable" in response.text
+
+
+def test_signed_out_progress_and_confirm_pages_are_refused(maintenance_console):
+    client, maintenance = maintenance_console
+    before = list(maintenance.calls)
+    for path in ("/maintenance/install", "/maintenance/attempts/" + "c" * 32):
+        assert client.get(ROOT + path).status_code in {303, 401}
+    assert maintenance.calls == before
+
+
+def test_wrong_password_and_missing_csrf_do_not_install(maintenance_console):
+    client, maintenance = maintenance_console
+    login(client)
+    token = csrf(client.get(ROOT))
+    wrong = client.post(
+        ROOT + "/maintenance/install", data={"csrf": token, "password": "not the password"}, headers=ORIGIN,
+    )
+    missing = client.post(ROOT + "/maintenance/install", data={"password": PASSWORD}, headers=ORIGIN)
+    assert (wrong.status_code, missing.status_code) == (WRONG_PASSWORD, MISSING_CSRF)
+    assert "location" not in wrong.headers and "location" not in missing.headers
+    assert all(call[0] != "install" for call in maintenance.calls)
+
+
+WRONG_PASSWORD = 403
+MISSING_CSRF = 400
+
+
+@pytest.mark.parametrize(("code", "status"), [
+    ("busy", 409), ("conflict", 409), ("paused", 409), ("outside_window", 409),
+    ("no_candidate", 409), ("invalid_request", 400), ("forbidden", 403),
+    ("unavailable", 503), ("unknown_outcome", 503), ("installation_failed", 503),
+    ("internal_error", 503),
+])
+def test_each_maintenance_error_is_shown_as_before(maintenance_console, monkeypatch, code, status):
+    client, maintenance = maintenance_console
+    login(client)
+
+    async def refuse(operation_id, actor_id):
+        raise MaintenanceError(code)
+
+    monkeypatch.setattr(maintenance, "install", refuse)
+    response = client.post(
+        ROOT + "/maintenance/install", data={"csrf": csrf(client.get(ROOT)), "password": PASSWORD},
+        headers=ORIGIN,
+    )
+    assert response.status_code == status
+    assert "Maintenance unavailable" in response.text
+    assert "location" not in response.headers
+    message = ui.MAINTENANCE_MESSAGES.get(code, f"refused this operation ({code})")
+    assert escape(message) in response.text

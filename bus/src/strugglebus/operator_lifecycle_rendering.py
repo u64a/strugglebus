@@ -38,9 +38,10 @@ ACTION_WARNINGS = {
 def panel(title: str, body: str, *, description: str = "", heading_id: str = "") -> str:
     label = f' aria-labelledby="{escape(heading_id, quote=True)}"' if heading_id else ""
     identifier = f' id="{escape(heading_id, quote=True)}"' if heading_id else ""
+    detail = f"<p>{escape(description)}</p>" if description else ""
     return (
         f'<section class="panel"{label}><div class="panel-header"><div>'
-        f"<h2{identifier}>{escape(title)}</h2><p>{escape(description)}</p></div></div>"
+        f"<h2{identifier}>{escape(title)}</h2>{detail}</div></div>"
         f'<div class="panel-body">{body}</div></section>'
     )
 

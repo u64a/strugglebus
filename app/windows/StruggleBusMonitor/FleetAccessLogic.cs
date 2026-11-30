@@ -256,7 +256,7 @@ internal static class FleetAccessLogic
     public const string StartText =
         "Start this site's fleet?\n\n" +
         "The bus holds no fleet and no worker host reports one, so this is a first fleet: serial 1, listing no hosts and no agents yet. " +
-        "You then add each worker host on Admin, Worker hosts, and each agent that may task them here, one signed change at a time.\n\n" +
+        "You then add each worker host on Admin, Add a host, and each agent that may task them here, one signed change at a time.\n\n" +
         "Your hardware key signs it and Windows Hello confirms before it is published.";
 
     public static string Authorises(string agentName) => $"authorises {agentName} to task the hosts";

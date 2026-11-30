@@ -98,6 +98,8 @@ HOST_TYPES: dict[str, tuple[tuple[str, ...], str]] = {
     "tool-update-failed": (("code", "reason"), "warning"),
     # A signed command the host refused, named by the bus's number for the message that carried it.
     "command-refused": (("command_seq", "reason"), "warning"),
+    # Raised once at start when the host's limits could never admit a first worker, even idle: `ram` or `commit`.
+    "limits-cannot-admit": (("reason",), "warning"),
 }
 
 #: The bus's own event types, by source: the fields each may carry and its level. ``reason`` is

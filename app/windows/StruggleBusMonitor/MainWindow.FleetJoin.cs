@@ -60,6 +60,7 @@ public partial class MainWindow
     {
         var signers = FleetPublishLogic.Signers(HostSigners.Text);
         SignersList.ItemsSource = FleetSignLogic.Rows(signers, KeyFilesHere(signers));
+        ShowAdminFigures();
     }
 
     /// <summary>

@@ -83,6 +83,7 @@ public partial class MainWindow
         var now = DateTimeOffset.Now;
         NoteConnected();
         NoteConnection(_tracker.ReportFrozen(now, _isFrozen));
+        NoteFreezeForAdmin();
         foreach (var item in snapshot.Messages) NoteMaintenance(item);
         _pendingActivity.Clear();
         _knownActivitySequences.Clear();
@@ -325,7 +326,11 @@ public partial class MainWindow
             ShowRevoked(detail);
             return;
         }
-        if (step.Disposition == StreamDisposition.RetryFrozen) _isFrozen = true;
+        if (step.Disposition == StreamDisposition.RetryFrozen)
+        {
+            _isFrozen = true;
+            NoteFreezeForAdmin();
+        }
         NoteConnection(MonitorStreamTracker.Report(_tracker, step.Disposition, detail, DateTimeOffset.Now));
         if (step.Status is { } status) ShowStatus(status);
         if (step.Notice is { } notice) ShowNotice(notice);

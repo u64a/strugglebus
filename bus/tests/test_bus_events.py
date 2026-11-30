@@ -28,9 +28,10 @@ PINNED = {
     "expected.json": "df53614d8bce94febd52e9f454a1a5f0fd6a167835ee349f6bde48599426a0b4",
     "batch-command-refused.json": "012413ab19a99a168420b64f9e6900d203051c4f3f5079410252a9af737a969f",
     "batch-command-refused-no-seq.json": "a3d7674cf69d45b0233ba65125114651ae8d41b93ae5db401a7cbb15a1d218ac",
+    "batch-limits-cannot-admit.json": "fc04d1f016dc040cc28086515d53a01bb84775c7487d6f68b457300da7cf1ec1",
 }
 #: Types and fields the bus accepts before the worker host sends them (B-82): the bus is released first.
-BUS_FIRST_TYPES = {"command-refused"}
+BUS_FIRST_TYPES = {"command-refused", "limits-cannot-admit"}
 BUS_FIRST_FIELDS = {"command_seq"}
 EVENTS = "/api/hosts/events"
 LOG = "/api/mobile/admin/logs"
@@ -254,6 +255,59 @@ def test_the_same_refusal_offered_again_is_stored_once(log) -> None:
     assert send(client, key, batch(once)).json() == {"stored": 0}
 
     assert [row["event"] for row in host_rows(full(client, secret, grant))] == ["command-refused"]
+
+
+# ---- limits that could never admit a worker ---------------------------------------------------
+
+
+def cannot_admit(**fields) -> dict:
+    return batch(event("limits-cannot-admit", **fields))
+
+
+@pytest.mark.parametrize("reason", ["ram", "commit"])
+def test_limits_that_cannot_admit_with_a_reason_are_accepted(reason) -> None:
+    assert bus_events.host_batch_refusal(cannot_admit(reason=reason), HOST) is None
+
+
+def test_limits_that_cannot_admit_may_leave_out_the_reason_as_any_event_may() -> None:
+    assert bus_events.host_batch_refusal(cannot_admit(), HOST) is None
+
+
+@pytest.mark.parametrize(("fields", "reason"), [
+    ({"reason": "ram", "installed_gb": 8}, "unknown-field"),
+    ({"reason": "ram", "code": "ram"}, "unknown-field"),
+    ({"reason": "Not Enough RAM"}, "bad-value"),
+    ({"reason": None}, "bad-value"),
+])
+def test_limits_that_cannot_admit_that_do_not_fit_are_refused(fields, reason) -> None:
+    assert bus_events.host_batch_refusal(cannot_admit(**fields), HOST) == reason
+
+
+def test_limits_that_cannot_admit_is_a_warning() -> None:
+    assert bus_events.HOST_TYPES["limits-cannot-admit"] == (("reason",), "warning")
+
+
+def test_two_limits_events_in_one_batch_are_both_stored_in_order_as_warnings(log) -> None:
+    client, secret, grant, key, *_ = log
+
+    assert send(client, key, contract_bytes("batch-limits-cannot-admit.json")).json() == {"stored": 2}
+
+    rows = host_rows(full(client, secret, grant))
+    assert [(row["event"], row["level"], row["detail"]) for row in reversed(rows)] == [
+        ("limits-cannot-admit", "warning", "reason=ram at=2026-11-30T04:01:00Z"),
+        ("limits-cannot-admit", "warning", "reason=commit at=2026-11-30T05:01:00Z"),
+    ]
+
+
+def test_the_same_limits_event_offered_again_is_stored_once(log) -> None:
+    client, secret, grant, key, _, clock, *_ = log
+    once = event("limits-cannot-admit", reason="commit")
+
+    assert send(client, key, batch(once)).json() == {"stored": 1}
+    clock.forward(3600)
+    assert send(client, key, batch(once)).json() == {"stored": 0}
+
+    assert [row["event"] for row in host_rows(full(client, secret, grant))] == ["limits-cannot-admit"]
 
 
 def test_an_event_that_is_not_an_object_is_refused() -> None:
@@ -495,6 +549,10 @@ def offer_and_poll(client, key: str, body: bytes, feed: audit_feed.AuditFeed, li
 
 
 @pytest.mark.parametrize(("name", "fields"), [
+    ("batch-limits-cannot-admit.json", [
+        {"reason": "ram", "at": "2026-11-30T04:01:00Z"},
+        {"reason": "commit", "at": "2026-11-30T05:01:00Z"},
+    ]),
     ("batch-command-refused.json", [
         {"command_seq": 2000001, "reason": "bad-signature", "at": "2026-11-30T04:01:00Z"},
         {"command_seq": 9007199254740991, "reason": "bad-signature", "at": "2026-11-30T05:01:00Z"},
@@ -504,7 +562,7 @@ def offer_and_poll(client, key: str, body: bytes, feed: audit_feed.AuditFeed, li
         {"reason": "bad-signature", "at": "2026-11-30T05:01:00Z"},
     ]),
 ])
-def test_two_refusals_make_one_audit_line_each_and_offering_them_again_makes_only_a_request_line(
+def test_two_events_make_one_audit_line_each_and_offering_them_again_makes_only_a_request_line(
     log, monkeypatch, name, fields,
 ) -> None:
     client, _, _, key, target, clock, store, _ = log
@@ -513,14 +571,15 @@ def test_two_refusals_make_one_audit_line_each_and_offering_them_again_makes_onl
     feed = audit_feed.AuditFeed(store, lines.append)
     feed.start_at_end()
     body = contract_bytes(name)
+    kind = json.loads(body)["events"][0]["type"]
     request = ("request", "POST /api/hosts/events", None, None)
 
     first = offer_and_poll(client, key, body, feed, lines)
     # One line for the request, then one for each newly stored event, in the order they were stored.
     assert [(r["table"], r["event"], r["level"], r["fields"]) for r in first] == [
         (*request[:2], None, None),
-        ("bus_events", "command-refused", "warning", fields[0]),
-        ("bus_events", "command-refused", "warning", fields[1]),
+        ("bus_events", kind, "warning", fields[0]),
+        ("bus_events", kind, "warning", fields[1]),
     ]
     assert (first[0]["status"], first[0]["agent_name"], first[0]["agent_id"]) == (201, HOST, target)
     assert all(r["subject"] == HOST for r in first[1:])
@@ -539,4 +598,4 @@ def test_two_refusals_make_one_audit_line_each_and_offering_them_again_makes_onl
     assert [(r["table"], r["event"], r["status"], r["outcome"], r["fields"]) for r in again] == [
         ("request", "POST /api/hosts/events", 201, "ok", None),
     ]
-    assert [r["event"] for r in audit_records(lines)].count("command-refused") == 2
+    assert [r["event"] for r in audit_records(lines)].count(kind) == 2

@@ -230,13 +230,13 @@ public sealed class NewKeyAndSetupWindowTests(StaWindowAdminFixture sta)
         Assert.StartsWith("1 of 6 done. Next: register a hardware key.", window.SetupText.Text);
 
         window.SetupGo_Click(new Button { Tag = "not a step" }, new RoutedEventArgs());
-        Assert.True(window.AdminTabAgents.IsChecked);
+        Assert.Equal(AdminPlace.Agents, window.ChosenAdminPlace);
         window.SetupGo_Click(new Button { Tag = items[1] }, new RoutedEventArgs());
-        Assert.True(window.AdminTabSecurity.IsChecked);
+        Assert.Equal(AdminPlace.SigningKeys, window.ChosenAdminPlace);
         window.SetupGo_Click(new Button { Tag = items[2] }, new RoutedEventArgs());
-        Assert.True(window.AdminTabAddHost.IsChecked);
+        Assert.Equal(AdminPlace.AddHost, window.ChosenAdminPlace);
         window.SetupGo_Click(new Button { Tag = items[3] }, new RoutedEventArgs());
-        Assert.True(window.AdminTabFleet.IsChecked);
+        Assert.Equal(AdminPlace.WhoMayTask, window.ChosenAdminPlace);
 
         // Entering the repository locations ticks that step at once, with nothing fetched.
         window.HostRemotes.Text = "https://github.com/acme/";
@@ -274,7 +274,7 @@ public sealed class NewKeyAndSetupWindowTests(StaWindowAdminFixture sta)
         using var scene = Open("not a fleet\n"u8.ToArray());
         var window = scene.Window;
         StaWindowAdminScene.Until(() => scene.Bus.RequestsTo(FleetRoute).Count > 0, "the fleet to be asked for");
-        window.AdminTabFleet.IsChecked = true;
+        window.ShowAdminPlace(AdminPlace.WhoMayTask);
         StaWindowAdminScene.Until(() => window.FleetAccessSummary.Text.Length > 0, "the fleet card");
 
         Assert.Equal(Visibility.Collapsed, window.SetupPanel.Visibility);
@@ -288,7 +288,7 @@ public sealed class NewKeyAndSetupWindowTests(StaWindowAdminFixture sta)
         {
             using var scene = Open(fleet: null);
             var window = scene.Window;
-            window.AdminTabSecurity.IsChecked = true;
+            window.ShowAdminPlace(AdminPlace.SigningKeys);
             scene.Platform.NewKey = name =>
             {
                 Assert.Equal(NewKeyLogic.TouchText, window.NewKeyText.Text);

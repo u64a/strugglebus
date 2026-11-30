@@ -42,7 +42,7 @@ public partial class MainWindow
         HostFleetEither.IsChecked = _settings.HostFleetSource == "either";
         UpdateEnrollmentForm();
         SetExportWindow(DateTimeOffset.Now.AddDays(-1), DateTimeOffset.Now);
-        ShowAdminTab();
+        InitializeAdminNav();
     }
 
     /// <summary>
@@ -56,12 +56,13 @@ public partial class MainWindow
         if (AdminFlow.ListsAreStale(_adminLoadedAt, DateTimeOffset.Now)) _ = RunBusy(LoadAdminListsAsync);
     }
 
-    private void AdminTab_Checked(object sender, RoutedEventArgs e)
+    /// <summary>Opens the chosen place's panel, loading its lists the first time they are needed.</summary>
+    private void OnAdminPlaceChosen()
     {
-        if (!_ready) return;
         ShowAdminTab();
+        if (!_ready) return;
         if (!_adminLoaded) _ = RunBusy(LoadAdminListsAsync);
-        if (ShowsHostsOrFleet() && !_adminHostsLoaded) _ = RunBusy(LoadHostsAsync);
+        if (AdminNavLogic.ShowsHostsOrFleet(_adminPlace) && !_adminHostsLoaded) _ = RunBusy(LoadHostsAsync);
     }
 
     internal async void AdminHostsReload_Click(object sender, RoutedEventArgs e) => await RunBusy(LoadHostsAsync, sender);
@@ -224,32 +225,29 @@ public partial class MainWindow
         _adminHosts.Clear();
         foreach (var row in rows) _adminHosts.Add(row);
         AdminHostsSummary.Text = HostsLogic.Summary(rows);
+        ShowAdminFigures();
         await LoadFleetAccessAsync();
     }
 
-    /// <summary>The tabs whose cards carry their own inputs and reasons, so the shared audit reason is not shown on them.</summary>
-    private System.Windows.Controls.RadioButton[] OwnInputsTabs() =>
-        [AdminTabEnroll, AdminTabExport, AdminTabHosts, AdminTabAddHost, AdminTabFleet, AdminTabSecurity];
-
-    /// <summary>The tabs that show the worker hosts or the fleet, which are loaded together.</summary>
-    private bool ShowsHostsOrFleet() => AdminTabHosts.IsChecked == true || AdminTabFleet.IsChecked == true;
-
     private void ShowAdminTab()
     {
-        AdminAgentsPanel.Visibility = VisibleWhen(AdminTabAgents.IsChecked == true);
-        AdminDevicesPanel.Visibility = VisibleWhen(AdminTabDevices.IsChecked == true);
-        AdminSpnPanel.Visibility = VisibleWhen(AdminTabSpn.IsChecked == true);
-        AdminHostsPanel.Visibility = VisibleWhen(AdminTabHosts.IsChecked == true);
-        AdminAddHostPanel.Visibility = VisibleWhen(AdminTabAddHost.IsChecked == true);
-        AdminFleetAccessPanel.Visibility = VisibleWhen(AdminTabFleet.IsChecked == true);
-        AdminFleetPanel.Visibility = VisibleWhen(AdminTabFleet.IsChecked == true || AdminTabHosts.IsChecked == true);
-        AdminSecurityPanel.Visibility = VisibleWhen(AdminTabSecurity.IsChecked == true);
-        if (AdminTabSecurity.IsChecked == true) ShowFoundKeys();
-        AdminEnrollPanel.Visibility = VisibleWhen(AdminTabEnroll.IsChecked == true);
-        AdminAccessPanel.Visibility = VisibleWhen(AdminTabAccess.IsChecked == true);
-        AdminExportPanel.Visibility = VisibleWhen(AdminTabExport.IsChecked == true);
+        var place = _adminPlace;
+        AdminAgentsPanel.Visibility = VisibleWhen(place == AdminPlace.Agents);
+        AdminDevicesPanel.Visibility = VisibleWhen(place == AdminPlace.Devices);
+        AdminSpnPanel.Visibility = VisibleWhen(place == AdminPlace.ServicePrincipals);
+        AdminHostsPanel.Visibility = VisibleWhen(place == AdminPlace.Hosts);
+        AdminAddHostPanel.Visibility = VisibleWhen(place == AdminPlace.AddHost);
+        AdminFleetAccessPanel.Visibility = VisibleWhen(place == AdminPlace.WhoMayTask);
+        AdminFleetPanel.Visibility = VisibleWhen(AdminNavLogic.ShowsHostsOrFleet(place));
+        AdminSecurityPanel.Visibility = VisibleWhen(place == AdminPlace.SigningKeys);
+        if (place == AdminPlace.SigningKeys) ShowFoundKeys();
+        AdminEnrollPanel.Visibility = VisibleWhen(place == AdminPlace.Enroll);
+        AdminAccessPanel.Visibility = VisibleWhen(place == AdminPlace.Access);
+        AdminExportPanel.Visibility = VisibleWhen(place == AdminPlace.Export);
         // Enrollment and export carry their own inputs; everything else shares one audit reason.
-        AdminReasonCard.Visibility = VisibleWhen(!OwnInputsTabs().Any(tab => tab.IsChecked == true));
+        AdminReasonCard.Visibility = VisibleWhen(!AdminNavLogic.HasOwnInputs(place));
+        AdminWhere.Text = AdminNavLogic.WhereYouAre(place);
+        AdminPlaceTitle.Text = AdminNavLogic.LabelOf(place);
     }
 
     internal async void AdminReload_Click(object sender, RoutedEventArgs e) => await RunBusy(LoadAdminListsAsync, sender);
@@ -304,6 +302,7 @@ public partial class MainWindow
         AdminShowRetired.Visibility = VisibleWhen(!_adminLegacy);
         AdminDevicesSummary.Text = AdminFlow.DevicesSummary(_adminLegacy, devices);
         AdminSpnSummary.Text = AdminFlow.ServicePrincipalsSummary(_adminLegacy, principals);
+        ShowAdminFigures();
     }
 
     private void ApplyAdminAgentFilter()
@@ -521,7 +520,7 @@ public partial class MainWindow
         EnrollResultSecret.Visibility = VisibleWhen(secret is not null);
         EnrollCopyButton.Visibility = EnrollResultSecret.Visibility;
         EnrollResultPanel.Visibility = Visibility.Visible;
-        AdminPage.ScrollToTop();
+        AdminScroll.ScrollToTop();
     }
 
     private void ClearEnrollmentResult()

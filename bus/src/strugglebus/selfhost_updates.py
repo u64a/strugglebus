@@ -89,6 +89,29 @@ class SelfHostUpdates:
             return None
 
 
+def summary(enabled: bool, check: LastCheck | None) -> str:
+    """Where this bus stands, in sentences, as the managed page says it."""
+    sentences = [f"This bus is on version {__version__}."]
+    if check is None:
+        sentences.append("It has not checked for a newer version yet.")
+    else:
+        result = _RESULTS.get(check.result, "Unknown")
+        sentences.append(
+            f"It last checked at {check.checked_at:%H:%M} UTC on {check.checked_at.day} "
+            f"{check.checked_at:%b %Y}: {result[0].lower()}{result[1:]}."
+        )
+        if check.latest_version and check.latest_version != __version__:
+            sentences.append(f"The newest release it found is version {check.latest_version}.")
+    sentences.append(
+        "Automatic updates are on: the bus machine checks once a day and installs a "
+        "newer release by itself." if enabled else
+        "Automatic updates are off: nothing is checked or installed."
+    )
+    return panel(
+        "Where this bus stands", "".join(f"<p>{escape(sentence)}</p>" for sentence in sentences),
+    )
+
+
 def render(updates: SelfHostUpdates, csrf: str) -> str:
     enabled = updates.enabled()
     check = updates.last_check()
@@ -125,7 +148,7 @@ def render(updates: SelfHostUpdates, csrf: str) -> str:
         f'{hidden("csrf", csrf)}{hidden("enabled", "false" if enabled else "true")}'
         f'<div class="form-actions"><button type="submit">{label}</button></div></form>'
     )
-    return panel(
+    return summary(enabled, check) + panel(
         "Automatic updates", facts(values) + explanation + form,
         description="Whether this bus installs new releases by itself.",
     )

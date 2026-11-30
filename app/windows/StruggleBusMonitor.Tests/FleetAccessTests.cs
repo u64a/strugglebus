@@ -219,7 +219,7 @@ public sealed class FleetAccessWindowTests(StaWindowAdminFixture sta)
             window.HostSigners.Text = SshSignatureMaker.SignerLine(Key);
             window.HostRemotes.Text = "https://github.com/acme/";
             window.AdminNav.IsChecked = true;
-            window.AdminTabHosts.IsChecked = true;
+            window.ShowAdminPlace(AdminPlace.Hosts);
             StaWindowAdminScene.Until(() => window.FleetAccessSummary.Text.Length > 0, "the fleet's entries");
             return scene;
         }
@@ -259,16 +259,16 @@ public sealed class FleetAccessWindowTests(StaWindowAdminFixture sta)
         Assert.Equal(Visibility.Collapsed, window.AdminSecurityPanel.Visibility);
         Assert.Equal(Visibility.Collapsed, window.AdminReasonCard.Visibility);
 
-        window.AdminTabSecurity.IsChecked = true;
+        window.ShowAdminPlace(AdminPlace.SigningKeys);
         Assert.Equal(Visibility.Visible, window.AdminSecurityPanel.Visibility);
         Assert.Equal(Visibility.Collapsed, window.AdminHostsPanel.Visibility);
         Assert.Equal(Visibility.Collapsed, window.AdminReasonCard.Visibility);
 
-        window.AdminTabAddHost.IsChecked = true;
+        window.ShowAdminPlace(AdminPlace.AddHost);
         Assert.Equal(Visibility.Visible, window.AdminAddHostPanel.Visibility);
         Assert.Equal(Visibility.Collapsed, window.AdminSecurityPanel.Visibility);
 
-        window.AdminTabFleet.IsChecked = true;
+        window.ShowAdminPlace(AdminPlace.WhoMayTask);
         Assert.Equal(Visibility.Visible, window.AdminFleetAccessPanel.Visibility);
         Assert.Equal(Visibility.Visible, window.AdminFleetPanel.Visibility);
         Assert.Equal(Visibility.Collapsed, window.AdminAddHostPanel.Visibility);

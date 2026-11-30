@@ -39,6 +39,8 @@ ADMIN_ONLY = (
     # Which keys a host trusts, and anything about signing it in, are for the operator alone.
     ("signers",), ("signers_total",), ("sign_in",), ("sign_in_key",), ("claude_token_since",),
     ("github_token_since",), ("github_token_expires",),
+    # The limits a host uses and the figures behind its problem describe the machine's memory.
+    ("limits",), ("problem_detail",),
 )
 
 _COUNT = ("int", 0, 2_000_000_000)
@@ -66,10 +68,25 @@ def _later(spec: object) -> tuple[str, object]:
     return ("later", spec)
 
 
+def _between(lowest: float, highest: float) -> tuple[str, float, float]:
+    """A number, an int or a float, from ``lowest`` to ``highest``: finite, never a bool or text."""
+    return ("between", lowest, highest)
+
+
 def _match(pattern: str) -> tuple[str, re.Pattern[str]]:
     """Text that is exactly this pattern, start to end."""
     return ("match", re.compile(pattern))
 
+
+#: The size of machine a host chose its limits for, by its installed memory.
+PROFILES = ("under-12gb", "12-24gb", "24-60gb", "60-96gb", "96gb-up")
+#: The limits a host says where it took from.
+CHOSEN = ("max_workers", "worker_commit_gb", "min_free_ram_gb", "guard_free_gb")
+#: Where: `table`, the host's table for the machine's size; `config`, the owner's own setting;
+#: `migrated`, a table value the owner accepted from the App.
+SOURCES = ("table", "config", "migrated")
+_GB = _between(0, 1024)
+_PCT = _between(1, 100)
 
 _FINGERPRINT = r"SHA256:[A-Za-z0-9+/]{43}"
 _DATE = r"[0-9]{4}-[0-9]{2}-[0-9]{2}"
@@ -111,6 +128,9 @@ SNAPSHOT: dict[str, object] = {
         "command_seq": _later(_maybe(SEQ)),
     }),
     "problem": _maybe({"code": _text(64), "text": _text(256)}),
+    # The figures behind the problem (this machine's memory and settings); `problem.text` stays
+    # the fixed sentence.
+    "problem_detail": _later(_text(256)),
     "warnings": ("list", _text(32), 8),
     "machine": {name: _maybe("number") for name in MACHINE},
     "bus": {
@@ -124,6 +144,19 @@ SNAPSHOT: dict[str, object] = {
     # archive that an inventory agent cannot see, so the status is where its version is shown.
     "pwsh": _later(_maybe(_text(32))),
     "tasks": {name: _COUNT for name in TASK_OUTCOMES},
+    # The limits the host is using, so the App can show how many workers it allows and how much
+    # memory it sets aside for each. Every field may be left out.
+    "limits": _later({
+        "max_workers": _later(("int", 1, 256)),
+        "worker_commit_gb": _later(_GB),
+        "min_free_ram_gb": _later(_GB),
+        "guard_free_gb": _later(_GB),
+        "max_commit_pct": _later(_PCT),
+        "guard_commit_pct": _later(_PCT),
+        "installed_gb": _later(_between(0, 65536)),
+        "profile": _later(("one-of", PROFILES)),
+        "chosen": _later({name: _later(("one-of", SOURCES)) for name in CHOSEN}),
+    }),
     # The signer keys this host pins, so the App can warn when its own set and a host's differ.
     # Only each key's fingerprint, type and namespaces: never the key or its name. The list is
     # capped and a line the host could not read is left out, so the count of every line the
@@ -162,6 +195,7 @@ _CHECKS: dict[str, Callable[..., bool]] = {
     "str": lambda value, longest: type(value) is str and len(value) <= longest,
     "int": lambda value, lowest, highest: type(value) is int and lowest <= value <= highest,
     "one-of": lambda value, allowed: type(value) is str and value in allowed,
+    "between": lambda value, lowest, highest: _is_number(value) and lowest <= value <= highest,
     "match": lambda value, pattern: type(value) is str and pattern.fullmatch(value) is not None,
 }
 

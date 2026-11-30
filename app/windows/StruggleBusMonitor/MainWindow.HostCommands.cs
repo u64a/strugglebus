@@ -89,12 +89,12 @@ public partial class MainWindow
         await LoadHostsPageAsync();
     }
 
-    /// <summary>Puts the buttons, and what became of this app's last command, on every card shown.</summary>
+    /// <summary>Puts the buttons, and what became of this app's last command, on every host's card, listed or not.</summary>
     private void ShowHostCommands()
     {
         var operatorAccess = _api.HasOperatorGrant();
-        foreach (var card in _hostCards.ToList())
+        foreach (var card in _allHostCards)
             HostCommandLogic.Offer(card, operatorAccess, _hostCommands.GetValueOrDefault(card.AgentId), DateTimeOffset.UtcNow);
-        HostsList.Items.Refresh();
+        ArrangeHosts();
     }
 }
