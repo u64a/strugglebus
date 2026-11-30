@@ -13,9 +13,12 @@ import com.strugglebus.app.core.model.OperatorAction
 import com.strugglebus.app.core.model.OperatorActionResult
 import com.strugglebus.app.core.network.ApiException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.crypto.Cipher
@@ -31,7 +34,6 @@ data class AdminUiState(
     val confirmation: ActionConfirmation? = null,
     val detail: String? = null,
     val error: String? = null,
-    val deviceRevoked: Boolean = false,
     /** The result of the last enrollment. Its secret is shown once and held only in memory. */
     val enrollment: EnrollmentOutcome? = null,
 )
@@ -47,6 +49,15 @@ class AdminViewModel(
     )
     val uiState: StateFlow<AdminUiState> = _uiState.asStateFlow()
 
+    private val revocations = Channel<Unit>(Channel.UNLIMITED)
+
+    /**
+     * One item each time the bus applies a revoke of this device: the app must then remove its
+     * enrollment. An event, not a state, so no later state can take it back; it waits in the
+     * channel until it is collected, and is delivered once.
+     */
+    val deviceRevocations: Flow<Unit> = revocations.receiveAsFlow()
+
     fun refresh() {
         viewModelScope.launch {
             _uiState.update {
@@ -55,7 +66,6 @@ class AdminViewModel(
                     error = null,
                     grantConfigured = repository.hasGrant(),
                     deviceId = repository.currentDeviceId(),
-                    deviceRevoked = false,
                 )
             }
             runCatching { repository.status() to repository.agents() }
@@ -130,8 +140,8 @@ class AdminViewModel(
             runCatching {
                 repository.performAction(confirmation, authenticatedCipher, reason.trim())
             }.onSuccess { result ->
-                showActionResult(result)
-                refresh()
+                // After a revoke of this device its credential is dead: nothing more is asked of the bus.
+                if (!showActionResult(result)) refresh()
             }.onFailure { failure ->
                 failure.rethrowCancellation()
                 showFailure(AdminDecisions.actionFailure(failure))
@@ -139,9 +149,12 @@ class AdminViewModel(
         }
     }
 
-    /** Shows what the bus said it did, and forgets the grant when the bus revoked this device. */
-    private fun showActionResult(result: OperatorActionResult) {
-        val revoked = AdminDecisions.revokedThisDevice(result)
+    /**
+     * Shows what the bus said it did. When the bus revoked this device, forgets the grant, reports
+     * the revoke as an event and returns true.
+     */
+    private fun showActionResult(result: OperatorActionResult): Boolean {
+        val revoked = AdminDecisions.revokedThisDevice(result, repository.currentDeviceId())
         if (revoked) repository.clearGrant()
         _uiState.update {
             it.copy(
@@ -149,10 +162,11 @@ class AdminViewModel(
                 grantConfigured = !revoked,
                 confirmation = null,
                 detail = result.detail,
-                deviceRevoked = revoked,
                 isFrozen = AdminDecisions.frozenAfter(result, it.isFrozen),
             )
         }
+        if (revoked) revocations.trySend(Unit)
+        return revoked
     }
 
     /** Shows a failed operator request, forgetting the grant first when the bus no longer accepts it. */
@@ -241,9 +255,10 @@ internal object AdminDecisions {
         else -> wasFrozen
     }
 
-    /** True only when the bus says it applied a revoke of this device. */
-    fun revokedThisDevice(result: OperatorActionResult): Boolean =
-        result.applied && result.action == OperatorAction.REVOKE_DEVICE
+    /** True only when the bus says it applied a revoke of this device, the one named [thisDeviceId]. */
+    fun revokedThisDevice(result: OperatorActionResult, thisDeviceId: String?): Boolean =
+        result.applied && result.action == OperatorAction.REVOKE_DEVICE &&
+            thisDeviceId != null && result.targetId == thisDeviceId
 
     /** A failed freeze, clear, block or revoke: a 401 means the credential or the grant has ended. */
     fun actionFailure(failure: Throwable): OperatorFailure =

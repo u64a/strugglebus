@@ -28,7 +28,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -44,7 +43,6 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
-import org.junit.Ignore
 import org.junit.Test
 import java.io.IOException
 import javax.crypto.Cipher
@@ -93,6 +91,15 @@ class AdminViewModelTest {
         return viewModel
     }
 
+    /** Every revoke of this device [viewModel] reports from now on, as the app's screen collects them. */
+    private fun TestScope.revocationsOf(viewModel: AdminViewModel): List<Unit> {
+        val seen = mutableListOf<Unit>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            viewModel.deviceRevocations.collect { seen += it }
+        }
+        return seen
+    }
+
     private fun TestScope.frozenAndConfirming(action: OperatorAction): AdminViewModel {
         grantStore.save("dev_phone", "grant_made_up")
         monitor.status = BusStatus.FROZEN
@@ -117,7 +124,6 @@ class AdminViewModelTest {
         assertEquals("dev_phone", state.deviceId)
         assertFalse(state.loading)
         assertFalse(state.isFrozen)
-        assertFalse(state.deviceRevoked)
         assertNull(state.confirmation)
         assertNull(state.enrollment)
         assertEquals("", state.agentQuery)
@@ -218,7 +224,7 @@ class AdminViewModelTest {
     }
 
     @Test
-    fun aNewRefreshClearsTheLastErrorAndTheRevokedFlag() = runTest(dispatcher) {
+    fun aNewRefreshClearsTheLastError() = runTest(dispatcher) {
         monitor.failure = IOException("offline")
         val viewModel = viewModel()
         viewModel.refresh()
@@ -229,7 +235,6 @@ class AdminViewModelTest {
         runCurrent()
 
         assertNull(viewModel.uiState.value.error)
-        assertFalse(viewModel.uiState.value.deviceRevoked)
     }
 
     // ---- Setting up operator access ----
@@ -425,6 +430,7 @@ class AdminViewModelTest {
         val statusCalls = monitor.statusCalls
         val gate = CompletableDeferred<Unit>()
         monitor.gate = gate
+        val revocations = revocationsOf(viewModel)
 
         viewModel.performConfirmedAction(cipher(), "incident")
         runCurrent()
@@ -434,7 +440,7 @@ class AdminViewModelTest {
         assertNull(state.confirmation)
         assertEquals("activate-freeze applied", state.detail)
         assertTrue(state.grantConfigured)
-        assertFalse(state.deviceRevoked)
+        assertTrue(revocations.isEmpty())
         assertEquals("the refresh is under way", statusCalls + 1, monitor.statusCalls)
 
         monitor.status = BusStatus.FROZEN
@@ -490,6 +496,7 @@ class AdminViewModelTest {
         grantStore.save("dev_phone", "grant_made_up")
         val viewModel = frozenAndConfirming(OperatorAction.BLOCK_AGENT)
         monitor.gate = CompletableDeferred()
+        val revocations = revocationsOf(viewModel)
 
         viewModel.performConfirmedAction(cipher(), "misbehaving")
         runCurrent()
@@ -497,58 +504,114 @@ class AdminViewModelTest {
         val state = viewModel.uiState.value
         assertTrue(state.isFrozen)
         assertTrue(state.grantConfigured)
-        assertFalse(state.deviceRevoked)
+        assertTrue(revocations.isEmpty())
         assertTrue(grantStore.hasGrant())
         assertEquals("block-agent applied", state.detail)
     }
 
     @Test
-    fun anAppliedRevokeOfThisDeviceForgetsTheGrantAndReportsTheRevoke() = runTest(dispatcher) {
+    fun anAppliedRevokeOfThisDeviceForgetsTheGrantAndReportsTheRevokeOnce() = runTest(dispatcher) {
         grantStore.save("dev_phone", "grant_made_up")
         val viewModel = confirming(OperatorAction.REVOKE_DEVICE, "dev_phone")
-        monitor.gate = CompletableDeferred()
-        val seen = mutableListOf<AdminUiState>()
-        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.uiState.toList(seen) }
+        val revocations = revocationsOf(viewModel)
 
         viewModel.performConfirmedAction(cipher(), "phone lost")
         runCurrent()
 
+        assertEquals(1, revocations.size)
         assertFalse(grantStore.hasGrant())
-        assertFalse(viewModel.uiState.value.grantConfigured)
-        val reported = seen.single { it.deviceRevoked }
-        assertFalse(reported.grantConfigured)
-        assertNull(reported.confirmation)
-        assertEquals("revoke-device applied", reported.detail)
+        val state = viewModel.uiState.value
+        assertFalse(state.grantConfigured)
+        assertFalse(state.loading)
+        assertNull(state.confirmation)
+        assertEquals("revoke-device applied", state.detail)
+        val later = revocationsOf(viewModel)
+        runCurrent()
+        assertTrue("a later collector is not told again", later.isEmpty())
+        assertEquals(1, revocations.size)
     }
 
     @Test
-    @Ignore(
-        "Bug found by B-78b, to enable once fixed: the refresh started after a revoke sets deviceRevoked " +
-            "back to false at once, so the Admin screen may never see it and never remove the enrollment.",
-    )
+    fun anAppliedRevokeOfThisDeviceAsksNothingMoreOfTheBusWithItsDeadCredential() = runTest(dispatcher) {
+        grantStore.save("dev_phone", "grant_made_up")
+        val viewModel = confirming(OperatorAction.REVOKE_DEVICE, "dev_phone")
+        val statusCalls = monitor.statusCalls
+
+        viewModel.performConfirmedAction(cipher(), "phone lost")
+        runCurrent()
+
+        assertEquals("no refresh after the revoke", statusCalls, monitor.statusCalls)
+    }
+
+    @Test
     fun anAppliedRevokeOfThisDeviceIsStillReportedAfterTheRefreshThatFollows() = runTest(dispatcher) {
         grantStore.save("dev_phone", "grant_made_up")
         val viewModel = confirming(OperatorAction.REVOKE_DEVICE, "dev_phone")
 
         viewModel.performConfirmedAction(cipher(), "phone lost")
         runCurrent()
+        viewModel.refresh()
+        runCurrent()
 
-        assertTrue(viewModel.uiState.value.deviceRevoked)
+        // Nothing was collecting while it happened: the revoke waits for whoever collects first.
+        val revocations = revocationsOf(viewModel)
+        runCurrent()
+        assertEquals(1, revocations.size)
     }
 
     @Test
-    fun aRevokeTheBusDidNotApplyKeepsTheGrant() = runTest(dispatcher) {
+    fun aRefreshThatFailsWith401StraightAfterARevokeDoesNotTakeItBack() = runTest(dispatcher) {
+        grantStore.save("dev_phone", "grant_made_up")
+        val viewModel = confirming(OperatorAction.REVOKE_DEVICE, "dev_phone")
+        val revocations = revocationsOf(viewModel)
+
+        viewModel.performConfirmedAction(cipher(), "phone lost")
+        runCurrent()
+        monitor.failure = ApiException("credential is not valid", 401)
+        viewModel.refresh()
+        runCurrent()
+
+        assertEquals(1, revocations.size)
+        assertFalse(grantStore.hasGrant())
+        assertFalse(viewModel.uiState.value.grantConfigured)
+        assertEquals("credential is not valid", viewModel.uiState.value.error)
+    }
+
+    @Test
+    fun aRevokeTheBusDidNotApplyRemovesNothing() = runTest(dispatcher) {
         grantStore.save("dev_phone", "grant_made_up")
         writer.applied = false
         val viewModel = confirming(OperatorAction.REVOKE_DEVICE, "dev_phone")
         monitor.gate = CompletableDeferred()
+        val revocations = revocationsOf(viewModel)
+        val statusCalls = monitor.statusCalls
 
         viewModel.performConfirmedAction(cipher(), "phone lost")
         runCurrent()
 
+        assertTrue(revocations.isEmpty())
         assertTrue(grantStore.hasGrant())
         assertTrue(viewModel.uiState.value.grantConfigured)
-        assertFalse(viewModel.uiState.value.deviceRevoked)
+        assertEquals("revoke-device not applied", viewModel.uiState.value.detail)
+        assertEquals("the refresh is under way", statusCalls + 1, monitor.statusCalls)
+    }
+
+    @Test
+    fun revokingAnotherDeviceRemovesNothingFromThisOne() = runTest(dispatcher) {
+        grantStore.save("dev_phone", "grant_made_up")
+        val viewModel = confirming(OperatorAction.REVOKE_DEVICE, "dev_tablet")
+        monitor.gate = CompletableDeferred()
+        val revocations = revocationsOf(viewModel)
+        val statusCalls = monitor.statusCalls
+
+        viewModel.performConfirmedAction(cipher(), "tablet lost")
+        runCurrent()
+
+        assertTrue(revocations.isEmpty())
+        assertTrue(grantStore.hasGrant())
+        assertTrue(viewModel.uiState.value.grantConfigured)
+        assertEquals("revoke-device applied", viewModel.uiState.value.detail)
+        assertEquals("the refresh is under way", statusCalls + 1, monitor.statusCalls)
     }
 
     @Test
@@ -557,6 +620,7 @@ class AdminViewModelTest {
             grantStore.save("dev_phone", "grant_made_up")
             val viewModel = frozenAndConfirming(OperatorAction.CLEAR_FREEZE)
             writer.actionFailure = ApiException(answer, 401)
+            val revocations = revocationsOf(viewModel)
 
             viewModel.performConfirmedAction(cipher(), "incident over")
             runCurrent()
@@ -568,7 +632,7 @@ class AdminViewModelTest {
             assertEquals(answer, state.error)
             assertNull(state.detail)
             assertTrue("still shown frozen", state.isFrozen)
-            assertFalse(state.deviceRevoked)
+            assertTrue(revocations.isEmpty())
         }
     }
 
@@ -602,6 +666,7 @@ class AdminViewModelTest {
         grantStore.save("dev_phone", "grant_made_up")
         val viewModel = confirming(OperatorAction.REVOKE_DEVICE, "dev_phone")
         writer.actionFailure = IOException("Unable to resolve host")
+        val revocations = revocationsOf(viewModel)
 
         viewModel.performConfirmedAction(cipher(), "phone lost")
         runCurrent()
@@ -609,7 +674,7 @@ class AdminViewModelTest {
         val state = viewModel.uiState.value
         assertTrue(grantStore.hasGrant())
         assertTrue(state.grantConfigured)
-        assertFalse(state.deviceRevoked)
+        assertTrue(revocations.isEmpty())
         assertEquals("Unable to resolve host", state.error)
         assertNull(state.detail)
     }
@@ -906,15 +971,18 @@ class AdminDecisionsTest {
     }
 
     @Test
-    fun onlyAnAppliedRevokeOfADeviceRevokesThisDevice() {
+    fun onlyAnAppliedRevokeOfThisDeviceRevokesThisDevice() {
         for (action in OperatorAction.values()) {
-            assertFalse("$action not applied", AdminDecisions.revokedThisDevice(result(action, false)))
+            assertFalse("$action not applied", AdminDecisions.revokedThisDevice(result(action, false), "target"))
             assertEquals(
                 "$action applied",
                 action == OperatorAction.REVOKE_DEVICE,
-                AdminDecisions.revokedThisDevice(result(action, true)),
+                AdminDecisions.revokedThisDevice(result(action, true), "target"),
             )
         }
+        val revoke = result(OperatorAction.REVOKE_DEVICE, true)
+        assertFalse("another device", AdminDecisions.revokedThisDevice(revoke, "other"))
+        assertFalse("no device id held", AdminDecisions.revokedThisDevice(revoke, null))
     }
 
     @Test

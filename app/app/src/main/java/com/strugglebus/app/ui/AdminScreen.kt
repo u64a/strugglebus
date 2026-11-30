@@ -47,7 +47,6 @@ import java.time.Instant
 @Composable
 fun AdminScreen(
     viewModel: AdminViewModel,
-    onDeviceRevoked: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -60,9 +59,6 @@ fun AdminScreen(
         } else if (state.isFrozen) {
             showGrantSetup = false
         }
-    }
-    LaunchedEffect(state.deviceRevoked) {
-        if (state.deviceRevoked) onDeviceRevoked()
     }
 
     val search = remember(state.agents, state.agentQuery) {
