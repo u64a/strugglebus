@@ -279,34 +279,54 @@ class BusMonitorViewModel(
     private suspend fun runMonitor(fetchSnapshot: Boolean) {
         var cursor = repository.lastAcceptedSequence()
         if (fetchSnapshot) {
-            _uiState.update {
-                it.copy(connectionState = ConnectionState.LOADING_SNAPSHOT, detail = null)
-            }
-            val status = repository.status()
-            _uiState.update { it.copy(isFrozen = status == BusStatus.FROZEN) }
-            val snapshot = repository.snapshot()
-            hasLoadedSnapshot = true
-            cursor = snapshot.latestSequence
-            _uiState.update {
-                it.copy(
-                    connectionState = ConnectionState.CONNECTING,
-                    channels = snapshot.channels,
-                    agents = snapshot.agents,
-                    selectedChannel = MonitorLogic.normalizeChannelSelection(
-                        it.selectedChannel,
-                        snapshot.channels,
-                    ),
-                    messages = snapshot.messages.sortedByDescending(BusMessage::sequence),
-                    detail = null,
-                )
-            }
+            cursor = loadSnapshot()
         } else {
             _uiState.update {
                 it.copy(connectionState = ConnectionState.CONNECTING, detail = null)
             }
         }
 
-        val channelRefreshJob = CoroutineScope(currentCoroutineContext()).launch {
+        val channelRefreshJob = launchChannelRefresh()
+        val statusRefreshJob = launchStatusRefresh()
+        try {
+            streamUntilStopped(cursor)
+        } finally {
+            withContext(NonCancellable) {
+                channelRefreshJob.cancelAndJoin()
+                statusRefreshJob.cancelAndJoin()
+                runCatching { repository.flushCursor() }
+            }
+        }
+    }
+
+    /** Takes the startup snapshot of status, channels, agents and messages; returns the cursor to stream from. */
+    private suspend fun loadSnapshot(): Long {
+        _uiState.update {
+            it.copy(connectionState = ConnectionState.LOADING_SNAPSHOT, detail = null)
+        }
+        val status = repository.status()
+        _uiState.update { it.copy(isFrozen = status == BusStatus.FROZEN) }
+        val snapshot = repository.snapshot()
+        hasLoadedSnapshot = true
+        _uiState.update {
+            it.copy(
+                connectionState = ConnectionState.CONNECTING,
+                channels = snapshot.channels,
+                agents = snapshot.agents,
+                selectedChannel = MonitorLogic.normalizeChannelSelection(
+                    it.selectedChannel,
+                    snapshot.channels,
+                ),
+                messages = snapshot.messages.sortedByDescending(BusMessage::sequence),
+                detail = null,
+            )
+        }
+        return snapshot.latestSequence
+    }
+
+    /** Refreshes the channel directory and agent presence while the stream runs. */
+    private suspend fun launchChannelRefresh(): Job =
+        CoroutineScope(currentCoroutineContext()).launch {
             while (currentCoroutineContext().isActive) {
                 delay(CHANNEL_REFRESH_MILLIS)
                 try {
@@ -335,7 +355,10 @@ class BusMonitorViewModel(
                 }
             }
         }
-        val statusRefreshJob = CoroutineScope(currentCoroutineContext()).launch {
+
+    /** Polls the bus's status so a safety freeze shows while the stream runs. */
+    private suspend fun launchStatusRefresh(): Job =
+        CoroutineScope(currentCoroutineContext()).launch {
             while (currentCoroutineContext().isActive) {
                 delay(STATUS_REFRESH_MILLIS)
                 try {
@@ -348,72 +371,78 @@ class BusMonitorViewModel(
                 }
             }
         }
+
+    /** Streams from [startCursor], reconnecting as the policy says, until the bus ends it for good. */
+    private suspend fun streamUntilStopped(startCursor: Long) {
+        var cursor = startCursor
         val retryState = MonitorRetryState()
-        try {
-            while (currentCoroutineContext().isActive) {
-                val end = repository.stream(
-                    cursor = cursor,
-                    channel = MonitorLogic.streamChannel(),
-                    onOpen = {
-                        _uiState.update {
-                            it.copy(connectionState = ConnectionState.CONNECTED, detail = null)
-                        }
-                    },
-                    onMessage = { message ->
-                        retryState.onMessage()
-                        cursor = maxOf(cursor, message.sequence)
-                        _uiState.update { state ->
-                            state.copy(
-                                messages = MonitorLogic.mergeMessages(
-                                    current = state.messages,
-                                    incoming = message,
-                                    limit = MAX_MESSAGES,
-                                ),
-                            )
-                        }
-                    },
-                )
-                when (val decision = retryState.decide(end)) {
-                    is ReconnectDecision.Retry -> {
-                        _uiState.update {
-                            it.copy(
-                                connectionState = ConnectionState.RECONNECTING,
-                                detail = if (decision.quiet) {
-                                    null
-                                } else {
-                                    "Connection interrupted; retrying."
-                                },
-                            )
-                        }
-                        delay(decision.delayMillis)
+        while (currentCoroutineContext().isActive) {
+            val end = repository.stream(
+                cursor = cursor,
+                channel = MonitorLogic.streamChannel(),
+                onOpen = {
+                    _uiState.update {
+                        it.copy(connectionState = ConnectionState.CONNECTED, detail = null)
                     }
-                    is ReconnectDecision.Stop -> {
-                        if (decision.state == TerminalState.FROZEN) {
-                            _uiState.update { it.copy(isFrozen = true) }
-                            delay(FROZEN_STATUS_POLL_MILLIS)
-                            continue
-                        }
-                        _uiState.update {
-                            it.copy(
-                                connectionState = when (decision.state) {
-                                    TerminalState.FROZEN -> ConnectionState.FROZEN
-                                    TerminalState.REVOKED -> ConnectionState.REVOKED
-                                    TerminalState.STOPPED -> ConnectionState.STOPPED
-                                },
-                                isFrozen = decision.state == TerminalState.FROZEN || it.isFrozen,
-                                detail = decision.detail,
-                            )
-                        }
-                        return
+                },
+                onMessage = { message ->
+                    retryState.onMessage()
+                    cursor = maxOf(cursor, message.sequence)
+                    _uiState.update { state ->
+                        state.copy(
+                            messages = MonitorLogic.mergeMessages(
+                                current = state.messages,
+                                incoming = message,
+                                limit = MAX_MESSAGES,
+                            ),
+                        )
                     }
+                },
+            )
+            if (!awaitReconnect(retryState.decide(end))) return
+        }
+    }
+
+    /** Shows the decision and waits before the next attempt; false when the stream must not reconnect. */
+    private suspend fun awaitReconnect(decision: ReconnectDecision): Boolean {
+        when (decision) {
+            is ReconnectDecision.Retry -> {
+                _uiState.update {
+                    it.copy(
+                        connectionState = ConnectionState.RECONNECTING,
+                        detail = if (decision.quiet) {
+                            null
+                        } else {
+                            "Connection interrupted; retrying."
+                        },
+                    )
                 }
+                delay(decision.delayMillis)
             }
-        } finally {
-            withContext(NonCancellable) {
-                channelRefreshJob.cancelAndJoin()
-                statusRefreshJob.cancelAndJoin()
-                runCatching { repository.flushCursor() }
+            is ReconnectDecision.Stop -> {
+                // A freeze is not an ending: monitoring stays open and tries again until it is cleared.
+                if (decision.state != TerminalState.FROZEN) {
+                    showStopped(decision)
+                    return false
+                }
+                _uiState.update { it.copy(isFrozen = true) }
+                delay(FROZEN_STATUS_POLL_MILLIS)
             }
+        }
+        return true
+    }
+
+    private fun showStopped(decision: ReconnectDecision.Stop) {
+        _uiState.update {
+            it.copy(
+                connectionState = when (decision.state) {
+                    TerminalState.FROZEN -> ConnectionState.FROZEN
+                    TerminalState.REVOKED -> ConnectionState.REVOKED
+                    TerminalState.STOPPED -> ConnectionState.STOPPED
+                },
+                isFrozen = decision.state == TerminalState.FROZEN || it.isFrozen,
+                detail = decision.detail,
+            )
         }
     }
 

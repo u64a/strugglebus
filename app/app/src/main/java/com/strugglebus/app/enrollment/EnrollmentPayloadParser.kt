@@ -17,34 +17,13 @@ class EnrollmentPayloadParser(
 ) : EnrollmentParser {
     private val adapter = moshi.adapter(EnrollmentPayloadWire::class.java).failOnUnknown()
 
+    // Each refusal is checked in this order, so a payload with several faults is always refused for the first.
     override fun parse(rawPayload: String): EnrollmentPayload {
-        require(rawPayload.isNotBlank()) { "Enrollment payload is required." }
-        val wire = adapter.fromJson(rawPayload)
-            ?: throw IllegalArgumentException("Enrollment payload is empty.")
-        require(wire.version == SUPPORTED_VERSION) { "Unsupported enrollment payload version." }
-        require(
-            wire.enrollmentToken.startsWith("sbme1_") &&
-                wire.enrollmentToken == wire.enrollmentToken.trim(),
-        ) { "Enrollment token is malformed." }
-        require(wire.deviceLabel.isNotBlank() && wire.deviceLabel == wire.deviceLabel.trim()) {
-            "Device label is malformed."
-        }
-        require(CA_FINGERPRINT.matches(wire.caSha256)) {
-            "CA SHA-256 must be 64 lowercase hexadecimal characters."
-        }
-        val caDer = runCatching { Base64.getDecoder().decode(wire.caDer) }
-            .getOrElse { throw IllegalArgumentException("CA DER is not valid base64.", it) }
-        require(caDer.isNotEmpty()) { "CA DER is empty." }
-        val actualSha = java.security.MessageDigest.getInstance("SHA-256").digest(caDer)
-            .joinToString("") { "%02x".format(it) }
-        require(actualSha == wire.caSha256) { "CA DER does not match ca_sha256." }
-
+        val wire = decodeWire(rawPayload)
+        requireWellFormedIdentity(wire)
+        val caDer = verifiedCaDer(wire)
         val endpoint = validateEndpoint(wire.endpoint)
-        val expiresAt = runCatching { Instant.parse(wire.expiresAt) }
-            .getOrElse { throw IllegalArgumentException("Enrollment expiry is not valid UTC RFC 3339.", it) }
-        val remaining = Duration.between(clock.instant(), expiresAt)
-        require(!remaining.isNegative && !remaining.isZero) { "Enrollment payload has expired." }
-        require(remaining <= MAX_TTL) { "Enrollment expiry exceeds the five-minute monitor limit." }
+        val expiresAt = validExpiry(wire.expiresAt)
 
         return EnrollmentPayload(
             endpoint = endpoint,
@@ -56,15 +35,72 @@ class EnrollmentPayloadParser(
         )
     }
 
+    /** The payload as JSON of the one version this app understands, with no field it does not know. */
+    private fun decodeWire(rawPayload: String): EnrollmentPayloadWire {
+        require(rawPayload.isNotBlank()) { "Enrollment payload is required." }
+        val wire = adapter.fromJson(rawPayload)
+            ?: throw IllegalArgumentException("Enrollment payload is empty.")
+        require(wire.version == SUPPORTED_VERSION) { "Unsupported enrollment payload version." }
+        return wire
+    }
+
+    /** The one-time token and the device label, exactly as the bus issued them. */
+    private fun requireWellFormedIdentity(wire: EnrollmentPayloadWire) {
+        require(
+            wire.enrollmentToken.startsWith("sbme1_") &&
+                wire.enrollmentToken == wire.enrollmentToken.trim(),
+        ) { "Enrollment token is malformed." }
+        require(wire.deviceLabel.isNotBlank() && wire.deviceLabel == wire.deviceLabel.trim()) {
+            "Device label is malformed."
+        }
+    }
+
+    /** The CA's DER bytes, accepted only when they hash to the fingerprint the payload carries. */
+    private fun verifiedCaDer(wire: EnrollmentPayloadWire): ByteArray {
+        require(CA_FINGERPRINT.matches(wire.caSha256)) {
+            "CA SHA-256 must be 64 lowercase hexadecimal characters."
+        }
+        val caDer = runCatching { Base64.getDecoder().decode(wire.caDer) }
+            .getOrElse { throw IllegalArgumentException("CA DER is not valid base64.", it) }
+        require(caDer.isNotEmpty()) { "CA DER is empty." }
+        val actualSha = java.security.MessageDigest.getInstance("SHA-256").digest(caDer)
+            .joinToString("") { "%02x".format(it) }
+        require(actualSha == wire.caSha256) { "CA DER does not match ca_sha256." }
+        return caDer
+    }
+
+    /** The expiry, which must be in the future and no more than five minutes away. */
+    private fun validExpiry(rawExpiresAt: String): Instant {
+        val expiresAt = runCatching { Instant.parse(rawExpiresAt) }
+            .getOrElse { throw IllegalArgumentException("Enrollment expiry is not valid UTC RFC 3339.", it) }
+        val remaining = Duration.between(clock.instant(), expiresAt)
+        require(!remaining.isNegative && !remaining.isZero) { "Enrollment payload has expired." }
+        require(remaining <= MAX_TTL) { "Enrollment expiry exceeds the five-minute monitor limit." }
+        return expiresAt
+    }
+
+    /** The bus's origin: an HTTPS URL with a host and nothing after it but an optional "/". */
     private fun validateEndpoint(rawEndpoint: String): String {
+        val uri = parseEndpoint(rawEndpoint)
+        requireHttpsAuthority(uri)
+        requireOriginOnly(uri)
+        return rawEndpoint.removeSuffix("/")
+    }
+
+    private fun parseEndpoint(rawEndpoint: String): URI {
         require(rawEndpoint == rawEndpoint.trim()) { "Endpoint is malformed." }
-        val uri = runCatching { URI(rawEndpoint) }
+        return runCatching { URI(rawEndpoint) }
             .getOrElse { throw IllegalArgumentException("Endpoint is not a valid HTTPS URL.", it) }
+    }
+
+    private fun requireHttpsAuthority(uri: URI) {
         require(uri.scheme.equals("https", ignoreCase = true)) { "Endpoint must use HTTPS." }
         require(!uri.host.isNullOrBlank() && uri.userInfo == null) { "Endpoint authority is invalid." }
+    }
+
+    private fun requireOriginOnly(uri: URI) {
         require(uri.query == null && uri.fragment == null) { "Endpoint must not contain a query or fragment." }
         require(uri.path.isNullOrEmpty() || uri.path == "/") { "Endpoint must not contain a path." }
-        return rawEndpoint.removeSuffix("/")
     }
 
     private companion object {

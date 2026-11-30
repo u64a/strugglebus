@@ -64,30 +64,38 @@ object HostsLogic {
         val (badge, tone) = badge(report, now, zone)
         val card = HostCard(
             agentId = report.agentId,
-            name = report.snapshot?.host?.takeIf { it.isNotEmpty() } ?: report.agent.ifEmpty { report.agentId },
+            name = displayName(report),
             badge = badge,
             tone = tone,
             seen = seen(report.receivedAt, now),
         )
         val snapshot = report.snapshot ?: return card
-        val stale = tone == HostTone.OFF
-        return card.copy(
-            alerts = alerts(snapshot),
-            state = (if (stale) "When it last reported: " else "") + stateWords(snapshot.state, snapshot.busy),
-            workers = "${snapshot.busy} of ${snapshot.max} workers in use",
-            running = snapshot.running.map(::workerLine).filter { it.isNotEmpty() },
-            release = releaseLine(snapshot),
-            engines = snapshot.engines.joinToString(", ", transform = ::engineLabel),
-            machine = machineLine(snapshot.machine),
-            details = joined(
-                listOf(
-                    if (snapshot.model.isNotEmpty()) "default model ${snapshot.model}" else "",
-                    if (snapshot.heldClones > 0) "${snapshot.heldClones} kept for unsaved work" else "",
-                    if (snapshot.outbox > 0) "${snapshot.outbox} replies waiting to post" else "",
-                ),
-            ),
-        )
+        return withSnapshot(card, snapshot, stale = tone == HostTone.OFF)
     }
+
+    /** The host's own name when it reported one, otherwise its agent's name, otherwise its id. */
+    private fun displayName(report: HostReport): String =
+        report.snapshot?.host?.takeIf { it.isNotEmpty() } ?: report.agent.ifEmpty { report.agentId }
+
+    /** The card filled in from what the host last said; a [stale] report says it is from the past. */
+    private fun withSnapshot(card: HostCard, snapshot: HostSnapshot, stale: Boolean): HostCard = card.copy(
+        alerts = alerts(snapshot),
+        state = (if (stale) "When it last reported: " else "") + stateWords(snapshot.state, snapshot.busy),
+        workers = "${snapshot.busy} of ${snapshot.max} workers in use",
+        running = snapshot.running.map(::workerLine).filter { it.isNotEmpty() },
+        release = releaseLine(snapshot),
+        engines = snapshot.engines.joinToString(", ", transform = ::engineLabel),
+        machine = machineLine(snapshot.machine),
+        details = detailsLine(snapshot),
+    )
+
+    private fun detailsLine(snapshot: HostSnapshot): String = joined(
+        listOf(
+            if (snapshot.model.isNotEmpty()) "default model ${snapshot.model}" else "",
+            if (snapshot.heldClones > 0) "${snapshot.heldClones} kept for unsaved work" else "",
+            if (snapshot.outbox > 0) "${snapshot.outbox} replies waiting to post" else "",
+        ),
+    )
 
     internal fun badge(report: HostReport, now: Instant, zone: ZoneId): Pair<String, HostTone> {
         val received = report.receivedAt
@@ -153,15 +161,21 @@ object HostsLogic {
     internal fun releaseLine(snapshot: HostSnapshot): String = joined(
         listOf(
             if (snapshot.version.isNotEmpty()) "release ${snapshot.version}" else "",
-            when {
-                snapshot.updateVersion.isEmpty() -> ""
-                snapshot.updateWhen.isEmpty() -> "update to ${snapshot.updateVersion} announced"
-                else -> "update to ${snapshot.updateVersion} at ${snapshot.updateWhen}"
-            },
-            // "fleet" is the long-standing default; anything else changes whose repository the host follows.
-            if (snapshot.releaseSource.isEmpty() || snapshot.releaseSource == "fleet") "" else "updates from ${snapshot.releaseSource}",
+            updateWords(snapshot),
+            sourceWords(snapshot.releaseSource),
         ),
     )
+
+    /** The update the host has been told about, and when it will take it if it said. */
+    private fun updateWords(snapshot: HostSnapshot): String = when {
+        snapshot.updateVersion.isEmpty() -> ""
+        snapshot.updateWhen.isEmpty() -> "update to ${snapshot.updateVersion} announced"
+        else -> "update to ${snapshot.updateVersion} at ${snapshot.updateWhen}"
+    }
+
+    // "fleet" is the long-standing default; anything else changes whose repository the host follows.
+    private fun sourceWords(releaseSource: String): String =
+        if (releaseSource.isEmpty() || releaseSource == "fleet") "" else "updates from $releaseSource"
 
     internal fun machineLine(machine: HostMachine): String = joined(
         listOf(

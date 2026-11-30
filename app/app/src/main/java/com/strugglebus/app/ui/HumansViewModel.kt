@@ -190,19 +190,30 @@ class HumansViewModel(
             poster.clearGrant()
             _uiState.update { it.copy(grantConfigured = false) }
         }
-        val (detail, retryable) = when (status) {
-            401 -> GRANT_REJECTED to true
-            409 -> "The server already holds a different post with this ID. Discard it and write it again." to false
-            413 -> "The message is too long for the server." to false
-            400 -> (failure.message?.takeIf(String::isNotBlank) ?: "The server refused this post.") to false
-            else -> (failure.message?.takeIf(String::isNotBlank)
-                ?.let { if (it == failure.cause?.toString()) null else it }
-                ?: "Unable to reach StruggleBus (${failure::class.java.simpleName}).") to true
-        }
+        val (detail, retryable) = failureOutcome(status, failure)
         updatePost(requestId) {
             it.copy(status = OutgoingStatus.FAILED, error = detail, retryable = retryable)
         }
     }
+
+    /** What to tell the operator about a failed post, and whether sending it again could work. */
+    private fun failureOutcome(status: Int?, failure: Throwable): Pair<String, Boolean> = when (status) {
+        401 -> GRANT_REJECTED to true
+        409 -> "The server already holds a different post with this ID. Discard it and write it again." to false
+        413 -> "The message is too long for the server." to false
+        400 -> refusalDetail(failure) to false
+        else -> unreachableDetail(failure) to true
+    }
+
+    /** The server's own reason for refusing the post, when it gave one. */
+    private fun refusalDetail(failure: Throwable): String =
+        failure.message?.takeIf(String::isNotBlank) ?: "The server refused this post."
+
+    /** The failure's message, unless it only repeats its cause, which says nothing to the operator. */
+    private fun unreachableDetail(failure: Throwable): String =
+        failure.message?.takeIf(String::isNotBlank)
+            ?.let { if (it == failure.cause?.toString()) null else it }
+            ?: "Unable to reach StruggleBus (${failure::class.java.simpleName})."
 
     private fun updatePost(requestId: String, transform: (OutgoingPost) -> OutgoingPost) {
         _uiState.update { state ->
