@@ -264,17 +264,17 @@ public sealed class GitHubTokenLogicTests
     }
 
     [Fact]
-    public void TheEnginesFactSaysWhetherCopilotCanSignIn()
+    public void TheEnginesFactSaysWhetherCopilotIsSignedIn()
     {
-        Assert.Equal("Copilot (ghcp) can sign in", GitHubTokenLogic.EngineLabel(new HostEngine("ghcp", "1.0", true)));
-        Assert.Equal("Copilot (ghcp) cannot sign in, so this host takes no Copilot work. Give it a GitHub token", GitHubTokenLogic.EngineLabel(new HostEngine("ghcp", "1.0", false)));
+        Assert.Equal("Copilot (ghcp) signed in", GitHubTokenLogic.EngineLabel(new HostEngine("ghcp", "1.0", true)));
+        Assert.Equal("Copilot (ghcp) not signed in, so this host takes no Copilot work. Sign it in to Copilot, or give it a GitHub token", GitHubTokenLogic.EngineLabel(new HostEngine("ghcp", "1.0", false)));
         Assert.Equal("ghcp", GitHubTokenLogic.EngineLabel(new HostEngine("ghcp", "1.0", null)));
         Assert.Equal("claude needs sign-in", GitHubTokenLogic.EngineLabel(new HostEngine("claude", "", false)));
 
         var snapshot = Snapshot("""
             {"engines":[{"name":"ghcp","signed_in":false},{"name":"claude","signed_in":true}]}
             """);
-        Assert.Contains(new HostFact("Engines", "Copilot (ghcp) cannot sign in, so this host takes no Copilot work. Give it a GitHub token, claude signed in"), HostsListLogic.Facts(snapshot));
+        Assert.Contains(new HostFact("Engines", "Copilot (ghcp) not signed in, so this host takes no Copilot work. Sign it in to Copilot, or give it a GitHub token, claude signed in"), HostsListLogic.Facts(snapshot));
     }
 }
 

@@ -95,6 +95,7 @@ public partial class MainWindow
         var operatorAccess = _api.HasOperatorGrant();
         foreach (var card in _allHostCards)
             HostCommandLogic.Offer(card, operatorAccess, _hostCommands.GetValueOrDefault(card.AgentId), DateTimeOffset.UtcNow);
+        ShowDeviceSignIns(_allHostCards);
         ArrangeHosts();
     }
 }

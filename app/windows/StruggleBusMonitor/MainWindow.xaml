@@ -581,14 +581,39 @@
                                             </ItemsControl>
                                             <!-- Signed commands: shown only with operator access and a channel the host reported. -->
                                             <TextBlock Text="{Binding CommandText}" FontSize="12" TextWrapping="Wrap" Margin="0,12,0,0" Visibility="{Binding HasCommandText, Converter={StaticResource BoolToVisibility}}"/>
+                                            <!-- A device sign-in: what the host says of it, and its code only for the command this app sent (DeviceSignInLogic). -->
+                                            <TextBlock Text="{Binding SignInText}" FontSize="12" TextWrapping="Wrap" Margin="0,12,0,0" Visibility="{Binding HasSignInText, Converter={StaticResource BoolToVisibility}}"/>
+                                            <Border BorderBrush="{DynamicResource Accent}" BorderThickness="1" CornerRadius="6" Padding="12,10" Margin="0,8,0,0" Visibility="{Binding HasSignInCode, Converter={StaticResource BoolToVisibility}}">
+                                                <StackPanel>
+                                                    <TextBlock Text="{Binding SignInCodeFor}" Style="{StaticResource MutedText}" TextWrapping="Wrap"/>
+                                                    <TextBlock Text="{Binding SignInCode}" FontFamily="{StaticResource Mono}" FontSize="30" FontWeight="SemiBold" Margin="0,4,0,0"/>
+                                                    <TextBlock Text="{Binding SignInTimeLeft}" Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                                                    <TextBlock Text="{Binding SignInApprove}" FontSize="12" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,8,0,0"/>
+                                                    <TextBlock Text="{Binding SignInGrants}" Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,6,0,0"/>
+                                                    <WrapPanel Margin="0,10,0,0">
+                                                        <Button Content="Copy" Style="{StaticResource Btn}" Tag="{Binding}" Click="DeviceSignInCopy_Click" Margin="0,0,8,8" ToolTip="Copy the code to the clipboard"/>
+                                                        <Button Content="Open github.com/login/device" Style="{StaticResource BtnOutline}" Click="DeviceSignInPage_Click" Margin="0,0,8,8" ToolTip="Open GitHub's page for a device code in your browser"/>
+                                                    </WrapPanel>
+                                                </StackPanel>
+                                            </Border>
                                             <WrapPanel Margin="0,10,0,0" Visibility="{Binding CanCommand, Converter={StaticResource BoolToVisibility}}">
+                                                <Button Content="Try again" CommandParameter="{Binding SignInRetryVerb}" Style="{StaticResource Btn}" Tag="{Binding}" Click="DeviceSignIn_Click" Margin="0,0,8,8" Visibility="{Binding HasSignInRetry, Converter={StaticResource BoolToVisibility}}" ToolTip="Sign a new command for the same sign-in"/>
                                                 <Button Content="Pause" CommandParameter="pause" Style="{StaticResource BtnOutline}" Tag="{Binding}" Click="HostCommand_Click" Margin="0,0,8,8" Visibility="{Binding ShowPause, Converter={StaticResource BoolToVisibility}}" ToolTip="Sign a command for this host to take no new work. Running workers carry on."/>
                                                 <Button Content="Resume" CommandParameter="resume" Style="{StaticResource BtnOutline}" Tag="{Binding}" Click="HostCommand_Click" Margin="0,0,8,8" Visibility="{Binding ShowResume, Converter={StaticResource BoolToVisibility}}" ToolTip="Sign a command for this host to take new work again."/>
                                                 <Button Content="Drain" CommandParameter="drain" Style="{StaticResource BtnOutline}" Tag="{Binding}" Click="HostCommand_Click" Margin="0,0,8,8" Visibility="{Binding ShowDrain, Converter={StaticResource BoolToVisibility}}" ToolTip="Sign a command for this host to take no new work and stay paused when its last worker ends."/>
                                                 <Button Content="Update" CommandParameter="update" Style="{StaticResource BtnOutline}" Tag="{Binding}" Click="HostCommand_Click" Margin="0,0,8,8" Visibility="{Binding ShowUpdate, Converter={StaticResource BoolToVisibility}}" ToolTip="Sign a command for this host to install the newest release signed by the project, once no worker is running."/>
                                                 <Button Content="Give this host a Claude token" Style="{StaticResource BtnOutline}" Tag="{Binding}" Click="ClaudeToken_Click" Margin="0,0,8,8" ToolTip="Seal a Claude token so only this host can open it, and send it in a signed command."/>
                                                 <Button Content="Give this host a GitHub token" Style="{StaticResource BtnOutline}" Tag="{Binding}" Click="GitHubToken_Click" Margin="0,0,8,8" ToolTip="Seal a fine-grained GitHub token so only this host can open it, and send it in a signed command. The host gives it to gh, git and Copilot."/>
+                                                <Button Content="Sign this host in to Copilot" CommandParameter="sign-in-copilot" Style="{StaticResource BtnOutline}" Tag="{Binding}" Click="DeviceSignIn_Click" Margin="0,0,8,8" ToolTip="Sign a command for this host to start Copilot's own sign-in. Its one-time code is shown here, for you to approve on GitHub."/>
+                                                <Button Content="Sign this host in to GitHub" CommandParameter="sign-in-gh" Style="{StaticResource BtnOutline}" Tag="{Binding}" Click="DeviceSignIn_Click" Margin="0,0,8,8" ToolTip="Sign a command for this host to start GitHub CLI's own sign-in, for gh and git. Its one-time code is shown here, for you to approve on GitHub."/>
                                             </WrapPanel>
+                                            <!-- What each sign-in grants, beside its button before it is pressed (DeviceSignInLogic). -->
+                                            <StackPanel Margin="0,2,0,0" Visibility="{Binding CanCommand, Converter={StaticResource BoolToVisibility}}">
+                                                <TextBlock Text="Sign this host in to Copilot" FontSize="12" FontWeight="SemiBold"/>
+                                                <TextBlock Text="{Binding CopilotGrants}" Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,2,0,0"/>
+                                                <TextBlock Text="Sign this host in to GitHub" FontSize="12" FontWeight="SemiBold" Margin="0,8,0,0"/>
+                                                <TextBlock Text="{Binding GitHubGrants}" Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,2,0,0"/>
+                                            </StackPanel>
                                         </StackPanel>
                                     </ScrollViewer>
                                 </Border>

@@ -139,7 +139,7 @@ public sealed class HostCommandLogicTests
 
     [Theory]
     [InlineData("stop")]
-    [InlineData("sign-in-gh")]
+    [InlineData("sign-in-github")]
     [InlineData("PAUSE")]
     [InlineData("")]
     public void AnUnknownVerbIsRefusedBeforeAnythingIsSigned(string verb)

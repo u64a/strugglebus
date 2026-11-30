@@ -92,6 +92,7 @@ public partial class MainWindow
             HostsPageLogic.Draw(card, await _api.GetHostHistoryAsync(card.AgentId, CancellationToken.None), status.Now);
         foreach (var card in cards)
             HostCommandLogic.Offer(card, whole, _hostCommands.GetValueOrDefault(card.AgentId), DateTimeOffset.UtcNow);
+        ShowDeviceSignIns(cards);
         ShowHosts(cards, HostsPageLogic.Summary(cards, whole));
         _hostsLoadedAt = DateTimeOffset.Now;
     }

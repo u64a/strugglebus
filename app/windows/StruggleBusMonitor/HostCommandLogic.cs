@@ -55,6 +55,13 @@ internal static partial class HostCommandLogic
     /// <summary>The verbs this app sends from the card's buttons. Anything else is refused here, before anything is signed.</summary>
     public static readonly IReadOnlyList<string> Verbs = ["pause", "resume", "drain", "update"];
 
+    /// <summary>The verbs that start a device-code sign-in on the host (section 4a). Like Pause, they carry no field.</summary>
+    public const string SignInCopilot = "sign-in-copilot";
+    public const string SignInGh = "sign-in-gh";
+
+    /// <summary>The device sign-in verbs, sent only from their own buttons with their own words (<see cref="DeviceSignInLogic"/>).</summary>
+    public static readonly IReadOnlyList<string> SignInVerbs = [SignInCopilot, SignInGh];
+
     /// <summary>The verb that carries a Claude token sealed to the host (section 4a).</summary>
     public const string SignInClaude = "sign-in-claude";
 
@@ -129,9 +136,22 @@ internal static partial class HostCommandLogic
         if (channel.Length == 0) throw new InvalidOperationException(NoChannel);
     }
 
-    /// <summary>A sealed verb carries exactly its own fields; a plain verb is checked as it always was.</summary>
+    /// <summary>The same for a device sign-in, which only its own buttons send.</summary>
+    public static void RequireSignInSendable(string host, string verb, string channel)
+    {
+        DeviceSignInLogic.Require(verb);
+        RequireHost(host);
+        if (channel.Length == 0) throw new InvalidOperationException(NoChannel);
+    }
+
+    /// <summary>A sealed verb carries exactly its own fields, a device sign-in none; a plain verb is checked as it always was.</summary>
     private static void RequireDocumentVerb(string verb, IReadOnlyList<KeyValuePair<string, string>> extra)
     {
+        if (SignInVerbs.Contains(verb, StringComparer.Ordinal))
+        {
+            if (extra.Count > 0) throw new InvalidOperationException($"A {verb} command carries no field of its own, so it is not signed.");
+            return;
+        }
         if (!SealedFields.TryGetValue(verb, out var fields))
         {
             RequireVerb(verb);
@@ -196,6 +216,7 @@ internal static partial class HostCommandLogic
     public static HostCommand Compose(string agentId, string host, string verb, string channel, DateTimeOffset now, string nonce, IEnumerable<KeyValuePair<string, string>>? extra = null)
     {
         if (SealedFields.ContainsKey(verb)) RequireSealedSendable(host, verb, channel);
+        else if (SignInVerbs.Contains(verb, StringComparer.Ordinal)) RequireSignInSendable(host, verb, channel);
         else RequireSendable(host, verb, channel);
         var issued = new DateTimeOffset(now.UtcTicks - now.UtcTicks % TimeSpan.TicksPerSecond, TimeSpan.Zero);
         return new HostCommand(agentId, host, verb, channel, nonce, issued, issued + Lifetime, Document(host, verb, nonce, issued, extra), Guid.NewGuid().ToString("D"));
