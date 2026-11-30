@@ -12,7 +12,12 @@ public partial class MainWindow
     private DateTimeOffset? _hostsLoadedAt;
     private bool _hostsRefreshing;
 
-    private void InitializeHosts() => HostsList.ItemsSource = _hostCards;
+    private void InitializeHosts()
+    {
+        HostsList.ItemsSource = _hostCards;
+        ClaudeTokenHowTo.Text = ClaudeTokenLogic.HowToMake;
+        ClaudeTokenClipboard.Text = ClaudeTokenLogic.ClearClipboard;
+    }
 
     private void OnHostsPageShown()
     {

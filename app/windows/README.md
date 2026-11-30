@@ -219,6 +219,42 @@ A command the bus did not take can be sent again, unchanged, while it is still i
 carries it out at most once. On a PC with no key file the app says so and sends nothing: a command
 lives five minutes, so it is not saved for signing elsewhere.
 
+### Giving a host a Claude token (Hosts page)
+
+A worker host's own Windows account cannot be signed in to, so when its Claude sign-in gets old
+nobody can fix it at that PC's keyboard. Instead, **Give this host a Claude token** on the host's
+card sends it a new one, sealed so that only that host can open it
+([the specification](../../worker-host/docs/app-host-integration.md), section 4a).
+
+1. **The host's key.** Each host reports a sign-in key (`sign_in_key` in its status) whose
+   fingerprint its installer printed on that PC. The app first checks that the fingerprint is
+   really the key's. The first time, it shows the fingerprint and the host's name and asks whether
+   it matches the installer's printout; Yes, then Windows Hello, and the app remembers it for that
+   host. The key is pinned by the host's agent id, never its name, so a renamed host keeps its pin
+   and a new host given an old name does not inherit one.
+   - **A changed key is never used.** The app says the host's key has changed, that this happens
+     when a host is installed again, and that the new fingerprint must be compared with the new
+     installer's printout. Only a fresh Yes and Windows Hello replaces the pin.
+   - A host that reports no key was installed before hosts made one: install it again with a
+     current installer.
+2. **The token.** Make one on your own PC with `claude setup-token`, and paste it into the box. The
+   box hides what is in it, keeps no undo history, and is emptied after sending and after Cancel.
+   The token is never saved, logged, shown or put on the clipboard by the app. If you pasted it,
+   clear your clipboard afterwards.
+3. **The question,** then the hardware key signs the `sign-in-claude` command (PIN and touch), with
+   the same checks as any command, then Windows Hello, then one post.
+
+The token is sealed on this PC (`SealedToken.cs`): a one-off X25519 key agreed with the host's key
+through Windows' own cryptography (CNG), HKDF-SHA256, and AES-256-GCM bound to the host's name and
+the command's nonce, so the bus only ever carries ciphertext and it opens for no other host or
+command. The sealing is held byte for byte to `contracts/sealed-signin/vector.json`, which the host's
+own code opens.
+
+The card then says waiting, and then the host's answer for this app's nonce only: stored, or that
+the host could not open it (its key may have changed). The card shows **Claude token given on**
+the day it arrived, and warns when the token is nearly a year old. The pinned keys are kept in
+`host-key-pins.bin`, encrypted for your Windows account with DPAPI.
+
 ## Updates, and why they can be trusted
 
 An installed copy checks this repository's `windows/` releases at startup and every few hours,
@@ -240,7 +276,8 @@ release in this repository can never be changed, and its tag can never be moved.
 ## This PC's data
 
 Everything the app keeps is in `%LOCALAPPDATA%\StruggleBusMonitor`: the enrollment, the operator
-grant and the site's signer lines (each encrypted for your Windows account with DPAPI), and
+grant, the site's signer lines and the hosts' pinned sign-in keys (each encrypted for your Windows
+account with DPAPI), and
 `settings.json` for themes and preferences. Installing, updating or uninstalling leaves it alone.
 Hardware key files are in your `.ssh` folder; a key file is only a handle and is useless without
 the YubiKey, its PIN and a touch.
@@ -253,6 +290,7 @@ the YubiKey, its PIN and a touch.
 | History, whole-bus search, enrollment from the app | newer than 0.2.61 |
 | Hosts page, host and security events in the log | 0.2.74 |
 | Channel counts; taking over a fleet the hosts run | 0.2.75 |
+| Giving a host a Claude token (its sign-in key and answer in the status) | 0.2.76 |
 
 Against an older bus the app detects what is missing and says so.
 
