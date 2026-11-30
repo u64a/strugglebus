@@ -151,6 +151,23 @@ def body(agent: str, events: list[dict]) -> dict:
     return {"v": V, "agent": agent, "events": events}
 
 
+def _write_atomic(path: Path, text: str) -> None:
+    """Write through a temp file and a rename. On Windows the rename can fail for a moment while another process
+    (an antivirus scan, the search indexer) has the new file open: try again briefly rather than lose the events (a
+    caller swallows errors, so a lost write was silent)."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    for attempt in range(6):
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:
+            if attempt == 5:
+                raise
+            time.sleep(0.05 * (attempt + 1))
+
+
 # --- the queue on disk -----------------------------------------------------------------------------------------
 
 class Queue:
@@ -169,10 +186,7 @@ class Queue:
             return []
 
     def _save(self, events: list[dict]) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(events, separators=(",", ":")), encoding="utf-8")
-        os.replace(tmp, self.path)
+        _write_atomic(self.path, json.dumps(events, separators=(",", ":")))
 
     def add(self, event: dict | None) -> None:
         if event is None:
@@ -241,10 +255,7 @@ class Park:
                 and isinstance(p.get("parked_at"), (int, float))] if isinstance(data, list) else []
 
     def _save(self, parked: list[dict]) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(parked, separators=(",", ":")), encoding="utf-8")
-        os.replace(tmp, self.path)
+        _write_atomic(self.path, json.dumps(parked, separators=(",", ":")))
 
     def count(self) -> int:
         return len(self.load())

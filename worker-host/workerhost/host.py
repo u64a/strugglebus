@@ -36,11 +36,11 @@ from .config import INSTALL_DIR
 from .busclient import Bus, BusError, bootstrap, onboard
 from .busclient import retire as retire_identity
 from .claim import ClaimSession, from_pinned, parse_reply, reply_text
-from .config import Config
+from .config import HOST_SUFFIX, Config
 from . import hostevents
 from .hostevents import EventLog
 from .logs import HostLog
-from .state import StateStore, atomic_write_json, take_controls
+from .state import TERMINAL, StateStore, atomic_write_json, take_controls
 from .validate import (REPLY_KIND, TASK_KIND, UUID_RE, WORKER_RE, Context, Decision, Pin, Policy, classify,
                        digest_of, parse_body, sender_is, sender_of, validate_task)
 
@@ -63,6 +63,8 @@ PWSH_PATHS = (r"C:\Program Files\PowerShell\7\pwsh.exe",)  # the bootstrap's pin
 # Host events for the bus's event log (section 1b).
 EVENTS_PATH = "/api/hosts/events"
 EVENTS_MIN_GAP = 5           # the bus takes one call per 5 s per host
+IDENTITY_RETIRE_GAP = 60     # seconds between two idle-identity retires: the SPN's ~10 calls a minute are shared
+IDENTITY_RETRY_SECONDS = 900 # a retire that failed is tried again after this
 WIP_PUSH_TIMEOUT = 120
 
 
@@ -196,6 +198,7 @@ class Host:
     next_restart_check = 0.0
     next_leaf_renew = 0.0
     next_leaf_ask = 0.0
+    identity_retire_at = 0.0
     leaf_renew_failing = False
     leaf_subscribed = False
     leaf_issued_unposted = False
@@ -1000,23 +1003,86 @@ class Host:
 
     def release_identity(self, agent: str) -> None:
         """Retire a TTL identity with the SPN and destroy its OpenBao entry. Never fatal: an identity left behind
-        still expires at its TTL and the bus retires it then. Durable (phase 1) identities are never touched."""
+        still expires at its TTL and the bus retires it then. Durable (phase 1) identities are handled by
+        identity_idle_tick instead."""
         if (not self.ttl_identities or not agent or agent == self.cfg.host_agent
                 or not re.fullmatch(re.escape(self.cfg.agent_prefix) + r"-[a-z0-9-]+-[0-9]{6}[0-9]{1,4}", agent)):
             return
+        self.retire_identity_now(agent)
+
+    def retire_identity_now(self, agent: str) -> bool:
+        """Both halves (u64-security 29896): the bus retires the agent (so it refuses the credential at once), then
+        the host's own copy is deleted. True when the bus said so; the local copy is kept if the bus call failed."""
         try:
             spn = self.store.load_spn()
             status = retire_identity(Bus(self.cfg.bus_url, self.cfg.bus_ca), spn, agent)
             del spn
         except (LookupError, BusError, OSError, ValueError) as e:
             self.log("identity-retire-failed", agent=agent, error=type(e).__name__)
-            return
+            return False
+        if status not in (200, 404):
+            # 200: retired (or already). 404: unknown, or not this SPN's, so there is nothing of ours to retire. Any
+            # other answer (429, 5xx, 403) is not a retire: keep the local copy and try again later.
+            self.log("identity-retire-failed", agent=agent, status=status)
+            return False
         try:
             self.store.remove(agent)
         except (OSError, ValueError) as e:
             self.log("identity-entry-destroy-failed", agent=agent, error=type(e).__name__)
         self.st.data.get("worker_channels", {}).pop(agent, None)
         self.log("identity-retired", agent=agent, status=status)
+        return True
+
+    def identity_idle_tick(self, now: float) -> None:
+        """Phase 1 (one durable identity per worker name): retire one whose worker has not been given another task
+        within cleanup.idle_identity_hours of its last task's END (Chris, 30 Nov 2026: "automatically retire
+        finish workers that arent re-tasked within ... 4 hours"). Held and busy workers never; a later task with the
+        same name mints a fresh identity (ensure_identity finds no record). At most one retire a minute, since the
+        SPN shares about 10 calls a minute with the live host; a failed one is retried after 15 minutes and is the
+        problem identity-retire-failed meanwhile (u64-security 29896)."""
+        hours = self.cfg.cleanup.idle_identity_hours
+        if hours <= 0 or self.ttl_identities or now - self.identity_retire_at < IDENTITY_RETIRE_GAP:
+            return
+        tasks = self.st.data["tasks"]
+        ended = self.st.data.setdefault("identity_ended", {})   # agent -> when its last task ended; outlives prune
+        busy = {t.get("bus_agent") for k, t in tasks.items()
+                if k in self.runs or k in self.pending or t.get("status") not in TERMINAL}
+        busy |= {self.cfg.worker_agent(w) for w in self.st.data.get("held_clones", []) if w != HOST_SUFFIX}
+        for t in tasks.values():
+            a = t.get("bus_agent")
+            if a and a != self.cfg.host_agent and t.get("status") in TERMINAL:
+                ended[a] = max(float(ended.get(a, 0)), float(t.get("updated", 0)))
+        retired = self.st.data.setdefault("identity_retired", {})   # agent -> when; its old task records don't count
+        for a in [a for a, at in ended.items() if float(at) <= float(retired.get(a, 0))]:
+            ended.pop(a)
+        for a in [a for a, at in retired.items() if now - float(at) > 14 * 86400]:
+            retired.pop(a)                                   # task records are pruned well before this
+        failed = self.st.data.setdefault("identity_retire_failed", {})
+        for agent in sorted(ended):
+            if agent in busy:
+                ended[agent] = max(float(ended[agent]), now)   # re-tasked: its clock starts again when this ends
+                continue
+            if now - float(ended[agent]) < hours * 3600 or now - float(failed.get(agent, 0)) < IDENTITY_RETRY_SECONDS:
+                continue
+            if not self.store.has(agent):
+                ended.pop(agent, None)                        # nothing stored (gone already): costs no bus call
+                retired[agent] = now
+                failed.pop(agent, None)
+                continue
+            self.identity_retire_at = now
+            if self.retire_identity_now(agent):
+                ended.pop(agent, None)
+                retired[agent] = now
+                failed.pop(agent, None)
+            else:
+                failed[agent] = now
+            self.st.save()
+            return
+
+    @property
+    def identity_retire_failing(self) -> bool:
+        """A worker identity the host tried and failed to retire, still stored (the problem identity-retire-failed)."""
+        return bool(self.st.data.get("identity_retire_failed"))
 
     def release_task_identity(self, task_id: str) -> None:
         agent = self.st.data["tasks"].get(task_id, {}).get("bus_agent")
@@ -1551,6 +1617,7 @@ class Host:
                 verdict[0] if verdict else ""),
             isolation_weak=bool((read_json_file(self.cfg.state_dir / "isolation.json") or {}).get("exec_hits")),
             engine_update_interrupted=self.dedicated() and engineupdate.marker_interrupted(),
+            identity_retire_failed=self.identity_retire_failing,
             last_command=self.st.data.get("last_command"),
             release_source=self.release_where.label(), release_unreachable=self.release_unreachable,
             release_redirect_refused=bool(self.release_where.refused),
@@ -2112,6 +2179,10 @@ class Host:
             self.log.error("update-error", e)
         now = time.time()
         self.ghcp_tick(now)
+        try:
+            self.identity_idle_tick(now)
+        except Exception as e:  # noqa: BLE001 - a failed retire check never stops the host
+            self.log.error("identity-idle-error", e)
         if now - self.st.data.get("last_cleanup", 0) >= 3600 * self.cfg.cleanup.sweep_hours:
             self.st.data["last_cleanup"] = now
             self.run_cleanup()

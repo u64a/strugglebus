@@ -81,6 +81,9 @@ class Cleanup:
     salvage_days: int = 30
     salvage_cap_mb: int = 50
     pytest_temp_days: int = 2
+    # A finished worker's bus identity is retired once it has gone this long without another task (Chris, 30 Nov
+    # 2026: 4 hours). 0 keeps them, as before.
+    idle_identity_hours: float = 4.0
 
 
 @dataclass
