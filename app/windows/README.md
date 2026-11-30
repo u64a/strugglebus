@@ -63,8 +63,9 @@ removes the saved enrollment so you can enroll again.
 - **Admin**: the operator's console. See below.
 - **Settings**: themes (the 19 [Omarchy](https://github.com/basecamp/omarchy) palettes, one dark and
   one light, with Dark, Light or Match Windows), updates, this PC, the logs, and an About card whose
-  fixed links are, with GitHub's page for a new token (offered beside the GitHub token box on Hosts),
-  the only addresses the app ever opens in a browser.
+  fixed links are, with GitHub's page for a new token (offered beside the GitHub token box on Hosts)
+  and GitHub's page for a device code (offered beside a host's sign-in code), the only addresses the
+  app ever opens in a browser.
 
 ## Admin
 
@@ -283,7 +284,26 @@ other. The sealing is held byte for byte to `contracts/sealed-signin/vector-gith
   is warned of, and you can still send it, since GitHub may change how its tokens look.
 - **Afterwards** the host's details say "This host has a GitHub token, given on ..., expiring ...".
   When it is 14 days from running out, or has run out, they say so with a button to give it a new
-  one. The Engines fact says whether Copilot can sign in, where the host reports it.
+  one. The Engines fact says whether Copilot is signed in, where the host reports it.
+
+### Signing a host in to Copilot or GitHub with a device code (Hosts page)
+
+For an account that cannot make a fine-grained token, **Sign this host in to Copilot** and **Sign
+this host in to GitHub** (gh and git), beside the token buttons, have the host run the tool's own
+device-code sign-in as its own account. Each sends a signed `sign-in-copilot` or `sign-in-gh`
+command with no field of its own, exactly as Pause is sent, with the same refusals in the same
+words. The details then say what the host reports in its status: waiting for it to start; the code,
+large, with **Copy**, the tool and the host named, "Approve only at https://github.com/login/device,
+and check GitHub names GitHub CLI or GitHub Copilot", a button for that page and how long the code
+has left; signed in; or what went wrong, with **Try again** (`DeviceSignInLogic.cs`).
+
+- **A code is shown only for the command this PC sent:** the same nonce, the same tool, under 15
+  minutes after the command and before the code runs out. The nonce is kept in memory only, for
+  those 15 minutes. Any other code is never shown; the details say "Another console started a
+  sign-in on this host", and the log records that one was dropped, without the code.
+- **The code is never** logged, saved, put in a tooltip or copied unless you press Copy. When the
+  sign-in is done, has failed or has run out it leaves the screen and the app lets go of it.
+- **The only address** is the app's own constant; nothing from the host is opened or run.
 
 ## Updates, and why they can be trusted
 
@@ -320,6 +340,7 @@ the YubiKey, its PIN and a touch.
 | History, whole-bus search, enrollment from the app | newer than 0.2.61 |
 | Hosts page, host and security events in the log | 0.2.74 |
 | Channel counts; taking over a fleet the hosts run | 0.2.75 |
+| Signing a host in to Copilot or GitHub with a device code (its sign-in in the status) | 0.2.75 |
 | Giving a host a Claude token (its sign-in key and answer in the status) | 0.2.76 |
 | The GitHub token's dates in a host's status | 0.2.77 |
 

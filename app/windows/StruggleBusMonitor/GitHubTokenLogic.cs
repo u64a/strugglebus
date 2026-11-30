@@ -136,13 +136,14 @@ internal static class GitHubTokenLogic
     public const string CopilotEngine = "ghcp";
 
     /// <summary>
-    /// An engine in the details: for Copilot, whether it can sign in, where the host says, since a
-    /// host that cannot takes no Copilot work. Any other engine as the host list shows it.
+    /// An engine in the details: for Copilot, whether it is signed in, where the host says, since a
+    /// host that is not takes no Copilot work. It is signed in either by a device-code sign-in or
+    /// by a GitHub token. Any other engine as the host list shows it.
     /// </summary>
     public static string EngineLabel(HostEngine engine) => (engine.Name, engine.SignedIn) switch
     {
-        (CopilotEngine, true) => "Copilot (ghcp) can sign in",
-        (CopilotEngine, false) => "Copilot (ghcp) cannot sign in, so this host takes no Copilot work. Give it a GitHub token",
+        (CopilotEngine, true) => "Copilot (ghcp) signed in",
+        (CopilotEngine, false) => "Copilot (ghcp) not signed in, so this host takes no Copilot work. Sign it in to Copilot, or give it a GitHub token",
         _ => HostsLogic.EngineLabel(engine)
     };
 }

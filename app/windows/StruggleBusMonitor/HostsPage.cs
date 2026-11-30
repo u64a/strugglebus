@@ -32,7 +32,8 @@ public sealed record HostSnapshot(
     HostSignInKey? SignInKey = null,
     string ClaudeTokenSince = "",
     string GitHubTokenSince = "",
-    string GitHubTokenExpires = "");
+    string GitHubTokenExpires = "",
+    HostDeviceCode? SignInCode = null);
 
 /// <summary>One marked host as the bus knows it. <see cref="Snapshot"/> is null until it has reported.</summary>
 public sealed record HostReport(string AgentId, string Agent, DateTimeOffset? ReceivedAt, HostSnapshot? Snapshot);
@@ -83,8 +84,18 @@ internal static class HostsParser
             SignInKey: SignInKey(HostStatusParser.Property(snapshot, "sign_in_key")),
             ClaudeTokenSince: HostStatusParser.Text(snapshot, "claude_token_since"),
             GitHubTokenSince: HostStatusParser.Text(snapshot, "github_token_since"),
-            GitHubTokenExpires: HostStatusParser.Text(snapshot, "github_token_expires"));
+            GitHubTokenExpires: HostStatusParser.Text(snapshot, "github_token_expires"),
+            SignInCode: SignInCode(HostStatusParser.Property(snapshot, "sign_in")));
     }
+
+    /// <summary>
+    /// The one-time code in the host's sign-in, or null when it reports none. Read as reported;
+    /// whether it may ever be shown is <see cref="DeviceSignInLogic"/>'s decision.
+    /// </summary>
+    private static HostDeviceCode? SignInCode(JsonElement? signIn) =>
+        HostStatusParser.Property(signIn, "code") is { ValueKind: JsonValueKind.String } code
+            ? new HostDeviceCode(code.GetString()!, HostStatusParser.Text(signIn, "expires_at"))
+            : null;
 
     /// <summary>The host's word on its last sign-in (admin only), or null when none was asked for.</summary>
     private static HostSignIn? SignIn(JsonElement? signIn) =>
@@ -268,6 +279,7 @@ internal static class HostsPageLogic
         LastCommand = snapshot.LastCommand,
         SignIn = snapshot.SignIn,
         SignInKey = snapshot.SignInKey,
+        DeviceCode = snapshot.SignInCode,
         NeedsGitHubToken = GitHubTokenLogic.NeedsNewToken(snapshot.Basic),
         // A host that has stopped reporting is not known to be doing this now.
         Workers = (card.Tone == "Off" ? "When it last reported: " : string.Empty) + $"{snapshot.Basic.Busy} of {snapshot.Basic.Max} workers busy",
