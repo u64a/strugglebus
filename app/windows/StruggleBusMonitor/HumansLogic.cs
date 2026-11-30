@@ -30,10 +30,24 @@ internal static class ReplyHandOff
     public static string QuoteDraft(BusMessage message)
     {
         var body = message.Body.Trim();
-        var kept = body.Length <= MaxQuote ? body : body[..MaxQuote].TrimEnd() + " […]";
-        var quoted = string.Join("\n", kept.Replace("\r", string.Empty).Split('\n').Select(line => "> " + line));
+        // The limit is counted on the text as written, before any "@" gains its zero-width space.
+        var kept = body.Length <= MaxQuote ? body : Cut(body).TrimEnd() + " […]";
+        var quoted = string.Join("\n", kept.Replace("\r", string.Empty).Split('\n').Select(line => "> " + DefuseMentions(line)));
         return $"{Address(message)}wrote in #{message.Channel} (message {message.Seq}):\n{quoted}\n\n";
     }
+
+    /// <summary>
+    /// Quoted text is another agent's words, so a mention in it must not become a new mention when
+    /// the operator sends the quote. A zero-width space after every "@" stops the bus reading one,
+    /// and stops "@everyone" being expanded, while the text looks the same.
+    /// </summary>
+    public static string DefuseMentions(string text) => text.Replace("@", "@" + FeedLogic.ZeroWidthSpace);
+
+    /// <summary>The first <see cref="MaxQuote"/> characters, without splitting an emoji or other two-part character.</summary>
+    private static string Cut(string body) => body[..(char.IsHighSurrogate(body[MaxQuote - 1]) ? MaxQuote - 1 : MaxQuote)];
+
+    /// <summary>Whether a draft fits in one message, so a hand-off never fills the box past what can be sent.</summary>
+    public static bool Fits(string draft) => draft.Length <= HumansLogic.MaxBodyChars;
 
     /// <summary>What was already being written is kept, with the new draft after it.</summary>
     public static string Merge(string existing, string draft) =>

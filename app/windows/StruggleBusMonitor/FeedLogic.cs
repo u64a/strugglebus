@@ -22,6 +22,9 @@ public sealed record MentionOption(string Insert, string Meta, AgentPresence? Pr
 internal static partial class FeedLogic
 {
     public const string EveryoneToken = "everyone";
+
+    /// <summary>Put after an "@" so that it is not read as a mention (see ReplyHandOff.DefuseMentions).</summary>
+    public const char ZeroWidthSpace = '\u200B';
     public const int MaxMentionsPerMessage = 32;
     public static readonly TimeSpan ActiveWindow = TimeSpan.FromMinutes(5);
     public static readonly TimeSpan IdleWindow = TimeSpan.FromHours(1);
@@ -165,9 +168,14 @@ internal static partial class FeedLogic
 
     private static bool IsNameCharacter(char character) => char.IsAsciiLetterOrDigit(character) || character == '-';
 
-    /// <summary>True when an "@" sits at <paramref name="at"/> and what comes before it lets a mention begin.</summary>
+    /// <summary>
+    /// True when an "@" sits at <paramref name="at"/> and what comes before it lets a mention begin.
+    /// An "@" followed by a zero-width space was defused in a quote and is not a mention.
+    /// </summary>
     private static bool StartsMention(string text, int at) =>
-        at >= 0 && text[at] == '@' && (at == 0 || CanPrecedeMention(text[at - 1]));
+        at >= 0 && text[at] == '@' && (at == 0 || CanPrecedeMention(text[at - 1])) && !IsDefused(text, at);
+
+    private static bool IsDefused(string text, int at) => at + 1 < text.Length && text[at + 1] == ZeroWidthSpace;
 
     private static bool CanPrecedeMention(char character) => char.IsWhiteSpace(character) || "([,".Contains(character);
 

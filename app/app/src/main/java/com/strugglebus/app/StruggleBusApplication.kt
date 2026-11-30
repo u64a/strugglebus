@@ -45,13 +45,12 @@ class StruggleBusApplication : Application() {
         )
         val writeService = MobileWriteApiClient(moshi, clientProvider)
         adminRepository = AdminRepository(
-            profileStore = profileStore,
             monitorRepository = repository,
             writeService = writeService,
             grantStore = operatorGrantStore,
         )
         humansRepository = HumansRepository(
-            profileStore = profileStore,
+            monitorRepository = repository,
             writeService = writeService,
             grantStore = operatorGrantStore,
         )
