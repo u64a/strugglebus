@@ -778,6 +778,18 @@ A **fine-grained** personal access token, made by the owner on github.com (Setti
 - **Proven:** a token with only Contents and Pull requests on one repository gave `gh` (exit 0), git (`push=true`, `ls-remote` exit 0) and **Copilot** (`copilot -p`, exit 0, answered). "Copilot Requests" was **not offered** for that account then, and Copilot accepted the token without it, under that account's and organisation's Copilot policy.
 - **Not proven:** that Copilot accepts it under other Copilot policies. If GitHub offers "Copilot Requests", tick it (read).
 
+**Which sign-in Copilot uses: its own wins (B-93).** Copilot takes `COPILOT_GITHUB_TOKEN`, `GH_TOKEN` and `GITHUB_TOKEN` (in that order) *over* a sign-in it has stored (`copilot help environment`). So a token sent to a host whose Copilot is signed in to another account, such as an owner's work licence, would silently replace that account. The host prevents it:
+
+- **Copilot has its own sign-in here** once a `sign-in-copilot` succeeds, or once a Copilot worker finishes with no GitHub token stored (a sign-in made when the host was built, or by hand). The host records it (`copilot-auth auth=device`) and, from then on, **exports none of the three variables**, to itself or to any worker. A GitHub token sent later is kept, and not used; gh and git use the profile's own sign-in.
+- **Otherwise** the token, if there is one, is used as above.
+- **The status says which:** `copilot_auth` is `device`, `token` or `none`. It's admin-only, and **bus first** (the host offers it as a newer field).
+
+**What a Copilot device sign-in grants.** Not Copilot alone: the "GitHub Copilot CLI" OAuth app is granted `repo` (full control of private repositories), `codespace`, `gist`, `read:org`, `user` and its plugin gateway (#humans 30765). Every task on that host runs under the same account and can use it. So:
+- `sign-in-copilot` only, **never `sign-in-gh`**, for an account whose repositories the fleet shouldn't reach;
+- the App says in one line, beside the button, what the sign-in grants (u64-security 30768);
+- approve only a code on GitHub's page naming "GitHub Copilot CLI", right after pressing the button;
+- **on any host incident, first** revoke "GitHub Copilot CLI" under GitHub, Settings, Applications, Authorized OAuth Apps. That cuts every host's sign-in at once.
+
 ### Audit
 
 Every step is recorded without the code or the token:

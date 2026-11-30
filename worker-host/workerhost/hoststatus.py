@@ -49,12 +49,14 @@ WARNINGS = ("not-dedicated", "isolation-weak", "claude-token-old",  # claude-tok
             "events-refused",  # events the bus refused are kept (hostevents.Park) until a bus takes them
             "github-token-expiring")  # the sealed GitHub token expires within 14 days: send a new one (B-01 piece 2)
 # v2: how each task this host process has ended so far ended (state.TERMINAL), always all seven, in this order.
+COPILOT_AUTHS = ("device", "token", "none")
 TASK_OUTCOMES = ("finished", "failed", "timed-out", "interrupted", "refused", "yielded", "cancelled")
 # v2 fields the bus returns to an admin (operator grant) only (u64-security, #humans 28828; bus-dev 28832): the
 # Windows account and its weaknesses map the weakest machine, and a host's channel may be private.
 ADMIN_ONLY = (("account",), ("dedicated",), ("warnings",), ("bus", "channel"), ("bus", "channel_state"),
               ("sign_in",), ("sign_in_key",), ("claude_token_since",),  # section 4a
               ("github_token_since",), ("github_token_expires",),  # the sealed GitHub token (B-01 piece 2)
+              ("copilot_auth",),  # which sign-in Copilot uses here (B-93): device, token or none
               ("signers",), ("signers_total",),
               ("limits",), ("problem_detail",))  # operator-only (prox-manager #humans-work 30397/30405)  # the keys this host pins, so the App can warn on a difference
 
@@ -115,6 +117,7 @@ class Facts:
     github_token_since: str | None = None              # the date the sealed GitHub token arrived (B-01 piece 2)
     github_token_expires: str | None = None            # ... and the date it expires, as GitHub says
     github_token_state: str | None = None              # "expired", "expiring" (14 days) or None
+    copilot_auth: str | None = None                    # B-93: "device", "token" or "none"
     signers: list[dict] | None = None                  # the pinned allowed_signers: fingerprint, key type, namespaces
     signers_total: int | None = None                   # every non-comment line in that file, parsed or not
 
@@ -251,6 +254,10 @@ def build_v2(f: Facts) -> dict:
         value = getattr(f, key)
         if value and DATE_RE.fullmatch(value):
             s[key] = value
+    # Which sign-in Copilot uses here (B-93, u64-security 30751/30758): its own device sign-in, the sealed token, or
+    # none. Admin-only, and bus first (NEWER_FIELDS).
+    if f.copilot_auth in COPILOT_AUTHS:
+        s["copilot_auth"] = f.copilot_auth
     # signers (u64-security, #humans 29197 item 4): what THIS host trusts, so the App can warn when its own signer set
     # and a host's differ (a backup key registered after the host was installed reaches it only by a re-pin). Only
     # the fingerprint, key type and namespaces of each pinned line; never the key or its name. Admin-only.
@@ -385,7 +392,7 @@ def sign_in_field(raw: dict) -> dict:
 # Admin-only fields added after the v2 schema the bus first shipped (section 4a, and the pinned signers). A bus that
 # doesn't know one refuses the whole snapshot (400), so the host leaves them out for an hour and offers them again.
 NEWER_FIELDS = ("sign_in", "sign_in_key", "claude_token_since", "signers", "signers_total", "limits",
-                "problem_detail")
+                "problem_detail", "copilot_auth")
 
 
 def has_newer(snapshot: dict) -> bool:
