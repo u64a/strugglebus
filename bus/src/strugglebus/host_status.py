@@ -38,6 +38,7 @@ ADMIN_ONLY = (
     ("account",), ("dedicated",), ("warnings",), ("bus", "channel"), ("bus", "channel_state"),
     # Which keys a host trusts, and anything about signing it in, are for the operator alone.
     ("signers",), ("signers_total",), ("sign_in",), ("sign_in_key",), ("claude_token_since",),
+    ("github_token_since",), ("github_token_expires",),
 )
 
 _COUNT = ("int", 0, 2_000_000_000)
@@ -66,6 +67,7 @@ def _match(pattern: str) -> tuple[str, re.Pattern[str]]:
 
 
 _FINGERPRINT = r"SHA256:[A-Za-z0-9+/]{43}"
+_DATE = r"[0-9]{4}-[0-9]{2}-[0-9]{2}"
 
 #: The shape of a v2 snapshot. An object is a dict of exactly these keys: one more or one fewer is
 #: refused, so nothing a snapshot must never carry (a task id, a path, message text) can ride in on
@@ -137,7 +139,10 @@ SNAPSHOT: dict[str, object] = {
     }),
     # The host's public key for a token sealed to it, and the day a sealed token arrived.
     "sign_in_key": _later({"x25519": _match(r"[A-Za-z0-9+/]{43}="), "fingerprint": _match(_FINGERPRINT)}),
-    "claude_token_since": _later(_match(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")),
+    "claude_token_since": _later(_match(_DATE)),
+    # The day the GitHub token delivered from the App arrived, and the day it runs out.
+    "github_token_since": _later(_match(_DATE)),
+    "github_token_expires": _later(_match(_DATE)),
 }
 
 
