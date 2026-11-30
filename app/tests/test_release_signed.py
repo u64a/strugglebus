@@ -1,16 +1,21 @@
 """app/release-signed.ps1, the script that signs an Android release on the owner's PC.
 
 Its pure parts are dot-sourced and run here with no Java and no GitHub: the tag and version check (which the release
-workflow uses too), the SHA-256 check of the downloaded bundle, choosing the tag's workflow run, and the arguments given
-to jarsigner, which must never hold a password. If a JDK is on the PATH, one more test signs a throwaway bundle with a
-throwaway key made inside the test, as the owner would, and deletes both."""
+workflow uses too), the SHA-256 check of the downloaded bundle, choosing the tag's workflow run, the check of GitHub's
+attestation (with a fake `gh`), the check of the Java tools' Windows signatures (with a fake signature, and a real
+unsigned file), and the arguments given to jarsigner, which must never hold a password. If a JDK is on the PATH, on
+Windows, two more tests run the whole script with a fake `gh`: one signs a throwaway bundle with a throwaway key made
+inside the test, as the owner would, and deletes both; the other is given a bundle attested for another commit, and
+signs nothing."""
 from __future__ import annotations
 
 import hashlib
 import json
+import os
 import secrets
 import shutil
 import subprocess
+import sys
 import tempfile
 import zipfile
 from pathlib import Path
@@ -205,16 +210,221 @@ def test_a_jdk_folder_is_used_when_given(tmp_path):
     assert Path(ps(f"Find-JavaTool jarsigner -Jdk {quote(tmp_path)} | ConvertTo-Json")) == tool
 
 
+def test_a_jdk_folder_must_be_a_full_path():
+    assert "-Jdk must be a full path" in fails("Find-JavaTool jarsigner -Jdk 'jdk-17'")
+
+
+def said_and_returned(body: str):
+    """Runs `body`, returning what it wrote with Write-Host followed by what it returned, as text."""
+    return ps(f"ConvertTo-Json -InputObject @({body} 6>&1 | ForEach-Object {{ \"$_\" }})")
+
+
+def test_with_no_jdk_it_says_which_jarsigner_on_the_path_it_will_use(tmp_path):
+    tool = tmp_path / "jarsigner.exe"
+    tool.write_bytes(b"")
+    said = said_and_returned(f"$env:PATH = {quote(tmp_path)}; Find-JavaTool jarsigner")
+    assert said[0] == f"No -Jdk given, so this uses the first jarsigner on the PATH: {tool}"
+    assert Path(said[1]) == tool
+
+
+# --- the Java tools' Windows signatures -----------------------------------------------------------------------------
+
+def fake_signature(status: str, subject: str | None) -> str:
+    """A stand-in for Get-AuthenticodeSignature: a function of the same name hides the cmdlet."""
+    cert = "$null" if subject is None else f"[pscustomobject]@{{ Subject = {quote(subject)} }}"
+    return f"function Get-AuthenticodeSignature {{ [pscustomobject]@{{ Status = {quote(status)}; SignerCertificate = {cert} }} }}\n"
+
+
+MICROSOFT = "CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US"
+ECLIPSE = "CN=Eclipse Foundation, O=Eclipse Foundation, L=Bruxelles, C=BE"  # as Temurin 17's zip is signed
+TOOL = "C:\\jdk\\bin\\jarsigner.exe"
+
+
+@pytest.mark.parametrize("subject,publisher", [(MICROSOFT, "Microsoft Corporation"), (ECLIPSE, "Eclipse Foundation")])
+def test_a_jdk_signed_by_microsoft_or_eclipse_is_used(subject, publisher):
+    said = said_and_returned(fake_signature("Valid", subject) + f"Assert-JavaToolSigned {quote(TOOL)}")
+    assert said[0].startswith(f"jarsigner.exe is signed by {publisher}")
+
+
+@pytest.mark.parametrize("status,subject,words", [
+    ("NotSigned", None, "it has no valid signature (Windows says 'NotSigned')"),
+    ("HashMismatch", MICROSOFT, "Windows says 'HashMismatch', signed by 'CN=Microsoft Corporation"),
+    ("UnknownError", "CN=Someone, O=Someone", "Windows says 'UnknownError', signed by 'CN=Someone, O=Someone'"),
+    ("Valid", "CN=\"Oracle America, Inc.\", O=\"Oracle America, Inc.\", C=US", "signed by 'CN=\"Oracle America"),
+    ("Valid", "CN=Microsoft Corporation, O=Someone Else, C=US", "signed by 'CN=Microsoft Corporation, O=Someone Else"),
+    ("Valid", "O=Microsoft Corporation", "signed by 'O=Microsoft Corporation'"),
+    ("Valid", "CN=Eclipse Foundation Fake, O=Eclipse Foundation Fake", "signed by 'CN=Eclipse Foundation Fake"),
+])
+def test_an_unsigned_or_wrongly_signed_jdk_is_refused_with_what_was_found(status, subject, words):
+    message = fails(fake_signature(status, subject) + f"Assert-JavaToolSigned {quote(TOOL)}")
+    assert f"Refusing to run '{TOOL}'" in message and words in message, message
+    assert "Microsoft Build of OpenJDK" in message and "Temurin" in message
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Authenticode is Windows'")
+def test_a_real_unsigned_jarsigner_is_refused(tmp_path):
+    (tmp_path / "bin").mkdir()
+    (tmp_path / "bin" / "jarsigner.exe").write_bytes(b"MZ not a real program")
+    message = fails(f"Assert-JavaToolSigned (Find-JavaTool jarsigner -Jdk {quote(tmp_path)})")
+    assert "Refusing to run" in message and "has no valid signature" in message
+
+
+@pytest.mark.skipif(sys.platform != "win32" or not shutil.which("jarsigner"), reason="no JDK on the PATH, on Windows")
+def test_the_real_jdk_on_the_path_passes_the_check():
+    ps("Assert-JavaToolSigned (Find-JavaTool jarsigner 6>$null) 6>$null; Assert-JavaToolSigned (Find-JavaTool keytool 6>$null) 6>$null")
+
+
+def main_part() -> str:
+    text = SCRIPT.read_text(encoding="utf-8")
+    return text[text.index("if ($MyInvocation.InvocationName -eq '.')"):]
+
+
+def test_both_tools_are_checked_before_either_runs():
+    main = main_part()
+    first_run = min(main.index("Invoke-Interactive $jarsigner"), main.index("Invoke-Capture $keytool"))
+    assert main.index("Assert-JavaToolSigned $jarsigner") < first_run
+    assert main.index("Assert-JavaToolSigned $keytool") < first_run
+
+
+# --- GitHub's attestation of where the bundle was built ------------------------------------------------------------
+
+COMMIT = "0123456789abcdef0123456789abcdef01234567"
+OTHER_COMMIT = "fedcba9876543210fedcba9876543210fedcba98"
+TAG = "android/v1.9"
+
+
+def attestation(sha256: str, commit=COMMIT, tag=TAG, workflow="android-release.yml", repo="u64a/strugglebus",
+                runner="github-hosted") -> dict:
+    """One result as 'gh attestation verify --format json' gives it, cut to the fields the script reads."""
+    return {"verificationResult": {
+        "signature": {"certificate": {
+            "buildSignerURI": f"https://github.com/{repo}/.github/workflows/{workflow}@refs/tags/{tag}",
+            "sourceRepositoryURI": f"https://github.com/{repo}", "sourceRepositoryDigest": commit,
+            "sourceRepositoryRef": f"refs/tags/{tag}", "runnerEnvironment": runner}},
+        "statement": {"subject": [{"name": "strugglebus-android-1.9-unsigned.aab", "digest": {"sha256": sha256}}]}}}
+
+
+def fake_gh(stdout: str | None, exit_code=0, stderr="") -> str:
+    """A stand-in for gh: a function of the same name hides it. It keeps what it was given, and answers."""
+    out = f"Write-Output {quote(stdout)}; " if stdout is not None else ""
+    err = (f"Write-Output ([Management.Automation.ErrorRecord]::new([Exception]::new({quote(stderr)}), 'gh', 'NotSpecified', $null)); "
+           if stderr else "")
+    return f"function gh {{ $global:GhArgs = $args; {out}{err}$global:LASTEXITCODE = {exit_code} }}\n"
+
+
+def attested(b: Path, stdout, **kw) -> str:
+    sha = hashlib.sha256(b.read_bytes()).hexdigest()
+    return fake_gh(stdout, **kw) + f"Assert-BundleAttested -Bundle {quote(b)} -Commit '{COMMIT}' -Tag '{TAG}' -Sha256 '{sha}'"
+
+
+def sha_of(b: Path) -> str:
+    return hashlib.sha256(b.read_bytes()).hexdigest()
+
+
+def test_a_bundle_this_workflow_built_from_the_tag_commit_passes_and_gh_is_told_what_to_enforce(tmp_path):
+    b, _ = bundle(tmp_path)
+    args = ps(attested(b, json.dumps([attestation(sha_of(b))])) + "\n$global:GhArgs | ConvertTo-Json")
+    assert args == ["attestation", "verify", str(b), "--repo", "u64a/strugglebus",
+                    "--signer-workflow", "u64a/strugglebus/.github/workflows/android-release.yml",
+                    "--source-digest", COMMIT, "--source-ref", "refs/tags/android/v1.9",
+                    "--deny-self-hosted-runners", "--format", "json"]
+
+
+def test_a_bundle_with_no_attestation_is_refused(tmp_path):
+    b, _ = bundle(tmp_path)
+    message = fails(attested(b, None, exit_code=1, stderr="Error: no attestations found"))
+    assert "Refusing to sign it" in message and "no attestations found" in message
+    assert "There is no attestation" in fails(attested(b, "[]"))
+    assert "did not give JSON" in fails(attested(b, "not json"))
+
+
+@pytest.mark.parametrize("change,words", [
+    ({"workflow": "android.yml"}, "workflow is 'https://github.com/u64a/strugglebus/.github/workflows/android.yml@"),
+    ({"repo": "someone/strugglebus"}, "workflow is 'https://github.com/someone/strugglebus/"),
+    ({"commit": OTHER_COMMIT}, f"commit is '{OTHER_COMMIT}', not '{COMMIT}'"),
+    ({"tag": "android/v1.8"}, "android/v1.8"),
+    ({"runner": "self-hosted"}, "runner is 'self-hosted'"),
+])
+def test_a_bundle_from_another_workflow_commit_tag_or_runner_is_refused(tmp_path, change, words):
+    b, _ = bundle(tmp_path)
+    message = fails(attested(b, json.dumps([attestation(sha_of(b), **change)])))
+    assert "Refusing to sign it" in message and words in message, message
+    # One good attestation does not excuse a bad one beside it.
+    assert "Refusing to sign it" in fails(attested(b, json.dumps([attestation(sha_of(b)), attestation(sha_of(b), **change)])))
+
+
+def test_an_attestation_for_another_file_is_refused(tmp_path):
+    b, _ = bundle(tmp_path)
+    assert "is for another file" in fails(attested(b, json.dumps([attestation("ab" * 32)])))
+
+
+def test_the_attestation_is_checked_before_anything_is_signed():
+    main = main_part()
+    assert main.index("Assert-BundleAttested") < main.index("Invoke-Interactive $jarsigner")
+    # -BundleDir skips only the download, never the tag check or the attestation.
+    assert main.index("$commit = Get-TagCommit") < main.index("if ($BundleDir)")
+
+
 # --- the whole signing step, with a throwaway key, if a JDK is here ---------------------------------------------------
 
 KEYTOOL = shutil.which("keytool")
+WHOLE_SCRIPT = pytest.mark.skipif(sys.platform != "win32" or not (KEYTOOL and shutil.which("jarsigner")),
+                                  reason="no JDK on the PATH, on Windows")
+
+# A gh that answers the four questions the script asks when given -BundleDir. Its answers are in answers.json beside it.
+FAKE_GH = """
+import hashlib, json, pathlib, sys
+answers = json.loads((pathlib.Path(__file__).parent / "answers.json").read_text())
+args = sys.argv[1:]
+if args[:2] == ["auth", "status"]:
+    print("Logged in")
+elif args[:1] == ["api"] and "/commits/tags/" in args[1]:
+    print(answers["tag_commit"])
+elif args[:1] == ["api"] and "/compare/main..." in args[1]:
+    print("identical")
+elif args[:2] == ["attestation", "verify"]:
+    result = answers["attestation"]
+    result["verificationResult"]["statement"]["subject"][0]["digest"]["sha256"] = hashlib.sha256(
+        pathlib.Path(args[2]).read_bytes()).hexdigest()
+    print(json.dumps([result]))
+else:
+    sys.exit("fake gh was not expecting: " + " ".join(args))
+"""
 
 
-@pytest.mark.skipif(not (KEYTOOL and shutil.which("jarsigner")), reason="no JDK on the PATH")
+def install_fake_gh(folder: Path, attested_commit: str) -> dict:
+    """Puts a fake gh.cmd first on the PATH; returns the environment to run the script in."""
+    folder.mkdir()
+    (folder / "fake_gh.py").write_text(FAKE_GH)
+    (folder / "answers.json").write_text(json.dumps({"tag_commit": COMMIT, "attestation": attestation("", commit=attested_commit)}))
+    (folder / "gh.cmd").write_text(f'@"{sys.executable}" -I "%~dp0fake_gh.py" %*\r\n')
+    return {**os.environ, "PATH": f"{folder}{os.pathsep}{os.environ['PATH']}"}
+
+
+@WHOLE_SCRIPT
+def test_the_whole_script_signs_nothing_when_the_bundle_was_attested_for_another_commit(tmp_path):
+    env = install_fake_gh(tmp_path / "fake-gh", OTHER_COMMIT)
+    (tmp_path / "in").mkdir()
+    unsigned, _ = bundle(tmp_path / "in")
+    keystore = tmp_path / "not-a-keystore.jks"
+    keystore.write_bytes(b"jarsigner must never be reached")
+    out = tmp_path / "out"
+    r = subprocess.run([PWSH, "-NoProfile", "-File", str(SCRIPT), "-Version", "1.9", "-BundleDir", str(unsigned.parent),
+                        "-Keystore", str(keystore), "-OutDir", str(out)],
+                       stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=300, env=env)
+    assert r.returncode != 0
+    said = r.stderr + r.stdout  # PowerShell wraps the error's lines, so its words are looked for one by one
+    assert "Refusing to sign it" in said and "The attestation's commit is" in said and OTHER_COMMIT in said, said
+    assert "will now ask for the keystore password" not in r.stdout
+    assert not out.exists()
+
+
+@WHOLE_SCRIPT
 def test_a_throwaway_bundle_is_signed_verified_and_its_certificate_printed():
     password = secrets.token_hex(12)  # for a key made here and deleted below; never a real one
     with tempfile.TemporaryDirectory() as d:
         d = Path(d)
+        env = install_fake_gh(d / "fake-gh", COMMIT)
         keystore = d / "throwaway.jks"
         subprocess.run([KEYTOOL, "-genkeypair", "-keystore", str(keystore), "-storetype", "PKCS12", "-alias", "throwaway",
                         "-keyalg", "RSA", "-keysize", "2048", "-validity", "2", "-dname", "CN=throwaway test key",
@@ -229,8 +439,10 @@ def test_a_throwaway_bundle_is_signed_verified_and_its_certificate_printed():
         # jarsigner asks for the password itself; here it reads it from the pipe the test holds, never an argument.
         r = subprocess.run([PWSH, "-NoProfile", "-File", str(SCRIPT), "-Version", "1.9", "-BundleDir", str(unsigned.parent),
                             "-Keystore", str(keystore), "-Alias", "throwaway", "-OutDir", str(out)],
-                           input=password + "\n", capture_output=True, text=True, timeout=300)
+                           input=password + "\n", capture_output=True, text=True, timeout=300, env=env)
         assert r.returncode == 0, r.stderr + r.stdout
+        assert f"built by android-release.yml from tag android/v1.9, commit {COMMIT}" in r.stdout
+        assert "jarsigner.exe is signed by" in r.stdout and "keytool.exe is signed by" in r.stdout
         signed = out / "strugglebus-android-1.9.aab"
         assert signed.is_file()
         printed = subprocess.run([KEYTOOL, "-printcert", "-jarfile", str(signed)], capture_output=True, text=True, check=True).stdout

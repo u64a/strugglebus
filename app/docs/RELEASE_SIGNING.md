@@ -35,7 +35,7 @@ You need `keytool`, which comes with the same JDK zip as `jarsigner` (see
 [Java, without installing anything](#java-without-installing-anything)):
 
 ```powershell
-& "$HOME\jdk-17\<folder>\bin\keytool.exe" -genkeypair -v -keystore "$HOME\.android\struggleapp-upload.jks" -alias struggleapp-upload -keyalg RSA -keysize 4096 -validity 10000
+& "C:\Users\<you>\jdk-17\<folder>\bin\keytool.exe" -genkeypair -v -keystore "$HOME\.android\struggleapp-upload.jks" -alias struggleapp-upload -keyalg RSA -keysize 4096 -validity 10000
 ```
 
 It asks for a password and your name. Then back the file up (above), and register it with Google
@@ -49,7 +49,8 @@ as the new upload key (last section).
   `versionCode` beside it is one more than the last release's. Both are changed by a normal pull
   request, merged to `main`.
 - `gh` (GitHub CLI) is installed and signed in: `gh auth status` says so.
-- A JDK 17 folder is unpacked somewhere, if `jarsigner` is not on your PATH.
+- A JDK 17 folder from Microsoft or Adoptium is unpacked somewhere (see
+  [Java, without installing anything](#java-without-installing-anything)).
 
 ### 1. Tag the release
 
@@ -63,9 +64,11 @@ git push origin android/v1.9
 ```
 
 The tag must be `android/v` followed by exactly the `versionName`, on a commit on `main`. Pushing
-it starts the **Android release** workflow on GitHub. It checks the tag, runs the tests and builds
-an **unsigned** bundle, which it keeps for 14 days with its SHA-256 beside it. It publishes
-nothing and holds no secrets. If the tag is wrong, the workflow fails and says why: delete the tag
+it starts the **Android release** workflow on GitHub. It checks the tag, checks the Gradle wrapper
+is one Gradle published, runs the tests and builds an **unsigned** bundle, which it keeps for 14
+days with its SHA-256 beside it. It also has GitHub sign an **attestation** of the bundle: a
+statement, which only a workflow run on GitHub can get signed, that this workflow built this exact
+file from this tag and commit. It publishes nothing and holds no secrets. If the tag is wrong, the workflow fails and says why: delete the tag
 (`git push origin :refs/tags/android/v1.9`, then `git tag -d android/v1.9`), fix the cause and tag
 again.
 
@@ -74,31 +77,39 @@ again.
 From the repository folder, in PowerShell 7:
 
 ```powershell
-pwsh app\release-signed.ps1 -Version 1.9
+pwsh app\release-signed.ps1 -Version 1.9 -Jdk "C:\Users\<you>\jdk-17\<folder>"
 ```
 
-or, if `jarsigner` is not on your PATH:
-
-```powershell
-pwsh app\release-signed.ps1 -Version 1.9 -Jdk "$HOME\jdk-17\<folder>"
-```
+Give `-Jdk` as a **full path**, to the JDK folder that has `bin` inside it. Without `-Jdk` the
+script uses the first `jarsigner` on your PATH and says which file that is; the check below
+applies to it just the same.
 
 The script:
 
-1. finds the workflow run for the tag `android/v1.9` (by the tag, never just the latest run),
-   waits for it if it is still going, and stops if it did not pass;
+1. checks `jarsigner.exe` and `keytool.exe` are **signed by Microsoft Corporation** (Microsoft
+   Build of OpenJDK) **or the Eclipse Foundation** (Temurin, from Adoptium), with a signature
+   Windows says is valid, and refuses to run them otherwise, naming the signer it found.
+   `jarsigner` is given your keystore password, so it must be the real one;
 2. checks the tag is a commit on `main`;
-3. downloads the unsigned bundle with your `gh` login and checks its SHA-256 matches the one the
-   build recorded;
-4. signs it with `jarsigner` (`SHA256withRSA`, `SHA-256`) using your upload key. **`jarsigner`
+3. finds the workflow run for the tag `android/v1.9` (by the tag, never just the latest run),
+   waits for it if it is still going, and stops if it did not pass;
+4. downloads the unsigned bundle with your `gh` login and checks its SHA-256 matches the one the
+   build recorded. That shows the download is not damaged;
+5. checks GitHub's **attestation** with `gh attestation verify`: the bundle must have been built
+   by `.github/workflows/android-release.yml` in `u64a/strugglebus`, on GitHub's own runners,
+   from the tag's commit. That shows who built it. If there is no attestation, or it names another
+   workflow, repository, tag, commit or file, the script stops and **signs nothing**;
+6. signs it with `jarsigner` (`SHA256withRSA`, `SHA-256`) using your upload key. **`jarsigner`
    asks for the keystore password in the console; what you type is not shown.** The script never
    takes a password in any other way;
-5. checks the signature (`jarsigner -verify`), prints the **SHA-256 fingerprint** of the
+7. checks the signature (`jarsigner -verify`), prints the **SHA-256 fingerprint** of the
    certificate it is signed with, and says where the signed file is:
    `%USERPROFILE%\StruggleBus-releases\strugglebus-android-1.9.aab`.
 
 Options: `-Keystore <file>` and `-Alias <name>` if your key is elsewhere or named differently;
-`-OutDir <folder>` for somewhere else to write the signed file.
+`-OutDir <folder>` for somewhere else to write the signed file; `-BundleDir <folder>` to use a
+bundle you have already downloaded (with its `.sha256`) instead of downloading it again. The
+tag, `main` and the attestation are checked the same way with `-BundleDir`.
 
 A warning from `jarsigner` that the certificate is **self-signed**, or that the signature has
 **no timestamp**, is normal for an upload key. Google checks the certificate itself.
@@ -124,9 +135,28 @@ and no administrator rights are needed:
    [Microsoft](https://learn.microsoft.com/java/openjdk/download) (OpenJDK 17) or
    [Adoptium](https://adoptium.net/temurin/releases/?version=17&os=windows) (Temurin 17, JDK).
 2. Unpack it to a folder of your own, for example `%USERPROFILE%\jdk-17`.
-3. Give the script the folder that has `bin` inside it with `-Jdk`.
+3. Give the script the folder that has `bin` inside it with `-Jdk`, as a full path, for example
+   `-Jdk "C:\Users\<you>\jdk-17\jdk-17.0.13+11"`.
+
+Only these two are accepted. The script checks the Windows signature of `jarsigner.exe` and
+`keytool.exe` before it runs them, and refuses any other publisher, an Oracle JDK too. Temurin's
+files are signed by the **Eclipse Foundation**, which runs Adoptium.
 
 The script never downloads a JDK by itself. If it finds no `jarsigner`, it says this.
+
+## What the build is checked with
+
+- **The Gradle wrapper.** `app/gradle/wrapper/gradle-wrapper.properties` holds the SHA-256 of
+  the Gradle 8.13 download (`distributionSha256Sum`), as Gradle publishes it at
+  <https://gradle.org/release-checksums/> and beside the download itself
+  (`https://services.gradle.org/distributions/gradle-8.13-bin.zip.sha256`). Gradle refuses a
+  download that does not match. When Gradle is upgraded, change both lines together. The release
+  workflow also checks the wrapper jar itself (`gradle/actions/wrapper-validation`) before it runs
+  anything.
+- **The workflow's actions** are pinned to full commit hashes, with the version beside each.
+- **The workflow's permissions** are read-only, except that the job building the bundle may have
+  its attestation signed (`id-token: write`, `attestations: write`). It can change nothing in the
+  repository and publish nothing.
 
 ## If the upload key is lost again
 

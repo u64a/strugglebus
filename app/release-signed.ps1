@@ -7,7 +7,8 @@
 #      that run (.github/workflows/android-release.yml).
 #   2. This script, run on the owner's PC, finds that run by its tag, checks it
 #      passed and that the tag is a commit on main, downloads the bundle, checks
-#      its SHA-256, signs it with the upload key and checks the signature.
+#      its SHA-256 and GitHub's attestation that this workflow built it from
+#      the tag's commit, signs it with the upload key and checks the signature.
 #
 #   pwsh app/release-signed.ps1 -Version 1.9
 #
@@ -20,7 +21,10 @@
 # prints one.
 #
 # Java: it needs jarsigner and keytool, which come with any JDK 17. Nothing has
-# to be installed: unpack a JDK zip to a folder and pass -Jdk <folder>.
+# to be installed: unpack a JDK zip to a folder and pass -Jdk <full path>.
+# Because jarsigner is given the password, both are run only if Windows says
+# they are validly signed by Microsoft (Microsoft Build of OpenJDK) or the
+# Eclipse Foundation (Temurin).
 [CmdletBinding()]
 param(
     # The release to sign, as in the tag android/vX.Y and versionName in app/app/build.gradle.kts.
@@ -28,13 +32,15 @@ param(
     # The upload keystore and the key's alias in it.
     [string]$Keystore = (Join-Path $HOME '.android\struggleapp-upload.jks'),
     [string]$Alias = 'struggleapp-upload',
-    # A JDK folder (the one with bin\jarsigner.exe in it), if jarsigner is not on the PATH.
+    # The full path of a JDK folder (the one with bin\jarsigner.exe in it).
+    # Without it, the first jarsigner on the PATH is used, and named.
     [string]$Jdk = '',
     # Where the signed bundle is written.
     [string]$OutDir = (Join-Path $HOME 'StruggleBus-releases'),
-    # Sign a bundle already on disk (a folder holding the unsigned .aab and its
-    # .sha256) instead of downloading the tag's build. For trying the signing
-    # step only: a release is always made from the build GitHub made for the tag.
+    # Use a bundle already on disk (a folder holding the unsigned .aab and its
+    # .sha256) instead of downloading it again. The tag, main and GitHub's
+    # attestation are checked just the same: only the bundle GitHub built for
+    # the tag is ever signed.
     [string]$BundleDir = ''
 )
 $ErrorActionPreference = 'Stop'
@@ -45,6 +51,14 @@ $Workflow = 'android-release.yml'
 $ArtifactName = 'android-bundle'
 $TagPrefix = 'android/v'
 $VersionPattern = '^\d+\.\d+(\.\d+)?$'
+$SignerWorkflow = "$Repository/.github/workflows/$Workflow"
+# The only publishers whose jarsigner and keytool this script runs, by the
+# name in their Windows code-signing certificate. Temurin's zip is signed by
+# the Eclipse Foundation, which runs Adoptium.
+$TrustedJavaPublishers = [ordered]@{
+    'Microsoft Corporation' = 'Microsoft Build of OpenJDK'
+    'Eclipse Foundation'    = 'Eclipse Temurin, from Adoptium'
+}
 
 function Get-ReleaseTag {
     # The tag for a version: 1.9 is android/v1.9.
@@ -113,18 +127,112 @@ function Select-TagRun {
     return @($Runs | Where-Object { $_.headBranch -eq $Tag -and $_.event -eq 'push' }) | Select-Object -First 1
 }
 
+function Get-AttestationArguments {
+    # What 'gh attestation verify' is given: the bundle must have been built by
+    # this repository's release workflow, from the tag's commit, by the push of
+    # the tag, on GitHub's own runners.
+    param([Parameter(Mandatory)][string]$Bundle, [Parameter(Mandatory)][string]$Commit, [Parameter(Mandatory)][string]$Tag)
+    return @('attestation', 'verify', $Bundle, '--repo', $Repository, '--signer-workflow', $SignerWorkflow,
+        '--source-digest', $Commit, '--source-ref', "refs/tags/$Tag", '--deny-self-hosted-runners', '--format', 'json')
+}
+
+function Assert-AttestationResult {
+    # Checks what 'gh attestation verify --format json' said, again, by itself:
+    # every attestation it accepted must name this workflow, this repository,
+    # the tag's commit and the tag, and be for exactly this file.
+    param([Parameter(Mandatory)][AllowEmptyString()][string]$Json, [Parameter(Mandatory)][string]$Commit,
+        [Parameter(Mandatory)][string]$Tag, [Parameter(Mandatory)][string]$Sha256)
+    $refuse = "Refusing to sign it: GitHub cannot show this bundle was built by $Workflow from tag $Tag (commit $Commit)."
+    try { $results = @($Json | ConvertFrom-Json) } catch { throw "$refuse 'gh attestation verify' did not give JSON." }
+    if ($results.Count -eq 0 -or $null -eq $results[0]) { throw "$refuse There is no attestation for it." }
+    foreach ($result in $results) {
+        $certificate = $result.verificationResult.signature.certificate
+        $subjects = @($result.verificationResult.statement.subject)
+        $checks = [ordered]@{
+            'workflow'   = @("$($certificate.buildSignerURI)", "https://github.com/$SignerWorkflow@refs/tags/$Tag")
+            'repository' = @("$($certificate.sourceRepositoryURI)", "https://github.com/$Repository")
+            'commit'     = @("$($certificate.sourceRepositoryDigest)", $Commit)
+            'tag'        = @("$($certificate.sourceRepositoryRef)", "refs/tags/$Tag")
+            'runner'     = @("$($certificate.runnerEnvironment)", 'github-hosted')
+        }
+        foreach ($what in $checks.Keys) {
+            $found, $wanted = $checks[$what]
+            if ($found -ne $wanted) { throw "$refuse The attestation's $what is '$found', not '$wanted'." }
+        }
+        if (-not @($subjects | Where-Object { "$($_.digest.sha256)" -eq $Sha256 })) {
+            throw "$refuse The attestation is for another file, not one with SHA-256 $Sha256."
+        }
+    }
+}
+
+function Assert-BundleAttested {
+    # The bundle must carry GitHub's build provenance from this repository's
+    # release workflow at the tag's commit. Otherwise nothing is signed.
+    param([Parameter(Mandatory)][string]$Bundle, [Parameter(Mandatory)][string]$Commit,
+        [Parameter(Mandatory)][string]$Tag, [Parameter(Mandatory)][string]$Sha256)
+    $output = & gh @(Get-AttestationArguments -Bundle $Bundle -Commit $Commit -Tag $Tag) 2>&1
+    $code = $LASTEXITCODE
+    $said = @($output | Where-Object { $_ -is [Management.Automation.ErrorRecord] } | ForEach-Object { "$_" }) -join "`n"
+    if ($code -ne 0) {
+        throw "Refusing to sign it: GitHub cannot show this bundle was built by $Workflow from tag $Tag (commit $Commit). 'gh attestation verify' said:`n$said"
+    }
+    $json = @($output | Where-Object { $_ -isnot [Management.Automation.ErrorRecord] }) -join "`n"
+    Assert-AttestationResult -Json $json -Commit $Commit -Tag $Tag -Sha256 $Sha256
+}
+
+function Get-SignerName {
+    # The publisher's name in a signing certificate's subject: its CN, which
+    # must be the same as its O. Empty if there is none.
+    param([AllowEmptyString()][string]$Subject = '')
+    $parts = @{}
+    foreach ($m in [regex]::Matches($Subject, '(?:^|,)\s*(CN|O)=("(?:[^"]|"")*"|[^,]*)')) {
+        $parts[$m.Groups[1].Value] = $m.Groups[2].Value.Trim().Trim('"')
+    }
+    if ($parts['CN'] -and $parts['CN'] -eq $parts['O']) { return $parts['CN'] }
+    return ''
+}
+
+function Assert-JavaToolSigned {
+    # jarsigner is given the keystore password, so it must be the JDK's own
+    # program, not something else that happens to be called jarsigner: its
+    # Windows (Authenticode) signature must be valid and from a JDK publisher
+    # on a fixed list. Otherwise it is not run.
+    param([Parameter(Mandatory)][string]$Path)
+    if (-not (Get-Command Get-AuthenticodeSignature -ErrorAction SilentlyContinue)) {
+        throw "This script checks the signature of '$Path' before running it, and that needs Windows."
+    }
+    $signature = Get-AuthenticodeSignature -LiteralPath $Path
+    $subject = if ($signature.SignerCertificate) { "$($signature.SignerCertificate.Subject)" } else { '' }
+    $allowed = ($TrustedJavaPublishers.Keys | ForEach-Object { "$_ ($($TrustedJavaPublishers[$_]))" }) -join ' or '
+    if ("$($signature.Status)" -ne 'Valid') {
+        throw "Refusing to run '$Path': it has no valid signature (Windows says '$($signature.Status)'$(if ($subject) { ", signed by '$subject'" })). Use a JDK 17 from $allowed, unpacked from its zip, with -Jdk."
+    }
+    $publisher = Get-SignerName $subject
+    if (-not $publisher -or -not $TrustedJavaPublishers.Contains($publisher)) {
+        throw "Refusing to run '$Path': it is signed by '$subject', which is not a JDK publisher this script trusts. Use a JDK 17 from $allowed, unpacked from its zip, with -Jdk."
+    }
+    Write-Host "$(Split-Path -Leaf $Path) is signed by $publisher ($($TrustedJavaPublishers[$publisher]))."
+}
+
 function Find-JavaTool {
-    # jarsigner or keytool: from -Jdk if given, else from the PATH.
+    # jarsigner or keytool: from -Jdk (a full path) if given, else the first
+    # on the PATH, which it names. The caller checks its signature.
     param([Parameter(Mandatory)][string]$Name, [string]$Jdk = '')
     if ($Jdk) {
-        foreach ($candidate in @("bin\$Name.exe", "bin/$Name", "$Name.exe", $Name)) {
+        if (-not [IO.Path]::IsPathFullyQualified($Jdk)) {
+            throw "-Jdk must be a full path, such as `"$HOME\jdk-17\jdk-17.0.13+11`", not '$Jdk'."
+        }
+        foreach ($candidate in @("bin\$Name.exe", "$Name.exe")) {
             $path = Join-Path $Jdk $candidate
             if (Test-Path -LiteralPath $path -PathType Leaf) { return (Resolve-Path -LiteralPath $path).Path }
         }
         throw "There is no $Name in '$Jdk'. Give -Jdk the folder the JDK zip unpacked to: the one with a 'bin' folder inside."
     }
     $command = Get-Command $Name -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
-    if ($command) { return $command.Source }
+    if ($command) {
+        Write-Host "No -Jdk given, so this uses the first $Name on the PATH: $($command.Source)"
+        return $command.Source
+    }
     throw @"
 $Name is not on the PATH. It comes with Java (a JDK 17). Nothing needs installing, and no administrator rights:
   1. Download a JDK 17 zip for Windows x64:
@@ -185,17 +293,25 @@ function Invoke-Capture {
     return ($output -join "`n").Trim()
 }
 
-function Get-TagBundle {
-    # Downloads the bundle GitHub built for the tag, after checking the tag is
-    # a commit on main and that its run passed. Returns the folder.
-    param([Parameter(Mandatory)][string]$Tag, [Parameter(Mandatory)][string]$Into)
+function Get-TagCommit {
+    # The commit the tag names, after checking it is a commit on main.
+    param([Parameter(Mandatory)][string]$Tag)
     $null = Invoke-Capture gh @('auth', 'status')
     $commit = Invoke-Capture gh @('api', "repos/$Repository/commits/tags/$Tag", '--jq', '.sha')
+    if ($commit -notmatch '^[0-9a-f]{40}$') { throw "GitHub did not give a commit for tag $Tag ('$commit')." }
     $position = Invoke-Capture gh @('api', "repos/$Repository/compare/main...$commit", '--jq', '.status')
     if ($position -notin @('identical', 'behind')) {
         throw "Tag $Tag ($commit) is not a commit on main (GitHub says '$position'). Refusing to sign it."
     }
     Write-Host "Tag $Tag is commit $commit, on main."
+    return $commit
+}
+
+function Get-TagBundle {
+    # Downloads the bundle GitHub built for the tag's commit, after checking
+    # that its run passed. Returns the folder.
+    param([Parameter(Mandatory)][string]$Tag, [Parameter(Mandatory)][string]$Commit, [Parameter(Mandatory)][string]$Into)
+    $commit = $Commit
     $runs = Invoke-Capture gh @('run', 'list', '-R', $Repository, '--workflow', $Workflow, '--commit', $commit,
         '--json', 'databaseId,headBranch,event,status,conclusion') | ConvertFrom-Json
     $run = Select-TagRun -Runs @($runs) -Tag $Tag
@@ -219,16 +335,22 @@ $tag = Get-ReleaseTag $Version
 if (-not (Test-Path -LiteralPath $Keystore -PathType Leaf)) {
     throw "The upload keystore is not at '$Keystore'. Restore it from your backup (see app/docs/RELEASE_SIGNING.md), or give its place with -Keystore."
 }
+# Both are checked before either is run: jarsigner is given the password.
 $jarsigner = Find-JavaTool jarsigner $Jdk
+Assert-JavaToolSigned $jarsigner
 $keytool = Find-JavaTool keytool $Jdk
+Assert-JavaToolSigned $keytool
 
 $work = Join-Path ([IO.Path]::GetTempPath()) "strugglebus-android-$Version-$([Guid]::NewGuid().ToString('N').Substring(0, 8))"
 New-Item -ItemType Directory -Path $work | Out-Null
 try {
-    $folder = if ($BundleDir) { $BundleDir } else { Get-TagBundle -Tag $tag -Into (Join-Path $work 'download') }
+    $commit = Get-TagCommit -Tag $tag
+    $folder = if ($BundleDir) { $BundleDir } else { Get-TagBundle -Tag $tag -Commit $commit -Into (Join-Path $work 'download') }
     $files = Find-BundleFiles -Folder $folder -Version $Version
     $hash = Assert-BundleHash -Bundle $files.Bundle -HashFile $files.HashFile
     Write-Host "The unsigned bundle matches the SHA-256 recorded when GitHub built it ($hash)."
+    Assert-BundleAttested -Bundle $files.Bundle -Commit $commit -Tag $tag -Sha256 $hash
+    Write-Host "GitHub's attestation shows it was built by $Workflow from tag $tag, commit $commit."
 
     $signed = Join-Path $work "strugglebus-android-$Version.aab"
     Write-Host ''
