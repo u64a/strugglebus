@@ -329,7 +329,7 @@ def test_running_workers_wait_until_the_grace_then_are_saved_stopped_and_resumed
     run = Run()
     uhost.runs["t1"] = run
     uhost.st.set_task("t1", status="started", worker="core14", seq=5)
-    monkeypatch.setattr(uhost, "save_wip", lambda task_id, r, why: {"pushed": "wip", "wip_branch": "feature/x"})
+    monkeypatch.setattr(uhost, "save_wip", lambda task_id, r, why: {"clone": "held"})
     uhost.clock("03:10")
     uhost.update_tick()
     assert uhost.exit_code is None and not run.killed  # still inside the grace: wait

@@ -74,7 +74,7 @@ def summarise(m: dict) -> str:
     except ValueError:
         body = {}
     kind = body.get("type", "?")
-    keep = ("reason", "field", "worker", "model", "project", "exit_code", "minutes", "pushed", "wip_branch", "aic",
+    keep = ("reason", "field", "worker", "model", "project", "exit_code", "minutes", "pushed", "clone", "aic",
             "repo_instructions", "outcome")
     extra = " ".join(f"{k}={body[k]}" for k in keep if k in body)
     return f"[{m['seq']}] {str(m.get('created_at'))[11:19]} {m.get('agent_name')}: {kind} {extra}".rstrip()

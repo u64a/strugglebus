@@ -278,148 +278,112 @@ def origin_log(origin, branch):
     return og(origin, "log", "--format=%s%n%b", branch)
 
 
-def test_wip_dirty_tree_on_feature_branch_is_committed_and_pushed(wip):
+
+def origin_refs(origin):
+    return og(origin, "for-each-ref", "--format=%(refname) %(objectname)")
+
+
+WRITES = {"add", "commit", "push", "stash", "reset", "clean", "checkout", "switch", "restore", "merge", "rebase",
+          "update-ref", "commit-tree", "fetch", "ls-remote"}
+
+
+def git_calls_in(clone, calls):
+    """The git subcommands the host ran in this clone, from recorded subprocess.run argument lists."""
+    out = []
+    for cmd in calls:
+        if isinstance(cmd, list) and "-C" in cmd and cmd[cmd.index("-C") + 1] == str(clone):
+            rest = cmd[cmd.index("-C") + 2:]
+            out.append(next((a for a in rest if not a.startswith("-")), ""))
+    return out
+
+
+@pytest.mark.parametrize("ending", ["failed", "timed-out", "interrupted"])
+def test_an_unfinished_workers_clone_is_held_exactly_as_it_was_left(wip, monkeypatch, ending):
+    """B-64 (u64-security 30144, prox-manager 30133): the host never stages, commits or pushes a worker's leftovers.
+    The clone is held as it is, tracked and untracked work alike; nothing changes in it or on the remote."""
+    import workerhost.host as host_mod
+
     host, origin, clone, run = wip
+    refs, head = origin_refs(origin), git(clone, "rev-parse", "HEAD")
     (clone / "new.py").write_text("print(1)\n")
     (clone / "README.md").write_text("changed\n")
-    run.code = 1
-    host.supervise()
+    status = git(clone, "status", "--porcelain")
+    calls, real = [], host_mod.subprocess.run
+    monkeypatch.setattr(host_mod.subprocess, "run", lambda cmd, *a, **kw: (calls.append(cmd), real(cmd, *a, **kw))[1])
+    if ending == "failed":
+        run.code = 1
+        host.supervise()
+    elif ending == "timed-out":
+        run.code = None
+        run.started -= host.cfg.runtime.max_runtime_hours * 3600 + 1
+        host.supervise()
+    else:
+        run.code = None
+        host.stop_now()
+    monkeypatch.setattr(host_mod.subprocess, "run", real)
     body = run.session.posts[-1]
-    assert body["type"] == "failed" and body["pushed"] == "wip" and body["wip_branch"] == "work"
-    log = origin_log(origin, "work")
-    assert f"WIP (exit): core14 {TASK}" in log and "Worker-Host: wip" in log
-    assert og(origin, "show", "work:new.py") == "print(1)"
-    assert git(clone, "status", "--porcelain") == ""
-    assert "wip-pushed" in host_log(host)
+    assert body["type"] == ending and body["clone"] == "held" and "wip_branch" not in body
+    assert git_calls_in(clone, calls) == []          # no git at all in the clone, the whole failure path (30164)
+    assert "pushed" not in body
+    assert git(clone, "rev-parse", "HEAD") == head and git(clone, "status", "--porcelain") == status
+    assert origin_refs(origin) == refs
+    assert "core14" in host.held_reasons()
+    assert "clone-held" in host_log(host) and " clone=" in host_log(host)
 
 
-def test_wip_commits_with_no_git_identity_anywhere(wip, monkeypatch, tmp_path):
-    # The dev host (18 Nov): the host's account has no user.name/user.email at any level, so every WIP save that needed
-    # a commit failed ("wip-failed step=commit") and the worker's last changes stayed uncommitted in its clone.
+def test_a_clean_finish_leaves_its_leftovers_alone(wip):
+    """The case bus-dev hit (#humans 30079): a worker finished with its branch pushed, and a stray download was pushed
+    onto its reviewed pull request. Now nothing is committed or pushed; a tracked leftover holds the clone."""
     host, origin, clone, run = wip
-    git(clone, "config", "--unset", "user.name")
-    git(clone, "config", "--unset", "user.email")
-    empty = tmp_path / "empty-gitconfig"
-    empty.write_text("")
-    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(empty))
-    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
-    for k in ("GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL", "EMAIL"):
-        monkeypatch.delenv(k, raising=False)
-    (clone / "README.md").write_text("changed\n")
+    refs, head = origin_refs(origin), git(clone, "rev-parse", "HEAD")
+    (clone / "nothing-0.0.3-py2.py3-none-any.whl").write_bytes(b"PK\x03\x04 a stray download")
+    (clone / "README.md").write_text("a tracked leftover\n")
     run.code = 0
     host.supervise()
     body = run.session.posts[-1]
-    assert body["pushed"] == "wip" and body["wip_branch"] == "work"
-    author = og(origin, "log", "-1", "--format=%an <%ae>|%cn <%ce>", "work")
-    want = f"{host.cfg.host_agent} (worker host) <{host.cfg.host_agent}@worker-host.invalid>"
-    assert author == f"{want}|{want}"
+    assert body["type"] == "finished" and "clone" not in body and "wip_branch" not in body
+    assert origin_refs(origin) == refs and git(clone, "rev-parse", "HEAD") == head
+    assert host.held_reasons().get("core14") == "uncommitted"
+    assert (clone / "README.md").read_text() == "a tracked leftover\n"
 
 
-def test_wip_timeout_commit_message_and_envelope(wip):
+def test_a_clean_finish_with_its_own_unpushed_commit_pushes_nothing_and_is_held(wip):
     host, origin, clone, run = wip
-    (clone / "half.txt").write_text("half done\n")
-    run.code = None
-    run.started -= host.cfg.runtime.max_runtime_hours * 3600 + 1
-    host.supervise()
-    body = run.session.posts[-1]
-    assert run.killed and body["type"] == "timed-out"
-    assert body["pushed"] == "wip" and body["wip_branch"] == "work"
-    assert f"WIP (timeout): core14 {TASK}" in origin_log(origin, "work")
-
-
-def test_wip_clean_tree_with_unpushed_commit_is_pushed_only(wip):
-    host, origin, clone, run = wip
+    refs = origin_refs(origin)
     (clone / "a.txt").write_text("a\n")
     git(clone, "add", "a.txt")
     git(clone, "commit", "-q", "-m", "worker commit")
-    tip = git(clone, "rev-parse", "HEAD")
     host.supervise()
     body = run.session.posts[-1]
-    assert body["type"] == "finished" and body["pushed"] == "wip" and body["wip_branch"] == "work"
-    assert og(origin, "rev-parse", "work") == tip  # no WIP commit on top
-    assert "WIP" not in origin_log(origin, "work")
+    assert body["type"] == "finished" and body["pushed"] == "no"
+    assert origin_refs(origin) == refs
+    assert host.held_reasons().get("core14") == "unpushed"
 
 
-def test_wip_clean_and_pushed_is_untouched(wip):
+def test_a_hook_the_worker_planted_never_runs_at_exit(wip, tmp_path):
+    """The clone's config is the worker's. At a failed exit the host runs nothing that would fire a hook."""
     host, origin, clone, run = wip
-    before = og(origin, "rev-parse", "work")
-    host.supervise()
-    body = run.session.posts[-1]
-    assert body["type"] == "finished" and body["pushed"] == "yes" and "wip_branch" not in body
-    assert og(origin, "rev-parse", "work") == before
-    assert "wip-" not in host_log(host)
-
-
-def test_wip_timeout_clean_and_pushed_keeps_todays_envelope(wip):
-    host, origin, clone, run = wip
-    run.code = None
-    run.started -= host.cfg.runtime.max_runtime_hours * 3600 + 1
-    host.supervise()
-    body = run.session.posts[-1]
-    assert body["type"] == "timed-out" and "pushed" not in body and "wip_branch" not in body
-
-
-@pytest.mark.parametrize("branch", ["develop", "main", "master"])
-def test_wip_never_on_protected_branches(wip, branch):
-    host, origin, clone, run = wip
-    git(clone, "switch", "-q", "-c", branch) if branch != "main" else git(clone, "switch", "-q", "main")
-    (clone / "x.txt").write_text("x\n")
-    before = og(origin, "for-each-ref", "--format=%(refname) %(objectname)")
+    hooks = tmp_path / "planted-hooks"
+    hooks.mkdir()
+    marker = tmp_path / "ran-as-host"
+    for name in ("pre-commit", "post-commit", "pre-push", "reference-transaction"):
+        (hooks / name).write_text(f"#!/bin/sh\necho {name} >> '{marker.as_posix()}'\n", newline="\n")
+    git(clone, "config", "core.hooksPath", hooks.as_posix())
+    (clone / "README.md").write_text("changed\n")
     run.code = 1
     host.supervise()
-    body = run.session.posts[-1]
-    assert body["type"] == "failed" and body["pushed"] == "no" and "wip_branch" not in body
-    assert og(origin, "for-each-ref", "--format=%(refname) %(objectname)") == before
-    assert "x.txt" in git(clone, "status", "--porcelain")  # left as it was, not committed
-    assert "wip-skipped" in host_log(host) and f"reason=on-{branch}" in host_log(host)
+    assert run.session.posts[-1]["clone"] == "held"
+    assert not marker.exists()
 
 
-def test_wip_detached_head_is_skipped(wip):
-    host, origin, clone, run = wip
-    git(clone, "switch", "-q", "--detach")
-    (clone / "x.txt").write_text("x\n")
-    run.code = 1
-    host.supervise()
-    assert run.session.posts[-1]["pushed"] == "no"
-    assert "reason=detached-head" in host_log(host)
-
-
-def test_wip_push_failure_still_posts_finish(wip):
+def test_finish_reports_nothing_held_when_the_clone_is_gone(wip):
     from workerhost.vault import remove_tree
 
     host, origin, clone, run = wip
-    (clone / "x.txt").write_text("x\n")
-    remove_tree(origin)
+    remove_tree(clone)
     run.code = 1
     host.supervise()
-    body = run.session.posts[-1]
-    assert body["type"] == "failed" and body["pushed"] == "no" and "wip_branch" not in body
-    assert TASK not in host.runs and host.st.data["tasks"][TASK]["status"] == "failed"
-    assert "wip-push-failed" in host_log(host)
-
-
-def test_wip_never_touches_a_clone_the_host_did_not_create(wip):
-    host, origin, clone, run = wip
-    (clone / ".ds-worker.json").write_text(json.dumps({"name": "other", "clone": str(clone)}))
-    (clone / "x.txt").write_text("x\n")
-    before = og(origin, "rev-parse", "work")
-    run.code = 1
-    host.supervise()
-    assert run.session.posts[-1]["pushed"] == "yes"  # as computed today: no unpushed commits
-    assert "wip_branch" not in run.session.posts[-1]
-    assert og(origin, "rev-parse", "work") == before
-    assert "x.txt" in git(clone, "status", "--porcelain")
-    assert "reason=not-host-clone" in host_log(host)
-
-
-def test_wip_on_stop_kill(wip):
-    host, origin, clone, run = wip
-    (clone / "x.txt").write_text("x\n")
-    run.code = None
-    host.stop_now()
-    body = run.session.posts[-1]
-    assert body["type"] == "interrupted" and body["pushed"] == "wip" and body["wip_branch"] == "work"
-    assert f"WIP (exit): core14 {TASK}" in origin_log(origin, "work")
+    assert "clone" not in run.session.posts[-1]
 
 
 def test_finish_posts_even_when_git_is_missing(wip):
