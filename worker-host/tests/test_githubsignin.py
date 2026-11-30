@@ -202,3 +202,88 @@ def test_with_no_token_the_check_asks_nothing_and_clears_the_environment(host, m
     h.github_expiry_checked = 0.0
     h.github_token_tick(1_000_000.0)
     assert "COPILOT_GITHUB_TOKEN" not in os.environ
+
+
+def copilot_signed_in(h, nonce="c" * 32):
+    """What a successful sign-in-copilot leaves behind: a finished Copilot attempt, read on the host's next tick."""
+    from workerhost import signin
+    a = signin.Attempt("copilot", nonce, 0.0)
+    a.state = "done"
+    h.signins.current = a
+    h.copilot_signed_in_again()
+
+
+def test_a_copilot_device_sign_in_wins_and_the_token_leaves_the_environment(host, monkeypatch):
+    """B-93 (u64-security 30751/30758): Copilot takes COPILOT_GITHUB_TOKEN, GH_TOKEN and GITHUB_TOKEN over its own
+    stored sign-in, so once it is device-signed-in here the host exports none of them; the token stays stored."""
+    h, lines = host
+    stored_token(h)
+    monkeypatch.setattr(githubsignin, "fetch_expiry", lambda tok: None)   # never GitHub from a test
+    try:
+        h.apply_github_env()
+        assert os.environ["GH_TOKEN"] == TOKEN and h.copilot_auth() == "token"
+        copilot_signed_in(h)
+        for name in ("COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"):
+            assert name not in os.environ
+        assert h.github_env() == {} and githubsignin.token(h.signin_store) == TOKEN
+        assert h.copilot_auth() == "device" and ("copilot-auth", {"auth": "device"}) in lines
+        copilot_signed_in(h)                                   # the same attempt, read again on later ticks
+        assert [e for e, _ in lines].count("copilot-auth") == 1
+        h.github_expiry_checked = 0.0
+        h.github_token_tick(1_000_000.0)                       # the daily check doesn't put it back
+        assert "GH_TOKEN" not in os.environ
+    finally:
+        for name in githubsignin.github_env("x", "x"):
+            os.environ.pop(name, None)
+
+
+def test_a_token_sent_after_a_device_sign_in_is_kept_but_not_used(host):
+    h, lines = host
+    copilot_signed_in(h)
+    _, public = claudesignin.ensure_key(h.signin_store)
+    try:
+        epk, ct = sealed.seal(TOKEN, public, h.cfg.host_agent, NONCE, info=sealed.GITHUB_INFO)
+        h.run_command("sign-in-github-token", NONCE, {"epk": epk, "ct": ct})
+        assert githubsignin.token(h.signin_store) == TOKEN
+        assert "COPILOT_GITHUB_TOKEN" not in os.environ and "GH_TOKEN" not in os.environ
+        assert h.copilot_auth() == "device"
+    finally:
+        for name in githubsignin.github_env("x", "x"):
+            os.environ.pop(name, None)
+
+
+def test_with_neither_copilot_auth_is_none(host):
+    h, _ = host
+    assert h.copilot_auth() == "none" and h.github_signin_facts().get("copilot_auth") == "none"
+
+
+@pytest.mark.parametrize("value,kept", [("device", True), ("token", True), ("none", True), ("other", False), (None, False)])
+def test_the_status_carries_copilot_auth_admin_only_and_offers_it_as_a_newer_field(value, kept):
+    s = hoststatus.build_v2(hoststatus.Facts(
+        host="h", agent=AGENT, version="v", serial=1, started_at=0, interval_s=60, reported_state="idle",
+        account="x", dedicated=True, engines=[{"name": "ghcp", "usable": True, "installed": True}], busy=0,
+        max_workers=1, claiming=0, held_clones=0, outbox=0, fleet={}, listed_in_fleet=True, copilot_auth=value))
+    assert (s.get("copilot_auth") == value) if kept else ("copilot_auth" not in s)
+    assert "copilot_auth" not in hoststatus.for_device(s)
+    assert "copilot_auth" in hoststatus.NEWER_FIELDS
+
+
+def test_a_copilot_worker_that_succeeds_with_no_token_records_copilots_own_sign_in(host):
+    """The DevBox (bus-dev 30763): signed in when it was built, not by sign-in-copilot. A Copilot worker that finishes
+    with no token here proves that sign-in, so a token sent later is kept and not used."""
+    h, lines = host
+    h.copilot_worked_without_token()
+    assert h.copilot_auth() == "device" and ("copilot-auth", {"auth": "device"}) in lines
+    h.copilot_worked_without_token()
+    assert [e for e, _ in lines].count("copilot-auth") == 1
+
+
+def test_with_a_token_stored_a_copilot_success_proves_nothing_about_its_own_sign_in(host):
+    h, lines = host
+    stored_token(h)
+    try:
+        h.copilot_worked_without_token()
+        assert h.copilot_auth() == "token" and "copilot-auth" not in [e for e, _ in lines]
+    finally:
+        for name in githubsignin.github_env("x", "x"):
+            os.environ.pop(name, None)

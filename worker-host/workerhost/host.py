@@ -999,9 +999,26 @@ class Host:
                 os.environ.pop(name, None)
 
     def github_env(self) -> dict[str, str]:
-        """The token's environment for a worker (and the host's own gh and git calls), or nothing when there is none."""
+        """The token's environment for a worker (and the host's own gh and git calls), or nothing when there is none.
+        Nothing, too, once Copilot has its own device sign-in here (B-93): Copilot takes COPILOT_GITHUB_TOKEN, GH_TOKEN
+        and GITHUB_TOKEN over a stored sign-in, so any of them would silently swap the owner's licence for the token's
+        account (u64-security 30751/30758). The token stays stored, unused; gh and git use the profile's own sign-in."""
+        if self.copilot_device_signed_in():
+            return {}
         tok = githubsignin_mod.token(self.signin_store)
         return githubsignin_mod.github_env(tok, self.cfg.gh_exe) if tok else {}
+
+    def copilot_device_signed_in(self) -> bool:
+        return bool(self.st.data.get("copilot_device_signin"))
+
+    def copilot_auth(self) -> str:
+        """Which sign-in Copilot uses here, for the status (B-93): its own device sign-in wins over the token."""
+        if self.copilot_device_signed_in():
+            return "device"
+        try:
+            return "token" if githubsignin_mod.token(self.signin_store) else "none"
+        except (OSError, ValueError, LookupError):
+            return "none"
 
     def consider(self, m: dict, ctx: Context) -> None:
         seq = m["seq"]
@@ -1473,6 +1490,8 @@ class Host:
             extra["peak_commit_mb"] = peak
         if code != 0 and getattr(run, "engine", "ghcp") == "ghcp":
             extra.update(self.engine_failure(task_id, run))
+        if code == 0 and getattr(run, "engine", "ghcp") == "ghcp":
+            self.copilot_worked_without_token()
         if code == 0:
             try:
                 ahead = cleanup.unpushed(Path(self.cfg.workers_root) / run.worker, self.cfg.git_exe)
@@ -1501,10 +1520,35 @@ class Host:
         """A Copilot sign-in that succeeded (the sign-in-copilot command) makes the engine usable again (B-89). A sign-in
         made by hand at the machine takes effect when the host restarts."""
         a = self.signins.current
+        if a is not None and a.tool == "copilot" and a.state == "done":
+            self.record_copilot_device_signin(getattr(a, "nonce", ""))
         if getattr(self, "ghcp_signed_out", False) and a is not None and a.tool == "copilot" and a.state == "done":
             self.ghcp_signed_out = False
             self._engines_cache = None
             self.log("engine-usable", engine="ghcp", reason="signed-in")
+
+    def record_copilot_device_signin(self, nonce: str) -> None:
+        """Once per successful sign-in-copilot: from now on Copilot uses its own sign-in here, and the host takes the
+        GitHub token's variables out of its environment (and so every worker's) at once (B-93)."""
+        if (self.st.data.get("copilot_device_signin") or {}).get("nonce") == nonce:
+            return
+        self.st.data["copilot_device_signin"] = {"nonce": nonce, "since": date.today().isoformat()}
+        self.st.save()
+        self.apply_github_env()
+        self.log("copilot-auth", auth="device")
+
+    def copilot_worked_without_token(self) -> None:
+        """A Copilot worker that finished with no GitHub token here signed in with Copilot's own sign-in: one made
+        when the host was built, or by hand (the DevBox, bus-dev 30763). Record it, so a token sent later is kept but
+        never takes over from it (B-93). With a token stored, a success proves nothing about a sign-in of its own."""
+        if self.copilot_device_signed_in():
+            return
+        try:
+            if githubsignin_mod.token(self.signin_store):
+                return
+        except (OSError, ValueError, LookupError):
+            return
+        self.record_copilot_device_signin("worker")
 
     def engine_failure(self, task_id: str, run) -> dict:
         """Why a Copilot worker failed, when Copilot itself says (enginefail; B-89). A sign-in failure makes the engine
@@ -1827,7 +1871,7 @@ class Host:
             store = self.signin_store
             expires = githubsignin_mod.expires(store)
             return {"github_token_since": githubsignin_mod.since(store), "github_token_expires": expires,
-                    "github_token_state": githubsignin_mod.state(expires, date.today())}
+                    "github_token_state": githubsignin_mod.state(expires, date.today()), "copilot_auth": self.copilot_auth()}
         except (OSError, ValueError, LookupError):
             return {}
 

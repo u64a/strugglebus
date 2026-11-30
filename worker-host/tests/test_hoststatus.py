@@ -348,7 +348,7 @@ def test_a_bus_that_does_not_know_the_newer_fields_still_gets_the_snapshot(pushi
 
 def test_a_400_without_newer_fields_is_still_a_refusal(pushing):
     h, pushes, logged, answer, clock = pushing
-    h.status_facts = lambda f=h.status_facts: replace(f(), signers=None, signers_total=None, limits=None)
+    h.status_facts = lambda f=h.status_facts: replace(f(), signers=None, signers_total=None, limits=None, copilot_auth=None)
     answer["code"] = 400
     h.push_status_if_due()
     assert logged == [("status-push-refused", {"status": 400})]
