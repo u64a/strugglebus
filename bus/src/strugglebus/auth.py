@@ -1103,6 +1103,15 @@ class AgentService:
             state=state, after_name=after_name, limit=limit, require_access=require_access,
         )
 
+    def list_managed_agents_with_creators(
+        self, *, state: str = "managed", after_name: str | None = None,
+        limit: int = 100, require_access: bool = True,
+    ) -> tuple[tuple[Agent, str | None, str | None], ...]:
+        """Use require_access=False only after protected local-admin authorization."""
+        return self.store.list_managed_agents_with_creators(
+            state=state, after_name=after_name, limit=limit, require_access=require_access,
+        )
+
     def get_managed_agent(self, agent_id: str, *, require_access: bool = True) -> Agent:
         return self.store.get_managed_agent(agent_id, require_access=require_access)
 

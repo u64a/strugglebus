@@ -180,6 +180,17 @@ _AGENT_SELECT = """
     FROM agents
 """
 
+# The same columns with who created each agent, null when there is no record.
+# Only agents.created_at is shared with the provenance table, so it is named.
+_AGENT_CREATOR_SELECT = """
+    SELECT agents.id, agents.name, agents.description, agents.host,
+           agents.created_at, agents.last_seen_at, agents.revoked_at,
+           agents.credential_epoch, agents.blocked_at,
+           p.creator_principal_type, p.creator_principal_id
+    FROM agents
+    LEFT JOIN agent_identity_provenance AS p ON p.agent_id = agents.id
+"""
+
 MAINTENANCE_SYSTEM_AGENT_ID = "00000000-0000-4000-8000-000000000018"
 HUMAN_OPERATOR_AGENT_ID = "00000000-0000-4000-8000-000000000019"
 HUMAN_CHANNEL = "humans"

@@ -409,6 +409,13 @@ class MobileManagedAgentResponse(StrictModel):
     actions: list[MobileAdminActionOption]
 
 
+class MobileManagedAgentWithCreatorResponse(MobileManagedAgentResponse):
+    """An agent as the operator sees it: who created it, both null when no record says."""
+
+    creator_principal_type: str | None
+    creator_principal_id: str | None
+
+
 class MobileManagedDeviceResponse(StrictModel):
     id: str
     label: str

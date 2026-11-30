@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import sqlite3
 import uuid
+from contextlib import contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime
 
@@ -791,6 +792,117 @@ def test_device_lists_agents_with_the_actions_their_state_allows(surface) -> Non
     assert client.get(
         "/api/mobile/admin/agents", params={"state": "nonsense"}, headers=_auth(secret)
     ).status_code == 422
+
+
+CREATORS = "/api/mobile/admin/agents"
+
+
+def _agent_row(store, name: str, *, spn: bool) -> str:
+    """An agent written straight to the table: one a service principal made, or one with no record."""
+
+    agent_id = str(uuid.uuid4())
+    now = datetime.now(UTC).isoformat().replace("+00:00", "Z")
+    with sqlite3.connect(store.database_path) as connection:
+        connection.execute(
+            "INSERT INTO agents (id, name, created_at) VALUES (?, ?, ?)",
+            (agent_id, name, now),
+        )
+        if spn:
+            # Foreign keys are off on this connection, so the record needs no package behind it.
+            connection.execute(
+                "INSERT INTO agent_identity_provenance (agent_id, creation_method, "
+                "creator_principal_type, creator_principal_id, originating_request_id, "
+                "originating_enrollment_id, originating_issuance_request_id, created_at) "
+                "VALUES (?, 'spn-enrollment', 'spn', 'spn-made-up', 'req-1', 'enr-1', 'iss-1', ?)",
+                (agent_id, now),
+            )
+    return agent_id
+
+
+def _creators(client, secret, grant, **params):
+    return client.post(CREATORS, json={"grant_secret": grant}, params=params, headers=_auth(secret))
+
+
+def test_an_operator_reads_who_created_each_agent(surface) -> None:
+    client, secret, agents, store = surface
+    _enabled_agent(agents, "operator-made-agent")
+    _agent_row(store, "spn-made-agent", spn=True)
+    _agent_row(store, "unrecorded-agent", spn=False)
+    grant = _grant(client, secret)
+
+    response = _creators(client, secret, grant, state="all")
+    assert response.status_code == 200, response.text
+    assert response.headers["cache-control"] == "no-store"
+    rows = {row["name"]: row for row in response.json()}
+    creators = {
+        name: (rows[name]["creator_principal_type"], rows[name]["creator_principal_id"])
+        for name in ("operator-made-agent", "spn-made-agent", "unrecorded-agent")
+    }
+    assert creators == {
+        "operator-made-agent": ("local-admin", "local-service"),
+        "spn-made-agent": ("spn", "spn-made-up"),
+        "unrecorded-agent": (None, None),
+    }
+
+    # Everything else is the GET's answer, field for field.
+    listed = client.get(CREATORS, params={"state": "all"}, headers=_auth(secret)).json()
+    assert [
+        {key: value for key, value in row.items() if not key.startswith("creator_")}
+        for row in response.json()
+    ] == listed
+
+
+def test_a_device_without_the_grant_never_sees_who_created_an_agent(surface) -> None:
+    client, secret, agents, store = surface
+    _enabled_agent(agents, "operator-made-agent")
+    _agent_row(store, "spn-made-agent", spn=True)
+    grant = _grant(client, secret)
+
+    listed = client.get(CREATORS, params={"state": "all"}, headers=_auth(secret))
+    assert listed.status_code == 200
+    assert listed.json() and all(
+        not any(key.startswith("creator_") for key in row) for row in listed.json()
+    )
+
+    assert _creators(client, secret, "wrong").status_code == 401
+    assert client.post(CREATORS, json={}, headers=_auth(secret)).status_code == 422
+    assert client.post(CREATORS, json={"grant_secret": grant}).status_code == 401
+    # A write grant has no time limit; one that has ended is a revoked one.
+    with sqlite3.connect(store.database_path) as connection:
+        connection.execute(
+            "UPDATE mobile_write_grants SET status = 'revoked', revoked_at = ?, "
+            "revocation_reason = 'test revocation' WHERE device_id = 'dev-1' AND status = 'active'",
+            (datetime.now(UTC).isoformat().replace("+00:00", "Z"),),
+        )
+    assert _creators(client, secret, grant).status_code == 401
+
+
+def test_who_created_each_agent_takes_one_query_however_many_agents(surface, monkeypatch) -> None:
+    client, secret, agents, store = surface
+    grant = _grant(client, secret)
+    statements: list[str] = []
+    original = store._connection
+
+    @contextmanager
+    def traced_connection():
+        with original() as connection:
+            connection.set_trace_callback(statements.append)
+            yield connection
+
+    monkeypatch.setattr(store, "_connection", traced_connection)
+
+    def roster_reads(count: int) -> int:
+        for index in range(count):
+            _enabled_agent(agents, f"counted-agent-{len(statements)}-{index}")
+            _agent_row(store, f"counted-spn-{len(statements)}-{index}", spn=index % 2 == 0)
+        statements.clear()
+        response = _creators(client, secret, grant, state="all")
+        assert response.status_code == 200, response.text
+        return sum(
+            "FROM agents" in sql or "agent_identity_provenance" in sql for sql in statements
+        )
+
+    assert roster_reads(1) == roster_reads(10) == 1
 
 
 def test_device_blocks_unblocks_and_retires_an_agent(surface) -> None:
