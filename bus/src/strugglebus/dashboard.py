@@ -679,6 +679,7 @@ def render_operator(
     *,
     generated_at: datetime | None = None,
     active: str = "agents",
+    refresh_seconds: int | None = None,
 ) -> str:
     return _page(
         title=title, active=active,
@@ -688,6 +689,7 @@ def render_operator(
         ),
         body=body,
         server_info=server_info, generated_at=generated_at,
+        refresh_seconds=refresh_seconds,
     )
 
 

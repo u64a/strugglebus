@@ -557,6 +557,28 @@ def test_console_button_turns_automatic_updates_off_and_on(selfhosted):
     assert switch.read_bytes() == b"on\n"
 
 
+def test_self_hosted_page_starts_with_where_the_bus_stands(selfhosted):
+    client, status, _switch = selfhosted
+    login(client)
+    page = client.get("/operator/updates").text
+    summary = page[page.index("Where this bus stands"):page.index("<h2>Automatic updates</h2>")]
+    assert f"<p>This bus is on version {__version__}.</p>" in summary
+    assert "<p>It has not checked for a newer version yet.</p>" in summary
+    assert "<p>Automatic updates are on: the bus machine checks once a day" in summary
+    status.write_text(json.dumps({
+        "checked_at": 1796009580, "result": "invalid", "latest_version": "9.9.9",
+    }), encoding="utf-8")
+    page = client.get("/operator/updates").text
+    assert (
+        "It last checked at 03:33 UTC on 30 Nov 2026: the newest release did not pass "
+        "its checks; nothing was installed." in page
+    )
+    assert "The newest release it found is version 9.9.9." in page
+    assert "Update now" not in page and "<script" not in page
+    client.post(TOGGLE_PATH, data={"csrf": csrf(client.get("/operator/updates")), "enabled": "false"}, headers=ORIGIN)
+    assert "Automatic updates are off: nothing is checked or installed." in client.get("/operator/updates").text
+
+
 def test_switch_needs_a_signed_in_operator_and_a_valid_form(selfhosted):
     client, _status, switch = selfhosted
     anonymous = client.post(TOGGLE_PATH, data={"csrf": "x", "enabled": "false"}, headers=ORIGIN)

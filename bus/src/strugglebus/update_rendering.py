@@ -6,8 +6,11 @@ from datetime import UTC, datetime, timedelta
 from html import escape
 from typing import TYPE_CHECKING
 
+from strugglebus import __version__
 from strugglebus.operator_lifecycle_rendering import disclosure, facts, hidden, panel
-from strugglebus.maintenance_types import MaintenanceStatus
+from strugglebus.maintenance_types import (
+    DEFAULT_TIMEZONE, MaintenanceAttempt, MaintenancePolicy, MaintenanceStatus, _zone,
+)
 from strugglebus.update_types import (
     ERROR_MESSAGES, UPDATE_REPOSITORY, UpdateCandidate, UpdateObservation, UpdateStatus,
 )
@@ -92,79 +95,345 @@ MAINTENANCE_MESSAGES = {
 }
 
 
-def maintenance_status(value: MaintenanceStatus) -> str:
+def _policy_facts(value: MaintenanceStatus) -> str:
     policy = value.policy
-    body = panel(
-        "Automatic maintenance",
-        facts({
-            "Automatic updates": "Enabled" if policy.enabled else "Paused",
-            "Daily window": f"{policy.hour:02d}:{policy.minute:02d} {policy.timezone}",
-            "Window length": f"{policy.window_minutes} minutes",
-            "Advance notice": f"{policy.notice_seconds // 60} minutes in #announce",
-            "Next window": _time(value.next_window),
-            "Current application version": value.current_version,
-        }),
-        description=(
-            "At most one automatic attempt is made in each daily window. A failed attempt "
-            "waits for the next window and preserves evidence for protected recovery."
-        ),
+    return facts({
+        "Automatic updates": "Enabled" if policy.enabled else "Paused",
+        "Daily window": f"{policy.hour:02d}:{policy.minute:02d} {policy.timezone}",
+        "Window length": f"{policy.window_minutes} minutes",
+        "Advance notice": f"{policy.notice_seconds // 60} minutes in #announce",
+        "Next window": _time(value.next_window),
+        "Current application version": value.current_version,
+    }) + (
+        "<p>At most one automatic update is tried in each daily window. If one fails, "
+        "the bus waits for the next window and keeps what is needed to recover.</p>"
     )
-    if value.attempt is not None:
-        attempt = value.attempt
-        body += panel(
-            "Last maintenance attempt",
-            facts({
-                "Operation ID": attempt.operation_id,
-                "Mode": attempt.mode,
-                "Phase": attempt.phase,
-                "Deciding identity": attempt.actor_id,
-                "Candidate version": attempt.candidate_version or "None",
-                "Started": _time(attempt.started_at),
-                "Finished": _time(attempt.finished_at),
-                "Failure code": attempt.error or "None",
-                **_what_went_wrong(MAINTENANCE_MESSAGES, attempt.error),
-            }),
-        )
-    return body
+
+
+def _attempt_facts(attempt: MaintenanceAttempt) -> str:
+    return facts({
+        "Operation ID": attempt.operation_id,
+        "Mode": attempt.mode,
+        "Phase": attempt.phase,
+        "Deciding identity": attempt.actor_id,
+        "Candidate version": attempt.candidate_version or "None",
+        "Started": _time(attempt.started_at),
+        "Finished": _time(attempt.finished_at),
+        "Failure code": attempt.error or "None",
+        **_what_went_wrong(MAINTENANCE_MESSAGES, attempt.error),
+    })
+
+
+def maintenance_status(value: MaintenanceStatus) -> str:
+    """The supervisor's record of the last attempt, for the technical fold.
+
+    Its schedule facts are shown with the schedule form instead.
+    """
+    if value.attempt is None:
+        return ""
+    return panel("Last maintenance attempt", _attempt_facts(value.attempt))
+
+
+def _password(identifier: str) -> str:
+    return (
+        f'<div class="field"><label for="{identifier}">Operator password</label>'
+        f'<input id="{identifier}" name="password" type="password" '
+        'autocomplete="current-password" maxlength="1024" required></div>'
+    )
 
 
 def maintenance_controls(value: MaintenanceStatus, csrf: str) -> str:
+    """The schedule and pause forms, each with its own password box, in their own fold."""
     policy = value.policy
     toggle = "false" if policy.enabled else "true"
     toggle_label = "Pause automatic updates" if policy.enabled else "Resume automatic updates"
-    return panel(
-        "Maintenance controls",
-        (
-            "<p>Every change requires your current operator password. Pausing automatic "
-            "updates does not disable manual updates.</p>"
-            f'<form method="post" action="{ROOT}/maintenance/toggle" class="form-stack">'
-            f'{hidden("csrf", csrf)}{hidden("enabled", toggle)}'
-            '<div class="field"><label for="maintenance-toggle-password">Operator password</label>'
-            '<input id="maintenance-toggle-password" name="password" type="password" '
-            'autocomplete="current-password" maxlength="1024" required></div>'
-            f'<div class="form-actions"><button type="submit">{toggle_label}</button></div></form>'
-            f'<form method="post" action="{ROOT}/maintenance/schedule" class="form-stack">'
-            f'{hidden("csrf", csrf)}'
-            '<div class="field"><label for="maintenance-hour">Brisbane hour (0-23)</label>'
-            f'<input id="maintenance-hour" name="hour" type="number" min="0" max="23" '
-            f'value="{policy.hour}" required></div>'
-            '<div class="field"><label for="maintenance-minute">Minute (0-59)</label>'
-            f'<input id="maintenance-minute" name="minute" type="number" min="0" max="59" '
-            f'value="{policy.minute}" required></div>'
-            '<div class="field"><label for="maintenance-schedule-password">Operator password</label>'
-            '<input id="maintenance-schedule-password" name="password" type="password" '
-            'autocomplete="current-password" maxlength="1024" required></div>'
-            '<div class="form-actions"><button type="submit">Change daily window</button></div></form>'
-            f'<form method="post" action="{ROOT}/maintenance/install" class="form-stack">'
-            f'{hidden("csrf", csrf)}'
-            "<p>Manual update checks, verifies and installs the latest eligible release now. "
-            "It posts the same five-minute #announce notice before stopping the service.</p>"
-            '<div class="field"><label for="maintenance-install-password">Operator password</label>'
-            '<input id="maintenance-install-password" name="password" type="password" '
-            'autocomplete="current-password" maxlength="1024" required></div>'
-            '<div class="form-actions"><button type="submit">Update now</button></div></form>'
-        ),
+    return disclosure(
+        "Change the schedule or pause automatic updates",
+        _policy_facts(value)
+        + "<p>Every change asks for your operator password again. Pausing automatic "
+        "updates does not stop you updating by hand.</p>"
+        f'<form method="post" action="{ROOT}/maintenance/toggle" class="form-stack">'
+        f'{hidden("csrf", csrf)}{hidden("enabled", toggle)}'
+        + _password("maintenance-toggle-password")
+        + f'<div class="form-actions"><button type="submit">{toggle_label}</button></div></form>'
+        f'<form method="post" action="{ROOT}/maintenance/schedule" class="form-stack">'
+        f'{hidden("csrf", csrf)}'
+        '<div class="field"><label for="maintenance-hour">Brisbane hour (0-23)</label>'
+        f'<input id="maintenance-hour" name="hour" type="number" min="0" max="23" '
+        f'value="{policy.hour}" required></div>'
+        '<div class="field"><label for="maintenance-minute">Minute (0-59)</label>'
+        f'<input id="maintenance-minute" name="minute" type="number" min="0" max="59" '
+        f'value="{policy.minute}" required></div>'
+        + _password("maintenance-schedule-password")
+        + '<div class="form-actions"><button type="submit">Change daily window</button></div></form>',
     )
+
+
+INSTALL_PATH = ROOT + "/maintenance/install"
+PROGRESS_REFRESH_SECONDS = 10
+_RUNNING = frozenset({"accepted", "running"})
+_LOOK_FIRST = "Do not try again until whoever runs the bus machine has looked at it."
+WHAT_TO_DO = {
+    "busy": "Wait for that update to finish.",
+    "no_candidate": "There is nothing to do.",
+    "installation_failed": _LOOK_FIRST,
+    "state_corrupt": _LOOK_FIRST,
+    "paused": "",
+    "outside_window": "You can still update by hand with Update now.",
+}
+_TRY_AGAIN = "Look at the Updates page, then try Update now again if you still want to update."
+
+
+def progress_path(operation_id: str) -> str:
+    return ROOT + "/maintenance/attempts/" + escape(operation_id, quote=True)
+
+
+def _brisbane(value: int) -> datetime:
+    return datetime.fromtimestamp(value, _zone(DEFAULT_TIMEZONE))
+
+
+def _clock(value: int) -> str:
+    return _brisbane(value).strftime("%H:%M")
+
+
+def _day(value: int) -> str:
+    moment = _brisbane(value)
+    return f"{moment:%H:%M} on {moment.day} {moment:%b %Y}"
+
+
+def failure_sentence(code: str) -> str:
+    """What went wrong and what to do, with the code beside it."""
+    message = MAINTENANCE_MESSAGES.get(code, "The update stopped for a reason the bus does not explain.")
+    advice = WHAT_TO_DO.get(code, _TRY_AGAIN)
+    words = " ".join(part for part in (message, advice) if part)
+    return f"{escape(words)} (code: <code>{escape(code)}</code>)"
+
+
+def _to(attempt: MaintenanceAttempt) -> str:
+    version = attempt.candidate_version
+    return f" to version {escape(version)}" if version else ""
+
+
+def _attempt_sentence(attempt: MaintenanceAttempt) -> str:
+    link = f'<a href="{progress_path(attempt.operation_id)}">'
+    if attempt.phase in _RUNNING:
+        return (
+            f"<strong>An update{_to(attempt)} is under way.</strong> It started at "
+            f"{_clock(attempt.started_at)} (Brisbane time). {link}See how it is going</a>."
+        )
+    finished = _day(attempt.finished_at or attempt.started_at)
+    if attempt.phase == "failed":
+        return (
+            f"<strong>The last update{_to(attempt)}, at {finished} (Brisbane time), did not "
+            f"finish.</strong> {failure_sentence(attempt.error or 'internal_error')} "
+            f"{link}What happened</a>."
+        )
+    if attempt.candidate_version is None:
+        return f"The last update, at {finished} (Brisbane time), found nothing newer to install."
+    return f"The last update{_to(attempt)} finished at {finished} (Brisbane time). {link}How it went</a>."
+
+
+def _newer_sentence(worker: UpdateStatus | None) -> str | None:
+    if worker is None:
+        return None
+    observation = worker.observation
+    if observation is None:
+        return "It has not checked for a newer version yet."
+    discovery = observation.discovery
+    if discovery.candidate is not None:
+        return f"<strong>Version {escape(discovery.candidate.version)} is available.</strong>"
+    if discovery.blocked_version is not None:
+        return (
+            f"Version {escape(discovery.blocked_version)} has been published, but it did not "
+            "pass its checks, so it will not be installed."
+        )
+    return (
+        "It is up to date: no newer version was found when it last checked, at "
+        f"{_day(observation.checked_at)} (Brisbane time)."
+    )
+
+
+def _automatic_sentence(maintenance: MaintenanceStatus | None, error: str | None) -> str:
+    if error is not None:
+        return f"The part of the bus that installs updates could not be reached. {failure_sentence(error)}"
+    if maintenance is None:
+        return "This bus is not set up to install updates by itself, so it has no Update now button."
+    if not maintenance.policy.enabled:
+        return "Automatic updates are paused. You can still update by hand with Update now."
+    return (
+        "Automatic updates are on. The next window is at "
+        f"{_day(maintenance.next_window)} (Brisbane time)."
+    )
+
+
+def _sentences(
+    worker: UpdateStatus | None, maintenance: MaintenanceStatus | None, error: str | None,
+) -> list[str]:
+    attempt = maintenance.attempt if maintenance is not None else None
+    said = [] if attempt is None else [_attempt_sentence(attempt)]
+    urgent = attempt is not None and attempt.phase != "succeeded"
+    newer = _newer_sentence(worker)
+    return [
+        *(said if urgent else []),
+        f"This bus is on version {escape(__version__)}.",
+        *([newer] if newer else []),
+        _automatic_sentence(maintenance, error),
+        *([] if urgent else said),
+    ]
+
+
+def summary(
+    worker: UpdateStatus | None, maintenance: MaintenanceStatus | None, error: str | None,
+) -> str:
+    """Where the bus stands, in sentences, with anything under way or failed first."""
+    if worker is None and maintenance is None and error is None:
+        return panel("Where this bus stands", (
+            f"<p>This bus is on version {escape(__version__)}.</p>"
+            "<p>Updates are not set up on this bus. Whoever runs the server turns them "
+            "on as a separate setup step.</p>"
+        ))
+    body = "".join(f"<p>{sentence}</p>" for sentence in _sentences(worker, maintenance, error))
+    if maintenance is not None and (maintenance.attempt is None or maintenance.attempt.phase not in _RUNNING):
+        body += f'<p><a class="button" href="{INSTALL_PATH}">Update now</a></p>'
+    return panel("Where this bus stands", body)
+
+
+def install_confirm(value: MaintenanceStatus, csrf: str) -> str:
+    attempt = value.attempt
+    if attempt is not None and attempt.phase in _RUNNING:
+        return panel("Update now", (
+            "<p>An update is already under way. "
+            f'<a href="{progress_path(attempt.operation_id)}">See how it is going</a>.</p>'
+        ))
+    minutes = value.policy.notice_seconds // 60
+    return panel("Update now", (
+        f"<p>The bus posts a notice in #announce, waits {minutes} minutes so people can "
+        "finish what they are doing, then installs the newest release.</p>"
+        "<p>While it installs, the bus stops for about a minute and then starts again "
+        "on the new version.</p>"
+        f'<form method="post" action="{INSTALL_PATH}" class="form-stack">'
+        f'{hidden("csrf", csrf)}' + _password("maintenance-install-password")
+        + '<div class="form-actions"><button type="submit">Update now</button></div></form>'
+        f'<p><a href="{ROOT}">Cancel</a></p>'
+    ))
+
+
+def _current_step(attempt: MaintenanceAttempt, install_at: int, now: int) -> int:
+    """Which of the five steps the attempt is on; 5 when all are done."""
+    if attempt.phase == "succeeded":
+        return 5
+    if attempt.candidate_version is None:
+        return 0
+    if (attempt.finished_at or now) < install_at:
+        return 2
+    return 3
+
+
+def _left(seconds: int) -> str:
+    if seconds < 60:
+        return "less than a minute"
+    minutes = -(-seconds // 60)
+    return f"about {minutes} minutes"
+
+
+def _label(index: int, current: int, failed: bool) -> str:
+    if index < current:
+        return "Done"
+    if index == current:
+        return "Stopped here" if failed else "Now"
+    return "Not done" if failed else "Next"
+
+
+def _steps(attempt: MaintenanceAttempt, policy: MaintenancePolicy, now: int) -> str:
+    install_at = attempt.started_at + policy.notice_seconds
+    current = _current_step(attempt, install_at, now)
+    wait = f"Wait {policy.notice_seconds // 60} minutes after the notice so people can finish."
+    if current == 2 and attempt.phase in _RUNNING:
+        wait += (
+            f" Installing starts at {_clock(install_at)} at the earliest, "
+            f"{_left(install_at - now)} from now."
+        )
+    steps = (
+        "Find and check the newest release.",
+        "Post the notice in #announce.",
+        wait,
+        "Install it. The bus stops for about a minute while it does.",
+        f"Back on version {attempt.candidate_version or 'the new version'}.",
+    )
+    failed = attempt.phase == "failed"
+    items = "".join(
+        f"<li><strong>{_label(index, current, failed)}:</strong> {escape(text)}</li>"
+        for index, text in enumerate(steps)
+    )
+    return f"<ol>{items}</ol>"
+
+
+RESTART_NOTE = (
+    f"<p>This page reloads itself every {PROGRESS_REFRESH_SECONDS} seconds until the "
+    "update finishes.</p>"
+    "<p><strong>When installing starts, the bus stops for about a minute and this "
+    "page cannot reload itself.</strong> Your browser shows an error page instead. "
+    "Wait about a minute, then reload it. The restart signs you out, so you will be "
+    "asked to sign in again; then open Updates to see how it ended.</p>"
+)
+
+
+def _outcome(attempt: MaintenanceAttempt, policy: MaintenancePolicy, now: int) -> str:
+    if attempt.phase in _RUNNING:
+        return _steps(attempt, policy, now) + RESTART_NOTE
+    finished = _day(attempt.finished_at or attempt.started_at)
+    if attempt.phase == "failed":
+        return _steps(attempt, policy, now) + (
+            f'<p role="alert"><strong>The update stopped at {finished} (Brisbane time).</strong> '
+            f"{failure_sentence(attempt.error or 'internal_error')}</p>"
+        )
+    if attempt.candidate_version is None:
+        return (
+            f"<p>Finished at {finished} (Brisbane time). No newer version was found, "
+            "so nothing was installed.</p>"
+        )
+    return _steps(attempt, policy, now) + (
+        f"<p>Finished at {finished} (Brisbane time). This bus is now on version "
+        f"{escape(attempt.candidate_version)}.</p>"
+    )
+
+
+def _heading(attempt: MaintenanceAttempt) -> str:
+    verb = "accepted" if attempt.mode == "manual" else "started"
+    heading = f"Update{_to(attempt)} {verb} at {_clock(attempt.started_at)}"
+    lead = f'<p role="status"><strong>{heading}</strong> (Brisbane time).'
+    if attempt.candidate_version is None and attempt.phase in _RUNNING:
+        lead += " The bus is finding the newest release; its version shows here once it has been checked."
+    return lead + "</p>"
+
+
+def progress(value: MaintenanceStatus, operation_id: str, now: int) -> tuple[str, bool]:
+    """The progress of one update, and whether the page should keep reloading itself."""
+    attempt = value.attempt
+    if attempt is None or attempt.operation_id != operation_id:
+        return panel("This is not the latest update", (
+            "<p>The bus keeps a record of its most recent update only. This one has been "
+            f'replaced by a later one, or the bus has no record of it. <a href="{ROOT}">The '
+            "Updates page</a> shows the latest.</p>"
+        )), False
+    body = (
+        _heading(attempt) + _outcome(attempt, value.policy, now)
+        + disclosure("Technical details", _attempt_facts(attempt))
+    )
+    return panel("Update progress", body), attempt.phase in _RUNNING
+
+
+def technical(
+    worker: UpdateStatus | None, maintenance: MaintenanceStatus | None, error: str | None,
+    csrf: str,
+) -> str:
+    """Every internal fact the page used to show at full weight, folded."""
+    body = disabled() if worker is None else status(worker) + refresh(ROOT) + controls(worker, csrf)
+    if error is not None:
+        body += maintenance_failure(error)
+    else:
+        body += maintenance_disabled() if maintenance is None else maintenance_status(maintenance)
+    return disclosure("Technical details", body)
 
 
 def failure(message: str, path: str | None) -> str:

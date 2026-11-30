@@ -17,7 +17,7 @@ from strugglebus.config import AppConfig
 from strugglebus.dashboard import dashboard_headers
 from strugglebus.errors import DomainValidationError
 from strugglebus.maintenance_client import MaintenanceClient
-from strugglebus.maintenance_types import MaintenanceError
+from strugglebus.maintenance_types import MaintenanceError, MaintenanceStatus
 from strugglebus.operator_auth import OperatorCapacityError, OperatorContext, OperatorFormError
 from strugglebus.operator_web import (
     _query, authority_for, context_for, operator_form, operator_page,
@@ -137,10 +137,14 @@ def _console(request: Request) -> UpdateConsole:
     return console
 
 
-def _page(request: Request, title: str, body: str, *, code: int = 200) -> Response:
+def _page(
+    request: Request, title: str, body: str, *, code: int = 200,
+    refresh_seconds: int | None = None,
+) -> Response:
     context_for(request)
     return operator_page(
         title, body + ui.navigation(), code=code, request=request, active="updates",
+        refresh_seconds=refresh_seconds,
     )
 
 
@@ -191,36 +195,60 @@ def _require_review_status(review: UpdateReview, status: UpdateStatus) -> None:
 
 async def updates_view(request: Request) -> Response:
     console = _console(request)
-    body = ""
     if await asyncio.to_thread(console.selfhost.available):
         # A self-hosted install has one control: its updater's on/off switch.
         body = await asyncio.to_thread(
             selfhost_updates.render, console.selfhost, context_for(request).csrf_token,
         )
         return _page(request, "Updates", body)
-    if console.client is None:
-        body += ui.disabled()
-        status = None
-    else:
+    status = None
+    if console.client is not None:
         try:
             status = await console.client.status()
         except UpdateError as error:
             return _failure(request, error)
-        body += ui.status(status) + ui.refresh(ROOT) + ui.controls(
-            status, context_for(request).csrf_token,
-        )
-    context = context_for(request)
-    if console.maintenance is None:
-        body += ui.maintenance_disabled()
-    else:
-        try:
-            maintenance = await console.maintenance.status()
-        except MaintenanceError as error:
-            body += ui.maintenance_failure(error.code)
-        else:
-            body += ui.maintenance_status(maintenance)
-            body += ui.maintenance_controls(maintenance, context.csrf_token)
+    maintenance, failed = await _maintenance_status(console)
+    csrf = context_for(request).csrf_token
+    body = ui.summary(status, maintenance, failed)
+    if maintenance is not None:
+        body += ui.maintenance_controls(maintenance, csrf)
+    body += ui.technical(status, maintenance, failed, csrf)
     return _page(request, "Updates", body)
+
+
+async def _maintenance_status(console: UpdateConsole) -> tuple[MaintenanceStatus | None, str | None]:
+    """The supervisor's status, or the code it failed with; neither when it is not set up."""
+    if console.maintenance is None:
+        return None, None
+    try:
+        return await console.maintenance.status(), None
+    except MaintenanceError as error:
+        return None, error.code
+
+
+async def maintenance_install_view(request: Request) -> Response:
+    """Ask for the password before an update now, saying what will happen."""
+    console = _console(request)
+    try:
+        status = await console.require_maintenance().status()
+    except MaintenanceError as error:
+        return _maintenance_failure(request, error)
+    return _page(request, "Update now", ui.install_confirm(status, context_for(request).csrf_token))
+
+
+async def maintenance_progress_view(request: Request) -> Response:
+    """One update's progress; reloads itself until it has finished or failed."""
+    console = _console(request)
+    operation_id = _identifier(request.path_params["operation_id"])
+    try:
+        status = await console.require_maintenance().status()
+    except MaintenanceError as error:
+        return _maintenance_failure(request, error)
+    body, running = ui.progress(status, operation_id, int(console._wall_clock()))
+    return _page(
+        request, "Update progress", body,
+        refresh_seconds=ui.PROGRESS_REFRESH_SECONDS if running else None,
+    )
 
 
 async def automatic_toggle_submit(request: Request) -> Response:
@@ -327,7 +355,9 @@ async def maintenance_install_submit(request: Request) -> Response:
             raise MaintenanceError("unknown_outcome")
     except MaintenanceError as error:
         return _maintenance_failure(request, error)
-    return RedirectResponse(ROOT, status_code=303, headers=dashboard_headers())
+    return RedirectResponse(
+        ui.progress_path(operation_id), status_code=303, headers=dashboard_headers(),
+    )
 
 
 async def check_submit(request: Request) -> Response:
@@ -417,7 +447,9 @@ def add_update_routes(router: APIRouter) -> None:
         ("/automatic", automatic_toggle_submit, ["POST"]),
         ("/maintenance/toggle", maintenance_toggle_submit, ["POST"]),
         ("/maintenance/schedule", maintenance_schedule_submit, ["POST"]),
+        ("/maintenance/install", maintenance_install_view, ["GET"]),
         ("/maintenance/install", maintenance_install_submit, ["POST"]),
+        ("/maintenance/attempts/{operation_id}", maintenance_progress_view, ["GET"]),
     ):
         router.add_api_route(ROOT + path, _handled(endpoint), methods=methods, include_in_schema=False)
 
