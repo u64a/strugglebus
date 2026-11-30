@@ -39,6 +39,18 @@ VECTORS = {
     "batch-free-text.json": (batch([ev(1, "task-refused", reason="refused: disk full on D:")]), "bad-value"),
     "batch-wrong-agent.json": (batch([ev(1, "started")], agent="host-other-host"), "wrong-agent"),
     "batch-21-events.json": (batch([ev(n, "pressure") for n in range(1, 22)]), "too-many-events"),
+    # B-82 (bus PR 158): two refusals in one batch, the second at the shared bound 2^53 - 1; and the fallback with no
+    # command_seq at all (left out, never null: a null event field is bad-value).
+    "batch-command-refused.json": (batch([
+        {"id": "00000000-0000-4000-8000-000000000001", "type": "command-refused", "at": "2026-11-30T04:01:00Z",
+         "command_seq": 2000001, "reason": "bad-signature"},
+        {"id": "00000000-0000-4000-8000-000000000002", "type": "command-refused", "at": "2026-11-30T05:01:00Z",
+         "command_seq": 2 ** 53 - 1, "reason": "bad-signature"}]), None),
+    "batch-command-refused-no-seq.json": (batch([
+        {"id": "00000000-0000-4000-8000-000000000001", "type": "command-refused", "at": "2026-11-30T04:01:00Z",
+         "reason": "bad-signature"},
+        {"id": "00000000-0000-4000-8000-000000000002", "type": "command-refused", "at": "2026-11-30T05:01:00Z",
+         "reason": "bad-signature"}]), None),
 }
 
 
@@ -72,8 +84,8 @@ def test_the_reference_check_gives_each_vector_its_expected_answer(name):
 
 def test_every_type_and_field_is_in_the_fixed_lists():
     # 22 agreed in 1b, plus section 4a's 4 device-code sign-in types and claude-token-stored, plus the machine's
-    # engine updater's tool-updated and tool-update-failed (#humans 29444).
-    assert len(hostevents.TYPES) == 29
+    # engine updater's tool-updated and tool-update-failed (#humans 29444), plus command-refused (#humans 30190).
+    assert len(hostevents.TYPES) == 30
     assert all(f in hostevents.FIELDS for fields in hostevents.TYPES.values() for f in fields)
 
 
@@ -186,3 +198,38 @@ def test_an_error_line_becomes_a_fatal_with_the_type_only(tmp_path):
         log.error("fatal", e)
     (event,) = log.events.load()
     assert event["type"] == "fatal" and event["error"] == "KeyError" and "secret" not in json.dumps(event)
+
+
+# --- command-refused: one event per refused signed command (u64-security 30190, prox-manager 30189/30191) -------------
+
+def test_two_refusals_before_one_push_are_two_events_in_order_and_a_retry_keeps_their_ids(tmp_path):
+    q = hostevents.Queue(tmp_path)
+    tap = hostevents.Tap(q)
+    tap.on_log("command-refused", {"seq": 30068, "reason": "bad-signature", "verb": "-", "nonce": "-"})
+    tap.on_log("command-refused", {"seq": 30071, "reason": "bad-signature", "verb": "-", "nonce": "-"})
+    batch = q.first("host-surface-host")
+    assert [(e["type"], e["command_seq"], e["reason"]) for e in batch] == [
+        ("command-refused", 30068, "bad-signature"), ("command-refused", 30071, "bad-signature")]
+    assert hostevents.validate_batch(hostevents.body("host-surface-host", batch), "host-surface-host") is None
+    again = q.first("host-surface-host")                  # not acknowledged, so offered again: the very same events
+    assert [e["id"] for e in again] == [e["id"] for e in batch]
+    q.remove({e["id"] for e in batch})
+    assert q.first("host-surface-host") == []
+
+
+def test_a_command_for_another_host_is_no_event():
+    assert hostevents.Tap(hostevents.Queue.__new__(hostevents.Queue))._event(
+        "command-refused", {"seq": 5, "reason": "not-this-host"}) is None
+
+
+@pytest.mark.parametrize("value, ok", [(1, True), (30068, True), (2_000_000, True), (2 ** 53 - 1, True),
+                                       (0, False), (-1, False), (2 ** 53, False), ("30068", False), (True, False)])
+def test_a_command_seq_is_a_bus_seq_with_no_small_cap(value, ok):
+    assert hostevents.value_ok("command_seq", value) is ok
+
+
+def test_a_seq_beyond_the_bound_still_sends_the_refusal_never_drops_it():
+    """prox-manager 30200: a valid bus seq beyond what the host can send must not lose the refusal itself."""
+    event = hostevents.Tap(hostevents.Queue.__new__(hostevents.Queue))._event(
+        "command-refused", {"seq": hostevents.SEQ_MAX + 1, "reason": "bad-signature"})
+    assert event["type"] == "command-refused" and event["reason"] == "bad-signature" and "command_seq" not in event

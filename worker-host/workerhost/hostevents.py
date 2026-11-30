@@ -36,8 +36,10 @@ KINDS = {
     "tool-version": re.compile(r"[0-9]+(?:\.[0-9]+){1,3}(?:-[0-9A-Za-z.]+)?"),  # an agent program's own version
 }
 SHORT = 64
+SEQ_MAX = 2 ** 53 - 1   # command_seq's bound, the same on the bus
 FIELDS = {"version": "version", "previous": "version", "reason": "code", "code": "code", "step": "code",
-          "error": "type-name", "exit_code": "int", "attempt": "int", "tool_version": "tool-version"}
+          "error": "type-name", "exit_code": "int", "attempt": "int", "tool_version": "tool-version",
+          "command_seq": "seq"}
 
 # type -> the fields it may carry (all optional). The order here is the contract's.
 TYPES = {
@@ -75,6 +77,9 @@ TYPES = {
     # old one was put back (u64-security alerts on it, #humans 29444).
     "tool-updated": ("code", "tool_version"),
     "tool-update-failed": ("code", "reason"),
+    # A signed command this host refused (u64-security 30190): one event per refusal, so none is lost between two
+    # status pushes. command_seq is the bus seq of the message that carried it, set by the bus, never by the sender.
+    "command-refused": ("command_seq", "reason"),
 }
 # Dropped last when the queue is full: what an operator most needs to see afterwards.
 KEEP_LONGEST = frozenset({"update-failed", "update-rolled-back", "fatal", "restarted-after-crash",
@@ -92,6 +97,9 @@ def value_ok(name: str, value) -> bool:
     kind = FIELDS.get(name)
     if kind == "int":
         return type(value) is int and -1_000_000 <= value <= 1_000_000
+    if kind == "seq":  # a bus seq: no small cap. The largest integer every JSON reader holds exactly (2^53 - 1), the
+        # bound the bus shares (prox-manager 30200). Beyond it the event is still sent, without command_seq: never dropped.
+        return type(value) is int and 1 <= value <= SEQ_MAX
     pattern = KINDS.get(kind or "")
     return isinstance(value, str) and len(value) <= SHORT and pattern is not None and bool(pattern.fullmatch(value))
 
@@ -233,8 +241,9 @@ PARK_MAX_AGE = 30 * 86400      # seconds an event is kept
 PARK_RETRY = 86400             # offered again at least this often, and whenever the bus comes back
 # Kept longest when the park is full: what security most needs to see (u64-security, #humans 29589).
 # sign-in-failed: its reason unexpected-prompt is a device-code phishing signal (u64-security 29648).
+# command-refused: a refused signed command is the clearest attack signal the host has (u64-security 30287).
 SECURITY = frozenset({"tool-update-failed", "update-failed", "update-rolled-back", "release-redirect-refused", "fatal",
-                      "sign-in-failed"})
+                      "sign-in-failed", "command-refused"})
 
 
 class Park:
@@ -323,6 +332,12 @@ class Tap:
             return make(etype, **{new: f.get(old) for new, old in keys.items()})
         handler = getattr(self, "_" + name.replace("-", "_"), None)
         return handler(f) if handler else None
+
+    def _command_refused(self, f):
+        # A command for another host on a shared channel is routine and only logged; it isn't this host's refusal.
+        if f.get("reason") == "not-this-host":
+            return None
+        return make("command-refused", command_seq=f.get("seq"), reason=f.get("reason"))
 
     def _bus_unreachable(self, f):
         if self.bus_lost:

@@ -800,11 +800,11 @@ class Host:
         except commands_mod.Refused as e:
             self.log("command-refused", seq=m["seq"], reason=e.reason, verb=e.verb or "-", nonce=e.nonce or "-")
             if e.reason != "not-this-host":
-                self.set_last_command(e.nonce, e.verb, "refused", e.reason)
+                self.set_last_command(m["seq"], e.nonce, e.verb, "refused", e.reason)
             return True
         self.log("command", seq=m["seq"], verb=cmd.verb, nonce=cmd.nonce, signer=cmd.signer)
         self.run_command(cmd.verb, cmd.nonce, dict(cmd.extra))
-        self.set_last_command(cmd.nonce, cmd.verb, "done", None)
+        self.set_last_command(m["seq"], cmd.nonce, cmd.verb, "done", None)
         return True
 
     def run_command(self, verb: str, nonce: str = "", extra: dict | None = None) -> None:
@@ -852,8 +852,12 @@ class Host:
         self._engines_cache = None  # Claude Code is usable from the next check, not in a minute
         self.signins.record("claude", nonce, time.time(), ok=True)
 
-    def set_last_command(self, nonce: str | None, verb: str | None, result: str, reason: str | None) -> None:
-        self.st.data["last_command"] = {"nonce": nonce, "verb": verb, "result": result, "reason": reason}
+    def set_last_command(self, seq: int, nonce: str | None, verb: str | None, result: str, reason: str | None) -> None:
+        """The status's last_command, for display. command_seq (the bus seq of the message that carried the command) says
+        which occurrence it is: on a bad signature the command's own fields are null. Every refusal is ALSO its own queued
+        event (hostevents command-refused), since a status can drop the first of two refusals between pushes (30190)."""
+        self.st.data["last_command"] = {"command_seq": seq, "nonce": nonce, "verb": verb, "result": result,
+                                        "reason": reason}
         self.st.save()
 
     def consider(self, m: dict, ctx: Context) -> None:

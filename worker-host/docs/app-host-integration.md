@@ -66,7 +66,7 @@ announced, applied or rolled back, a command's result.
 | `fleet` | obj | `source` (`bus`/`git`/`config`), `serial`, `coordinators` (agent names), `state` (`accepted`, `legacy`, `unavailable`) |
 | `update` | obj or null | `version`, `when` (a time, or `idle`) for an announced release |
 | `release` | obj | `source`: where releases are read from, either `fleet` (the fleet repository, as before) or `<repository URL>#<folder>` (set in config, or by a signed redirect); `serial`: the installed release's serial. Added 25 Nov 2026, additive. A site's monitoring should alert on a change of `source` |
-| `last_command` | obj or null | stage D: `nonce`, `verb`, `result` (`done`, `refused`), `reason` code |
+| `last_command` | obj or null | stage D: `nonce`, `verb`, `result` (`done`, `refused`), `reason` code; and `command_seq`, the bus seq of the message that carried it, for display (on a bad signature `nonce` and `verb` are null). Alerts use the `command-refused` event instead (§4). **Needs the bus to accept it first.** |
 | `problem` | obj or null | `code` (a fixed list, below) and `text` (one plain sentence) |
 | `warnings` | list | standing conditions, present for as long as they hold, unlike `problem` (M6): `not-dedicated` (workers run with the operator's whole account), `isolation-weak` (the isolation check found something the host's account can write) |
 
@@ -619,6 +619,12 @@ A host more than 2 minutes off refuses commands with `bad-time`, which the App s
   - `Host.handle_command`: a message carrying `sb_host_command` is only ever a command, never a task;
   - the verbs, mapped to the existing control paths, and `drain-to-pause`;
   - `last_command` in the status. A command for another host is logged only, never shown as this host's;
+  - **every refusal is also a queued host event, `command-refused`** (`command_seq`: the bus seq of the message that
+    carried it, an integer from 1 to 2^53 - 1, the bound every JSON reader holds exactly and the same on the bus; beyond
+    it the event is still sent, without `command_seq`, never dropped; `reason`: the code), one per refusal, so none is lost between two status pushes and an alert can key
+    on (host, `command_seq`). A status shows only the latest command, and on a bad signature its own fields are null,
+    so two attempts looked the same (u64-security 30190, prox-manager 30189). Not sent for `not-this-host`.
+    **Needs the bus to know the type and `command_seq` first;**
   - one more refusal code beyond the list above, `bad-document`: anything malformed (not JSON, a missing or
     malformed field, a wrong `v` or `type`, over the size caps);
   - every vector in `tests/data/vectors/expected.json` gives its expected result through the real verifier

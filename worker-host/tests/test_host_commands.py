@@ -91,10 +91,32 @@ def test_a_command_for_another_host_is_only_logged(host):
 
 def test_a_refusal_is_shown_and_does_nothing(host):
     host.verified = False
-    host.handle(message(host, "pause"))
+    m = message(host, "pause")
+    host.handle(m)
     assert host.st.data["paused"] is False
-    assert host.st.data["last_command"] == {"nonce": None, "verb": None, "result": "refused",
+    assert host.st.data["last_command"] == {"command_seq": m["seq"], "nonce": None, "verb": None, "result": "refused",
                                             "reason": "bad-signature"}
+
+
+def test_two_bad_signatures_are_two_occurrences_and_a_heartbeat_repeats_one(host):
+    """prox-manager 30186, u64-security 30188: a bad signature leaves the command's own fields null, so two forged
+    attempts looked identical in the status, and a tailer that alerts once per value would hide the second. The bus seq
+    of the carrying message tells them apart; a status sent between them repeats the first, unchanged."""
+    host.verified = False
+    first, second = message(host, "pause"), message(host, "pause")
+    host.handle(first)
+    a = hoststatus.build(host.status_facts())["last_command"]
+    b = hoststatus.build(host.status_facts())["last_command"]        # a retained heartbeat between the two
+    host.handle(second)
+    c = hoststatus.build(host.status_facts())["last_command"]
+    assert a == b and a["command_seq"] == first["seq"]
+    assert c["command_seq"] == second["seq"] != a["command_seq"]
+    assert {**a, "command_seq": 0} == {**c, "command_seq": 0}               # identical apart from the occurrence
+    # And each refusal is its own queued event, so neither is lost however the status pushes fall (30190).
+    refused = [e for e in host.log.events.load() if e["type"] == "command-refused"]
+    assert [(e["command_seq"], e["reason"]) for e in refused] == [(first["seq"], "bad-signature"),
+                                                                   (second["seq"], "bad-signature")]
+    assert len({e["id"] for e in refused}) == 2
 
 
 def test_a_replay_is_refused(host):
@@ -113,6 +135,7 @@ def test_a_command_message_is_never_read_as_a_task(host, monkeypatch):
 
 
 def test_the_status_carries_the_last_command(host):
-    host.handle(message(host, "pause", nonce="c" * 32))
-    status = hoststatus.build(host.status_facts())
-    assert status["last_command"] == {"nonce": "c" * 32, "verb": "pause", "result": "done", "reason": None}
+    m = message(host, "pause", nonce="c" * 32)
+    host.handle(m)
+    assert hoststatus.build(host.status_facts())["last_command"] == {"command_seq": m["seq"], "nonce": "c" * 32,
+                                                                     "verb": "pause", "result": "done", "reason": None}
