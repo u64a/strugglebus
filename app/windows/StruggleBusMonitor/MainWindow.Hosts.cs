@@ -187,13 +187,37 @@ public partial class MainWindow
         Grid.SetColumn(HostDetail, stacked ? 0 : 1);
         Grid.SetRow(HostDetail, stacked ? 1 : 0);
         HostDetail.Margin = stacked ? new Thickness(0, 0, 0, 14) : new Thickness(14, 0, 0, 14);
-        ShowVersionColumn(HostsListLogic.ShowsVersion(width));
+        ShowHostColumns(HostsListLogic.Shown(width));
     }
 
-    /// <summary>On a list too narrow for every column the version gives way first; the details still show it.</summary>
-    private void ShowVersionColumn(bool version)
+    /// <summary>
+    /// The list's one set of column widths, read by the headings and by every line. On a list too
+    /// narrow for every column the version gives way first, then memory free, then the computer
+    /// name; the details still show each of them.
+    /// </summary>
+    private void ShowHostColumns(HostsListLogic.ColumnsShown shown)
     {
-        HostsListCard.Resources["HostsVersionWidth"] = new GridLength(version ? HostsListLogic.VersionWidth : 0);
-        HostsListCard.Resources["HostsVersionShown"] = version ? Visibility.Visible : Visibility.Collapsed;
+        var columns = HostsListCard.Resources;
+        columns["HostsIdentityWidth"] = new GridLength(3, GridUnitType.Star);
+        columns["HostsComputerWidth"] = shown.Computer ? new GridLength(2, GridUnitType.Star) : new GridLength(0);
+        columns["HostsStateWidth"] = new GridLength(HostsListLogic.StateWidth);
+        columns["HostsWorkersWidth"] = new GridLength(HostsListLogic.WorkersWidth);
+        columns["HostsCpuWidth"] = new GridLength(HostsListLogic.CpuWidth);
+        columns["HostsMemoryWidth"] = new GridLength(shown.Memory ? HostsListLogic.MemoryWidth : 0);
+        columns["HostsVersionWidth"] = new GridLength(shown.Version ? HostsListLogic.VersionWidth : 0);
+        columns["HostsComputerShown"] = VisibleWhen(shown.Computer);
+        columns["HostsMemoryShown"] = VisibleWhen(shown.Memory);
+        columns["HostsVersionShown"] = VisibleWhen(shown.Version);
+    }
+
+    /// <summary>
+    /// The headings sit over the lines exactly: when the list shows its scroll bar the lines are
+    /// narrower by it, and so is the heading row.
+    /// </summary>
+    internal void HostsList_ScrollChanged(object sender, ScrollChangedEventArgs e)
+    {
+        if (e.OriginalSource is not ScrollViewer lines || HostsHeadings.Parent is not FrameworkElement row) return;
+        var at = lines.TranslatePoint(new Point(0, 0), row);
+        HostsHeadings.Margin = new Thickness(at.X + HostsListLogic.Gap, 0, Math.Max(0, row.ActualWidth - at.X - lines.ViewportWidth) + HostsListLogic.Gap, 4);
     }
 }

@@ -402,6 +402,36 @@
             <DataTrigger Binding="{Binding Tone}" Value="Warn"><Setter Property="Foreground" Value="{DynamicResource Warn}"/></DataTrigger>
         </Style.Triggers>
     </Style>
+    <!-- The Hosts list's cells. Each column leaves 16 clear after it (HostsListLogic.Gap); a name or
+         state too long for its column is cut with an ellipsis, and the whole is in its tooltip. -->
+    <Thickness x:Key="HostsCellGap">0,0,16,0</Thickness>
+    <Style x:Key="HostCell" TargetType="TextBlock">
+        <Setter Property="FontFamily" Value="{StaticResource Mono}"/>
+        <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+        <Setter Property="VerticalAlignment" Value="Center"/>
+        <Setter Property="Margin" Value="{StaticResource HostsCellGap}"/>
+        <Setter Property="ToolTip" Value="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+        <Style.Triggers>
+            <Trigger Property="Text" Value=""><Setter Property="ToolTip" Value="{x:Null}"/></Trigger>
+        </Style.Triggers>
+    </Style>
+    <Style x:Key="HostNameCell" TargetType="TextBlock" BasedOn="{StaticResource HostCell}">
+        <Setter Property="FontSize" Value="13"/>
+    </Style>
+    <Style x:Key="HostStateCell" TargetType="TextBlock" BasedOn="{StaticResource HostStateText}">
+        <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+        <Setter Property="VerticalAlignment" Value="Center"/>
+        <Setter Property="Margin" Value="{StaticResource HostsCellGap}"/>
+        <Setter Property="ToolTip" Value="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+    </Style>
+    <!-- A figure: right-aligned in its column, sized so the longest fits whole. -->
+    <Style x:Key="HostFigureCell" TargetType="TextBlock">
+        <Setter Property="FontFamily" Value="{StaticResource Mono}"/>
+        <Setter Property="FontSize" Value="12"/>
+        <Setter Property="TextAlignment" Value="Right"/>
+        <Setter Property="VerticalAlignment" Value="Center"/>
+        <Setter Property="Margin" Value="{StaticResource HostsCellGap}"/>
+    </Style>
     <!-- A column heading that sorts the list it heads. -->
     <Style x:Key="ColumnHeading" TargetType="Button">
         <Setter Property="Foreground" Value="{DynamicResource Muted}"/>
@@ -410,6 +440,7 @@
         <Setter Property="FontSize" Value="11"/>
         <Setter Property="Cursor" Value="Hand"/>
         <Setter Property="HorizontalAlignment" Value="Left"/>
+        <Setter Property="Margin" Value="{StaticResource HostsCellGap}"/>
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="Button">
@@ -423,6 +454,10 @@
                 </ControlTemplate>
             </Setter.Value>
         </Setter>
+    </Style>
+    <!-- The heading of a column of figures: right-aligned above them. -->
+    <Style x:Key="FigureHeading" TargetType="Button" BasedOn="{StaticResource ColumnHeading}">
+        <Setter Property="HorizontalAlignment" Value="Right"/>
     </Style>
     <!-- A small bar of how many workers are busy: the track, and the part that is filled. -->
     <Style x:Key="BarTrack" TargetType="Border">

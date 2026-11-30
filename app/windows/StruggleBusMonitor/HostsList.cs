@@ -108,16 +108,94 @@ internal static class HostsListLogic
     private const double PageMostWidth = 1500;
     private const double DetailGap = 14;
 
-    /// <summary>
-    /// The list is this wide or wider before the version column is shown: the bus identity (150 at
-    /// least) and computer (100 at least), state, workers, processor and memory (380), version (104),
-    /// and the line's margins and border (about 40). Narrower, the version gives way first; it is
-    /// still in the chosen host's details.
-    /// </summary>
-    public const double VersionFrom = 774;
-    public const double VersionWidth = 104;
+    // ---- The list's columns ----
+    //
+    // One set of widths, used by the heading row and by every line (MainWindow.Hosts.cs puts them in
+    // the list's resources). Each fixed column is as wide as the longest thing it can show, value or
+    // heading with its sort arrow, plus a gap of 16 after it. The two names share what is left, 3 to 2.
 
-    public static bool ShowsVersion(double pageWidth) => ListWidth(pageWidth) >= VersionFrom;
+    /// <summary>Clear space after every column.</summary>
+    public const double Gap = 16;
+
+    /// <summary>
+    /// The width allowed for one character of the page's monospaced font, as a share of its size.
+    /// Cascadia Code is 0.59 of its size and Consolas 0.55; 0.6 leaves room for either.
+    /// </summary>
+    public const double MonoAdvance = 0.6;
+
+    /// <summary>The width of this many characters of the monospaced font at this size, rounded up.</summary>
+    public static double Mono(int characters, double size) => Math.Ceiling(characters * size * MonoAdvance);
+
+    /// <summary>The space between the workers bar and its figure.</summary>
+    public const double BarGap = 8;
+
+    /// <summary>The longest state a line can show (HostsLogic.Badge). A longer one a host makes up is cut, with the whole in a tooltip.</summary>
+    public const string LongestState = "NOT IN THE FLEET YET";
+
+    /// <summary>The longest figures: "256 / 256" workers, "100%" or "n/a" processor, "1024.0 GB" memory, "2026.11.30.10" version.</summary>
+    public const string LongestBusy = "256 / 256";
+    public const string LongestCpu = "100%";
+    public const string LongestMemory = "1024.0 GB";
+    public const string LongestVersion = "2026.11.30.10";
+
+    /// <summary>The sizes the list's text is drawn at.</summary>
+    public const double StateSize = 11;
+    public const double FigureSize = 12;
+    public const double HeadingSize = 11;
+
+    /// <summary>A heading's width with its sort arrow; the arrow is counted as two characters in case it comes from a wider font.</summary>
+    public static double HeadingWidth(HostColumn column) => Mono(Columns[column].Heading.Length + 3, HeadingSize);
+
+    private static double Sized(HostColumn column, double value) => Math.Max(value, HeadingWidth(column)) + Gap;
+
+    /// <summary>State: "NOT IN THE FLEET YET" at 11 (132), plus the gap: 148.</summary>
+    public static double StateWidth => Sized(HostColumn.State, Mono(LongestState.Length, StateSize));
+
+    /// <summary>Workers busy: the bar (56), its gap (8) and "256 / 256" at 12 (65), plus the gap: 145.</summary>
+    public static double WorkersWidth => Sized(HostColumn.Workers, BarLength + BarGap + Mono(LongestBusy.Length, FigureSize));
+
+    /// <summary>Processor: "100%" at 12 (29), but its heading "CPU ▼" (40) is wider, plus the gap: 56.</summary>
+    public static double CpuWidth => Sized(HostColumn.Cpu, Mono(LongestCpu.Length, FigureSize));
+
+    /// <summary>Memory free: "1024.0 GB" at 12 (65), but its heading "MEMORY FREE ▼" (93) is wider, plus the gap: 109.</summary>
+    public static double MemoryWidth => Sized(HostColumn.Memory, Mono(LongestMemory.Length, FigureSize));
+
+    /// <summary>Version: "2026.11.30.10" at 12 (94), plus the gap: 110.</summary>
+    public static double VersionWidth => Sized(HostColumn.Version, Mono(LongestVersion.Length, FigureSize));
+
+    /// <summary>The least the two names share (3 to 2: bus identity 108, computer 72) before a column gives way.</summary>
+    public const double NamesLeast = 180;
+
+    /// <summary>
+    /// What a line is narrower than the list by: the card's border (2), the line's margins (16 each
+    /// side) and room for the list's scroll bar (12), shown or not.
+    /// </summary>
+    public const double LineChrome = 46;
+
+    /// <summary>Which of the columns that can give way are shown.</summary>
+    public sealed record ColumnsShown(bool Computer, bool Memory, bool Version);
+
+    /// <summary>
+    /// Columns give way rather than squeeze the names below <see cref="NamesLeast"/>: the version
+    /// first, then memory free, then the computer name. All three are still in the chosen host's details.
+    /// </summary>
+    public static ColumnsShown Shown(double pageWidth)
+    {
+        var names = ListWidth(pageWidth) - LineChrome - StateWidth - WorkersWidth - CpuWidth;
+        var version = names - MemoryWidth - VersionWidth >= NamesLeast;
+        var memory = names - MemoryWidth >= NamesLeast;
+        return new ColumnsShown(names >= NamesLeast, memory, version);
+    }
+
+    /// <summary>The list is this wide or wider before each column that can give way is shown.</summary>
+    public static double ListFrom(HostColumn column) => LineChrome + StateWidth + WorkersWidth + CpuWidth + NamesLeast + column switch
+    {
+        HostColumn.Version => MemoryWidth + VersionWidth,
+        HostColumn.Memory => MemoryWidth,
+        _ => 0
+    };
+
+    public static bool ShowsVersion(double pageWidth) => Shown(pageWidth).Version;
 
     // ---- The two names a host goes by ----
 

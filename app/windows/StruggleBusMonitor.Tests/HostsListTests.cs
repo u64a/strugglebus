@@ -273,17 +273,57 @@ public sealed class HostsListLogicTests
     }
 
     [Fact]
-    public void OnANarrowListTheVersionColumnGivesWayFirst()
+    public void EachColumnIsSizedForItsLongestValueOrHeadingAndAGap()
     {
+        // At 0.6 of the font's size a character: values at 12 and states at 11, headings at 11 with " ▼".
+        Assert.Equal(16, HostsListLogic.Gap);
+        Assert.Equal(132 + 16, HostsListLogic.StateWidth);
+        Assert.Equal(56 + 8 + 65 + 16, HostsListLogic.WorkersWidth);
+        Assert.Equal(40 + 16, HostsListLogic.CpuWidth);
+        Assert.Equal(93 + 16, HostsListLogic.MemoryWidth);
+        Assert.Equal(94 + 16, HostsListLogic.VersionWidth);
+        Assert.Equal(65, HostsListLogic.Mono("1024.0 GB".Length, 12));
+        Assert.Equal(HostsListLogic.Mono("n/a".Length, 12), HostsListLogic.Mono(HostsListLogic.NotKnown.Length, 12));
+        Assert.True(HostsListLogic.NotKnown.Length <= HostsListLogic.LongestCpu.Length);
+        Assert.True(new HostCard { AgentId = "a", Name = "n", StateLabel = "ONLINE", Tone = "Ok", HasReport = true, Busy = 256, Max = 256, CpuPct = 100, RamFreeGb = 1024 } is
+            { BusyText: HostsListLogic.LongestBusy, CpuText: HostsListLogic.LongestCpu, MemoryText: HostsListLogic.LongestMemory });
+    }
+
+    [Fact]
+    public void NoStateTheAppCanShowIsLongerThanTheStateColumnIsSizedFor()
+    {
+        var states = new[] { "online", "paused", "draining", "needs-sign-in", "needs-fleet", "updating", "error", "unknown" };
+        var labels = states.Select(state => HostsLogic.Badge(true, state).Label)
+            .Append(HostsLogic.Badge(false, "online").Label)
+            .Append(HostsLogic.Badge(true, null).Label)
+            .Append("NO REPORT YET").Append("NOT REPORTING");
+        Assert.Equal(HostsListLogic.LongestState, labels.MaxBy(label => label.Length));
+    }
+
+    [Fact]
+    public void OnANarrowListTheVersionGivesWayFirstThenMemoryThenTheComputer()
+    {
+        // The list's width before each column that can give way is shown.
+        Assert.Equal(575, HostsListLogic.ListFrom(HostColumn.Name));
+        Assert.Equal(684, HostsListLogic.ListFrom(HostColumn.Memory));
+        Assert.Equal(794, HostsListLogic.ListFrom(HostColumn.Version));
+
         // Side by side at the narrowest: the list has the page less its margins and the details.
         Assert.Equal(690, HostsListLogic.ListWidth(HostsListLogic.SideBySideFrom));
-        Assert.False(HostsListLogic.ShowsVersion(HostsListLogic.SideBySideFrom));
-        // Without the version every other column fits at its least: 150 + 100 + 380 + about 40.
-        Assert.True(HostsListLogic.ListWidth(HostsListLogic.SideBySideFrom) >= HostsListLogic.VersionFrom - HostsListLogic.VersionWidth);
-        // Just under it the details go underneath and the list has room for the version again.
+        Assert.Equal(new HostsListLogic.ColumnsShown(true, true, false), HostsListLogic.Shown(HostsListLogic.SideBySideFrom));
+        // Side by side the version comes back from a page of 1204.
+        Assert.False(HostsListLogic.ShowsVersion(1203));
+        Assert.True(HostsListLogic.ShowsVersion(1204));
+        // Just under it the details go underneath and the list has room for everything again.
         Assert.Equal(1043, HostsListLogic.ListWidth(HostsListLogic.SideBySideFrom - 1));
-        Assert.True(HostsListLogic.ShowsVersion(HostsListLogic.SideBySideFrom - 1));
-        Assert.False(HostsListLogic.ShowsVersion(800));
+        Assert.Equal(new HostsListLogic.ColumnsShown(true, true, true), HostsListLogic.Shown(HostsListLogic.SideBySideFrom - 1));
+        // Under the list, narrower still: the version goes under 850, memory under 740, the computer under 631.
+        Assert.Equal(new HostsListLogic.ColumnsShown(true, true, true), HostsListLogic.Shown(850));
+        Assert.Equal(new HostsListLogic.ColumnsShown(true, true, false), HostsListLogic.Shown(849));
+        Assert.Equal(new HostsListLogic.ColumnsShown(true, true, false), HostsListLogic.Shown(740));
+        Assert.Equal(new HostsListLogic.ColumnsShown(true, false, false), HostsListLogic.Shown(739));
+        Assert.Equal(new HostsListLogic.ColumnsShown(true, false, false), HostsListLogic.Shown(631));
+        Assert.Equal(new HostsListLogic.ColumnsShown(false, false, false), HostsListLogic.Shown(630));
         Assert.True(HostsListLogic.ShowsVersion(1300));
         Assert.Equal(1500 - 354, HostsListLogic.ListWidth(3000));
     }
