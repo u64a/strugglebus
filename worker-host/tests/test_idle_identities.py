@@ -14,6 +14,10 @@ AGENT = "host-alpha-core14"
 
 @pytest.fixture
 def host(tmp_path, monkeypatch):
+    from workerhost import engines as engines_mod
+
+    # GitHub's runner has no Copilot CLI: without this, engine-missing would outrank the problem under test.
+    monkeypatch.setattr(engines_mod, "resolve", lambda name: "C:\\bin\\copilot.exe")
     h, bao = make(tmp_path, monkeypatch, ttl=False)
     calls = []
     answer = {"status": 200}
