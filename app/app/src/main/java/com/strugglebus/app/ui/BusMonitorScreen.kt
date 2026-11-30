@@ -155,6 +155,11 @@ fun BusMonitorScreen(
                 onSearchBus = viewModel::searchBus,
                 onClearSearch = viewModel::clearSearch,
                 onLoadOlder = viewModel::loadOlder,
+                onHandOff = { message, quote ->
+                    // Monitor stays read-only: this fills in a draft on Humans, and nothing is sent.
+                    humansViewModel.handOff(message, quote)
+                    selectedPage = AppPage.HUMANS
+                },
                 modifier = Modifier.padding(padding),
             )
         }
@@ -404,6 +409,7 @@ private fun MonitorScreen(
     onSearchBus: () -> Unit,
     onClearSearch: () -> Unit,
     onLoadOlder: () -> Unit,
+    onHandOff: (message: BusMessage, quote: Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val visibleMessages = remember(state.messages, state.history, state.searchResults, state.query, state.selectedChannel) {
@@ -597,6 +603,7 @@ private fun MonitorScreen(
                             expandedSequences + message.sequence
                         }
                     },
+                    onHandOff = onHandOff,
                 )
             }
         }
@@ -725,90 +732,91 @@ private fun MessageCard(
     highlight: String,
     expanded: Boolean,
     onToggle: () -> Unit,
+    onHandOff: (message: BusMessage, quote: Boolean) -> Unit,
 ) {
     val summary = remember(message.body) { MessagePreview.summarise(message.body) }
-    val interactionModifier = if (summary.expandable) {
-        Modifier.clickable(
-            onClickLabel = if (expanded) "Collapse message" else "Show full message",
-            onClick = onToggle,
-        )
-    } else {
-        Modifier
-    }
 
-    Surface(
-        color = MaterialTheme.colorScheme.surface,
-        shape = MaterialTheme.shapes.medium,
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp)
-            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MaterialTheme.shapes.medium)
-            .then(interactionModifier),
-    ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 13.dp, vertical = 11.dp),
-            verticalArrangement = Arrangement.spacedBy(7.dp),
+    // A tap expands a long message, as before; a long press offers Reply, Quote and Copy.
+    MessageWithMenu(
+        message = message,
+        onHandOff = onHandOff,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+        onClick = if (summary.expandable) onToggle else null,
+        onClickLabel = if (!summary.expandable) null else if (expanded) "Collapse message" else "Show full message",
+    ) { interactionModifier ->
+        Surface(
+            color = MaterialTheme.colorScheme.surface,
+            shape = MaterialTheme.shapes.medium,
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MaterialTheme.shapes.medium)
+                .then(interactionModifier),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+            Column(
+                modifier = Modifier.padding(horizontal = 13.dp, vertical = 11.dp),
+                verticalArrangement = Arrangement.spacedBy(7.dp),
             ) {
-                Text(
-                    "#${message.channel.uppercase()}",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = RetroAmber,
-                )
-                Text(
-                    message.kind.uppercase(),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = RetroTeal,
-                )
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text(
-                    message.agentName,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = RetroTeal,
-                )
-                Text(
-                    "SEQ ${message.sequence}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = RetroTealMuted,
-                )
-            }
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .height(1.dp)
-                    .background(MaterialTheme.colorScheme.outlineVariant),
-            )
-            Text(
-                text = richText(if (expanded) message.body else summary.preview, highlight),
-                maxLines = if (expanded) Int.MAX_VALUE else 3,
-                overflow = TextOverflow.Ellipsis,
-                style = MaterialTheme.typography.bodyMedium,
-                color = RetroCream,
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    formatActivityTime(message.createdAt),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = RetroTealMuted,
-                )
-                if (summary.expandable) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
                     Text(
-                        if (expanded) "[-] COLLAPSE" else "[+] READ ${summary.characterCount}",
-                        style = MaterialTheme.typography.labelMedium,
+                        "#${message.channel.uppercase()}",
+                        style = MaterialTheme.typography.labelLarge,
                         color = RetroAmber,
                     )
+                    Text(
+                        message.kind.uppercase(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = RetroTeal,
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        message.agentName,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = RetroTeal,
+                    )
+                    Text(
+                        "SEQ ${message.sequence}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = RetroTealMuted,
+                    )
+                }
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(MaterialTheme.colorScheme.outlineVariant),
+                )
+                Text(
+                    text = richText(if (expanded) message.body else summary.preview, highlight),
+                    maxLines = if (expanded) Int.MAX_VALUE else 3,
+                    overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = RetroCream,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        formatActivityTime(message.createdAt),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = RetroTealMuted,
+                    )
+                    if (summary.expandable) {
+                        Text(
+                            if (expanded) "[-] COLLAPSE" else "[+] READ ${summary.characterCount}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = RetroAmber,
+                        )
+                    }
                 }
             }
         }

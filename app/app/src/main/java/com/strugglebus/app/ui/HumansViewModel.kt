@@ -85,6 +85,23 @@ class HumansViewModel(
         }
     }
 
+    /**
+     * Starts a draft about [message], from a long press on Humans or Monitor. Nothing is sent: the
+     * draft waits in the box until the operator sends it. What was already in the box is kept.
+     * A reply to a #humans message is also linked by the bus; quoted text is only ever plain text.
+     */
+    fun handOff(message: BusMessage, quote: Boolean) {
+        val addition = if (quote) ReplyHandOff.quoteDraft(message) else ReplyHandOff.replyDraft(message)
+        val merged = ReplyHandOff.merge(_uiState.value.draft, addition)
+        if (merged.length > HumanChannel.MAX_BODY_CHARS) {
+            _uiState.update { it.copy(error = "The draft is too long to add that message. Shorten it first.") }
+            return
+        }
+        // The bus links a reply only to a message in the same channel, and the operator posts in #humans.
+        if (!quote && ReplyHandOff.canLink(message)) replyTo(message)
+        _uiState.update { it.copy(draft = merged, error = null) }
+    }
+
     fun cancelReply() {
         _uiState.update { it.copy(replyTo = null) }
     }

@@ -86,7 +86,11 @@ fun HumansScreen(
                 )
             }
             items(conversation, key = { "msg-${it.sequence}" }) { message ->
-                ConversationBubble(message = message, onReply = { viewModel.replyTo(message) })
+                ConversationBubble(
+                    message = message,
+                    onReply = { viewModel.replyTo(message) },
+                    onHandOff = viewModel::handOff,
+                )
             }
             if (conversation.isEmpty() && state.outbox.isEmpty()) {
                 item {
@@ -150,7 +154,11 @@ private fun WaitingStrip(waiting: List<BusMessage>, onReply: (BusMessage) -> Uni
 }
 
 @Composable
-private fun ConversationBubble(message: BusMessage, onReply: () -> Unit) {
+private fun ConversationBubble(
+    message: BusMessage,
+    onReply: () -> Unit,
+    onHandOff: (message: BusMessage, quote: Boolean) -> Unit,
+) {
     val mine = HumanChannel.isHumanPost(message)
     val question = message.kind == HumanMessageKind.QUESTION.wireName && !mine
     Bubble(
@@ -163,6 +171,7 @@ private fun ConversationBubble(message: BusMessage, onReply: () -> Unit) {
         body = message.body,
         footer = formatActivityTime(message.createdAt),
         actions = { BubbleAction("REPLY", RetroAmber, onReply) },
+        menu = { surface -> MessageWithMenu(message = message, onHandOff = onHandOff, content = surface) },
     )
 }
 
@@ -203,38 +212,43 @@ private fun Bubble(
     footer: String,
     footerColor: Color = RetroTealMuted,
     actions: @Composable () -> Unit,
+    /** Wraps the bubble, given the modifier that makes it answer a long press. */
+    menu: @Composable (surface: @Composable (Modifier) -> Unit) -> Unit = { surface -> surface(Modifier) },
 ) {
     Row(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
         horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start,
     ) {
-        Surface(
-            color = MaterialTheme.colorScheme.surface,
-            shape = MaterialTheme.shapes.medium,
-            modifier = Modifier
-                .widthIn(max = 320.dp)
-                .border(1.dp, borderColor, MaterialTheme.shapes.medium),
-        ) {
-            Column(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-                verticalArrangement = Arrangement.spacedBy(5.dp),
+        menu { interaction ->
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                shape = MaterialTheme.shapes.medium,
+                modifier = Modifier
+                    .widthIn(max = 320.dp)
+                    .border(1.dp, borderColor, MaterialTheme.shapes.medium)
+                    .then(interaction),
             ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(author, style = MaterialTheme.typography.labelMedium, color = if (mine) RetroAmber else RetroTeal)
-                    Text(tag, style = MaterialTheme.typography.bodySmall, color = tagColor)
-                }
-                replyTo?.let {
-                    Text("↪ REPLY TO SEQ $it", style = MaterialTheme.typography.bodySmall, color = RetroTealMuted)
-                }
-                Text(richText(body), style = MaterialTheme.typography.bodyMedium, color = RetroCream)
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        footer,
-                        modifier = Modifier.weight(1f, fill = false),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = footerColor,
-                    )
-                    actions()
+                Column(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(author, style = MaterialTheme.typography.labelMedium, color = if (mine) RetroAmber else RetroTeal)
+                        Text(tag, style = MaterialTheme.typography.bodySmall, color = tagColor)
+                    }
+                    replyTo?.let {
+                        Text("↪ REPLY TO SEQ $it", style = MaterialTheme.typography.bodySmall, color = RetroTealMuted)
+                    }
+                    Text(richText(body), style = MaterialTheme.typography.bodyMedium, color = RetroCream)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            footer,
+                            modifier = Modifier.weight(1f, fill = false),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = footerColor,
+                        )
+                        actions()
+                    }
                 }
             }
         }
