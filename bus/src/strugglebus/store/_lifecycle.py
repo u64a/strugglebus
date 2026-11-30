@@ -78,6 +78,36 @@ def _require_reconnectable_agent(
     return agent
 
 
+def _unchanged_agent_conditions(
+    expected_name: str | None, not_seen_since: datetime | None,
+) -> str | None:
+    """Validate the optional conditions; return ``not_seen_since`` as stored text."""
+
+    if expected_name is not None:
+        _audit_text(expected_name, maximum=128)
+    return None if not_seen_since is None else _format_utc(not_seen_since)
+
+
+def _require_unchanged_agent(
+    connection: sqlite3.Connection, agent: Agent, *,
+    expected_name: str | None, quiet_since: str | None,
+) -> None:
+    """Refuse an agent renamed, or seen or given a credential at or after ``quiet_since``."""
+
+    if expected_name is not None and agent.name != expected_name:
+        raise CredentialConflictError("agent name is not the expected one")
+    if quiet_since is None:
+        return
+    row = connection.execute(
+        "SELECT 1 FROM agents WHERE id = ? AND last_seen_at >= ? UNION ALL "
+        "SELECT 1 FROM agent_credentials WHERE agent_id = ? "
+        "AND (created_at >= ? OR last_used_at >= ?) LIMIT 1",
+        (agent.id, quiet_since, agent.id, quiet_since, quiet_since),
+    ).fetchone()
+    if row is not None:
+        raise CredentialConflictError("agent was seen or given a credential since then")
+
+
 def _require_reconnect_capacity(
     connection: sqlite3.Connection,
     agent_id: str,
@@ -209,13 +239,22 @@ class LifecycleMixin:
     def transition_agent(
         self, agent_id: str, *, action: str, expected_credential_epoch: int,
         request_id: str, reason: str, actor: LifecycleActor, changed_at: datetime,
+        expected_name: str | None = None, not_seen_since: datetime | None = None,
     ) -> AgentLifecycleResult:
+        """Change an agent's lifecycle state, refusing if it is not as expected.
+
+        ``expected_name`` and ``not_seen_since`` are optional extra conditions,
+        checked in the same transaction as the change: the agent must still
+        have that name, and neither it nor any of its credentials may have been
+        seen, or a credential been made, at or after that time.
+        """
         if action not in _LIFECYCLE_TRANSITION_STATES:
             raise DomainValidationError("invalid agent lifecycle action")
         _canonical_request_id(request_id)
         _validate_expected_epoch(expected_credential_epoch)
         _audit_text(reason)
         _validate_actor(actor)
+        quiet_since = _unchanged_agent_conditions(expected_name, not_seen_since)
         digest = _lifecycle_input_hash(
             action, agent_id, expected_credential_epoch, reason,
             actor.actor_type, actor.actor_id,
@@ -233,6 +272,9 @@ class LifecycleMixin:
                 return AgentLifecycleResult(previous, False)
             agent = _checked_transition_agent(
                 connection, agent_id, action, expected_credential_epoch,
+            )
+            _require_unchanged_agent(
+                connection, agent, expected_name=expected_name, quiet_since=quiet_since,
             )
             _invalidate_reconnect_grants(
                 connection, agent=agent, request_id=request_id,

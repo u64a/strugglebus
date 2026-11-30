@@ -596,11 +596,13 @@ class AgentService:
     def transition_agent(
         self, agent_id: str, *, action: str, expected_credential_epoch: int,
         request_id: str, reason: str, actor: LifecycleActor,
+        expected_name: str | None = None, not_seen_since: datetime | None = None,
     ) -> AgentLifecycleResult:
         return self.store.transition_agent(
             agent_id, action=action, expected_credential_epoch=expected_credential_epoch,
             request_id=_required_request_id(request_id), reason=_reason(reason),
             actor=actor, changed_at=self._clock(),
+            expected_name=expected_name, not_seen_since=not_seen_since,
         )
 
     def prepare_reconnect_grant(self) -> PreparedReconnectGrant:
