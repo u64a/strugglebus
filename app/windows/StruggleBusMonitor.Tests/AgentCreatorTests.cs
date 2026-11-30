@@ -49,6 +49,124 @@ public sealed class AgentCreatorTests
         Assert.Equal("", AgentCreatorLogic.SummaryNote(CreatorsKnown.NoOperatorAccess));
     }
 
+    // ---- Finding, filtering and counting by creator -------------------------------------------
+
+    private static readonly IReadOnlyDictionary<string, string> TwoNames =
+        new Dictionary<string, string> { ["spn-1"] = "nightly-audit", ["0a1b2c3d4e5f"] = "old-builder" };
+
+    /// <summary>Two agents made by service principals (one of them retired), and one each for the other kinds of creator.</summary>
+    private static AdminRow[] Mixed() =>
+    [
+        AdminLogic.AgentRow(Agent(new AgentCreator("spn", "spn-1"), name: "audit-1"), DateTimeOffset.UnixEpoch, TwoNames),
+        AdminLogic.AgentRow(Agent(new AgentCreator("spn", "9f8e7d6c5b4a"), name: "stray-1", state: "retired"), DateTimeOffset.UnixEpoch, TwoNames),
+        AdminLogic.AgentRow(Agent(new AgentCreator("remote-admin", "device-1"), name: "desk"), DateTimeOffset.UnixEpoch, TwoNames),
+        AdminLogic.AgentRow(Agent(new AgentCreator("system", null), name: "bus-self"), DateTimeOffset.UnixEpoch, TwoNames),
+        AdminLogic.AgentRow(Agent(new AgentCreator(null, null), name: "unknown"), DateTimeOffset.UnixEpoch, TwoNames),
+        AdminLogic.AgentRow(Agent(new AgentCreator("robot", "r1"), name: "robot"), DateTimeOffset.UnixEpoch, TwoNames)
+    ];
+
+    private static string[] NamesOf(IEnumerable<AdminRow> rows) => rows.Select(row => row.Name).ToArray();
+
+    [Theory]
+    [InlineData(CreatorFilter.All, new[] { "audit-1", "bus-self", "desk", "robot", "unknown", "stray-1" })]
+    [InlineData(CreatorFilter.ServicePrincipal, new[] { "audit-1", "stray-1" })]
+    [InlineData(CreatorFilter.Operator, new[] { "bus-self", "desk", "robot", "unknown" })]
+    public void EachFilterChoiceKeepsItsAgentsAndEveryAgentIsInExactlyOneOfTheLastTwo(CreatorFilter filter, string[] names)
+    {
+        Assert.Equal(names, NamesOf(AgentCreatorLogic.Filter(Mixed(), null, filter, CreatorsKnown.Yes)));
+        Assert.All(Mixed(), row => Assert.NotEqual(CreatorGroup.Unknown, row.CreatorGroup));
+    }
+
+    [Theory]
+    [InlineData("nightly-audit", new[] { "audit-1" })]
+    [InlineData("NIGHTLY", new[] { "audit-1" })]
+    [InlineData("9f8e7d", new[] { "stray-1" })]
+    [InlineData("9f8e7d6c5b4a", new[] { "stray-1" })]
+    [InlineData("spn-1", new[] { "audit-1" })]
+    [InlineData("operator", new[] { "desk" })]
+    [InlineData("desk", new[] { "desk" })]
+    [InlineData("device-1", new string[0])]
+    public void TheFindBoxMatchesAServicePrincipalsNameOrTheStartOfItsId(string text, string[] names) =>
+        Assert.Equal(names, NamesOf(AgentCreatorLogic.Filter(Mixed(), text, CreatorFilter.All, CreatorsKnown.Yes)));
+
+    [Fact]
+    public void TheIdIsMatchedOnlyFromItsStart() =>
+        Assert.Empty(AgentCreatorLogic.Filter(Mixed(), "5b4a", CreatorFilter.All, CreatorsKnown.Yes));
+
+    [Fact]
+    public void TheFindBoxTheFilterAndShowRetiredCombine()
+    {
+        var withRetired = Mixed();
+        var withoutRetired = withRetired.Where(row => row.State != "retired").ToArray();
+
+        Assert.Equal(["stray-1"], NamesOf(AgentCreatorLogic.Filter(withRetired, "stray", CreatorFilter.ServicePrincipal, CreatorsKnown.Yes)));
+        Assert.Empty(AgentCreatorLogic.Filter(withoutRetired, "stray", CreatorFilter.ServicePrincipal, CreatorsKnown.Yes));
+        Assert.Empty(AgentCreatorLogic.Filter(withRetired, "stray", CreatorFilter.Operator, CreatorsKnown.Yes));
+        Assert.Equal(["audit-1"], NamesOf(AgentCreatorLogic.Filter(withoutRetired, "service principal", CreatorFilter.ServicePrincipal, CreatorsKnown.Yes)));
+    }
+
+    [Theory]
+    [InlineData(CreatorsKnown.NoOperatorAccess)]
+    [InlineData(CreatorsKnown.BusTooOld)]
+    public void WhenTheCreatorsAreUnknownTheFilterIsHiddenAndIgnored(CreatorsKnown creators)
+    {
+        AdminRow[] rows = [AdminLogic.AgentRow(Agent(null, name: "a"), DateTimeOffset.UnixEpoch), AdminLogic.AgentRow(Agent(null, name: "b"), DateTimeOffset.UnixEpoch)];
+
+        Assert.False(AgentCreatorLogic.ShowFilter(false, creators));
+        Assert.Equal(CreatorGroup.Unknown, rows[0].CreatorGroup);
+        Assert.Equal(["a", "b"], NamesOf(AgentCreatorLogic.Filter(rows, null, CreatorFilter.ServicePrincipal, creators)));
+        Assert.Equal("2 agents." + AgentCreatorLogic.SummaryNote(creators), AgentCreatorLogic.AgentsSummary(false, creators, rows, 2, 2));
+    }
+
+    [Fact]
+    public void TheFilterIsShownOnlyWhenTheCreatorsAreKnownOnABusThatListsAgents()
+    {
+        Assert.True(AgentCreatorLogic.ShowFilter(false, CreatorsKnown.Yes));
+        Assert.False(AgentCreatorLogic.ShowFilter(true, CreatorsKnown.Yes));
+    }
+
+    [Fact]
+    public void TheSummaryCountsWhoMadeTheAgents()
+    {
+        var rows = Mixed();
+        Assert.Equal("6 agents, 1 no longer active. 2 made by service principals, 4 enrolled by an operator.",
+            AgentCreatorLogic.AgentsSummary(false, CreatorsKnown.Yes, rows, 6, 6));
+        Assert.Equal("1 agent. 1 made by a service principal, 0 enrolled by an operator.",
+            AgentCreatorLogic.AgentsSummary(false, CreatorsKnown.Yes, rows.Take(1).ToArray(), 1, 1));
+        Assert.Equal("No agents.", AgentCreatorLogic.AgentsSummary(false, CreatorsKnown.Yes, [], 0, 0));
+    }
+
+    [Fact]
+    public void WhenTheListIsNarrowedTheSummarySaysHowManyOfHowMany() =>
+        Assert.Equal("2 of 6 agents match. Of all 6: 2 made by service principals, 4 enrolled by an operator.",
+            AgentCreatorLogic.AgentsSummary(false, CreatorsKnown.Yes, Mixed(), 2, 2));
+
+    [Fact]
+    public void TheSummarySaysWhenMoreAreStillToShow()
+    {
+        var rows = Mixed();
+        Assert.Equal("6 agents, 1 no longer active. 2 made by service principals, 4 enrolled by an operator. Showing 4 of the 6 loaded; Show more for the rest.",
+            AgentCreatorLogic.AgentsSummary(false, CreatorsKnown.Yes, rows, 6, 4));
+        Assert.Equal("5 of 6 agents match. Of all 6: 2 made by service principals, 4 enrolled by an operator. Showing 3 of the 5 that match; Show more for the rest.",
+            AgentCreatorLogic.AgentsSummary(false, CreatorsKnown.Yes, rows, 5, 3));
+        AdminRow[] unknowing = [AdminLogic.AgentRow(Agent(null, name: "a"), DateTimeOffset.UnixEpoch), AdminLogic.AgentRow(Agent(null, name: "b"), DateTimeOffset.UnixEpoch)];
+        Assert.Equal("2 agents. Created by: Needs bus 0.2.79. Showing 1 of the 2 loaded; Show more for the rest.",
+            AgentCreatorLogic.AgentsSummary(false, CreatorsKnown.BusTooOld, unknowing, 2, 1));
+    }
+
+    [Fact]
+    public void AnOlderBusKeepsItsOwnSummary() =>
+        Assert.Equal(AdminFlow.LegacyAgents, AgentCreatorLogic.AgentsSummary(true, CreatorsKnown.Yes, Mixed(), 6, 6));
+
+    [Fact]
+    public void TheChoicesAreSaidInWords()
+    {
+        Assert.Equal(["All", "Made by a service principal", "Enrolled by an operator"], AgentCreatorLogic.FilterChoices.Select(choice => choice.ToString()));
+        Assert.All(AgentCreatorLogic.FilterChoices, choice => Assert.Equal((choice.Label, ""), (choice.AutomationName, choice.Figure)));
+        Assert.Equal("", AgentCreatorLogic.PrincipalId(new AgentCreator("remote-admin", "device-1")));
+        Assert.Equal("", AgentCreatorLogic.PrincipalId(null));
+    }
+
     [Fact]
     public void PrincipalNamesAreKeyedById()
     {
@@ -56,8 +174,8 @@ public sealed class AgentCreatorTests
         Assert.Equal("audit", names["s1"]);
     }
 
-    private static ManagedAgent Agent(AgentCreator? creator, string name = "a") =>
-        new("id-" + name, name, "", "", "enabled", 1, null, [], creator);
+    private static ManagedAgent Agent(AgentCreator? creator, string name = "a", string state = "enabled") =>
+        new("id-" + name, name, "", "", state, 1, null, [], creator);
 
     // ---- Fetching ----------------------------------------------------------------------------
 

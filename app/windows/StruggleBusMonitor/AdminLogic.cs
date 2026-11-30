@@ -21,6 +21,12 @@ public sealed class AdminRow
     public string CreatedByDetail { get; init; } = string.Empty;
     public bool HasCreatedBy => CreatedBy.Length > 0;
 
+    /// <summary>Which of Admin's creator choices the agent falls in; <see cref="CreatorGroup.Unknown"/> when the app does not know.</summary>
+    public CreatorGroup CreatorGroup { get; init; }
+
+    /// <summary>The id of the service principal that created the agent, so the find box can match its start; empty otherwise.</summary>
+    public string CreatorId { get; init; } = string.Empty;
+
     /// <summary>Built from the live roster because the bus is too old to list managed targets.</summary>
     public bool Legacy { get; init; }
     public IReadOnlyList<AdminRowAction> Actions { get; private set; } = [];
@@ -97,7 +103,9 @@ public static class AdminLogic
             Version = agent.CredentialEpoch,
             Meta = string.Join("  ·  ", parts),
             CreatedBy = creator.Label,
-            CreatedByDetail = creator.Detail
+            CreatedByDetail = creator.Detail,
+            CreatorGroup = AgentCreatorLogic.GroupOf(agent.Creator),
+            CreatorId = AgentCreatorLogic.PrincipalId(agent.Creator)
         }.WithActions(agent.Actions);
     }
 
@@ -171,7 +179,7 @@ public static class AdminLogic
     private static bool Mentions(AdminRow row, string word) =>
         row.Name.Contains(word, StringComparison.OrdinalIgnoreCase) ||
         row.Meta.Contains(word, StringComparison.OrdinalIgnoreCase) ||
-        row.CreatedBy.Contains(word, StringComparison.OrdinalIgnoreCase) ||
+        AgentCreatorLogic.Mentions(row, word) ||
         row.State.Contains(word, StringComparison.OrdinalIgnoreCase);
 
     private static int StateOrder(AdminRow row) => row.State switch { "blocked" => 0, "enabled" => 1, _ => 2 };

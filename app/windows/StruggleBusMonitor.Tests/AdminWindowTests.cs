@@ -119,7 +119,7 @@ public class AdminWindowTests(StaWindowAdminFixture sta)
         var window = scene.Window;
 
         Assert.Equal(["prox-manager", "old-runner"], Rows(window.AdminAgentList).Select(row => row.Name));
-        Assert.Equal("2 agents, 1 no longer active.", window.AdminAgentsSummary.Text);
+        Assert.Equal("2 agents, 1 no longer active. 0 made by service principals, 2 enrolled by an operator.", window.AdminAgentsSummary.Text);
         Assert.Equal(["old-phone", "test-pc"], Rows(window.AdminDeviceList).Select(row => row.Name));
         Assert.Equal("2 devices.", window.AdminDevicesSummary.Text);
         Assert.Equal(["nightly-audit"], Rows(window.AdminSpnList).Select(row => row.Name));
@@ -340,7 +340,7 @@ public class AdminWindowTests(StaWindowAdminFixture sta)
         window.AdminAgentFilter.Text = "retired";
 
         Assert.Equal(["old-runner"], Rows(window.AdminAgentList).Select(row => row.Name));
-        Assert.Equal("1 of 2 agents match.", window.AdminAgentsSummary.Text);
+        Assert.Equal("1 of 2 agents match. Of all 2: 0 made by service principals, 2 enrolled by an operator.", window.AdminAgentsSummary.Text);
     });
 
     [Fact]
@@ -418,7 +418,8 @@ public class AdminWindowTests(StaWindowAdminFixture sta)
              ("old-runner", "Not recorded", "The bus holds no record of who created this agent.")],
             Creators(window));
         Assert.All(Rows(window.AdminAgentList), row => Assert.True(row.HasCreatedBy));
-        Assert.Equal("3 agents, 1 no longer active.", window.AdminAgentsSummary.Text);
+        Assert.Equal("3 agents, 1 no longer active. 1 made by a service principal, 2 enrolled by an operator.", window.AdminAgentsSummary.Text);
+        Assert.Equal(Visibility.Visible, window.AdminCreatorFilter.Visibility);
         Assert.Equal("2", NavItem(window, AdminPlace.Agents).Figure);
         Assert.Empty(scene.Bus.RequestsTo("GET /api/mobile/admin/agents"));
         Assert.Equal(string.Empty, scene.Notice);
@@ -430,12 +431,40 @@ public class AdminWindowTests(StaWindowAdminFixture sta)
     });
 
     [Fact]
+    public void TheCreatorFilterCombinesWithTheFindBoxAndSaysHowManyAreShown() => sta.Run(() =>
+    {
+        using var scene = OpenAdmin(arrange: bus => bus.On("POST /api/mobile/admin/agents", _ => StaWindowAdminBus.Ok(AgentsWithCreatorsJson)));
+        var window = scene.Window;
+        Assert.Equal(["All", "Made by a service principal", "Enrolled by an operator"],
+            window.AdminCreatorFilter.Items.Cast<CreatorFilterChoice>().Select(choice => choice.Label));
+
+        window.AdminCreatorFilter.SelectedIndex = 1;
+
+        Assert.Equal(["prox-manager"], Rows(window.AdminAgentList).Select(row => row.Name));
+        Assert.Equal("1 of 3 agents match. Of all 3: 1 made by a service principal, 2 enrolled by an operator.", window.AdminAgentsSummary.Text);
+
+        window.AdminCreatorFilter.SelectedIndex = 2;
+
+        Assert.Equal(["desk-agent", "old-runner"], Rows(window.AdminAgentList).Select(row => row.Name));
+
+        window.AdminAgentFilter.Text = "operator";
+
+        Assert.Equal(["desk-agent"], Rows(window.AdminAgentList).Select(row => row.Name));
+
+        window.AdminCreatorFilter.SelectedIndex = 0;
+        window.AdminAgentFilter.Text = "nightly-audit";
+
+        Assert.Equal(["prox-manager"], Rows(window.AdminAgentList).Select(row => row.Name));
+    });
+
+    [Fact]
     public void AnOlderBusIsAskedWithTheGetForTheRestOfTheSessionAndSaysSoOnce() => sta.Run(() =>
     {
         using var scene = OpenAdmin(arrange: bus => bus.On("POST /api/mobile/admin/agents", _ => StaWindowAdminBus.UnknownRoute()));
         var window = scene.Window;
 
         Assert.Equal("2 agents, 1 no longer active. Created by: Needs bus 0.2.79.", window.AdminAgentsSummary.Text);
+        Assert.Equal(Visibility.Collapsed, window.AdminCreatorFilter.Visibility);
         Assert.All(Rows(window.AdminAgentList), row => Assert.False(row.HasCreatedBy));
         Assert.Equal(["prox-manager", "old-runner"], Rows(window.AdminAgentList).Select(row => row.Name));
         Assert.Equal(string.Empty, scene.Notice);
@@ -458,6 +487,7 @@ public class AdminWindowTests(StaWindowAdminFixture sta)
         Assert.Single(scene.Bus.RequestsTo("GET /api/mobile/admin/agents"));
         Assert.All(Rows(window.AdminAgentList), row => Assert.Equal((false, ""), (row.HasCreatedBy, row.CreatedBy)));
         Assert.Equal("2 agents, 1 no longer active.", window.AdminAgentsSummary.Text);
+        Assert.Equal(Visibility.Collapsed, window.AdminCreatorFilter.Visibility);
     });
 
     // ---- The list down the side ---------------------------------------------------------------

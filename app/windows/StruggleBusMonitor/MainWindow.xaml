@@ -721,6 +721,7 @@
                                     <DockPanel>
                                         <Button DockPanel.Dock="Right" Content="Reload" Style="{StaticResource BtnGhost}" Click="AdminReload_Click"/>
                                         <CheckBox x:Name="AdminShowRetired" DockPanel.Dock="Right" Content="Show retired" VerticalAlignment="Center" Margin="0,0,14,0" Foreground="{DynamicResource Muted}" Checked="AdminShowRetired_Changed" Unchecked="AdminShowRetired_Changed"/>
+                                        <ComboBox x:Name="AdminCreatorFilter" DockPanel.Dock="Right" Style="{StaticResource AdminDrop}" Width="230" VerticalAlignment="Center" Margin="0,0,14,0" Visibility="Collapsed" AutomationProperties.Name="Who created the agents listed" ToolTip="Show every agent, only those a service principal made, or only those an operator enrolled (with those the bus made itself or holds no record of)" SelectionChanged="AdminCreatorFilter_SelectionChanged"/>
                                         <TextBlock Text="AGENTS" Style="{StaticResource Label}" VerticalAlignment="Center"/>
                                     </DockPanel>
                                     <TextBlock x:Name="AdminAgentsSummary" Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,8,0,10"/>

@@ -31,6 +31,8 @@ public partial class MainWindow
     private void InitializeAdmin()
     {
         AdminAgentList.ItemsSource = _adminAgents;
+        AdminCreatorFilter.ItemsSource = AgentCreatorLogic.FilterChoices;
+        AdminCreatorFilter.SelectedIndex = 0;
         AdminDeviceList.ItemsSource = _adminDevices;
         AdminSpnList.ItemsSource = _adminServicePrincipals;
         AdminHostList.ItemsSource = _adminHosts;
@@ -267,6 +269,16 @@ public partial class MainWindow
         ApplyAdminAgentFilter();
     }
 
+    private void AdminCreatorFilter_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!_ready) return;
+        _adminAgentsShowing = AdminFlow.AgentPageSize;
+        ApplyAdminAgentFilter();
+    }
+
+    private CreatorFilter SelectedCreatorFilter =>
+        AdminCreatorFilter.SelectedItem is CreatorFilterChoice choice ? choice.Filter : CreatorFilter.All;
+
     internal void AdminAgentsMore_Click(object sender, RoutedEventArgs e)
     {
         _adminAgentsShowing += AdminFlow.AgentPageSize;
@@ -313,9 +325,9 @@ public partial class MainWindow
 
     private void ApplyAdminAgentFilter()
     {
-        _adminAgentMatches = AdminLogic.Filter(_adminAgentRows, AdminAgentFilter.Text);
-        AdminAgentsSummary.Text = AdminFlow.AgentsSummary(_adminLegacy, _adminAgentMatches.Count, _adminAgentRows) +
-            (_adminLegacy ? string.Empty : AgentCreatorLogic.SummaryNote(_adminCreators));
+        var showFilter = AgentCreatorLogic.ShowFilter(_adminLegacy, _adminCreators);
+        AdminCreatorFilter.Visibility = VisibleWhen(showFilter);
+        _adminAgentMatches = AgentCreatorLogic.Filter(_adminAgentRows, AdminAgentFilter.Text, SelectedCreatorFilter, showFilter ? _adminCreators : CreatorsKnown.NoOperatorAccess);
         ShowAdminAgentPage();
     }
 
@@ -330,6 +342,7 @@ public partial class MainWindow
         var more = AdminFlow.MoreAgentsLabel(_adminAgents.Count, _adminAgentMatches.Count);
         AdminAgentsMore.Content = more;
         AdminAgentsMore.Visibility = VisibleWhen(more is not null);
+        AdminAgentsSummary.Text = AgentCreatorLogic.AgentsSummary(_adminLegacy, _adminCreators, _adminAgentRows, _adminAgentMatches.Count, _adminAgents.Count);
     }
 
     private static void Replace(ObservableCollection<AdminRow> target, IEnumerable<AdminRow> rows)

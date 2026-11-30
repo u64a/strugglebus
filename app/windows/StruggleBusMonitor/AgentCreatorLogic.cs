@@ -1,4 +1,34 @@
+using System.Globalization;
+
 namespace StruggleBusMonitor;
+
+/// <summary>
+/// Which side of Admin's creator filter an agent falls on. Every agent whose creator is known is
+/// in exactly one of <see cref="ServicePrincipal"/> and <see cref="Operator"/>; the bus itself, an
+/// unrecorded creator and a kind the app does not know count with the operator.
+/// </summary>
+public enum CreatorGroup
+{
+    Unknown,
+    ServicePrincipal,
+    Operator
+}
+
+/// <summary>The choice beside Show retired.</summary>
+public enum CreatorFilter
+{
+    All,
+    ServicePrincipal,
+    Operator
+}
+
+/// <summary>One choice in the creator filter, as the drop-down shows it.</summary>
+public sealed record CreatorFilterChoice(CreatorFilter Filter, string Label)
+{
+    public string Figure => string.Empty;
+    public string AutomationName => Label;
+    public override string ToString() => Label;
+}
 
 /// <summary>Who created an agent, in a person's words: a short label for the row and a sentence for its tooltip.</summary>
 internal sealed record CreatorWords(string Label, string Detail);
@@ -65,4 +95,83 @@ internal static class AgentCreatorLogic
         foreach (var principal in principals) names[principal.Id] = principal.Name;
         return names;
     }
+
+    // ---- Finding, filtering and counting by creator -----------------------------------------
+
+    public static IReadOnlyList<CreatorFilterChoice> FilterChoices { get; } =
+    [
+        new(CreatorFilter.All, "All"),
+        new(CreatorFilter.ServicePrincipal, "Made by a service principal"),
+        new(CreatorFilter.Operator, "Enrolled by an operator")
+    ];
+
+    public static CreatorGroup GroupOf(AgentCreator? creator) => creator switch
+    {
+        null => CreatorGroup.Unknown,
+        { Type: "spn" } => CreatorGroup.ServicePrincipal,
+        _ => CreatorGroup.Operator
+    };
+
+    /// <summary>The id of the service principal that created the agent, for the find box; empty for any other creator.</summary>
+    public static string PrincipalId(AgentCreator? creator) =>
+        creator is { Type: "spn", Id: { } id } ? id : string.Empty;
+
+    /// <summary>The filter is offered only when the list says who created each agent; otherwise it is hidden.</summary>
+    public static bool ShowFilter(bool legacy, CreatorsKnown creators) => !legacy && creators == CreatorsKnown.Yes;
+
+    /// <summary>
+    /// The rows that match the find box and the creator choice, in the list's usual order. When the
+    /// app does not know the creators the choice is ignored, as the control is hidden.
+    /// </summary>
+    public static IReadOnlyList<AdminRow> Filter(IEnumerable<AdminRow> rows, string? text, CreatorFilter filter, CreatorsKnown creators)
+    {
+        var wanted = creators == CreatorsKnown.Yes ? filter : CreatorFilter.All;
+        return AdminLogic.Filter(rows.Where(row => Matches(row, wanted)), text);
+    }
+
+    private static bool Matches(AdminRow row, CreatorFilter filter) => filter switch
+    {
+        CreatorFilter.ServicePrincipal => row.CreatorGroup == CreatorGroup.ServicePrincipal,
+        CreatorFilter.Operator => row.CreatorGroup == CreatorGroup.Operator,
+        _ => true
+    };
+
+    /// <summary>
+    /// The line above Admin's Agents list. It counts every agent loaded, or says how many match of
+    /// how many when the find box or the filter narrows the list; with the creators known it splits
+    /// them by who made them; and it says when only some matching rows are on screen yet.
+    /// </summary>
+    public static string AgentsSummary(bool legacy, CreatorsKnown creators, IReadOnlyCollection<AdminRow> all, int matching, int showing)
+    {
+        if (legacy) return AdminFlow.LegacyAgents;
+        var narrowed = matching != all.Count;
+        return AdminFlow.AgentsSummary(false, matching, all) + CreatorCounts(creators, all, narrowed) + SummaryNote(creators) +
+            StillToShow(showing, matching, narrowed);
+    }
+
+    /// <summary>" 31 made by service principals, 7 enrolled by an operator.", always of every agent loaded.</summary>
+    private static string CreatorCounts(CreatorsKnown creators, IReadOnlyCollection<AdminRow> all, bool narrowed)
+    {
+        if (creators != CreatorsKnown.Yes || all.Count == 0) return string.Empty;
+        var made = all.Count(row => row.CreatorGroup == CreatorGroup.ServicePrincipal);
+        var enrolled = all.Count(row => row.CreatorGroup == CreatorGroup.Operator);
+        var of = narrowed ? $"Of all {Number(all.Count)}: " : string.Empty;
+        return $" {of}{Number(made)} made by {(made == 1 ? "a service principal" : "service principals")}, {Number(enrolled)} enrolled by an operator.";
+    }
+
+    /// <summary>Said only when some matching rows are not on screen yet.</summary>
+    private static string StillToShow(int showing, int matching, bool narrowed) =>
+        showing < matching
+            ? $" Showing {Number(showing)} of the {Number(matching)} {(narrowed ? "that match" : "loaded")}; Show more for the rest."
+            : string.Empty;
+
+    /// <summary>
+    /// Whether the find box's word names the agent's creator: anywhere in the Created by line (a
+    /// service principal's name, "operator"), or the start of the id of the service principal that made it.
+    /// </summary>
+    internal static bool Mentions(AdminRow row, string word) =>
+        row.CreatedBy.Contains(word, StringComparison.OrdinalIgnoreCase) ||
+        row.CreatorId.StartsWith(word, StringComparison.OrdinalIgnoreCase);
+
+    private static string Number(int value) => value.ToString(CultureInfo.InvariantCulture);
 }
