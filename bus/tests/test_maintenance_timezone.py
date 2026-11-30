@@ -2,7 +2,7 @@
 
 Nothing sends one, and the supervisor refuses any change of zone: release A reads,
 release B writes. "Old" here means the maintenance modules exactly as released in
-bus 0.2.78, kept in ``tests/data/maintenance_0_2_78`` and loaded under their real module
+bus 0.2.79, kept in ``tests/data/maintenance_0_2_78`` and loaded under their real module
 names, so an old supervisor or an old application reader runs its own released code.
 """
 
@@ -66,7 +66,7 @@ posix_only = pytest.mark.skipif(os.name != "posix", reason="requires symbolic li
 
 
 def _load_old():
-    """The 0.2.78 modules, each importing the others' 0.2.78 copies, never the new ones."""
+    """The 0.2.79 modules, each importing the others' 0.2.79 copies, never the new ones."""
     names = [f"strugglebus.{short}" for short in OLD_MODULES]
     saved = {name: sys.modules[name] for name in names}
     loaded = {}
@@ -441,8 +441,8 @@ def _supervisor(daemon, version, config, monkeypatch):
 
 @pytest.fixture
 def old_supervisor(config, monkeypatch, peer_credentials):
-    """The 0.2.78 supervisor's request handler."""
-    return _supervisor(OLD.daemon, "0.2.78", config, monkeypatch)
+    """The 0.2.79 supervisor's request handler."""
+    return _supervisor(OLD.daemon, "0.2.79", config, monkeypatch)
 
 
 @pytest.fixture
@@ -499,7 +499,7 @@ async def test_new_application_with_old_supervisor(linked_to_old):
     status = await client.configure(OPERATION, ACTOR, enabled=False, hour=3, minute=5)
     assert (status.policy.enabled, status.policy.hour, status.policy.minute) == (False, 3, 5)
     assert status.policy.timezone == "Australia/Brisbane"
-    saved = OLD.state.MaintenanceState(linked_to_old.config.state_path, "0.2.78").journal.policy
+    saved = OLD.state.MaintenanceState(linked_to_old.config.state_path, "0.2.79").journal.policy
     assert (saved.enabled, saved.hour, saved.minute) == (False, 3, 5)
 
 
@@ -508,7 +508,7 @@ async def test_old_supervisor_meeting_a_stored_zone_fails_closed(old_supervisor,
     _store(old_supervisor.config.state_path, "Australia/Sydney")
 
     with pytest.raises(OLD.types.MaintenanceError, match="state_corrupt"):
-        OLD.state.MaintenanceState(old_supervisor.config.state_path, "0.2.78")
+        OLD.state.MaintenanceState(old_supervisor.config.state_path, "0.2.79")
     status = encode_frame(request_to_json(MaintenanceRequest("status")), MAINTENANCE_REQUEST_BYTES)
     assert decode_frame(await old_supervisor.handle(status), MAINTENANCE_RESPONSE_BYTES) == {
         "version": 1, "ok": False, "error": "state_corrupt", "status": None,
@@ -538,7 +538,7 @@ def test_old_application_reading_a_reported_zone_fails_closed(tmp_path):
 def test_old_supervisor_still_reads_brisbane_state_written_by_the_new_one(tmp_path):
     path = tmp_path / "maintenance.json"
     MaintenanceState(path, "0.2.79").configure(enabled=False, hour=2, minute=15)
-    old = OLD.state.MaintenanceState(path, "0.2.78").journal
+    old = OLD.state.MaintenanceState(path, "0.2.79").journal
     assert (old.policy.enabled, old.policy.hour, old.policy.minute, old.policy.timezone) == (
         False, 2, 15, "Australia/Brisbane",
     )
@@ -562,7 +562,7 @@ def failed_activation(config, monkeypatch, peer_credentials, tmp_path):
         updater_release_root=tmp_path / "updater" / "releases",
         updater_current_link=tmp_path / "updater" / "current",
     )
-    old = installed.updater_release_root / "0.2.78"
+    old = installed.updater_release_root / "0.2.79"
     new = installed.updater_release_root / "0.2.79"
     old.mkdir(parents=True)
     new.mkdir()
@@ -589,7 +589,7 @@ def failed_activation(config, monkeypatch, peer_credentials, tmp_path):
         ["restart", "strugglebus-updater.service"],
         ["restart", "strugglebus-maintenance.service"],
     ]
-    releases = {old.resolve(): (OLD.daemon, "0.2.78"), new.resolve(): (daemon_module, "0.2.79")}
+    releases = {old.resolve(): (OLD.daemon, "0.2.79"), new.resolve(): (daemon_module, "0.2.79")}
     daemon, version = releases[installed.updater_current_link.resolve()]
     return _link(monkeypatch, _supervisor(daemon, version, config, monkeypatch))
 
@@ -616,15 +616,15 @@ async def test_after_a_failed_activation_the_old_supervisor_reads_new_brisbane_s
     # The same Brisbane policy, stored once by the new version and once by the old.
     MaintenanceState(supervisor.config.state_path, "0.2.79").configure(enabled=False, hour=2, minute=15)
     by_old = tmp_path / "old" / "supervisor.json"
-    OLD.state.MaintenanceState(by_old, "0.2.78").configure(enabled=False, hour=2, minute=15)
+    OLD.state.MaintenanceState(by_old, "0.2.79").configure(enabled=False, hour=2, minute=15)
     written = supervisor.config.state_path.read_bytes()
     assert written == by_old.read_bytes()
 
     status = await client.status()
     assert (status.policy.enabled, status.policy.hour, status.policy.minute) == (False, 2, 15)
     assert status.policy.timezone == "Australia/Brisbane"
-    assert OLD.state.MaintenanceState(supervisor.config.state_path, "0.2.78").journal == (
-        OLD.state.MaintenanceState(by_old, "0.2.78").journal
+    assert OLD.state.MaintenanceState(supervisor.config.state_path, "0.2.79").journal == (
+        OLD.state.MaintenanceState(by_old, "0.2.79").journal
     )
     assert supervisor.config.state_path.read_bytes() == written
 
@@ -649,7 +649,7 @@ def test_after_a_failed_activation_the_page_shows_and_updates_still_run(page_aft
     )
     assert response.status_code == 303
     assert supervisor.events == ["trigger"]
-    attempt = OLD.state.MaintenanceState(supervisor.config.state_path, "0.2.78").journal.attempt
+    attempt = OLD.state.MaintenanceState(supervisor.config.state_path, "0.2.79").journal.attempt
     assert (attempt.mode, attempt.phase) == ("manual", "accepted")
 
 
