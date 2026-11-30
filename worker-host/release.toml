@@ -1,14 +1,14 @@
-serial = 20
+serial = 21
 
 # release.toml: the worker-host code hosts install, signed by a pinned key (release.toml.sig, namespace
 # strugglebus-release). Made by tools/make-release.py; signed and merged with tools/sign-config.ps1 -Pr <n>.
 # Hosts announce it at check_at (01:00) and apply it in their maintenance window (03:00): docs/design.md 10a.
 
-version = "2026.11.30.3"
-commit = "f6c22dad429b61a5bf764cf213770cb44835cfd6"
-tree_sha256 = "2801629174d5e6c203eb4cda64c0d941c60357c28e79c86cf5dc741b186ce32c"
+version = "2026.11.30.4"
+commit = "037af137e0589c8a5c0b41b9d387e34f1ad7f085"
+tree_sha256 = "1d8a999c1b3ddb6ef75521fe8dfe42445237183de7aa636a60becdce10d237ae"
 needs_install = false
-notes = "Repository addresses compare without regard to case: owner and repository names fold to lower case (ASCII only) in the fence, the fleet and tasks; non-ASCII and percent-encoding refused."
+notes = "Idle worker identities retire after 4 hours; only a 200 from the bus counts, and a 404 keeps the copy, flagged. Claude Code workers may use PowerShell. An unfinished worker's clone is held as it is: the host never stages, commits or pushes its leftovers."
 installer_sha256 = "e076796e78971361a28040b104abffc792104b151a2ce9d3bad05cee2c961390"
 bootstrap_sha256 = "b4e4b607161869e145f7b4260aae8e6a1f742d7ee4a5eeca9ddf99cf084a329d"
 authenticode_thumbprints = ["3FF059FA28ED74ACB229CBA2E670CEA565015238"]
