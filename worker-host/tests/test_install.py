@@ -44,7 +44,7 @@ $out = [ordered]@{
   password = New-HostTaskXml -Mode Password -UserId 'DEV128\alice' -Command 'C:\Py & Co\python.exe' -Arguments '@ARGS@' -WorkingDirectory '@APP@'
   interactive = New-HostTaskXml -Mode Interactive -UserId 'S-1-12-1-1-2-3-4' -Command 'C:\Py & Co\python.exe' -Arguments '@ARGS@' -WorkingDirectory '@APP@'
 }
-foreach ($gb in 128, 96, 64, 63.7, 32) { $out.capacity["$gb"] = Get-Capacity $gb }
+foreach ($gb in 128, 96, 64, 63.7, 59.9, 32, 24, 23.9, 16, 15.6, 12, 11.9, 8) { $out.capacity["$gb"] = Get-Capacity $gb }
 foreach ($v in 'Python 3.11.9', 'Python 3.12.1', 'Python 4.0.0', 'Python 3.10.11', 'Python 2.7.18', '', 'python: not found') { $out.pyver[$v] = [bool](Test-PythonVersion $v) }
 foreach ($h in 'box1', 'dev128', 'a-very-long-machine-name-indeed-x') { $out.prefix_default[$h] = Get-DefaultAgentPrefix $h }
 $out.prefix_ok = @(foreach ($p in 'host-box1', 'coord', 'Host-box1', 'a', '-x', 'host_box1', "host-box1`n", ('h' * 32)) { [bool](Test-AgentPrefix $p) })
@@ -95,8 +95,21 @@ def test_capacity_for_alice_machines(ps, gb, workers, commit):
     assert (cap["MaxWorkers"], cap["WorkerCommitGb"]) == (workers, commit)
 
 
-def test_other_memory_sizes_fall_back_to_editing_the_config(ps):
-    assert ps["capacity"]["32"]["Profile"] == "other" and ps["capacity"]["32"]["MaxWorkers"] == 2
+@pytest.mark.parametrize("gb", ["128", "96", "64", "63.7", "59.9", "32", "24", "23.9", "16", "15.6", "12", "11.9", "8"])
+def test_the_installer_and_the_host_use_one_table(ps, gb):
+    """install.ps1's Get-Capacity and workerhost/capacity.py's TABLE are the same table, row for row: what a new
+    install writes is exactly what the host would choose (bus-dev #humans-work 30365)."""
+    from workerhost import capacity
+
+    cap, row = ps["capacity"][gb], capacity.profile(float(gb))
+    assert cap["Profile"] == row.name
+    assert (cap["MaxWorkers"], cap["WorkerCommitGb"], cap["MinFreeRamGb"], cap["GuardFreeGb"]) == (
+        row.max_workers, row.worker_commit_gb, row.min_free_ram_gb, row.guard_free_gb)
+
+
+def test_a_16_gb_machine_gets_two_light_workers_and_an_8_gb_one(ps):
+    assert (ps["capacity"]["16"]["MaxWorkers"], ps["capacity"]["16"]["WorkerCommitGb"]) == (2, 4)
+    assert (ps["capacity"]["8"]["MaxWorkers"], ps["capacity"]["8"]["WorkerCommitGb"]) == (1, 3)
 
 
 def test_logon_mode_is_written_to_the_config(ps):

@@ -39,7 +39,12 @@ VECTORS = {
     "batch-free-text.json": (batch([ev(1, "task-refused", reason="refused: disk full on D:")]), "bad-value"),
     "batch-wrong-agent.json": (batch([ev(1, "started")], agent="host-other-host"), "wrong-agent"),
     "batch-21-events.json": (batch([ev(n, "pressure") for n in range(1, 22)]), "too-many-events"),
-    # B-82 (bus PR 158): two refusals in one batch, the second at the shared bound 2^53 - 1; and the fallback with no
+    # B-88a (bus PR 164): a host whose limits could never admit a first worker, for each of the two reasons.
+    "batch-limits-cannot-admit.json": (batch([
+        {"id": "00000000-0000-4000-8000-000000000001", "type": "limits-cannot-admit", "at": "2026-11-30T04:01:00Z",
+         "reason": "ram"},
+        {"id": "00000000-0000-4000-8000-000000000002", "type": "limits-cannot-admit", "at": "2026-11-30T05:01:00Z",
+         "reason": "commit"}]), None),    # B-82 (bus PR 158): two refusals in one batch, the second at the shared bound 2^53 - 1; and the fallback with no
     # command_seq at all (left out, never null: a null event field is bad-value).
     "batch-command-refused.json": (batch([
         {"id": "00000000-0000-4000-8000-000000000001", "type": "command-refused", "at": "2026-11-30T04:01:00Z",
@@ -84,8 +89,8 @@ def test_the_reference_check_gives_each_vector_its_expected_answer(name):
 
 def test_every_type_and_field_is_in_the_fixed_lists():
     # 22 agreed in 1b, plus section 4a's 4 device-code sign-in types and claude-token-stored, plus the machine's
-    # engine updater's tool-updated and tool-update-failed (#humans 29444), plus command-refused (#humans 30190).
-    assert len(hostevents.TYPES) == 30
+    # engine updater's tool-updated and tool-update-failed (#humans 29444), plus command-refused (#humans 30190), plus limits-cannot-admit (#humans-work 30385).
+    assert len(hostevents.TYPES) == 31
     assert all(f in hostevents.FIELDS for fields in hostevents.TYPES.values() for f in fields)
 
 

@@ -41,7 +41,8 @@ PROBLEMS = {  # code -> the one plain sentence the App shows
     "openbao-unreachable": "The host cannot reach OpenBao for its secrets; it takes no new tasks until it can.",
     "leaf-expiring": "The host's leaf certificate is close to expiring and its renewal is failing.",
     "disk-low": "Disk space on the workers' drive is below the safe limit.",
-    "memory-high": "Committed memory is above the safe limit; no new tasks until it drops.",
+    "memory-high": "Not enough memory free for another worker; no new tasks until more is free.",
+    "limits-cannot-admit": "By estimate, this machine cannot run a worker at its memory settings; they need changing.",
 }
 WARNINGS = ("not-dedicated", "isolation-weak", "claude-token-old",  # claude-token-old: rotate it (section 4a, 335 days)
             "events-refused")  # events the bus refused are kept (hostevents.Park) until a bus takes them
@@ -51,7 +52,8 @@ TASK_OUTCOMES = ("finished", "failed", "timed-out", "interrupted", "refused", "y
 # Windows account and its weaknesses map the weakest machine, and a host's channel may be private.
 ADMIN_ONLY = (("account",), ("dedicated",), ("warnings",), ("bus", "channel"), ("bus", "channel_state"),
               ("sign_in",), ("sign_in_key",), ("claude_token_since",),  # section 4a
-              ("signers",), ("signers_total",))  # the keys this host pins, so the App can warn on a difference
+              ("signers",), ("signers_total",),
+              ("limits",), ("problem_detail",))  # operator-only (prox-manager #humans-work 30397/30405)  # the keys this host pins, so the App can warn on a difference
 
 
 @dataclass
@@ -82,6 +84,9 @@ class Facts:
     leaf_expiring: bool = False
     rolled_back: bool = False
     resource_problem: str | None = None  # "disk-low", "memory-high", or None
+    resource_detail: dict | None = None  # the figures behind memory-high (memory_text), from this host's own sample
+    limits: dict | None = None           # the limits in use, for the App (capacity; bus first, NEWER_FIELDS)
+    limits_cannot_admit: dict | None = None  # these limits could never admit a first worker here (capacity)
     isolation_weak: bool = False
     engine_update_interrupted: bool = False  # the machine's engine updater died part-way (engineupdate)
     identity_retire_failed: bool = False     # a finished worker's identity could not be retired (host.identity_idle_tick)
@@ -153,6 +158,8 @@ def problem_of(f: Facts) -> str | None:
         return "identity-retire-unconfirmed"
     if f.identity_retire_failed:
         return "identity-retire-failed"
+    if f.limits_cannot_admit:
+        return "limits-cannot-admit"
     return f.resource_problem
 
 
@@ -242,7 +249,95 @@ def build_v2(f: Facts) -> dict:
         # u64-security, #humans 29227).
         if isinstance(f.signers_total, int) and f.signers_total >= 0:
             s["signers_total"] = min(f.signers_total, 1000)
+    # limits (bus-dev 30371): the limits this host is using and where each came from, so the App shows them. In
+    # NEWER_FIELDS: a bus older than 0.2.78 refuses it, and the host then sends the snapshot without it.
+    lim = limits_field(f.limits)
+    if lim:
+        s["limits"] = lim
+    # problem_detail: the problem in a person's words WITH this host's figures (its memory and settings). Operator-only,
+    # so the figures never reach a non-admin reader through problem.text, which stays the fixed sentence (prox-manager
+    # 30405). Present only when there is something more to say than the fixed sentence.
+    if s.get("problem"):
+        detail = problem_text(s["problem"]["code"], f)
+        if detail != PROBLEMS[s["problem"]["code"]]:
+            s["problem_detail"] = detail
     return s
+
+
+LIMIT_PROFILES = ("under-12gb", "12-24gb", "24-60gb", "60-96gb", "96gb-up")
+LIMIT_KEYS = ("max_workers", "worker_commit_gb", "min_free_ram_gb", "guard_free_gb")
+
+
+def limits_field(lim: dict | None) -> dict | None:
+    """Pure: the status's limits, within the bounds the bus accepts (bus-dev 30371); a value out of bounds is left out
+    rather than sent, so one bad figure never costs the whole snapshot."""
+    if not lim:
+        return None
+
+    def num(v, lo, hi):
+        return isinstance(v, (int, float)) and not isinstance(v, bool) and lo <= v <= hi
+
+    out: dict = {}
+    if isinstance(lim.get("max_workers"), int) and not isinstance(lim["max_workers"], bool) \
+            and 1 <= lim["max_workers"] <= 256:
+        out["max_workers"] = lim["max_workers"]
+    for k in ("worker_commit_gb", "min_free_ram_gb", "guard_free_gb"):
+        if num(lim.get(k), 0, 1024):
+            out[k] = round(float(lim[k]), 1)
+    for k in ("max_commit_pct", "guard_commit_pct"):
+        if num(lim.get(k), 1, 100):
+            out[k] = round(float(lim[k]), 1)
+    if num(lim.get("installed_gb"), 0, 65536):
+        out["installed_gb"] = round(float(lim["installed_gb"]), 1)
+    if lim.get("profile") in LIMIT_PROFILES:
+        out["profile"] = lim["profile"]
+    chosen = {k: v for k, v in (lim.get("chosen") or {}).items() if k in LIMIT_KEYS and v in ("table", "config", "migrated")}
+    if chosen:
+        out["chosen"] = chosen
+    return out or None
+
+
+def memory_text(d: dict) -> str | None:
+    """Pure: why this host takes no task for memory, in a person's words and with its own figures (bus-dev 30365:
+    "Committed memory is above the safe limit" sent everyone the wrong way for an hour). None if a figure is missing."""
+    try:
+        reserve = float(d["reserve_gb"])
+        if d.get("rule") == "ram":
+            free, floor = float(d["free_gb"]), float(d["floor_gb"])
+            return (f"Not enough free memory for another worker: {free:.1f} GB free, {reserve:g} GB reserved per worker, "
+                    f"and {floor:g} GB must stay free ({free - reserve:.1f} GB would be left).")
+        if d.get("rule") == "commit":
+            pct, limit = float(d["commit_pct"]), float(d["limit_pct"])
+            used, total = float(d["committed_gb"]), float(d["commit_limit_gb"])
+            return (f"Another worker would take committed memory to {pct:.0f}% ({limit:g}% allowed): {used:.1f} of "
+                    f"{total:.1f} GB committed, {reserve:g} GB reserved per worker.")
+    except (KeyError, TypeError, ValueError):
+        return None
+    return None
+
+
+def cannot_admit_text(d: dict) -> str | None:
+    """Pure: the limits-cannot-admit sentence with its figures and the settings that would fit (bus-dev 30385)."""
+    try:
+        return (f"By estimate, this machine cannot run a worker at its settings: {float(d['installed_gb']):g} GB "
+                f"installed, about {float(d.get('idle_gb', 3)):g} GB used by Windows at idle, "
+                f"{float(d['reserve_gb']):g} GB reserved per worker, {float(d['floor_gb']):g} GB to stay free. "
+                f"Settings that fit: {float(d['fits_reserve_gb']):g} GB per worker, {float(d['fits_floor_gb']):g} GB free.")
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def problem_text(problem: str, f: Facts) -> str:
+    """The problem's sentence: its fixed text, or for memory-high the figures behind it when the host has them."""
+    if problem == "limits-cannot-admit" and f.limits_cannot_admit:
+        text = cannot_admit_text(f.limits_cannot_admit)
+        if text and len(text) <= 256:
+            return text
+    if problem == "memory-high" and f.resource_detail:
+        text = memory_text(f.resource_detail)
+        if text and len(text) <= 256:
+            return text
+    return PROBLEMS[problem]
 
 
 MAX_SIGNERS = 16
@@ -273,7 +368,8 @@ def sign_in_field(raw: dict) -> dict:
 
 # Admin-only fields added after the v2 schema the bus first shipped (section 4a, and the pinned signers). A bus that
 # doesn't know one refuses the whole snapshot (400), so the host leaves them out for an hour and offers them again.
-NEWER_FIELDS = ("sign_in", "sign_in_key", "claude_token_since", "signers", "signers_total")
+NEWER_FIELDS = ("sign_in", "sign_in_key", "claude_token_since", "signers", "signers_total", "limits",
+                "problem_detail")
 
 
 def has_newer(snapshot: dict) -> bool:

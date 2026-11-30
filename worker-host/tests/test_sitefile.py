@@ -26,6 +26,7 @@ def render(site: dict, tmp_path: Path) -> str:
     machine = {"@HOST_NAME@": "box1", "@AGENT_PREFIX@": "sb-host-box1", "@WORKERS_ROOT@": str(tmp_path / "w"),
                "@BUS_CA@": "C:\\ca.crt", "@COPILOT_EXE@": "C:\\copilot.exe", "@GH_EXE@": "gh", "@GIT_EXE@": "git",
                "@PYTHON_EXE@": "C:\\py\\python.exe", "@MAX_WORKERS@": "6", "@WORKER_COMMIT_GB@": "8",
+               "@MIN_FREE_RAM_GB@": "6", "@GUARD_FREE_GB@": "6", "@PROFILE@": "60-96gb",
                "@DEFAULT_ENGINE@": "ghcp"}
     for k, v in {**machine, **sitefile.placeholders(sitefile.check(site))}.items():
         text = text.replace(k, v)
@@ -59,7 +60,8 @@ def test_the_example_is_a_valid_site_file():
 
 def test_every_site_placeholder_in_the_template_comes_from_the_site_file():
     machine = {"@HOST_NAME@", "@AGENT_PREFIX@", "@WORKERS_ROOT@", "@BUS_CA@", "@COPILOT_EXE@", "@GH_EXE@",
-               "@GIT_EXE@", "@PYTHON_EXE@", "@MAX_WORKERS@", "@WORKER_COMMIT_GB@", "@DEFAULT_ENGINE@"}
+               "@GIT_EXE@", "@PYTHON_EXE@", "@MAX_WORKERS@", "@WORKER_COMMIT_GB@", "@DEFAULT_ENGINE@",
+               "@MIN_FREE_RAM_GB@", "@GUARD_FREE_GB@", "@PROFILE@"}
     in_template = set(re.findall(r"@[A-Z_]+@", TEMPLATE.read_text(encoding="utf-8")))
     assert in_template == machine | set(sitefile.load(EXAMPLE))
 

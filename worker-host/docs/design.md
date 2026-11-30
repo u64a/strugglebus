@@ -218,14 +218,47 @@ an inter-process lock.
 Checked before claiming and again before starting. A task that would break a rule is refused with
 the reason posted; nothing is queued silently (the coordinator re-posts when it chooses).
 
+**Defaults that fit the machine** (`workerhost/capacity.py`'s `TABLE`; `install.ps1`'s `Get-Capacity` is the same
+table, and a test keeps them equal). Until 30 Nov 2026 every machine reserved 8 GB per worker and kept 6 GB free, so
+a 16 GB machine needed about 14 GB free to admit a first task and never could:
+
+| Installed memory | `max_workers` | `worker_commit_gb` | `min_free_ram_gb` | `guard_free_gb` |
+|---|---|---|---|---|
+| under 12 GB | 1 | 3 | 2 | 1.5 |
+| 12 to 24 GB | 2 | 4 | 3 | 2 |
+| 24 to 60 GB | 2 | 8 | 6 | 6 |
+| 60 to 96 GB | 6 | 8 | 6 | 6 |
+| 96 GB and up | 12 | 8 | 6 | 6 |
+
+- `worker_commit_gb` only decides **admission**: no worker is capped (its Job Object sets only kill-on-close), so a
+  build may use more.
+- Each small-machine guard floor sits **below** its admission floor, so admitting a worker never trips the guard at
+  once.
+- **A new install** writes its row and `profile = "<row>"` in `[resources]`. **An existing host keeps every value its
+  `config.toml` sets**; only a key the file doesn't set takes the table (logged `resources-chosen`).
+- When the configured set could **never admit a first worker even at idle**, the host says so and changes nothing:
+  `limits-cannot-admit`, as a problem and a host event, with the figures and the settings that would fit. The owner
+  opts in.
+  - **The test, from facts read at start:** installed memory `I` (`GetPhysicallyInstalledSystemMemory`, else what
+    Windows sees), the commit limit `C`, and an idle allowance `W` of 3 GB. It holds when `worker_commit_gb +
+    min_free_ram_gb > I - W`, or when `(W + worker_commit_gb) / C` exceeds `max_commit_pct`.
+- The status reports the limits in use and where each came from (`limits`, with `chosen` per key: `table` or
+  `config`).
+- **A memory refusal says what is wrong in a person's words, with its figures,** in the operator-only status field
+  `problem_detail`; `problem.text`, which every reader sees, stays the fixed sentence: "Not enough free memory for another
+  worker: 6.3 GB free, 4 GB reserved per worker, and 3 GB must stay free (2.3 GB would be left)."
+- **Each worker's peak committed memory** (its Job Object's `PeakJobMemoryUsed`) is logged on `ended`
+  (`peak_commit_mb`, with engine and project) and sent on `finished` and `failed`. It's left out, never zero, when it
+  can't be read. The next change to the table is made from these figures.
+
 | Rule (config) | Default | Meaning |
 |---|---|---|
-| `max_workers` | 12 (128 GB) / 6 (64 GB) | Concurrent workers on this machine; `install.ps1` picks 12 at 96 GB installed or more, 6 at 60 GB or more, otherwise 2 and asks the owner to set it |
+| `max_workers` | the table | Concurrent workers on this machine |
 | `max_commit_pct` | 80 | Refuse if (committed + `worker_commit_gb`) / commit limit would exceed this |
-| `min_free_ram_gb` | 6 | Refuse if free physical memory minus `worker_commit_gb` would be below this |
-| `worker_commit_gb` | 8 | Expected commit per worker (the agent and its tests); tune per machine |
+| `min_free_ram_gb` | the table | Refuse if free physical memory minus `worker_commit_gb` would be below this |
+| `worker_commit_gb` | the table | Memory reserved per worker for admission (the agent and its tests) |
 | `min_free_disk_gb` | 40 | On the workers-root drive; below it, idle-clone clean-up runs first, then refuse |
-| `guard_commit_pct` / `guard_free_gb` | 85 / 6 | Two samples a minute apart over the line: stop claiming and post `pressure` (running workers are not killed) |
+| `guard_commit_pct` / `guard_free_gb` | 85 / the table | Two samples a minute apart over the line: stop claiming and post `pressure` (running workers are not killed) |
 | `pause_while_running` | `[]` | Process names (games, say; the owner supplies the list) that **pause** the host while any runs: no new claims (refused `game`), running workers continue; it resumes when they exit |
 
 Numbers come from `GlobalMemoryStatusEx`. **Heartbeat**

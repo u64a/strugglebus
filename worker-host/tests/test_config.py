@@ -22,7 +22,8 @@ def fill(tmp_path: Path, max_workers: int = 12, extra: str = "", commit_gb: int 
               "@BUS_CA@": "C:\\ca.crt",
               "@COPILOT_EXE@": "C:\\copilot.exe", "@GH_EXE@": "gh", "@GIT_EXE@": "git",
               "@PYTHON_EXE@": "C:\\py\\python.exe", "@MAX_WORKERS@": str(max_workers),
-              "@WORKER_COMMIT_GB@": str(commit_gb), "@DEFAULT_ENGINE@": "ghcp"}
+              "@WORKER_COMMIT_GB@": str(commit_gb), "@DEFAULT_ENGINE@": "ghcp",
+              "@MIN_FREE_RAM_GB@": "6", "@GUARD_FREE_GB@": "6", "@PROFILE@": "96gb-up"}
     for key, value in {**values, **sitefile.load(SITE)}.items():
         text = text.replace(key, value)
     path = tmp_path / "config.toml"
