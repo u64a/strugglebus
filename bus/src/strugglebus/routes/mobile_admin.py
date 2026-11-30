@@ -326,9 +326,9 @@ def add_mobile_admin_routes(router: APIRouter) -> None:
         """What every worker host last reported, for any enrolled device.
 
         The account a host runs as, whether that account is its own, its
-        warnings, its channel, its limits and the detail behind its problem
-        are left out: those are for an administrator, on
-        ``POST /api/mobile/admin/hosts/status``.
+        warnings, its channel, its limits, the detail behind its problem and
+        which sign-in its Copilot uses are left out: those are for an
+        administrator, on ``POST /api/mobile/admin/hosts/status``.
         """
 
         _identity(request)

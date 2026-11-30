@@ -3143,6 +3143,13 @@ stored status, so it stops appearing as a host.
   `problem`, giving the figures behind a problem (this machine's memory and
   settings); `problem.text` stays the fixed sentence. Like `limits`, it goes to
   an operator only and is left out of the history sample.
+- **`copilot_auth`** (optional): which sign-in the host's Copilot uses, exactly
+  one of `device` (Copilot's own device sign-in, which wins when both are
+  there), `token` (the GitHub token sealed to the host) or `none`. Any other
+  text, a number, a bool or a null is refused as a bad value; a host that does
+  not know leaves it out. A device sign-in with the owner's account reaches
+  every private repository that account can, so it goes to an operator only
+  and is left out of the history sample.
 
 Reporting works during an access freeze. A report gives a host no authority,
 and what the hosts are doing is something an operator wants to see then.
@@ -3153,7 +3160,8 @@ and what the hosts are doing is something an operator wants to see then.
   `GET /api/mobile/hosts/{agent_id}/status/history`: any enrolled device.
   The account a host runs as, whether that account is its own, its warnings
   and its channel are left out, and so are the keys it trusts, anything
-  about signing it in, its `limits` and its `problem_detail`.
+  about signing it in (`copilot_auth` included), its `limits` and its
+  `problem_detail`.
 - `POST /api/mobile/admin/hosts/status`: the whole snapshot, with the device's
   grant. It is a read sent as a POST, like every other use of the grant, so
   the grant travels in the body and never in an address or a header that a
@@ -3201,6 +3209,14 @@ morning. `bus_events` keeps an event for thirty days.
   if its configured limits could never admit a first worker on that machine,
   even idle. `reason`, a short code, says which limit: `ram` or `commit`. Like
   every event field it may be left out.
+- **`github-token-stored`** (level `info`, no fields) is a GitHub token sealed
+  to the host from the App arriving and being stored, as `claude-token-stored`
+  is for Claude's.
+- **`copilot-auth`** (level `info`) is the sign-in the host's Copilot uses
+  changing, or first being known: `code` is `device`, `token` or `none`, the
+  same words as the status's `copilot_auth`. Like every event field it may be
+  left out; it is checked as any short code, so the bus does not hold the host
+  to those three words here.
 - **Limits:** thirty days, and a most each source may hold (host 5000, update
   2000, security 5000, bus 1000), with 500 per host inside the host source's
   share. One noisy host cannot push out another's events, and hosts together
