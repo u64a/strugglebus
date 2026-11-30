@@ -155,7 +155,13 @@ cannot reach it; it says `vault unreachable, no new tasks` and takes tasks again
 asked for, or its default: not configured, not installed, or Claude Code not signed in; another host may take it).
 Launch failures come as `failed` with a `reason`: `clone`, `clone-mismatch`, `clone-dirty`, `fetch`, `checkout`,
 `branch`, `identity`, `vault-export`, `claude-missing` (Claude Code's executable vanished after the task was
-accepted).
+accepted), `no-session` (the task asked to `resume`, and this worker has no session of yours, of that engine, run in its own
+clone, to continue; nothing was started and the clone is untouched).
+
+**Resuming.** `"resume": true` with the same `worker` continues that worker's own last session, from a new task as well
+as after a restart: the host takes the session of the worker's most recent task **that you sent**, with the same
+engine, that ran in its clone. Another coordinator's session is never continued. With none, the task fails
+`no-session` at once: no `started`, no identity, the clone untouched.
 
 **Choosing an engine.** Copilot (`ghcp`) runs on the host's Copilot licence and reports credits (`aic`); Claude Code
 (`claude`) runs on the Claude account signed in on the host and reports its own cost (`usd`). Both get the same

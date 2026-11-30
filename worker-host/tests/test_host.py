@@ -650,3 +650,76 @@ def test_a_sign_in_block_lets_one_task_through_after_half_an_hour(host, monkeypa
     monkeypatch.setattr(host_mod.time, "time", lambda: 1000.0 + host_mod.GHCP_RETRY_SECONDS)
     assert host.without_signed_out(["ghcp", "claude"]) == ["ghcp", "claude"]
     assert "engine-usable engine=ghcp reason=retry" in host_log(host)
+
+
+S_OLD, S_NEW, S_OTHER = ("11111111-2222-4333-8444-%012d" % n for n in (1, 2, 3))
+C1 = {"agent_id": "c1", "agent_name": "coord-one"}
+C2 = {"agent_id": "c2", "agent_name": "coord-two"}
+
+
+def resume_records(host, monkeypatch, ok=(S_OLD, S_NEW), retask_by=C1):
+    """Two earlier tasks of worker core9 (Claude) from coordinator C1, one of another worker; sessions in `ok` ran in
+    core9's clone. The re-task's own record holds who tasked it, as reserve() writes it."""
+    from workerhost import engines
+    monkeypatch.setattr(engines, "claude_session_ok", lambda sid, clone: sid in ok and clone.name == "core9")
+    host.st.data["tasks"].update({
+        "t-old": {"worker": "core9", "engine": "claude", "session_id": S_OLD, "launched_at": 100.0, "coordinator": C1},
+        "t-new": {"worker": "core9", "engine": "claude", "session_id": S_NEW, "launched_at": 200.0, "coordinator": C1},
+        "t-else": {"worker": "core7", "engine": "claude", "session_id": S_OTHER, "launched_at": 300.0,
+                   "coordinator": C1},
+        "t-retask": {"worker": "core9", "status": "claiming", "coordinator": retask_by},
+    })
+
+
+def test_a_re_task_with_resume_continues_this_workers_last_session(host, monkeypatch):
+    """busdev-bus1 (prox-manager 30856): a coordinator's re-task has a NEW task_id, and resume must still find the
+    worker's own last session (coordinator-guide), not start afresh and then refuse its held clone as dirty."""
+    resume_records(host, monkeypatch)
+    assert host._session_for("t-retask", "core9", "claude", True, True, None) == (S_NEW, True)
+
+
+def test_a_resume_never_continues_another_coordinators_session(host, monkeypatch):
+    """prox-manager 30894, u64-security 30865: a held session holds its coordinator's work. The coordinator is the
+    host's own record of who tasked each task."""
+    resume_records(host, monkeypatch, retask_by=C2)
+    assert host._session_for("t-retask", "core9", "claude", True, True, None)[1] is False
+    resume_records(host, monkeypatch, retask_by=None)
+    assert host._session_for("t-retask", "core9", "claude", True, True, None)[1] is False
+
+
+def test_a_resume_never_takes_another_workers_or_another_engines_session(host, monkeypatch):
+    resume_records(host, monkeypatch, ok=(S_OLD, S_NEW, S_OTHER))
+    host.st.data["tasks"]["t-new"]["engine"] = "ghcp"
+    assert host._session_for("t-retask", "core9", "claude", True, True, None) == (S_OLD, True)
+    assert host._session_for("t-retask", "core8", "claude", True, True, None)[1] is False
+
+
+def test_a_resume_skips_a_session_that_did_not_run_in_this_clone(host, monkeypatch):
+    resume_records(host, monkeypatch, ok=(S_OLD,))
+    assert host._session_for("t-retask", "core9", "claude", True, True, None) == (S_OLD, True)
+
+
+def test_without_resume_or_any_usable_session_a_new_session_starts(host, monkeypatch):
+    resume_records(host, monkeypatch, ok=())
+    sid, resume = host._session_for("t-retask", "core9", "claude", True, True, None)
+    assert resume is False and sid not in (S_OLD, S_NEW)
+    sid, resume = host._session_for("t-retask", "core9", "claude", True, False, None)
+    assert resume is False
+
+
+def test_a_resume_with_no_session_is_refused_before_identity_started_or_clone(host, monkeypatch):
+    """B-95 (bus-dev 30859, u64-security 30865, prox-manager 30894): refused with a reason that says why, before any
+    identity is named, minted or released, before "started", and with the clone untouched."""
+    from workerhost import launcher
+    resume_records(host, monkeypatch, ok=())
+    touched, posts = [], []
+    monkeypatch.setattr(host, "task_agent", lambda *a: touched.append("name-identity"))
+    monkeypatch.setattr(host, "release_identity", lambda *a: touched.append("release-identity"))
+    monkeypatch.setattr(host, "_launch", lambda *a: touched.append("launch"))
+    monkeypatch.setattr(launcher, "prepare_clone", lambda *a, **k: touched.append("clone"))
+    plan = SimpleNamespace(resume=False, resume_wanted=True, project="p")
+    monkeypatch.setattr(host, "_launch_plan", lambda p, sid: plan)
+    session = SimpleNamespace(post=lambda kind, **k: posts.append((kind, k.get("reason"))))
+    Host.start(host, SimpleNamespace(task={"worker": "core9", "task_id": "t-retask"}, session=session))  # the real one
+    assert touched == [] and posts == [("failed", "no-session")]
+    assert host.st.data["tasks"]["t-retask"]["status"] == "failed"

@@ -225,7 +225,14 @@ def test_host_start_records_the_task_seq_and_passes_it_to_the_worker(tmp_path, m
     h.ensure_identity = lambda agent: None
     h.default_model = lambda: "m"
     h.log = lambda *a, **k: None
-    h.st = SimpleNamespace(data={"tasks": {}}, set_task=lambda tid, **k: tasks.setdefault(tid, {}).update(k),
+    # A resume needs a session of this worker's to continue (B-95): an earlier task's, run in its clone.
+    monkeypatch.setattr(launcher, "session_ok", lambda sid, clone: True)
+    # ... from the same coordinator, as the host recorded who tasked each (reserve() writes t1's on claiming).
+    by = {"agent_id": COORD.agent_id, "agent_name": COORD.agent_name}
+    earlier = {"t0": {"worker": "w1", "engine": "ghcp", "session_id": "11111111-2222-4333-8444-555555555555",
+                      "launched_at": 1.0, "coordinator": by},
+               "t1": {"worker": "w1", "status": "claiming", "coordinator": by}}
+    h.st = SimpleNamespace(data={"tasks": earlier}, set_task=lambda tid, **k: tasks.setdefault(tid, {}).update(k),
                            mark_terminal=lambda *a, **k: None)
     task = {"worker": "w1", "task_id": "t1", "repo": "r", "branch": "b", "vault_commit": "d" * 40,
             "brief": "tooling/briefs/x.txt"}
