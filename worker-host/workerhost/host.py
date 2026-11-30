@@ -27,7 +27,6 @@ from . import engineupdate
 from . import commands as commands_mod
 from . import signin as signin_mod
 from . import claudesignin as claudesignin_mod
-from . import salvage as salvage_mod
 from . import sealed as sealed_mod
 from . import engines as engines_mod
 from . import models as models_mod
@@ -54,7 +53,6 @@ TERMINAL_REPLIES = {"finished", "failed", "timed-out", "interrupted"}
 # notes_channel, or config.toml's [coordinator] notes_channel before the first signed fleet) is added before each
 # launch (Host.ensure_channel).
 WORKER_CHANNELS = ("Humans",)
-WIP_PROTECTED = {"develop", "main", "master"}
 # The App's Hosts dashboard (docs/app-host-integration.md section 1a): the bus's status API, as this host.
 STATUS_PUSH_PATH = "/api/hosts/status"
 STATUS_PUSH_SECONDS = 60     # at least this often
@@ -66,7 +64,6 @@ EVENTS_PATH = "/api/hosts/events"
 EVENTS_MIN_GAP = 5           # the bus takes one call per 5 s per host
 IDENTITY_RETIRE_GAP = 60     # seconds between two idle-identity retires: the SPN's ~10 calls a minute are shared
 IDENTITY_RETRY_SECONDS = 900 # a retire that failed is tried again after this
-WIP_PUSH_TIMEOUT = 120
 
 
 # Fixed wording: security monitoring may match it. Keep it stable.
@@ -1326,9 +1323,8 @@ class Host:
         except (OSError, subprocess.TimeoutExpired):
             ahead = None
         pushed = "yes" if ahead == "" else "no"
-        # `pushed` above counts commits only; uncommitted edits are unsaved work too, so always inspect.
+        # B-64: a failed worker's clone is held as it is (no git there); a clean finish is cleanup's.
         extra = self.save_wip(task_id, run, "exit", clean=code == 0) or {}
-        pushed = extra.pop("pushed", pushed)
         kind = "finished" if code == 0 else "failed"
         self.st.mark_terminal(task_id, kind, exit_code=code)
         spent = self.read_spent(task_id)
@@ -1338,163 +1334,21 @@ class Host:
         self.end(task_id, run, kind, code, spent)
 
     def save_wip(self, task_id: str, run, why: str, clean: bool = False) -> dict | None:
-        """Commit and push what a worker left behind (timeout, kill, or exit without a push).
+        """B-64: the host never stages, commits or pushes what a worker left behind, and runs no git command in its
+        clone to do it (u64-security 30144, prox-manager 30133).
 
-        Returns envelope keys: {"pushed": "wip", "wip_branch": b} when saved, {"pushed": "no"} when
-        it was skipped or failed, or None when there was nothing to save (or the clone is not this
-        task's). Runs before the terminal post, while the clone is still there; never raises."""
-        try:
-            return self._save_wip(task_id, run, why, clean)
-        except Exception as e:  # noqa: BLE001 - the finish must always post
-            self.log.error("wip-failed", e, task_id=task_id, worker=run.worker)
-            return {"pushed": "no"}
-
-    def _save_wip(self, task_id: str, run, why: str, clean: bool = False) -> dict | None:
-        worker = run.worker
-        clone = Path(self.cfg.workers_root) / worker
-        try:
-            meta = json.loads((clone / launcher.META).read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            meta = {}
-        same_clone = (isinstance(meta, dict) and meta.get("name") == worker
-                      and os.path.normcase(os.path.abspath(str(meta.get("clone", ""))))
-                      == os.path.normcase(os.path.abspath(clone)))
-        if (not (clone / ".git").exists() or not same_clone
-                or self.st.data["tasks"].get(task_id, {}).get("worker") != worker):
-            self.log("wip-skipped", task_id=task_id, worker=worker, reason="not-host-clone")
+        Until 30 Nov 2026 it committed everything (`git add -A`) and pushed it to the task's own branch; a stray download
+        landed on a reviewed pull request (bus-dev 30079). Any git command in a clone the worker can write runs on the
+        worker's terms (its .git/config), so now an interruption, a failure or a timeout simply holds the clone as it is,
+        tracked and untracked work alike, and says so: {"clone": "held"}. The operator or a resumed worker decides what
+        happens to it. A clean finish (exit 0) is cleanup's, as before. Returns None when there is nothing to report."""
+        if clean:
             return None
-        # The WIP commit is the host's own, so it carries the host's identity explicitly. Before 18 Nov it used whatever
-        # git config held, and a fresh host account has none at any level: every WIP save that needed a commit failed
-        # ("wip-failed step=commit"), leaving the worker's last changes uncommitted in its clone. The environment
-        # variables beat every config level, so the result is the same on every machine.
-        who = f"{self.cfg.host_agent} (worker host)"
-        email = f"{self.cfg.host_agent}@worker-host.invalid"
-        env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_AUTHOR_NAME": who, "GIT_AUTHOR_EMAIL": email,
-               "GIT_COMMITTER_NAME": who, "GIT_COMMITTER_EMAIL": email}
-
-        def git(*args: str, timeout: float = 60) -> subprocess.CompletedProcess:
-            return subprocess.run([self.cfg.git_exe, "-C", str(clone), *args], capture_output=True, timeout=timeout,
-                                  stdin=subprocess.DEVNULL, env=env)
-
-        head = git("symbolic-ref", "--quiet", "--short", "HEAD")
-        branch = head.stdout.decode("utf-8", "replace").strip() if head.returncode == 0 else ""
-        if not branch or branch in WIP_PROTECTED:
-            self.log("wip-skipped", task_id=task_id, worker=worker,
-                     reason=f"on-{branch}" if branch else "detached-head")
-            return {"pushed": "no"}
-        # Line-ending-only changes are not work: without this every worker of a repository like that
-        # that exited on a branch pushed a WIP commit renormalising one vendored file.
-        dirty = cleanup.uncommitted(clone, self.cfg.git_exe)
-        if dirty is None:
-            self.log("wip-failed", task_id=task_id, worker=worker, step="status")
-            return {"pushed": "no"}
-        ahead = git("rev-list", "HEAD", "--not", "--remotes=origin")
-        if ahead.returncode != 0:
-            self.log("wip-failed", task_id=task_id, worker=worker, step="rev-list")
-            return {"pushed": "no"}
-        if not dirty and not ahead.stdout.strip():
+        clone = Path(self.cfg.workers_root) / run.worker
+        if not clone.is_dir():
             return None
-        # B-64 (u64-security's rules, workerhost/salvage.py). A clean finish whose branch is pushed: nothing to save,
-        # only leftovers, which cleanup keeps in a local zip (rule 2).
-        if clean and not ahead.stdout.strip():
-            self.log("wip-left", task_id=task_id, worker=worker, files=len(dirty))
-            return None
-        committed = self._commit_tracked(task_id, worker, git, why) if dirty and not clean else False
-        if committed is None:
-            return {"pushed": "no"}
-        return self._push_salvage(task_id, worker, git, why, committed)
-
-    def _commit_tracked(self, task_id: str, worker: str, git, why: str) -> bool | None:
-        """Commit changes to tracked files only, never an untracked one (B-64 rule 3): those stay in the clone, which is
-        then held. True if a commit was made, False if there was nothing tracked, None if git failed."""
-        if git("add", "-u").returncode != 0:
-            self.log("wip-failed", task_id=task_id, worker=worker, step="add")
-            return None
-        if git("diff", "--cached", "--quiet").returncode != 1:
-            return False
-        label = "timeout" if why == "timeout" else "exit"
-        message = f"WIP ({label}): {worker} {task_id}\n\nWorker-Host: wip\n"
-        if git("-c", "commit.gpgsign=false", "commit", "-q", "--no-verify", "-m", message).returncode != 0:
-            self.log("wip-failed", task_id=task_id, worker=worker, step="commit")
-            return None
-        return True
-
-    def _push_salvage(self, task_id: str, worker: str, git, why: str, committed: bool) -> dict:
-        """Push the clone's unpushed commits to wip/<task id>, after B-64's rules 4 and 5; otherwise keep them local."""
-        unpushed = git("rev-list", "--reverse", "HEAD", "--not", "--remotes=origin")
-        commits = unpushed.stdout.decode("utf-8", "replace").split() if unpushed.returncode == 0 else []
-        if not commits:
-            self.log("wip-kept-local", task_id=task_id, worker=worker, reason="untracked-only")
-            return {"pushed": "no"}
-        if not self.repo_is_private(git):
-            # A wip/ branch on a public repository is public too (rule 5): the commit stays in the clone, held.
-            self.log("wip-kept-local", task_id=task_id, worker=worker, reason="public-repository", committed=committed)
-            return {"pushed": "no"}
-        # What goes out is ONE new commit: HEAD's tree on top of the last commit origin already has, so no intermediate
-        # history travels (a secret added in one commit and removed in the next would otherwise be pushed unseen;
-        # prox-manager 30119, u64-security 30120). Its diff from that base is exactly what the push sends, and that diff
-        # is what is checked (rule 4). Any step failing pushes nothing; the clone keeps its commits and is held.
-        squash, refused = self._squash_and_check(git, commits[0], task_id, worker, why)
-        if refused:
-            self.log("wip-refused", task_id=task_id, worker=worker, reason=refused)
-            self.st.data["wip_refused_at"] = time.time()
-            return {"pushed": "no"}
-        ref = salvage_mod.wip_ref(task_id)
-        try:
-            push = git("push", "-q", "--no-verify", "origin", f"{squash}:{ref}", timeout=WIP_PUSH_TIMEOUT)
-            ok = push.returncode == 0
-        except (OSError, subprocess.TimeoutExpired):
-            ok = False
-        if not ok:
-            self.log("wip-push-failed", task_id=task_id, worker=worker, branch=ref)
-            return {"pushed": "no"}
-        wip_branch = ref.removeprefix("refs/heads/")
-        self.log("wip-pushed", task_id=task_id, worker=worker, branch=wip_branch, why=why, committed=committed)
-        return {"pushed": "wip", "wip_branch": wip_branch}
-
-    def _squash_and_check(self, git, oldest: str, task_id: str, worker: str, why: str) -> tuple[str, str | None]:
-        """(the squash commit, why it must not be pushed or None). The squash is HEAD's tree on a commit origin already
-        has: a boundary of the unpushed history (or no parent, for a clone with nothing on origin). Never the parent of
-        some unpushed commit, which with a merge in the history can itself be unpushed, and would then travel."""
-        def out(r) -> str | None:
-            return r.stdout.decode("utf-8", "replace").strip() if r.returncode == 0 else None
-
-        listing = out(git("rev-list", "--boundary", "HEAD", "--not", "--remotes=origin"))
-        if listing is None or oldest not in listing.split():
-            return "", "inspect-failed"
-        boundary = [ln[1:] for ln in listing.split() if ln.startswith("-")]
-        base = boundary[0] if boundary else None
-        tree = out(git("rev-parse", "--verify", "HEAD^{tree}"))
-        if not tree:
-            return "", "inspect-failed"
-        message = f"WIP ({'timeout' if why == 'timeout' else 'exit'}): {worker} {task_id}\n\nWorker-Host: wip\n"
-        squash = out(git("commit-tree", "--no-gpg-sign", tree, *(("-p", base) if base else ()), "-m", message))
-        if not squash:
-            return "", "inspect-failed"
-        against = base or salvage_mod.EMPTY_TREE
-        flags = ("--no-color", "--no-ext-diff", "--no-textconv", "--no-renames")
-        numstat, diff = git("diff", *flags, "--numstat", against, squash), git("diff", *flags, against, squash)
-        if numstat.returncode != 0 or diff.returncode != 0:
-            return "", "inspect-failed"
-        return squash, salvage_mod.refusal(numstat.stdout.decode("utf-8", "replace"), diff.stdout.decode("utf-8", "replace"))
-
-    def repo_is_private(self, git) -> bool:
-        """Is where the salvage would be PUSHED a private GitHub repository? GitHub is asked (gh, as the host's
-        account). Anything else counts as public, so the salvage stays local: a repository on another host (a LAN
-        name is no proof of restricted access; prox-manager 30119), a push URL the host can't read, or no answer."""
-        origin = git("remote", "get-url", "--push", "origin")
-        parsed = urls.repo_url(origin.stdout.decode("utf-8", "replace").strip()) if origin.returncode == 0 else None
-        if not parsed:
-            return False
-        host, owner, repo = parsed
-        if host != "github.com":
-            return False
-        try:
-            r = subprocess.run([self.cfg.gh_exe, "api", f"repos/{owner}/{repo}", "--jq", ".private"], capture_output=True,
-                               timeout=30, stdin=subprocess.DEVNULL)
-        except (OSError, subprocess.TimeoutExpired):
-            return False
-        return r.returncode == 0 and r.stdout.decode("utf-8", "replace").strip() == "true"
+        self.log("clone-held", task_id=task_id, worker=run.worker, clone=str(clone), why=why)
+        return {"clone": "held"}
 
     def read_spent(self, task_id: str) -> dict:
         """Envelope keys for what the session spent; empty (and one `usage-missing` line) on any log problem.
@@ -1717,7 +1571,6 @@ class Host:
                 verdict[0] if verdict else ""),
             isolation_weak=bool((read_json_file(self.cfg.state_dir / "isolation.json") or {}).get("exec_hits")),
             engine_update_interrupted=self.dedicated() and engineupdate.marker_interrupted(),
-            wip_refused=time.time() - float(self.st.data.get("wip_refused_at", 0)) < 86400,
             identity_retire_failed=self.identity_retire_failing,
             identity_retire_unconfirmed=self.identity_retire_unconfirmed,
             last_command=self.st.data.get("last_command"),
@@ -2425,7 +2278,7 @@ class Host:
             run.poll()
             wip = self.save_wip(task_id, run, "update") or {}
             self.st.set_task(task_id, update_stop=True)
-            self.log("update-stopped-worker", task_id=task_id, worker=run.worker, pushed=wip.get("pushed", "-"))
+            self.log("update-stopped-worker", task_id=task_id, worker=run.worker, clone=wip.get("clone", "-"))
             self.runs.pop(task_id, None)
             try:
                 run.job.close()

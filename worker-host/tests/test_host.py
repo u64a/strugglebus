@@ -265,7 +265,6 @@ def wip(host, remote_and_clone, tmp_path):
     host.st.set_task(TASK, status="started", worker="core14", session_id="none")
     run = FakeRun("core14", TASK, tmp_path)
     host.runs[TASK] = run
-    host.repo_is_private = lambda git: True   # a salvage pushes only to a private repository (B-64 rule 5)
     return host, origin, clone, run
 
 
@@ -279,262 +278,111 @@ def origin_log(origin, branch):
     return og(origin, "log", "--format=%s%n%b", branch)
 
 
-def on_origin(origin, obj):
-    """Does origin hold this object at all (reachable or not)?"""
-    return subprocess.run(["git", f"--git-dir={origin}", "cat-file", "-e", obj], capture_output=True).returncode == 0
+
+def origin_refs(origin):
+    return og(origin, "for-each-ref", "--format=%(refname) %(objectname)")
 
 
-WIP_BRANCH = f"wip/{TASK}"
+WRITES = {"add", "commit", "push", "stash", "reset", "clean", "checkout", "switch", "restore", "merge", "rebase",
+          "update-ref", "commit-tree", "fetch", "ls-remote"}
 
 
-def test_wip_tracked_changes_go_to_a_wip_branch_never_the_tasks_and_untracked_files_never(wip):
-    """B-64 (u64-security 30082): rules 1 and 3. The task's branch, which may carry a reviewed pull request, never moves;
-    an untracked file (a download, a build output, a secret) is never pushed, and stays in the clone, which is held."""
+def git_calls_in(clone, calls):
+    """The git subcommands the host ran in this clone, from recorded subprocess.run argument lists."""
+    out = []
+    for cmd in calls:
+        if isinstance(cmd, list) and "-C" in cmd and cmd[cmd.index("-C") + 1] == str(clone):
+            rest = cmd[cmd.index("-C") + 2:]
+            out.append(next((a for a in rest if not a.startswith("-")), ""))
+    return out
+
+
+@pytest.mark.parametrize("ending", ["failed", "timed-out", "interrupted"])
+def test_an_unfinished_workers_clone_is_held_exactly_as_it_was_left(wip, monkeypatch, ending):
+    """B-64 (u64-security 30144, prox-manager 30133): the host never stages, commits or pushes a worker's leftovers.
+    The clone is held as it is, tracked and untracked work alike; nothing changes in it or on the remote."""
+    import workerhost.host as host_mod
+
     host, origin, clone, run = wip
-    before = og(origin, "rev-parse", "work")
+    refs, head = origin_refs(origin), git(clone, "rev-parse", "HEAD")
     (clone / "new.py").write_text("print(1)\n")
     (clone / "README.md").write_text("changed\n")
-    run.code = 1
-    host.supervise()
+    status = git(clone, "status", "--porcelain")
+    calls, real = [], host_mod.subprocess.run
+    monkeypatch.setattr(host_mod.subprocess, "run", lambda cmd, *a, **kw: (calls.append(cmd), real(cmd, *a, **kw))[1])
+    if ending == "failed":
+        run.code = 1
+        host.supervise()
+    elif ending == "timed-out":
+        run.code = None
+        run.started -= host.cfg.runtime.max_runtime_hours * 3600 + 1
+        host.supervise()
+    else:
+        run.code = None
+        host.stop_now()
+    monkeypatch.setattr(host_mod.subprocess, "run", real)
     body = run.session.posts[-1]
-    assert body["type"] == "failed" and body["pushed"] == "wip" and body["wip_branch"] == WIP_BRANCH
-    assert og(origin, "rev-parse", "work") == before                       # the task's branch untouched
-    log = origin_log(origin, WIP_BRANCH)
-    assert f"WIP (exit): core14 {TASK}" in log and "Worker-Host: wip" in log
-    assert og(origin, "show", f"{WIP_BRANCH}:README.md") == "changed"
-    assert "new.py" not in og(origin, "ls-tree", "--name-only", WIP_BRANCH)  # never an untracked file
-    assert "?? new.py" in git(clone, "status", "--porcelain")               # still there, in the held clone
-    assert "wip-pushed" in host_log(host)
+    assert body["type"] == ending and body["clone"] == "held" and "wip_branch" not in body
+    assert not WRITES & set(git_calls_in(clone, calls))                     # nothing that changes the clone or remote
+    assert git(clone, "rev-parse", "HEAD") == head and git(clone, "status", "--porcelain") == status
+    assert origin_refs(origin) == refs
+    assert "core14" in host.held_reasons()
+    assert "clone-held" in host_log(host) and " clone=" in host_log(host)
 
 
 def test_a_clean_finish_leaves_its_leftovers_alone(wip):
-    """Rule 2, and the case bus-dev hit (#humans 30079): a worker finished with its branch pushed, and a stray file
-    (there, a downloaded wheel) was pushed onto its reviewed pull request. Now nothing is pushed anywhere."""
+    """The case bus-dev hit (#humans 30079): a worker finished with its branch pushed, and a stray download was pushed
+    onto its reviewed pull request. Now nothing is committed or pushed; a tracked leftover holds the clone."""
     host, origin, clone, run = wip
-    refs = og(origin, "for-each-ref", "--format=%(refname) %(objectname)")
+    refs, head = origin_refs(origin), git(clone, "rev-parse", "HEAD")
     (clone / "nothing-0.0.3-py2.py3-none-any.whl").write_bytes(b"PK\x03\x04 a stray download")
     (clone / "README.md").write_text("a tracked leftover\n")
     run.code = 0
     host.supervise()
     body = run.session.posts[-1]
-    assert body["type"] == "finished" and "wip_branch" not in body
-    assert og(origin, "for-each-ref", "--format=%(refname) %(objectname)") == refs   # no ref anywhere moved
-    assert "wip-left" in host_log(host)
-    # The tracked change isn't lost to `git clean`: the clone is held, with it still there.
+    assert body["type"] == "finished" and "clone" not in body and "wip_branch" not in body
+    assert origin_refs(origin) == refs and git(clone, "rev-parse", "HEAD") == head
     assert host.held_reasons().get("core14") == "uncommitted"
     assert (clone / "README.md").read_text() == "a tracked leftover\n"
 
 
-def test_wip_commits_with_no_git_identity_anywhere(wip, monkeypatch, tmp_path):
-    # The dev host (18 Nov): the host's account has no user.name/user.email at any level, so every WIP save that needed
-    # a commit failed ("wip-failed step=commit") and the worker's last changes stayed uncommitted in its clone.
+def test_a_clean_finish_with_its_own_unpushed_commit_pushes_nothing_and_is_held(wip):
     host, origin, clone, run = wip
-    git(clone, "config", "--unset", "user.name")
-    git(clone, "config", "--unset", "user.email")
-    empty = tmp_path / "empty-gitconfig"
-    empty.write_text("")
-    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(empty))
-    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
-    for k in ("GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL", "EMAIL"):
-        monkeypatch.delenv(k, raising=False)
-    (clone / "README.md").write_text("changed\n")
-    run.code = 1
-    host.supervise()
-    body = run.session.posts[-1]
-    assert body["pushed"] == "wip" and body["wip_branch"] == WIP_BRANCH
-    author = og(origin, "log", "-1", "--format=%an <%ae>|%cn <%ce>", WIP_BRANCH)
-    want = f"{host.cfg.host_agent} (worker host) <{host.cfg.host_agent}@worker-host.invalid>"
-    assert author == f"{want}|{want}"
-
-
-def test_wip_timeout_commit_message_and_envelope(wip):
-    host, origin, clone, run = wip
-    (clone / "README.md").write_text("half done\n")
-    run.code = None
-    run.started -= host.cfg.runtime.max_runtime_hours * 3600 + 1
-    host.supervise()
-    body = run.session.posts[-1]
-    assert run.killed and body["type"] == "timed-out"
-    assert body["pushed"] == "wip" and body["wip_branch"] == WIP_BRANCH
-    assert f"WIP (timeout): core14 {TASK}" in origin_log(origin, WIP_BRANCH)
-
-
-def test_wip_untracked_only_is_kept_local(wip):
-    host, origin, clone, run = wip
-    refs = og(origin, "for-each-ref", "--format=%(refname) %(objectname)")
-    (clone / "half.txt").write_text("half done\n")
-    run.code = 1
-    host.supervise()
-    assert run.session.posts[-1]["pushed"] == "no"
-    assert og(origin, "for-each-ref", "--format=%(refname) %(objectname)") == refs
-    assert "reason=untracked-only" in host_log(host) and "?? half.txt" in git(clone, "status", "--porcelain")
-
-
-def test_wip_clean_finish_with_its_own_unpushed_commit_goes_to_the_wip_branch_only(wip):
-    host, origin, clone, run = wip
-    before = og(origin, "rev-parse", "work")
+    refs = origin_refs(origin)
     (clone / "a.txt").write_text("a\n")
     git(clone, "add", "a.txt")
     git(clone, "commit", "-q", "-m", "worker commit")
-    tip = git(clone, "rev-parse", "HEAD")
     host.supervise()
     body = run.session.posts[-1]
-    assert body["type"] == "finished" and body["pushed"] == "wip" and body["wip_branch"] == WIP_BRANCH
-    assert og(origin, "rev-parse", "work") == before
-    # One squash commit carries the worker's tree; the worker's own commit stays in the clone, never pushed.
-    assert og(origin, "rev-parse", f"{WIP_BRANCH}^{{tree}}") == git(clone, "rev-parse", "HEAD^{tree}")
-    assert og(origin, "rev-parse", f"{WIP_BRANCH}^") == before
-    assert "worker commit" not in origin_log(origin, WIP_BRANCH) and not on_origin(origin, tip)
+    assert body["type"] == "finished" and body["pushed"] == "no"
+    assert origin_refs(origin) == refs
+    assert host.held_reasons().get("core14") == "unpushed"
 
 
-def test_a_public_repository_keeps_the_salvage_local(wip):
-    """Rule 5: on a public repository a wip/ branch is public too."""
+def test_a_hook_the_worker_planted_never_runs_at_exit(wip, tmp_path):
+    """The clone's config is the worker's. At a failed exit the host runs nothing that would fire a hook."""
     host, origin, clone, run = wip
-    host.repo_is_private = lambda git: False
-    refs = og(origin, "for-each-ref", "--format=%(refname) %(objectname)")
+    hooks = tmp_path / "planted-hooks"
+    hooks.mkdir()
+    marker = tmp_path / "ran-as-host"
+    for name in ("pre-commit", "post-commit", "pre-push", "reference-transaction"):
+        (hooks / name).write_text(f"#!/bin/sh\necho {name} >> '{marker.as_posix()}'\n", newline="\n")
+    git(clone, "config", "core.hooksPath", hooks.as_posix())
     (clone / "README.md").write_text("changed\n")
     run.code = 1
     host.supervise()
-    assert run.session.posts[-1]["pushed"] == "no"
-    assert og(origin, "for-each-ref", "--format=%(refname) %(objectname)") == refs
-    assert "reason=public-repository" in host_log(host)
-    assert "WIP (exit)" in git(clone, "log", "-1", "--format=%s")   # committed, in the held clone
+    assert run.session.posts[-1]["clone"] == "held"
+    assert not marker.exists()
 
 
-@pytest.mark.parametrize("content,reason", [
-    ("token = " + "gh" + "p_" + "A" * 36 + "\n", "secret"),
-    ("-----BEGIN OPENSSH " + "PRIVATE " + "KEY-----\nabc\n", "secret"),
-])
-def test_a_salvage_holding_a_secret_shape_is_refused(wip, content, reason):
-    """Rule 4: checked before any push; refused, kept local, and the host problem wip-refused."""
-    from workerhost import hoststatus
-
-    host, origin, clone, run = wip
-    refs = og(origin, "for-each-ref", "--format=%(refname) %(objectname)")
-    (clone / "README.md").write_text(content)
-    run.code = 1
-    host.supervise()
-    assert run.session.posts[-1]["pushed"] == "no"
-    assert og(origin, "for-each-ref", "--format=%(refname) %(objectname)") == refs
-    assert f"wip-refused" in host_log(host) and f"reason={reason}" in host_log(host)
-    assert host.status_facts().wip_refused
-
-
-def test_a_secret_added_then_removed_in_the_workers_history_never_travels(wip):
-    """prox-manager 30119: the check once read only the net diff, while the push sent every commit, so a secret added
-    in one commit and removed in the next went out unseen. Now one squash commit goes out, and it has neither commit,
-    merges included."""
-    host, origin, clone, run = wip
-    secret = "token = " + "gh" + "p_" + "Z" * 36 + "\n"
-    (clone / "README.md").write_text(secret)
-    git(clone, "commit", "-q", "-am", "add it")
-    leaked = git(clone, "rev-parse", "HEAD")
-    leaked_blob = git(clone, "rev-parse", "HEAD:README.md")
-    git(clone, "switch", "-q", "-c", "side")
-    (clone / "side.txt").write_text("side\n")
-    git(clone, "add", "side.txt")
-    git(clone, "commit", "-q", "-m", "side")
-    git(clone, "switch", "-q", "work")
-    git(clone, "merge", "-q", "--no-ff", "-m", "merge side", "side")
-    (clone / "README.md").write_text("clean again\n")
-    git(clone, "commit", "-q", "-am", "remove it")
-    run.code = 1
-    host.supervise()
-    body = run.session.posts[-1]
-    assert body["pushed"] == "wip" and body["wip_branch"] == WIP_BRANCH
-    assert og(origin, "show", f"{WIP_BRANCH}:README.md") == "clean again"
-    assert og(origin, "show", f"{WIP_BRANCH}:side.txt") == "side"
-    assert not on_origin(origin, leaked) and not on_origin(origin, leaked_blob)
-    assert og(origin, "rev-list", "--count", f"work..{WIP_BRANCH}") == "1"
-
-
-@pytest.mark.parametrize("failing", ["commit-tree", "--numstat", "--boundary"])
-def test_a_failed_inspection_pushes_nothing_and_holds_the_clone(wip, monkeypatch, failing):
-    """prox-manager 30119: if any step of the check fails, nothing is pushed and the clone keeps its work, held."""
-    import workerhost.host as host_mod
-
-    host, origin, clone, run = wip
-    refs = og(origin, "for-each-ref", "--format=%(refname) %(objectname)")
-    (clone / "README.md").write_text("changed\n")
-    real = host_mod.subprocess.run
-
-    def run_(cmd, *a, **kw):
-        if isinstance(cmd, list) and failing in cmd[3:]:
-            return subprocess.CompletedProcess(cmd, 128, b"", b"fatal")
-        return real(cmd, *a, **kw)
-
-    monkeypatch.setattr(host_mod.subprocess, "run", run_)
-    run.code = 1
-    host.supervise()
-    monkeypatch.setattr(host_mod.subprocess, "run", real)
-    assert run.session.posts[-1]["pushed"] == "no"
-    assert og(origin, "for-each-ref", "--format=%(refname) %(objectname)") == refs
-    assert "reason=inspect-failed" in host_log(host)
-    assert "core14" in host.held_reasons()
-    assert "WIP (exit)" in git(clone, "log", "-1", "--format=%s")
-
-
-@pytest.mark.parametrize("branch", ["develop", "main", "master"])
-def test_wip_never_on_protected_branches(wip, branch):
-    host, origin, clone, run = wip
-    git(clone, "switch", "-q", "-c", branch) if branch != "main" else git(clone, "switch", "-q", "main")
-    (clone / "x.txt").write_text("x\n")
-    before = og(origin, "for-each-ref", "--format=%(refname) %(objectname)")
-    run.code = 1
-    host.supervise()
-    body = run.session.posts[-1]
-    assert body["type"] == "failed" and body["pushed"] == "no" and "wip_branch" not in body
-    assert og(origin, "for-each-ref", "--format=%(refname) %(objectname)") == before
-    assert "x.txt" in git(clone, "status", "--porcelain")  # left as it was, not committed
-    assert "wip-skipped" in host_log(host) and f"reason=on-{branch}" in host_log(host)
-
-
-def test_wip_detached_head_is_skipped(wip):
-    host, origin, clone, run = wip
-    git(clone, "switch", "-q", "--detach")
-    (clone / "x.txt").write_text("x\n")
-    run.code = 1
-    host.supervise()
-    assert run.session.posts[-1]["pushed"] == "no"
-    assert "reason=detached-head" in host_log(host)
-
-
-def test_wip_push_failure_still_posts_finish(wip):
+def test_finish_reports_nothing_held_when_the_clone_is_gone(wip):
     from workerhost.vault import remove_tree
 
     host, origin, clone, run = wip
-    (clone / "README.md").write_text("changed\n")
-    remove_tree(origin)
+    remove_tree(clone)
     run.code = 1
     host.supervise()
-    body = run.session.posts[-1]
-    assert body["type"] == "failed" and body["pushed"] == "no" and "wip_branch" not in body
-    assert TASK not in host.runs and host.st.data["tasks"][TASK]["status"] == "failed"
-    assert "wip-push-failed" in host_log(host)
-
-
-def test_wip_never_touches_a_clone_the_host_did_not_create(wip):
-    host, origin, clone, run = wip
-    (clone / ".ds-worker.json").write_text(json.dumps({"name": "other", "clone": str(clone)}))
-    (clone / "x.txt").write_text("x\n")
-    before = og(origin, "rev-parse", "work")
-    run.code = 1
-    host.supervise()
-    assert run.session.posts[-1]["pushed"] == "yes"  # as computed today: no unpushed commits
-    assert "wip_branch" not in run.session.posts[-1]
-    assert og(origin, "rev-parse", "work") == before
-    assert "x.txt" in git(clone, "status", "--porcelain")
-    assert "reason=not-host-clone" in host_log(host)
-
-
-def test_wip_on_stop_kill(wip):
-    host, origin, clone, run = wip
-    (clone / "README.md").write_text("changed\n")
-    run.code = None
-    host.stop_now()
-    body = run.session.posts[-1]
-    assert body["type"] == "interrupted" and body["pushed"] == "wip" and body["wip_branch"] == WIP_BRANCH
-    assert f"WIP (exit): core14 {TASK}" in origin_log(origin, WIP_BRANCH)
+    assert "clone" not in run.session.posts[-1]
 
 
 def test_finish_posts_even_when_git_is_missing(wip):
@@ -608,71 +456,3 @@ def test_a_sweep_out_of_time_brings_the_next_one_forward(host, tmp_path, monkeyp
     assert report["deferred"] == 1 and run_temp.exists()
     wait = host.st.data["last_cleanup"] + 3600 * host.cfg.cleanup.sweep_hours - time.time()
     assert 800 < wait <= 900
-
-
-# --- B-64 rule 5: is the repository private? ------------------------------------------------------------------------
-
-def _origin(url: str | None, fetch_url: str = "https://github.com/u64a/private-one"):
-    """A git that answers the push URL with `url` and the fetch URL with something else: only the push URL counts."""
-    def git(*args, timeout=60):
-        if args == ("remote", "get-url", "origin"):
-            return subprocess.CompletedProcess(args, 0, fetch_url.encode() + b"\n", b"")
-        assert args == ("remote", "get-url", "--push", "origin")
-        if url is None:
-            return subprocess.CompletedProcess(args, 2, b"", b"no such remote")
-        return subprocess.CompletedProcess(args, 0, url.encode() + b"\n", b"")
-    return git
-
-
-@pytest.mark.parametrize("answer,code,private", [(b"true\n", 0, True), (b"false\n", 0, False), (b"", 1, False)])
-def test_a_github_repository_is_private_only_when_github_says_so(host, monkeypatch, answer, code, private):
-    import workerhost.host as host_mod
-
-    asked = []
-
-    def run(cmd, **kw):
-        asked.append(cmd)
-        return subprocess.CompletedProcess(cmd, code, answer, b"")
-
-    monkeypatch.setattr(host_mod.subprocess, "run", run)
-    assert host.repo_is_private(_origin("https://github.com/U64A/Notes.git")) is private
-    assert asked == [[host.cfg.gh_exe, "api", "repos/u64a/notes", "--jq", ".private"]]
-
-
-def test_gh_missing_or_slow_counts_as_public(host, monkeypatch):
-    import workerhost.host as host_mod
-
-    def run(cmd, **kw):
-        raise subprocess.TimeoutExpired(cmd, 30)
-
-    monkeypatch.setattr(host_mod.subprocess, "run", run)
-    assert host.repo_is_private(_origin("https://github.com/u64a/notes")) is False
-
-
-@pytest.mark.parametrize("url", [None, "C:/some/local/path", "git@github.com:u64a/notes.git"])
-def test_an_origin_the_host_cannot_read_counts_as_public(host, url):
-    assert host.repo_is_private(_origin(url)) is False
-
-
-@pytest.mark.parametrize("url", ["https://git.lan/u64a/notes", "https://gitlab.com/u64a/notes"])
-def test_another_forge_counts_as_public(host, monkeypatch, url):
-    """prox-manager 30119: a LAN name is no proof of restricted access. Only GitHub's own "private" pushes."""
-    import workerhost.host as host_mod
-
-    monkeypatch.setattr(host_mod.subprocess, "run", lambda *a, **kw: pytest.fail("no one should be asked"))
-    assert host.repo_is_private(_origin(url)) is False
-
-
-def test_the_push_url_is_what_counts_not_the_fetch_url(host, monkeypatch):
-    """A clone whose fetch URL is private but whose push URL points elsewhere: the push destination decides."""
-    import workerhost.host as host_mod
-
-    asked = []
-
-    def run(cmd, **kw):
-        asked.append(cmd[2])
-        return subprocess.CompletedProcess(cmd, 0, b"false\n", b"")
-
-    monkeypatch.setattr(host_mod.subprocess, "run", run)
-    assert host.repo_is_private(_origin("https://github.com/someone/public-one")) is False
-    assert asked == ["repos/someone/public-one"]

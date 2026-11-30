@@ -139,8 +139,8 @@ Every reply is kind `answer`, `reply_to` your task's seq, with `task_id` and the
 | `refuse` | not taken; `reason` (and `field`) say why: see below |
 | `started` | the worker is running: `worker`, `model`, `engine`, `project`, `repo_instructions` |
 | `warning` / `stalled` | 80 % of the time limit used / the worker's log has been silent for 45 minutes (it is not killed) |
-| `finished` / `failed` | the worker exited 0 / non-zero. `pushed` is `yes`, `no` or `wip`; for `wip`, see `wip_branch`: always `wip/<task_id>`, never the task's own branch, and only on a private GitHub repository; one squash commit, so the worker's own commits stay on the host. Also `minutes`, `engine` and `project`, and what it spent: `aic` (Copilot credits) for `ghcp`, `usd` and `by_model_usd` (Claude Code's own cost figures, never added to AIC) for `claude` |
-| `timed-out` | killed at the time limit (6 hours); its tracked changes were saved to `wip_branch` (`wip/<task_id>`, never the task's branch) if they could be |
+| `finished` / `failed` | the worker exited 0 / non-zero. `pushed` is `yes` or `no`. On `failed`, `clone: held` means the worker's clone is kept exactly as it was left: **the host never commits or pushes a worker's leftovers** (B-64), so a resume or a person picks them up. Also `minutes`, `engine` and `project`, and what it spent: `aic` (Copilot credits) for `ghcp`, `usd` and `by_model_usd` (Claude Code's own cost figures, never added to AIC) for `claude` |
+| `timed-out` | killed at the time limit (6 hours); its clone is held as it is (`clone: held`); nothing in it is committed or pushed |
 | `interrupted` | the host restarted mid-task; it resumes once, by itself, if it can |
 
 Refusal reasons: `shape` (a field breaks its rule: `field` names it), `size`, `age`, `replay`, `vault` (your notes

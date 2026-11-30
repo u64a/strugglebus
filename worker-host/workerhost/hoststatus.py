@@ -30,8 +30,6 @@ PROBLEMS = {  # code -> the one plain sentence the App shows
     "engine-update-interrupted": "The machine's update of the agent programs stopped part-way; the host takes no new "
                                  "tasks until the updater runs again and checks them.",
     "sign-in-needed": "An agent engine needs signing in as the host's account.",
-    "wip-refused": "A worker's unsaved work was kept on this host, not pushed: it held a binary, a secret-like "
-                   "string, or too much.",
     "identity-retire-failed": "A finished worker's bus identity could not be retired; the host tries again.",
     "identity-retire-unconfirmed": "The bus did not confirm a finished worker's identity was retired (unknown, or another "
                                    "service principal's): an operator should check it.",
@@ -86,7 +84,6 @@ class Facts:
     resource_problem: str | None = None  # "disk-low", "memory-high", or None
     isolation_weak: bool = False
     engine_update_interrupted: bool = False  # the machine's engine updater died part-way (engineupdate)
-    wip_refused: bool = False                # a salvage push was refused by its check in the last day (salvage)
     identity_retire_failed: bool = False     # a finished worker's identity could not be retired (host.identity_idle_tick)
     identity_retire_unconfirmed: bool = False  # the bus answered 404: no proof the credential is revoked
     extra_warnings: list[str] = field(default_factory=list)
@@ -152,8 +149,6 @@ def problem_of(f: Facts) -> str | None:
         return "openbao-unreachable"
     if f.leaf_expiring:
         return "leaf-expiring"
-    if f.wip_refused:
-        return "wip-refused"
     if f.identity_retire_unconfirmed:
         return "identity-retire-unconfirmed"
     if f.identity_retire_failed:
