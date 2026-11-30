@@ -132,11 +132,15 @@ $Config = Join-Path $HostHome 'config.toml'
 function Say([string]$text) { Write-Host "[install] $text" }
 
 function Get-Capacity([double]$RamGb) {
-    # Starting points: a 128 GB machine runs 12 workers at 8 GB, a 64 GB machine 6. Anything else gets
-    # a cautious 2, and the installer says to edit the config.
-    if ($RamGb -ge 96) { return [pscustomobject]@{ MaxWorkers = 12; WorkerCommitGb = 8; Profile = '128gb' } }
-    if ($RamGb -ge 60) { return [pscustomobject]@{ MaxWorkers = 6; WorkerCommitGb = 8; Profile = '64gb' } }
-    return [pscustomobject]@{ MaxWorkers = 2; WorkerCommitGb = 8; Profile = 'other' }
+    # The limits for this machine's installed memory, as one coherent set: workerhost/capacity.py's TABLE, which the
+    # host also applies at start (tests/test_install.py checks the two agree). worker_commit_gb only decides
+    # admission (no worker is capped), and each guard floor sits below its admission floor. Before 30 Nov 2026 every
+    # machine got 8 GB reserved and 6 kept free, so a 16 GB machine could never take a task.
+    if ($RamGb -lt 12) { return [pscustomobject]@{ MaxWorkers = 1; WorkerCommitGb = 3; MinFreeRamGb = 2; GuardFreeGb = 1.5; Profile = 'under-12gb' } }
+    if ($RamGb -lt 24) { return [pscustomobject]@{ MaxWorkers = 2; WorkerCommitGb = 4; MinFreeRamGb = 3; GuardFreeGb = 2; Profile = '12-24gb' } }
+    if ($RamGb -lt 60) { return [pscustomobject]@{ MaxWorkers = 2; WorkerCommitGb = 8; MinFreeRamGb = 6; GuardFreeGb = 6; Profile = '24-60gb' } }
+    if ($RamGb -lt 96) { return [pscustomobject]@{ MaxWorkers = 6; WorkerCommitGb = 8; MinFreeRamGb = 6; GuardFreeGb = 6; Profile = '60-96gb' } }
+    return [pscustomobject]@{ MaxWorkers = 12; WorkerCommitGb = 8; MinFreeRamGb = 6; GuardFreeGb = 6; Profile = '96gb-up' }
 }
 
 function Get-InstalledMemoryGb {
@@ -595,6 +599,7 @@ if (Test-Path $Config) {
         '@HOST_NAME@' = $HostName; '@AGENT_PREFIX@' = $AgentPrefix; '@WORKERS_ROOT@' = $WorkersRoot; '@BUS_CA@' = $BusCa
         '@COPILOT_EXE@' = $copilot; '@GH_EXE@' = $gh; '@GIT_EXE@' = $git; '@PYTHON_EXE@' = $python
         '@MAX_WORKERS@' = "$($cap.MaxWorkers)"; '@WORKER_COMMIT_GB@' = "$($cap.WorkerCommitGb)"
+        '@MIN_FREE_RAM_GB@' = "$($cap.MinFreeRamGb)"; '@GUARD_FREE_GB@' = "$($cap.GuardFreeGb)"; '@PROFILE@' = $cap.Profile
         '@DEFAULT_ENGINE@' = $DefaultEngine
     }
     foreach ($k in $values.Keys) {
@@ -608,10 +613,8 @@ if (Test-Path $Config) {
     elseif ($TaskName -ne $DefaultTaskName) { $text = Set-TaskNameLine $text $TaskName }
     [IO.File]::WriteAllText($Config, $text, $utf8)
     Say ("wrote $Config (host_name=$HostName, logon_type=$Logon, default engine $DefaultEngine, ${ramGb} GB " +
-        "installed -> max_workers=$($cap.MaxWorkers), worker_commit_gb=$($cap.WorkerCommitGb)); review it now")
-    if ($cap.Profile -eq 'other') {
-        Say "${ramGb} GB is neither the 128 GB nor the 64 GB profile: set max_workers in the config yourself"
-    }
+        "installed, profile $($cap.Profile) -> max_workers=$($cap.MaxWorkers), worker_commit_gb=$($cap.WorkerCommitGb), " +
+        "min_free_ram_gb=$($cap.MinFreeRamGb), guard_free_gb=$($cap.GuardFreeGb)); review it now")
 }
 Say ("agent_prefix = `"${AgentPrefix}`": it MUST equal the name of the SPN you give 'wh enrol' (the bus refuses " +
     "any other name). Host identity ${AgentPrefix}-host, workers ${AgentPrefix}-<worker>. " +

@@ -22,6 +22,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from . import cleanup, creds, fleet as fleet_mod, ghcp, launcher, prompt, resources, signing, urls, usage, winapi
+from . import capacity as capacity_mod
 from . import hoststatus
 from . import engineupdate
 from . import commands as commands_mod
@@ -222,6 +223,7 @@ class Host:
         self.st = StateStore(cfg.state_dir)
         self.st.load()
         self.pins = load_pins(cfg)
+        self.capacity = self.apply_capacity()
         self.guard = resources.Guard(cfg.resources)
         self.sample: resources.Sample | None = None
         self.next_sample = 0.0
@@ -612,6 +614,70 @@ class Host:
                 self.pressure_posted = True
         else:
             self.pressure_posted = False
+
+    def apply_capacity(self) -> capacity_mod.Choice | None:
+        """The limits for this machine's memory (capacity.TABLE), applied once at start to what config.toml left at
+        the old defaults; anything an operator set is kept. Each value the table moves is logged, so the change is
+        never silent. None for a Config not loaded from a file (tests, tools) or when memory can't be read."""
+        if self.cfg.resources_given is None:
+            return None
+        try:
+            # Installed memory, as install.ps1 counts it; where Windows can't say (some VMs), the memory it can see.
+            mem = winapi.memory()
+            memory_gb = round(winapi.installed_memory_gb() or mem["total_phys"] / resources.GB, 1)
+            commit_limit_gb = round(mem["commit_limit"] / resources.GB, 1)
+        except OSError:
+            self.log("resources-chosen", status="memory-unreadable")
+            return None
+        choice = capacity_mod.choose(self.cfg.resources, self.cfg.resources_given, memory_gb, commit_limit_gb)
+        for key in capacity_mod.KEYS:
+            if choice.chosen[key] == "table" and key not in self.cfg.resources_given:
+                self.log("resources-chosen", key=key, value=getattr(choice.resources, key), source="table",
+                         profile=choice.profile, installed_gb=memory_gb)
+        if choice.cannot_admit:
+            # Said, never fixed (bus-dev 30385): these settings could never admit a first worker here. The owner
+            # opts in to the settings that fit; the problem says what they are.
+            r = choice.resources
+            self.log("limits-cannot-admit", reason=choice.cannot_admit, installed_gb=memory_gb,
+                     commit_limit_gb=commit_limit_gb, worker_commit_gb=r.worker_commit_gb,
+                     min_free_ram_gb=r.min_free_ram_gb, fits_worker_commit_gb=choice.fits["worker_commit_gb"],
+                     fits_min_free_ram_gb=choice.fits["min_free_ram_gb"])
+        self.cfg.resources = choice.resources
+        self.capacity_memory_gb = memory_gb
+        return choice
+
+    def memory_detail(self, verdict, s) -> dict | None:
+        """The figures behind a memory refusal, from this host's own sample and limits (hoststatus.memory_text)."""
+        if not verdict or verdict[0] not in ("commit", "ram") or s is None:
+            return None
+        r = self.cfg.resources
+        if verdict[0] == "ram":
+            return {"rule": "ram", "free_gb": s.free_phys / resources.GB, "reserve_gb": r.worker_commit_gb,
+                    "floor_gb": r.min_free_ram_gb}
+        return {"rule": "commit", "commit_pct": verdict[1].get("commit_pct"), "limit_pct": r.max_commit_pct,
+                "committed_gb": s.committed / resources.GB, "commit_limit_gb": s.commit_limit / resources.GB,
+                "reserve_gb": r.worker_commit_gb}
+
+    def cannot_admit_detail(self) -> dict | None:
+        """The figures for the limits-cannot-admit problem (hoststatus.cannot_admit_text), or None."""
+        choice = getattr(self, "capacity", None)
+        if choice is None or not choice.cannot_admit:
+            return None
+        r = self.cfg.resources
+        return {"reason": choice.cannot_admit, "installed_gb": getattr(self, "capacity_memory_gb", None),
+                "reserve_gb": r.worker_commit_gb, "floor_gb": r.min_free_ram_gb,
+                "fits_reserve_gb": choice.fits["worker_commit_gb"], "fits_floor_gb": choice.fits["min_free_ram_gb"]}
+
+    def limits_in_use(self) -> dict:
+        """The limits this host is using, for the status (hoststatus.limits_field bounds them)."""
+        r, choice = self.cfg.resources, getattr(self, "capacity", None)
+        out = {"max_workers": r.max_workers, "worker_commit_gb": r.worker_commit_gb, "min_free_ram_gb": r.min_free_ram_gb,
+               "guard_free_gb": r.guard_free_gb, "max_commit_pct": r.max_commit_pct,
+               "guard_commit_pct": r.guard_commit_pct}
+        if choice is not None:
+            out.update(profile=choice.profile, chosen=dict(choice.chosen),
+                       installed_gb=getattr(self, "capacity_memory_gb", None))
+        return out
 
     def listed_in_fleet(self) -> bool:
         """False only while a signed fleet is in use that does not list this host. Hosts settle claims only against
@@ -1325,6 +1391,9 @@ class Host:
         # whether its branch is pushed (prox-manager 30164): `pushed` is left out, as on timed-out and interrupted.
         # A clean finish is checked, and then cleanup's, as before.
         extra = self.save_wip(task_id, run, "exit", clean=code == 0) or {}
+        peak = self.peak_commit_mb(run)
+        if peak is not None:  # left out, never zero, when it can't be read (prox-manager 30364)
+            extra["peak_commit_mb"] = peak
         if code == 0:
             try:
                 ahead = cleanup.unpushed(Path(self.cfg.workers_root) / run.worker, self.cfg.git_exe)
@@ -1338,6 +1407,16 @@ class Host:
                          model=run.model, engine=getattr(run, "engine", "ghcp"), ghcp=self.ghcp_version or "?",
                          project=getattr(run, "project", "") or "-", **extra, **spent)
         self.end(task_id, run, kind, code, spent)
+
+    @staticmethod
+    def peak_commit_mb(run) -> int | None:
+        """The most memory the worker's whole process tree had committed at once, in MB (its Job Object's
+        PeakJobMemoryUsed), or None if it can't be read. The figures the next change to capacity.TABLE is made from."""
+        try:
+            peak = run.job.peak_commit_bytes()
+        except Exception:  # noqa: BLE001 - a missing figure must never fail a finish
+            return None
+        return None if not peak else max(1, round(peak / (1024 * 1024)))
 
     def save_wip(self, task_id: str, run, why: str, clean: bool = False) -> dict | None:
         """B-64: the host never stages, commits or pushes what a worker left behind, and runs no git command in its
@@ -1388,6 +1467,7 @@ class Host:
     def end(self, task_id: str, run, status: str, code: int, spent: dict | None = None) -> None:
         self.runs.pop(task_id, None)
         self.release_task_identity(task_id)  # phase 2: retired by the SPN as soon as its task is over
+        peak = self.peak_commit_mb(run)  # before the job closes: afterwards it can't be read
         try:
             run.job.close()
         except Exception:  # noqa: BLE001
@@ -1410,6 +1490,8 @@ class Host:
             os.utime(clone)
         self.st.set_task(task_id, status=status, exit_code=code, cleaned=cleaned)
         self.log("ended", task_id=task_id, status=status, exit_code=code, clean=reason, salvaged=len(names),
+                 peak_commit_mb="-" if peak is None else peak, engine=getattr(run, "engine", "ghcp"),
+                 project=getattr(run, "project", "") or "-",
                  **{k: v for k, v in (spent or {}).items() if k in ("aic", "usd", "model_observed")})
         for n in names:
             self.log("salvaged", task_id=task_id, file=n)
@@ -1575,6 +1657,9 @@ class Host:
             rolled_back=self.ustate.get("phase") == "rolled-back",
             resource_problem={"disk": "disk-low", "commit": "memory-high", "ram": "memory-high"}.get(
                 verdict[0] if verdict else ""),
+            resource_detail=self.memory_detail(verdict, s),
+            limits=self.limits_in_use(),
+            limits_cannot_admit=self.cannot_admit_detail(),
             isolation_weak=bool((read_json_file(self.cfg.state_dir / "isolation.json") or {}).get("exec_hits")),
             engine_update_interrupted=self.dedicated() and engineupdate.marker_interrupted(),
             identity_retire_failed=self.identity_retire_failing,

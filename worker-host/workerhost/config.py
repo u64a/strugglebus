@@ -55,6 +55,8 @@ def default_host_name() -> str:
 class Resources:
     max_workers: int = 2
     max_commit_pct: float = 80.0
+    # The capacity profile install.ps1 wrote these from (capacity.TABLE); empty for a config written before it.
+    profile: str = ""
     min_free_ram_gb: float = 6.0
     worker_commit_gb: float = 8.0
     min_free_disk_gb: float = 40.0
@@ -202,6 +204,9 @@ class Config:
     # in its coordinator's fleet.toml `repos`, so even a signed mistake cannot point this host anywhere else.
     remotes: list[str] = field(default_factory=lambda: list(urls.DEFAULT_REMOTES))
     resources: Resources = field(default_factory=Resources)
+    # The [resources] keys config.toml sets (capacity.choose: a key it doesn't set follows the table for this machine).
+    # None for a Config not loaded from a file (tests, tools): then the table is not applied at all.
+    resources_given: frozenset | None = None
     runtime: Runtime = field(default_factory=Runtime)
     cleanup: Cleanup = field(default_factory=Cleanup)
     ghcp: Ghcp = field(default_factory=Ghcp)
@@ -333,7 +338,8 @@ def load(path: Path | None = None) -> Config:
     remotes = raw.pop("remotes", {}) or {}
     if not isinstance(remotes, dict) or set(remotes) - {"allowed"}:
         raise ValueError("[remotes] takes one key: allowed = [\"https://<host>/<owner>/\", ...]")
-    known = set(Config.__dataclass_fields__) - {"resources", "runtime", "cleanup", "ghcp", "update", "openbao", "home",
+    known = set(Config.__dataclass_fields__) - {"resources", "resources_given", "runtime", "cleanup", "ghcp", "update",
+                                                "openbao", "home",
                                                 "repos", "hosts",
                                                 "default_model", "allowed_models", "denied_models",
                                                 "default_engine", "claude", "coordinator_name", "remotes"}
@@ -361,6 +367,7 @@ def load(path: Path | None = None) -> Config:
         hosts=list(hosts),
         remotes=list(remotes.get("allowed", urls.DEFAULT_REMOTES)),
         resources=_section(sections, "resources", Resources),
+        resources_given=frozenset((sections.get("resources") or {}).keys()),
         runtime=_section(sections, "runtime", Runtime),
         cleanup=_section(sections, "cleanup", Cleanup),
         ghcp=_section(sections, "ghcp", Ghcp),

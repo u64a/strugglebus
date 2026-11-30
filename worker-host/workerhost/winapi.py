@@ -138,6 +138,19 @@ class Job:
         if not kernel32.AssignProcessToJobObject(self.handle, int(proc._handle)):  # noqa: SLF001
             raise OSError(ctypes.get_last_error(), "AssignProcessToJobObject failed")
 
+    def peak_commit_bytes(self) -> int | None:
+        """The most memory the job's processes ever had committed together (PeakJobMemoryUsed): what a worker really
+        used, against what worker_commit_gb reserves for it. Read before close(); None if it can't be read, which is
+        never reported as zero (prox-manager #humans-work 30364)."""
+        if not self.handle:
+            return None
+        info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION()
+        got = wintypes.DWORD(0)
+        if not kernel32.QueryInformationJobObject(self.handle, JobObjectExtendedLimitInformation, ctypes.byref(info),
+                                                  ctypes.sizeof(info), ctypes.byref(got)):
+            return None
+        return int(info.PeakJobMemoryUsed) or None
+
     def terminate(self, code: int = 1) -> None:
         if self.handle:
             kernel32.TerminateJobObject(self.handle, code)
@@ -197,6 +210,22 @@ def memory() -> dict:
         raise OSError(ctypes.get_last_error(), "GlobalMemoryStatusEx failed")
     return {"commit_limit": st.ullTotalPageFile, "committed": st.ullTotalPageFile - st.ullAvailPageFile,
             "free_phys": st.ullAvailPhys, "total_phys": st.ullTotalPhys}
+
+
+def installed_memory_gb() -> float | None:
+    """The memory installed in the machine (GetPhysicallyInstalledSystemMemory, from the firmware's tables): the
+    figure install.ps1's capacity table uses. None where Windows can't say (some virtual machines)."""
+    _require_windows()
+    kb = ctypes.c_ulonglong(0)
+    try:
+        fn = kernel32.GetPhysicallyInstalledSystemMemory
+    except AttributeError:
+        return None
+    fn.argtypes = [ctypes.POINTER(ctypes.c_ulonglong)]
+    fn.restype = wintypes.BOOL
+    if not fn(ctypes.byref(kb)) or kb.value == 0:
+        return None
+    return kb.value / (1024 * 1024)
 
 
 def system_times() -> tuple[int, int, int]:

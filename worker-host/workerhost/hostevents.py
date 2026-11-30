@@ -80,6 +80,9 @@ TYPES = {
     # A signed command this host refused (u64-security 30190): one event per refusal, so none is lost between two
     # status pushes. command_seq is the bus seq of the message that carried it, set by the bus, never by the sender.
     "command-refused": ("command_seq", "reason"),
+    # This host's limits could never admit a first worker here (capacity.cannot_admit; bus-dev 30385): `ram` or
+    # `commit` in `reason`. Reported, never fixed: the owner opts in. Bus first (0.2.78), like command-refused.
+    "limits-cannot-admit": ("reason",),
 }
 # Dropped last when the queue is full: what an operator most needs to see afterwards.
 KEEP_LONGEST = frozenset({"update-failed", "update-rolled-back", "fatal", "restarted-after-crash",
@@ -403,6 +406,7 @@ SIMPLE = {
     "sign-in-done": ("sign-in-done", {"code": "tool"}),
     "sign-in-failed": ("sign-in-failed", {"reason": "reason"}),
     "claude-token-stored": ("claude-token-stored", {}),
+    "limits-cannot-admit": ("limits-cannot-admit", {"reason": "reason"}),
 }
 
 

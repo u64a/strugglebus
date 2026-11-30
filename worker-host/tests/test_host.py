@@ -8,7 +8,7 @@ import time
 import pytest
 
 from conftest import COORD, HOST_A, HOST_B, STRANGER, FakeVault, git, task_body
-from workerhost import resources
+from workerhost import hoststatus, resources
 from workerhost.claim import reply_text
 from workerhost.config import Config
 from workerhost.host import Host
@@ -457,3 +457,95 @@ def test_a_sweep_out_of_time_brings_the_next_one_forward(host, tmp_path, monkeyp
     assert report["deferred"] == 1 and run_temp.exists()
     wait = host.st.data["last_cleanup"] + 3600 * host.cfg.cleanup.sweep_hours - time.time()
     assert 800 < wait <= 900
+
+
+# --- small hosts (capacity; bus-dev #humans-work 30365/30385) --------------------------------------------------------
+
+def capacity_host(tmp_path, shared_bus, monkeypatch, *, installed_gb, commit_limit_gb, given, **res):
+    """A host as config.load would make it: the [resources] keys config.toml sets are `given`."""
+    from dataclasses import replace
+
+    import workerhost.host as host_mod
+
+    monkeypatch.setattr(host_mod.winapi, "installed_memory_gb", lambda: installed_gb)
+    monkeypatch.setattr(host_mod.winapi, "memory", lambda: {
+        "commit_limit": int(commit_limit_gb * resources.GB), "committed": 2 * resources.GB,
+        "free_phys": 12 * resources.GB, "total_phys": int(installed_gb * resources.GB)})
+    monkeypatch.setattr(resources, "sample", lambda root: resources.Sample(
+        int(commit_limit_gb * resources.GB), 2 * resources.GB, 12 * resources.GB, int(installed_gb * resources.GB),
+        500 * resources.GB, set()))
+    cfg = Config(host_name="alpha", agent_prefix="host-alpha", poll_seconds=0, settle_seconds=0,
+                 workers_root=tmp_path / "w", repos={"app-core": "acme/app-core"},
+                 allowed_models=["claude-opus-5.5"], home=tmp_path / "home",
+                 hosts=[{"agent_name": HOST_A.agent_name, "agent_id": HOST_A.agent_id}],
+                 resources_given=frozenset(given))
+    cfg.resources = replace(cfg.resources, **res)
+    return Host(cfg, bus=shared_bus.client(HOST_A), vault=FakeVault())
+
+
+def test_a_key_the_config_leaves_out_follows_the_table_and_is_logged(tmp_path, shared_bus, monkeypatch):
+    h = capacity_host(tmp_path, shared_bus, monkeypatch, installed_gb=16, commit_limit_gb=18.4, given=set())
+    r = h.cfg.resources
+    assert (r.max_workers, r.worker_commit_gb, r.min_free_ram_gb, r.guard_free_gb) == (2, 4, 3, 2)
+    log = host_log(h)
+    assert "resources-chosen key=worker_commit_gb value=4.0 source=table profile=12-24gb installed_gb=16" in log
+    lim = hoststatus.build_v2(h.status_facts())["limits"]
+    assert lim["profile"] == "12-24gb" and lim["installed_gb"] == 16 and lim["worker_commit_gb"] == 4
+    assert lim["chosen"] == dict.fromkeys(("max_workers", "worker_commit_gb", "min_free_ram_gb", "guard_free_gb"),
+                                          "table")
+
+
+def test_a_set_that_can_never_admit_is_said_with_what_would_fit_and_nothing_is_changed(tmp_path, shared_bus,
+                                                                                       monkeypatch):
+    """The test VM: 8 and 6 written by the old installer, on 16 GB. Kept as they are; the host says why it can't
+    work and what would (bus-dev 30385)."""
+    keys = {"max_workers", "worker_commit_gb", "min_free_ram_gb", "guard_free_gb"}
+    h = capacity_host(tmp_path, shared_bus, monkeypatch, installed_gb=16, commit_limit_gb=18.4, given=keys,
+                      max_workers=2, worker_commit_gb=8, min_free_ram_gb=6, guard_free_gb=6)
+    assert (h.cfg.resources.worker_commit_gb, h.cfg.resources.min_free_ram_gb) == (8, 6)     # unchanged
+    assert "limits-cannot-admit reason=ram installed_gb=16" in host_log(h)
+    status = hoststatus.build_v2(h.status_facts())
+    assert status["problem"] == {"code": "limits-cannot-admit", "text": (
+        "This machine cannot run a worker at its settings: 16 GB installed, 8 GB reserved per worker, "
+        "6 GB must stay free. Settings that fit: 4 GB per worker, 3 GB free.")}
+    assert status["limits"]["chosen"] == dict.fromkeys(keys, "config")
+    assert [e["type"] for e in h.log.events.load()].count("limits-cannot-admit") == 1
+
+
+def test_the_surfaces_hand_set_limits_are_kept_and_raise_nothing(tmp_path, shared_bus, monkeypatch):
+    keys = {"max_workers", "worker_commit_gb", "min_free_ram_gb", "guard_free_gb"}
+    h = capacity_host(tmp_path, shared_bus, monkeypatch, installed_gb=16, commit_limit_gb=18.0, given=keys,
+                      max_workers=2, worker_commit_gb=4, min_free_ram_gb=6, guard_free_gb=6)
+    assert h.cfg.resources.worker_commit_gb == 4 and "limits-cannot-admit" not in host_log(h)
+    assert hoststatus.build_v2(h.status_facts())["problem"] is None
+
+
+def test_a_config_not_loaded_from_a_file_is_never_touched(host):
+    assert host.capacity is None and host.cfg.resources.worker_commit_gb == 8
+    assert "profile" not in (hoststatus.build_v2(host.status_facts()).get("limits") or {})
+
+
+class PeakJob(FakeJob):
+    def __init__(self, peak):
+        self.peak = peak
+
+    def peak_commit_bytes(self):
+        return self.peak
+
+
+def test_each_worker_reports_the_most_memory_it_committed(wip):
+    """prox-manager 30364: read before the job closes; a figure that can't be read is left out, never zero."""
+    host, origin, clone, run = wip
+    run.job = PeakJob(1536 * 1024 * 1024)
+    run.code = 0
+    host.supervise()
+    assert run.session.posts[-1]["peak_commit_mb"] == 1536
+    assert "peak_commit_mb=1536" in host_log(host)
+
+
+def test_a_peak_that_cannot_be_read_is_left_out_not_zero(wip):
+    host, origin, clone, run = wip
+    run.code = 1                                         # FakeJob has no peak to read
+    host.supervise()
+    assert "peak_commit_mb" not in run.session.posts[-1]
+    assert "peak_commit_mb=-" in host_log(host)

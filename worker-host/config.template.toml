@@ -155,21 +155,23 @@ allowed = @REMOTES@
 # agent_id = "00000000-0000-4000-8000-000000000000"
 
 [resources]
-# Starting points: 128 GB machine max_workers = 12, 64 GB machine max_workers = 6, both with
-# worker_commit_gb = 8. install.ps1 picks from the installed memory (96 GB or more: 12; 60 GB or
-# more: 6). Any other machine gets 2 and the installer asks you to set it here.
+# install.ps1 picks these four from the installed memory (workerhost/capacity.py's TABLE): under 12 GB 1 worker,
+# 3 GB reserved, 2 kept free; 12-24 GB 2 workers, 4 GB reserved, 3 kept free; 24-60 GB 2 at 8/6; 60-96 GB 6 at 8/6;
+# 96 GB and up 12 at 8/6. A value you change here is kept. One left at the table's value follows the table when the
+# host starts, and the host logs what it chose (resources-chosen).
+profile = "@PROFILE@"
 max_workers = @MAX_WORKERS@
 worker_commit_gb = @WORKER_COMMIT_GB@
 # Refuse if (committed + worker_commit_gb) / commit limit would exceed this percentage.
 max_commit_pct = 80
 # Refuse if free physical memory minus worker_commit_gb would fall below this.
-min_free_ram_gb = 6
+min_free_ram_gb = @MIN_FREE_RAM_GB@
 # Free space on the workers_root drive; below it idle clones are cleaned first, then refuse.
 min_free_disk_gb = 40
 # As memory_guard.ps1: two samples a minute apart over either line stop all claiming and post
 # `pressure`. Running workers are never killed for it.
 guard_commit_pct = 85
-guard_free_gb = 6
+guard_free_gb = @GUARD_FREE_GB@
 
 [runtime]
 # A worker is killed and `timed-out` posted after this; warned at 80 %.
