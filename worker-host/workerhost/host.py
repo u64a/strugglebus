@@ -29,6 +29,7 @@ from . import commands as commands_mod
 from . import signin as signin_mod
 from . import claudesignin as claudesignin_mod
 from . import enginefail as enginefail_mod
+from . import githubsignin as githubsignin_mod
 from . import sealed as sealed_mod
 from . import engines as engines_mod
 from . import models as models_mod
@@ -907,6 +908,9 @@ class Host:
         if verb == "sign-in-claude":
             self.claude_sign_in(nonce, extra or {})
             return
+        if verb == "sign-in-github-token":
+            self.github_token_sign_in(nonce, extra or {})
+            return
         if verb == "pause":
             d["paused"] = True
         elif verb == "resume":
@@ -948,6 +952,56 @@ class Host:
         self.st.data["last_command"] = {"command_seq": seq, "nonce": nonce, "verb": verb, "result": result,
                                         "reason": reason}
         self.st.save()
+
+    def github_token_sign_in(self, nonce: str, fields: dict) -> None:
+        """sign-in-github-token (B-01 piece 2): open the GitHub token the App sealed to this host's key for this
+        command, with the GitHub info text chosen by this verb (u64-security 29919), and keep it. Then read its expiry
+        once from GitHub. A token that won't open is sign-in-failed `decrypt`; the token is never logged."""
+        try:
+            githubsignin_mod.receive(self.signin_store, fields.get("epk", ""), fields.get("ct", ""),
+                                     self.cfg.host_agent, nonce, date.today())
+        except sealed_mod.SealError:
+            self.signins.record("github-token", nonce, time.time(), ok=False, reason="decrypt")
+            return
+        self.log("github-token-stored")
+        self.apply_github_env()
+        self.github_expiry_checked = 0.0   # read its expiry on the next tick
+        self.signins.record("github-token", nonce, time.time(), ok=True)
+
+    def github_token_tick(self, now: float) -> None:
+        """Once a day (and just after a token arrives): read the stored token's expiry from GitHub, for the status's
+        github_token_expires. A failed call keeps the last date; the token itself is never logged."""
+        if now - self.github_expiry_checked < 86400:
+            return
+        self.github_expiry_checked = now
+        self.apply_github_env()
+        tok = githubsignin_mod.token(self.signin_store)
+        if not tok:
+            return
+        try:
+            when = githubsignin_mod.fetch_expiry(tok)
+        except OSError as e:
+            self.log("github-token-check-failed", error=type(e).__name__)
+            return
+        if when != githubsignin_mod.expires(self.signin_store):
+            githubsignin_mod.set_expires(self.signin_store, when)
+            self.log("github-token-expiry", expires=when or "none")
+
+    def apply_github_env(self) -> None:
+        """Put the token's variables in this process's environment (or take them out when there is no token), so the
+        host's own gh and git calls (clones, fetches) and every worker it starts (launcher.worker_env copies this
+        environment) use it. From the first tick after start, and when a token arrives."""
+        env = self.github_env()
+        for name in githubsignin_mod.github_env("x", "x"):
+            if name in env:
+                os.environ[name] = env[name]
+            else:
+                os.environ.pop(name, None)
+
+    def github_env(self) -> dict[str, str]:
+        """The token's environment for a worker (and the host's own gh and git calls), or nothing when there is none."""
+        tok = githubsignin_mod.token(self.signin_store)
+        return githubsignin_mod.github_env(tok, self.cfg.gh_exe) if tok else {}
 
     def consider(self, m: dict, ctx: Context) -> None:
         seq = m["seq"]
@@ -1750,6 +1804,7 @@ class Host:
             "model": self.default_model(), "ghcp_ok": self.ghcp_ok, "tasks": tasks, "pwsh": self.pwsh_version(),
             "sign_in": self.signins.status(),
             **self.claude_signin_facts(),
+            **self.github_signin_facts(),
             "signers": [{"fingerprint": s.fingerprint, "key_type": s.key_type, "namespaces": s.namespaces}
                         for s in signing.read_signers(self.signers)],
             "signers_total": signing.count_signer_lines(self.signers),
@@ -1762,6 +1817,17 @@ class Host:
             since = claudesignin_mod.since(self.signin_store)
             return {"sign_in_key": claudesignin_mod.key_status(self.signin_store), "claude_token_since": since,
                     "claude_token_old": claudesignin_mod.is_old(since, date.today())}
+        except (OSError, ValueError, LookupError):
+            return {}
+
+    def github_signin_facts(self) -> dict:
+        """The status's github_token_since, github_token_expires and their state (B-01 piece 2); never the token. A store
+        that can't be read gives nothing rather than stopping the status."""
+        try:
+            store = self.signin_store
+            expires = githubsignin_mod.expires(store)
+            return {"github_token_since": githubsignin_mod.since(store), "github_token_expires": expires,
+                    "github_token_state": githubsignin_mod.state(expires, date.today())}
         except (OSError, ValueError, LookupError):
             return {}
 
@@ -2292,6 +2358,10 @@ class Host:
             self.identity_idle_tick(now)
         except Exception as e:  # noqa: BLE001 - a failed retire check never stops the host
             self.log.error("identity-idle-error", e)
+        try:
+            self.github_token_tick(now)
+        except Exception as e:  # noqa: BLE001 - a failed token check never stops the host
+            self.log.error("github-token-error", e)
         if now - self.st.data.get("last_cleanup", 0) >= 3600 * self.cfg.cleanup.sweep_hours:
             self.st.data["last_cleanup"] = now
             self.run_cleanup()

@@ -43,15 +43,18 @@ PROBLEMS = {  # code -> the one plain sentence the App shows
     "disk-low": "Disk space on the workers' drive is below the safe limit.",
     "memory-high": "Not enough memory free for another worker; no new tasks until more is free.",
     "limits-cannot-admit": "By estimate, this machine cannot run a worker at its memory settings; they need changing.",
+    "github-token-expired": "The GitHub token this host uses has expired; send it a new one from the App.",
 }
 WARNINGS = ("not-dedicated", "isolation-weak", "claude-token-old",  # claude-token-old: rotate it (section 4a, 335 days)
-            "events-refused")  # events the bus refused are kept (hostevents.Park) until a bus takes them
+            "events-refused",  # events the bus refused are kept (hostevents.Park) until a bus takes them
+            "github-token-expiring")  # the sealed GitHub token expires within 14 days: send a new one (B-01 piece 2)
 # v2: how each task this host process has ended so far ended (state.TERMINAL), always all seven, in this order.
 TASK_OUTCOMES = ("finished", "failed", "timed-out", "interrupted", "refused", "yielded", "cancelled")
 # v2 fields the bus returns to an admin (operator grant) only (u64-security, #humans 28828; bus-dev 28832): the
 # Windows account and its weaknesses map the weakest machine, and a host's channel may be private.
 ADMIN_ONLY = (("account",), ("dedicated",), ("warnings",), ("bus", "channel"), ("bus", "channel_state"),
               ("sign_in",), ("sign_in_key",), ("claude_token_since",),  # section 4a
+              ("github_token_since",), ("github_token_expires",),  # the sealed GitHub token (B-01 piece 2)
               ("signers",), ("signers_total",),
               ("limits",), ("problem_detail",))  # operator-only (prox-manager #humans-work 30397/30405)  # the keys this host pins, so the App can warn on a difference
 
@@ -109,6 +112,9 @@ class Facts:
     sign_in_key: dict | None = None                    # section 4a: this host's X25519 public key and its fingerprint
     claude_token_since: str | None = None              # section 4a: the date the sealed Claude token arrived
     claude_token_old: bool = False                     # ... 335 days or more ago: rotate it
+    github_token_since: str | None = None              # the date the sealed GitHub token arrived (B-01 piece 2)
+    github_token_expires: str | None = None            # ... and the date it expires, as GitHub says
+    github_token_state: str | None = None              # "expired", "expiring" (14 days) or None
     signers: list[dict] | None = None                  # the pinned allowed_signers: fingerprint, key type, namespaces
     signers_total: int | None = None                   # every non-comment line in that file, parsed or not
 
@@ -158,6 +164,8 @@ def problem_of(f: Facts) -> str | None:
         return "identity-retire-unconfirmed"
     if f.identity_retire_failed:
         return "identity-retire-failed"
+    if f.github_token_state == "expired":
+        return "github-token-expired"
     if f.limits_cannot_admit:
         return "limits-cannot-admit"
     return f.resource_problem
@@ -171,6 +179,8 @@ def warnings_of(f: Facts) -> list[str]:
         out.append("isolation-weak")
     if f.claude_token_old:
         out.append("claude-token-old")
+    if f.github_token_state == "expiring":
+        out.append("github-token-expiring")
     return out + [w for w in f.extra_warnings if w in WARNINGS and w not in out]
 
 
@@ -235,6 +245,12 @@ def build_v2(f: Facts) -> dict:
         s["sign_in_key"] = {"x25519": key["x25519"], "fingerprint": key["fingerprint"]}
     if f.claude_token_since and DATE_RE.fullmatch(f.claude_token_since):
         s["claude_token_since"] = f.claude_token_since
+    # The sealed GitHub token's dates (B-01 piece 2): admin-only, present once there is one. The bus has taken them
+    # since 0.2.77 (PR 139); never the token itself.
+    for key in ("github_token_since", "github_token_expires"):
+        value = getattr(f, key)
+        if value and DATE_RE.fullmatch(value):
+            s[key] = value
     # signers (u64-security, #humans 29197 item 4): what THIS host trusts, so the App can warn when its own signer set
     # and a host's differ (a backup key registered after the host was installed reaches it only by a re-pin). Only
     # the fingerprint, key type and namespaces of each pinned line; never the key or its name. Admin-only.
