@@ -31,11 +31,11 @@ NS_COMMAND = "strugglebus-host-command"
 METADATA_KEY = "sb_host_command"
 # sign-in-gh / sign-in-copilot (section 4a): the host signs itself in with a device code shown in the App. Like the
 # others they carry no field of their own: the tool's command line is fixed in workerhost/signin.py.
-VERBS = ("pause", "resume", "drain", "update", "sign-in-gh", "sign-in-copilot", "sign-in-claude")
+VERBS = ("pause", "resume", "drain", "update", "sign-in-gh", "sign-in-copilot", "sign-in-claude", "sign-in-github-token")
 FIELDS = frozenset({"v", "type", "host", "verb", "nonce", "issued_at", "expires_at"})
 # The one verb with fields of its own: both required, nothing else (section 4a). epk: base64 of 32 bytes; ct: base64
 # of IV + ciphertext + tag (sealed.py checks them precisely).
-VERB_FIELDS = {"sign-in-claude": frozenset({"epk", "ct"})}
+VERB_FIELDS = {"sign-in-claude": frozenset({"epk", "ct"}), "sign-in-github-token": frozenset({"epk", "ct"})}
 B64_RE = re.compile(r"[A-Za-z0-9+/]{4,1024}={0,2}")
 MAX_DOC, MAX_SIG = 1024, 4096
 MAX_LIFETIME, MAX_AHEAD, NONCE_DAYS = 600, 120, 1

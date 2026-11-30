@@ -1,11 +1,12 @@
-"""The Claude token, sealed by the App to one host's key, and opened by that host (docs/app-host-integration.md 4a).
+"""A token (Claude Code's, or a GitHub fine-grained token), sealed by the App to one host's key, and opened by that host
+(docs/app-host-integration.md 4a).
 
 The bus only ever relays ciphertext. The scheme, exactly (the App's side must make the same bytes; the shared vector
 is contracts/claude-token/):
 
   shared = X25519(the App's one-off private key, the host's public key)      refused if all zero
   key    = HKDF-SHA256(ikm = shared, salt = epk || host public key,           32 bytes
-                       info = "strugglebus-claude-token v1")
+                       info = "strugglebus-claude-token v1", or for a GitHub token "strugglebus-github-token v1")
   aad    = UTF-8 of "<host agent name>\\n<command nonce>"                    so it opens for no other host or command
   ct     = base64(IV (12) || AES-256-GCM(key, IV, token, aad) || tag (16))
   epk    = base64(the App's one-off public key)
@@ -24,6 +25,9 @@ import os
 from . import cng
 
 INFO = b"strugglebus-claude-token v1"
+# A separate info per kind of token: a sealed Claude token can never be opened as a GitHub one, or the reverse (bus-dev and
+# sbworkerhost-project, #humans 29913/29917).
+GITHUB_INFO = b"strugglebus-github-token v1"
 MAX_TOKEN = 512  # a Claude setup-token is about 108 characters
 
 
@@ -47,12 +51,12 @@ def aad(agent: str, nonce: str) -> bytes:
     return f"{agent}\n{nonce}".encode("utf-8")
 
 
-def _key(shared: bytes, epk: bytes, host_public: bytes) -> bytes:
-    return hkdf_sha256(shared, epk + host_public, INFO, 32)
+def _key(shared: bytes, epk: bytes, host_public: bytes, info: bytes = INFO) -> bytes:
+    return hkdf_sha256(shared, epk + host_public, info, 32)
 
 
 def seal(token: str, host_public: bytes, agent: str, nonce: str, *, ephemeral: bytes | None = None,
-         iv: bytes | None = None) -> tuple[str, str]:
+         iv: bytes | None = None, info: bytes = INFO) -> tuple[str, str]:
     """(epk, ct), both base64: what the App puts in a sign-in-claude command. `ephemeral` and `iv` are for the
     fixed test vector only; left out, they come from the OS."""
     data = token.encode("utf-8")
@@ -60,13 +64,14 @@ def seal(token: str, host_public: bytes, agent: str, nonce: str, *, ephemeral: b
         raise ValueError("token length")
     eph = ephemeral if ephemeral is not None else cng.x25519_generate()[0]
     epk = cng.x25519_public(eph)
-    key = _key(cng.x25519(eph, host_public), epk, host_public)
+    key = _key(cng.x25519(eph, host_public), epk, host_public, info)
     iv = iv if iv is not None else os.urandom(cng.IV)
     ct, tag = cng.aes256gcm_encrypt(key, iv, data, aad(agent, nonce))
     return base64.b64encode(epk).decode("ascii"), base64.b64encode(iv + ct + tag).decode("ascii")
 
 
-def open_sealed(epk_b64: str, ct_b64: str, host_private: bytes, host_public: bytes, agent: str, nonce: str) -> str:
+def open_sealed(epk_b64: str, ct_b64: str, host_private: bytes, host_public: bytes, agent: str, nonce: str,
+                info: bytes = INFO) -> str:
     """The token, or SealError for anything that isn't exactly a token sealed to this host for this command."""
     try:
         epk = base64.b64decode(epk_b64, validate=True)
@@ -77,7 +82,7 @@ def open_sealed(epk_b64: str, ct_b64: str, host_private: bytes, host_public: byt
         raise SealError("length")
     iv, ct, tag = blob[:cng.IV], blob[cng.IV:-cng.TAG], blob[-cng.TAG:]
     try:
-        key = _key(cng.x25519(host_private, epk), epk, host_public)
+        key = _key(cng.x25519(host_private, epk), epk, host_public, info)
         token = cng.aes256gcm_decrypt(key, iv, ct, tag, aad(agent, nonce))
     except cng.CryptoError:
         raise SealError("decrypt") from None

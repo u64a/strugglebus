@@ -657,8 +657,9 @@ Three new verbs. Each is a §4 command with all five of §4's rules:
 | `sign-in-gh` | none | GitHub CLI's device-code sign-in, then `gh auth setup-git` |
 | `sign-in-copilot` | none | `copilot login --device-code` |
 | `sign-in-claude` | `epk`, `ct` (below) | stores the Claude token the App encrypted to this host |
+| `sign-in-github-token` | `epk`, `ct` (below) | stores a fine-grained GitHub token the App encrypted to this host, and gives it to gh, git and Copilot (added 30 Nov 2026; B-01 piece 2, B-89) |
 
-Rule 5 changes only for `sign-in-claude`, whose two fields are required and nothing else is allowed. A verb never
+Rule 5 changes only for `sign-in-claude` and `sign-in-github-token`, whose two fields are required and nothing else is allowed. A verb never
 names a URL, path or account.
 
 ### gh and Copilot: a device code shown only to the person who asked
@@ -738,6 +739,24 @@ the audit feed, the App's own logs, a crash dump. Encryption makes it hold even 
 - **On the offboarding checklist:** revoke it at claude.ai.
 - **Exposure, stated plainly:** workers run as the same account and can read the token. That's the same exposure as
   the account's other DPAPI credentials today, and accepted for that reason (u64-security, 29049).
+
+### The GitHub token (`sign-in-github-token`)
+
+Why: Copilot's own sign-in, made at the desktop, can't be read by the host task's logon, so every Copilot worker failed
+with `not authenticated` on every host (B-89, #humans-work 30521 and 30543). One fine-grained token, scoped to the
+fleet's repositories, covers gh, git and Copilot from the environment alone (proven on the test VM, #humans 29887).
+
+- **Sealed exactly as the Claude token**, to the same host key, with **its own HKDF info**, `strugglebus-github-token v1`.
+  The host picks the info from the verb it executes, never from a field (u64-security 29919), so a token sealed for one
+  verb never opens as the other. The vector is `contracts/sealed-signin/vector-github.json`: the same fixed inputs as
+  `vector.json`, the same `epk`, a different `ct`.
+- **Kept** in the host account's own DPAPI store as `github-token`, with the date it arrived and, once GitHub's
+  `github-authentication-token-expiration` header says, the date it expires (read once a day with one `GET /user`).
+- **Used** by environment, never on a command line: `GH_TOKEN` and `COPILOT_GITHUB_TOKEN`, and git through`n  `gh auth git-credential`, set by git's own environment configuration after resetting any stored credential helper.
+  Workers inherit it with the host's environment.
+- **Status (admin-only):** `github_token_since` and `github_token_expires` (dates; the bus has taken both since 0.2.77),
+  the warning `github-token-expiring` within 14 days, and the problem `github-token-expired`. Never the token.
+- **Audit:** the host logs `github-token-stored`, and the sign-in events carry `code: github-token`.
 
 ### Audit
 

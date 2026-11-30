@@ -91,6 +91,7 @@ PINNED = {
     "host-events/batch-command-refused.json": "012413ab19a99a168420b64f9e6900d203051c4f3f5079410252a9af737a969f",
     "host-events/batch-command-refused-no-seq.json": "a3d7674cf69d45b0233ba65125114651ae8d41b93ae5db401a7cbb15a1d218ac",
     "sealed-signin/vector.json": "9933734beb37fbd9d90dab20e30e86684cd5310f274f1e878a5b502130aad8df",
+    "sealed-signin/vector-github.json": "5c38af37e75cf70a8f78868cf315b576d675d55126355b461336feeb060369d2",
     "host-status/sample-v2.json": "f0377cc9142d2c9a2382d18ae9d9c5eaeb2d89a5815077964f45b238fa1e3ca3",
     "host-status/snapshot-v2-device.json": "4ede2b330023e0179b2a62ebbf577d8dcacd8ef025f19ea354a7755faaee0e3a",
     "repo-urls/repo-url-cases.json": "7b2d19571dffbe1a2dad265f9c526794914e78d972f246a3c21943bedf5359f0",  # gitleaks:allow
