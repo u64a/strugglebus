@@ -39,6 +39,44 @@ public sealed class HostCommandLogicTests
         Assert.Equal(Vector(file), HostCommandLogic.Compose("a-1", "host-office1-host", verb, "worker-hosts", Issued, nonce).Document);
     }
 
+    public static TheoryData<string, string, string, string, string> AppComposed()
+    {
+        var data = new TheoryData<string, string, string, string, string>();
+        using var cases = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(Vectors, "app-composed.json")));
+        foreach (var one in cases.RootElement.GetProperty("cases").EnumerateArray())
+        {
+            data.Add(Text(one, "host"), Text(one, "verb"), Text(one, "nonce"), Text(one, "issued_at"), Text(one, "document"));
+        }
+
+        return data;
+    }
+
+    private static string Text(System.Text.Json.JsonElement one, string name) => one.GetProperty(name).GetString()!;
+
+    /// <summary>
+    /// contracts/host-command/app-composed.json: from the inputs a case gives, the app writes
+    /// exactly the signed document the case names. The worker host's tests check that same
+    /// document reads back as those inputs and is accepted. So what the app has a key sign is,
+    /// byte for byte, what a host accepts.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(AppComposed))]
+    public void WhatTheAppComposesIsTheSharedDocumentAHostAccepts(string host, string verb, string nonce, string issuedAt, string document)
+    {
+        var issued = DateTimeOffset.Parse(issuedAt, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal);
+
+        Assert.Equal(Vector(document), HostCommandLogic.Document(host, verb, nonce, issued));
+    }
+
+    [Fact]
+    public void TheSharedCasesAreAllRun()
+    {
+        using var cases = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(Vectors, "app-composed.json")));
+        Assert.Equal(300, cases.RootElement.GetProperty("lifetime_seconds").GetInt32());
+        Assert.Equal(TimeSpan.FromSeconds(300), HostCommandLogic.Lifetime);
+        Assert.True(cases.RootElement.GetProperty("cases").GetArrayLength() >= 2);
+    }
+
     [Fact]
     public void TimesAreUtcToTheSecondAndTheCommandExpiresFiveMinutesLater()
     {
