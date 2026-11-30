@@ -209,14 +209,20 @@ internal static class SshKeygen
         return false;
     }
 
-    private static bool IsOwnOnly(DirectorySecurity security)
+    private static bool IsOwnOnly(DirectorySecurity security) =>
+        security.AreAccessRulesProtected && CurrentUser().Equals(security.GetOwner(typeof(SecurityIdentifier))) && OnlyOwnPeople(security);
+
+    private static bool OnlyOwnPeople(DirectorySecurity security)
     {
         var people = OwnPeople();
-        var rules = security.GetAccessRules(includeExplicit: true, includeInherited: true, typeof(SecurityIdentifier)).Cast<FileSystemAccessRule>();
-        return security.AreAccessRulesProtected
-            && CurrentUser().Equals(security.GetOwner(typeof(SecurityIdentifier)))
-            && rules.All(rule => !rule.IsInherited && rule.AccessControlType == AccessControlType.Allow && rule.IdentityReference is SecurityIdentifier person && people.Contains(person));
+        return security.GetAccessRules(includeExplicit: true, includeInherited: true, typeof(SecurityIdentifier))
+            .Cast<FileSystemAccessRule>()
+            .All(rule => IsOwnRule(rule, people));
     }
+
+    /// <summary>An allowing rule of the folder's own, for one of its own people.</summary>
+    private static bool IsOwnRule(FileSystemAccessRule rule, List<SecurityIdentifier> people) =>
+        !rule.IsInherited && rule.AccessControlType == AccessControlType.Allow && rule.IdentityReference is SecurityIdentifier person && people.Contains(person);
 
     private static bool IsLinkOrFolder(string entry) => (File.GetAttributes(entry) & (FileAttributes.ReparsePoint | FileAttributes.Directory)) != 0;
 
