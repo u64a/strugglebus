@@ -31,9 +31,13 @@ PINNED = {
     "batch-limits-cannot-admit.json": "fc04d1f016dc040cc28086515d53a01bb84775c7487d6f68b457300da7cf1ec1",
     "batch-copilot-signin.json": "7449977f5e5d85005849b23b174f8d72839b86cc4ea7906d2fb168ec53c3b3df",
     "batch-clone-unsafe-config.json": "0f4071ff35df47c70a8ffea09caffd0f9e8ee9785f73d141751835e9b660b64b",
+    "batch-worker-stopped.json": "f16dad77406a9be120797ef5112174ec8b5e1664ee9cd47fcb40fae235cf7587",
 }
 #: Types and fields the bus accepts before the worker host sends them (B-82): the bus is released first.
-BUS_FIRST_TYPES = {"command-refused", "limits-cannot-admit", "github-token-stored", "copilot-auth", "clone-unsafe-config"}
+BUS_FIRST_TYPES = {
+    "command-refused", "limits-cannot-admit", "github-token-stored", "copilot-auth", "clone-unsafe-config",
+    "worker-stopped",
+}
 BUS_FIRST_FIELDS = {"command_seq", "worker"}
 EVENTS = "/api/hosts/events"
 LOG = "/api/mobile/admin/logs"
@@ -476,6 +480,84 @@ def test_the_same_refused_clone_offered_again_is_stored_once(log) -> None:
     assert [row["event"] for row in host_rows(full(client, secret, grant))] == ["clone-unsafe-config"]
 
 
+# ---- a worker the owner stopped ---------------------------------------------------------------
+
+
+def stopped_worker(**fields) -> dict:
+    return batch(event("worker-stopped", **fields))
+
+
+@pytest.mark.parametrize("fields", [
+    {"worker": "w01", "command_seq": 31001, "reason": "operator"},
+    {"worker": "w01", "command_seq": 31001, "reason": "coordinator"},
+    {"worker": "Worker_7", "command_seq": MAX_SEQ, "reason": "r" * 64},
+    {"worker": "w" * 64, "command_seq": 1},
+    {"worker": "w01", "reason": "coordinator"},
+    {"command_seq": 31001, "reason": "operator"},
+    {"worker": "w01"},
+    {"command_seq": 31001},
+    {"reason": "operator"},
+    {},
+])
+def test_a_stopped_worker_is_accepted_with_any_of_its_fields_or_none(fields) -> None:
+    assert bus_events.host_batch_refusal(stopped_worker(**fields), HOST) is None
+
+
+@pytest.mark.parametrize("value", [*BAD_FORMS, "w" * 65, "w.01", "w*", "w:01"])
+def test_a_stopped_worker_whose_name_does_not_fit_is_refused(value) -> None:
+    assert bus_events.host_batch_refusal(stopped_worker(worker=value, command_seq=31001), HOST) == "bad-value"
+
+
+@pytest.mark.parametrize("value", [0, -1, MAX_SEQ + 1, 1.0, 31001.5, True, False, None, "31001", "", [31001]])
+def test_a_stopped_worker_whose_bus_number_does_not_fit_is_refused(value) -> None:
+    assert bus_events.host_batch_refusal(stopped_worker(worker="w01", command_seq=value), HOST) == "bad-value"
+
+
+@pytest.mark.parametrize("value", [
+    *BAD_FORMS, "r" * 65, "Operator", "op.erator", "the operator", "by=operator", "-operator", "operator-", "op_erator",
+])
+def test_a_stopped_worker_whose_reason_does_not_fit_is_refused(value) -> None:
+    fields = {"worker": "w01", "command_seq": 31001, "reason": value}
+    assert bus_events.host_batch_refusal(stopped_worker(**fields), HOST) == "bad-value"
+
+
+@pytest.mark.parametrize("fields", [
+    {"worker": "w01", "command_seq": 31001, "task_id": "00000000-0000-4000-8000-00000000a001"},
+    {"worker": "w01", "command_seq": 31001, "launched_at": 1795749480},
+    {"worker": "w01", "command_seq": 31001, "reason": "operator", "code": "stuck"},
+    {"worker": "w01", "text": "stopped by the owner"},
+])
+def test_a_stopped_worker_with_another_field_is_refused(fields) -> None:
+    assert bus_events.host_batch_refusal(stopped_worker(**fields), HOST) == "unknown-field"
+
+
+def test_a_stopped_worker_is_a_warning() -> None:
+    assert bus_events.HOST_TYPES["worker-stopped"] == (("worker", "command_seq", "reason"), "warning")
+
+
+def test_two_stopped_workers_in_one_batch_are_both_stored_in_order_as_warnings(log) -> None:
+    client, secret, grant, key, *_ = log
+
+    assert send(client, key, contract_bytes("batch-worker-stopped.json")).json() == {"stored": 2}
+
+    rows = host_rows(full(client, secret, grant))
+    assert [(row["event"], row["level"], row["detail"]) for row in reversed(rows)] == [
+        ("worker-stopped", "warning", "command_seq=31001 reason=operator worker=w01 at=2026-12-01T04:01:00Z"),
+        ("worker-stopped", "warning", "command_seq=31002 reason=coordinator worker=Worker_7 at=2026-12-01T05:01:00Z"),
+    ]
+
+
+def test_the_same_stopped_worker_offered_again_is_stored_once(log) -> None:
+    client, secret, grant, key, _, clock, *_ = log
+    once = event("worker-stopped", worker="w01", command_seq=31001, reason="operator")
+
+    assert send(client, key, batch(once)).json() == {"stored": 1}
+    clock.forward(3600)
+    assert send(client, key, batch(once)).json() == {"stored": 0}
+
+    assert [row["event"] for row in host_rows(full(client, secret, grant))] == ["worker-stopped"]
+
+
 def test_an_event_that_is_not_an_object_is_refused() -> None:
     assert bus_events._host_event_fault("started") == "bad-batch"
     assert bus_events._host_event_fault({"id": "x"}) == "unknown-type"
@@ -715,6 +797,14 @@ def offer_and_poll(client, key: str, body: bytes, feed: audit_feed.AuditFeed, li
 
 
 @pytest.mark.parametrize(("name", "stored"), [
+    ("batch-worker-stopped.json", [
+        ("worker-stopped", "warning", {
+            "worker": "w01", "command_seq": 31001, "reason": "operator", "at": "2026-12-01T04:01:00Z",
+        }),
+        ("worker-stopped", "warning", {
+            "worker": "Worker_7", "command_seq": 31002, "reason": "coordinator", "at": "2026-12-01T05:01:00Z",
+        }),
+    ]),
     ("batch-clone-unsafe-config.json", [
         ("clone-unsafe-config", "error", {"worker": "w01", "reason": "fsmonitor", "at": "2026-12-01T04:01:00Z"}),
         ("clone-unsafe-config", "error", {"worker": "w02", "reason": "include", "at": "2026-12-01T05:01:00Z"}),

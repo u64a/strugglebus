@@ -1,0 +1,22 @@
+{
+ "v": 1,
+ "agent": "host-box1-host",
+ "events": [
+  {
+   "id": "00000000-0000-4000-8000-000000000001",
+   "type": "worker-stopped",
+   "at": "2026-12-01T04:01:00Z",
+   "worker": "w01",
+   "reason": "operator",
+   "command_seq": 31001
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000002",
+   "type": "worker-stopped",
+   "at": "2026-12-01T05:01:00Z",
+   "worker": "Worker_7",
+   "reason": "coordinator",
+   "command_seq": 31002
+  }
+ ]
+}

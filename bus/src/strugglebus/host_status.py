@@ -45,6 +45,12 @@ ADMIN_ONLY = (
     # repository the account it signed in with can.
     ("copilot_auth",),
 )
+#: Like ``ADMIN_ONLY``, for a key inside every row of a list: the path to the list, then the key.
+#: Which task a worker runs, and the worker's name, are a coordinator's business.
+ADMIN_ONLY_IN_EACH_ROW = (
+    (("workers", "running"), "task_id"), (("workers", "running"), "worker"),
+    (("workers", "running"), "launched_at"),
+)
 
 _COUNT = ("int", 0, 2_000_000_000)
 #: The highest bus message number a host may repeat back: 2^53 - 1, the largest whole number
@@ -98,8 +104,8 @@ _FINGERPRINT = r"SHA256:[A-Za-z0-9+/]{43}"
 _DATE = r"[0-9]{4}-[0-9]{2}-[0-9]{2}"
 
 #: The shape of a v2 snapshot. An object is a dict of exactly these keys: one more or one fewer is
-#: refused, so nothing a snapshot must never carry (a task id, a path, message text) can ride in on
-#: a field the bus does not know.
+#: refused, so nothing a snapshot must never carry (a path, message text, a task id outside its one
+#: operator-only field) can ride in on a field the bus does not know.
 SNAPSHOT: dict[str, object] = {
     "v": ("const", 2),
     "host": _text(31),
@@ -117,7 +123,14 @@ SNAPSHOT: dict[str, object] = {
     }, 8),
     "workers": {
         "busy": _COUNT, "max": _COUNT, "claiming": _COUNT,
-        "running": ("list", {"slot": _text(32), "engine": _text(32), "model": _text(64), "minutes": _COUNT}, 64),
+        "running": ("list", {
+            "slot": _text(32), "engine": _text(32), "model": _text(64), "minutes": _COUNT,
+            # Which task the worker runs, its name and when it started (seconds since 1970), so
+            # the owner's signed stop-worker command can name exactly one. For operators only.
+            "task_id": _later(_match(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")),
+            "worker": _later(_match(r"[A-Za-z0-9_-]{1,64}")),
+            "launched_at": _later(("int", 1, 9_999_999_999)),
+        }, 64),
     },
     "held_clones": _COUNT,
     "outbox": _COUNT,
@@ -289,6 +302,12 @@ def for_device(snapshot: dict[str, Any]) -> dict[str, Any]:
         for name in parents:
             holder = holder.get(name) or {}
         holder.pop(last, None)
+    for parents, last in ADMIN_ONLY_IN_EACH_ROW:
+        rows = shown
+        for name in parents:
+            rows = rows.get(name) or {}
+        for row in rows if isinstance(rows, list) else ():
+            row.pop(last, None)
     return shown
 
 

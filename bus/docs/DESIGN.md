@@ -3073,7 +3073,8 @@ The bus checks sizes (1 KB of command, 4096 characters of signature) and never
 decodes the command. It is the carrier. A worker host acts only if the
 signature checks against keys an administrator pinned on that host, so a bus
 message still carries no authority of its own, and an unsigned message on that
-channel is ignored as it always was.
+channel is ignored as it always was. Because the bus never reads the verb, a new
+one (`stop-worker`, which names one running task) needs no change here.
 
 ## 25. Decision: host status, the host mark, and the stored event log
 
@@ -3109,9 +3110,9 @@ stored status, so it stops appearing as a host.
 - **Whose it is** comes from the authenticated agent. The snapshot's `agent`
   must name the caller, or it is refused.
 - **The shape is checked exactly**: every field's kind and length, no field
-  missing and none unknown. A snapshot must never carry a task id, a path or
-  message text, and an exact shape is what stops one riding in on a field the
-  bus does not know. A refusal names the place in the bus's own words
+  missing and none unknown. A snapshot must never carry a path or message
+  text, nor a task id anywhere but the one field named for it below, and an
+  exact shape is what stops one riding in on a field the bus does not know. A refusal names the place in the bus's own words
   (`bad-value:machine.cpu_pct`) and never repeats what the host sent.
 - **16 KB at most, and once every ten seconds** per host. The pause is kept in
   the database, so it holds across a restart.
@@ -3150,6 +3151,16 @@ stored status, so it stops appearing as a host.
   not know leaves it out. A device sign-in with the owner's account reaches
   every private repository that account can, so it goes to an operator only
   and is left out of the history sample.
+- **`task_id`, `worker` and `launched_at`** (each optional) on a row of
+  `workers.running`, beside `slot`, `engine`, `model` and `minutes`: which
+  task the worker runs, the worker's name and when it started, so the owner's
+  signed `stop-worker` command can name exactly one task. `task_id` is a UUID
+  in lower case with its hyphens and nothing else; `worker` is 1 to 64
+  letters, digits, hyphens and underscores; `launched_at` is whole seconds
+  since 1970, an integer from 1 to 9999999999, never a float, a bool or text.
+  Any other key in a row is still refused. They go to an operator only: they
+  are taken out of every row for any other device, and the history sample
+  carries no rows at all.
 
 Reporting works during an access freeze. A report gives a host no authority,
 and what the hosts are doing is something an operator wants to see then.
@@ -3160,8 +3171,10 @@ and what the hosts are doing is something an operator wants to see then.
   `GET /api/mobile/hosts/{agent_id}/status/history`: any enrolled device.
   The account a host runs as, whether that account is its own, its warnings
   and its channel are left out, and so are the keys it trusts, anything
-  about signing it in (`copilot_auth` included), its `limits` and its
-  `problem_detail`.
+  about signing it in (`copilot_auth` included), its `limits`, its
+  `problem_detail`, and `task_id`, `worker` and `launched_at` from every row
+  of `workers.running` (`ADMIN_ONLY_IN_EACH_ROW`). The history is samples,
+  which never hold any of these.
 - `POST /api/mobile/admin/hosts/status`: the whole snapshot, with the device's
   grant. It is a read sent as a POST, like every other use of the grant, so
   the grant travels in the body and never in an address or a header that a
@@ -3230,6 +3243,13 @@ morning. `bus_events` keeps an event for thirty days.
   equals sign or a slash does not fit a short code, so `core.fsmonitor` and
   `core.fsmonitor=calc.exe` are both refused as a bad value. Like every event
   field, either may be left out.
+- **`worker-stopped`** (level `warning`) is a worker the host stopped, for
+  example because the owner's signed `stop-worker` command named its task.
+  `worker` is the worker's short name, as for `clone-unsafe-config`;
+  `command_seq` is the bus's number for the message that carried the command,
+  as for `command-refused`; `reason` is a short code saying who stopped it
+  (the host sends `operator` or `coordinator`; the bus does not list them). No
+  other field and no free text. Like every event field, any may be left out.
 - **Limits:** thirty days, and a most each source may hold (host 5000, update
   2000, security 5000, bus 1000), with 500 per host inside the host source's
   share. One noisy host cannot push out another's events, and hosts together
