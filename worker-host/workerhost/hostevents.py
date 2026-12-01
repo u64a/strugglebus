@@ -94,7 +94,7 @@ TYPES = {
     # (prox-manager 31240, bus-dev 31243, u64-security 31244). The exact key stays in the host's own log. Bus first.
     "clone-unsafe-config": ("worker", "reason"),
     # One running task stopped on purpose (B-101): `reason` operator (a signed command; command_seq is its bus seq) or
-    # coordinator (the task's own coordinator; no command_seq). Sent only once that task's Job is seen ended (prox-manager
+    # coordinator (the task's own coordinator; command_seq is the seq of its cancel message: the audit link). Sent only once that task's Job is seen ended (prox-manager
     # 31469). Bus first (B-101a, bus-dev 31478).
     "worker-stopped": ("worker", "command_seq", "reason"),
 }
