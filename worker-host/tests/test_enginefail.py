@@ -7,8 +7,19 @@ COPILOT_LOG = ('[WARNING] [rust:standalone_host::standalone::lifecycle] failed t
                '{"error":"GenericFailure, Session was not created with authentication info"}\n')
 
 
+def test_the_catalog_warning_alone_is_not_a_sign_in_failure():
+    """These two lines are in healthy sessions too. On 2 Dec the test VM's Copilot worked (Darkstar's tasks finished
+    there) yet a task for a model it doesn't offer logged exactly this and was taken as signed out, blocking Copilot
+    on the host. Alone they say only that this one model was refused."""
+    assert enginefail.classify(WORKER_LOG, COPILOT_LOG) == ("engine-model", "claude-opus-5.5")
+    policy = "[INFO] [managedSettings] server policy fetch skipped: no authenticated GitHub host available\n"
+    assert enginefail.classify('Execution failed: Model "gpt-5.5" is not available.\n', COPILOT_LOG + policy) == (
+        "engine-model", "gpt-5.5")
+
+
 def test_not_signed_in_is_a_sign_in_failure_naming_the_model():
-    assert enginefail.classify(WORKER_LOG, COPILOT_LOG) == ("engine-sign-in", "claude-opus-5.5")
+    told = "Saved sign-in could not be read from credential storage.\n"
+    assert enginefail.classify(WORKER_LOG + told, COPILOT_LOG) == ("engine-sign-in", "claude-opus-5.5")
 
 
 def test_the_worker_log_alone_can_say_it_too():

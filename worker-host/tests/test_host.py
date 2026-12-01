@@ -585,7 +585,9 @@ def test_a_copilot_worker_that_is_not_signed_in_is_named_and_the_engine_stops(wi
     host, origin, clone, run = wip
     copilot_home(tmp_path, monkeypatch, host=host, copilot_log="[WARNING] failed to load the SDK session model catalog "
                                         '{"error":"GenericFailure, Session was not created with authentication info"}\n')
-    run.log.write_text('Execution failed: Model "claude-opus-5.5" is not available.\n', encoding="utf-8")
+    # Copilot telling the user it has no sign-in: the evidence (the catalog warning alone is in healthy sessions too).
+    run.log.write_text('Execution failed: Model "claude-opus-5.5" is not available.\n'
+                       "Saved sign-in could not be read from credential storage.\n", encoding="utf-8")
     run.proc = SimpleNamespace(pid=4242)
     run.code = 1
     host.supervise()
@@ -746,3 +748,20 @@ def test_a_planted_git_setting_holds_the_clone_runs_no_git_and_is_reported(wip, 
     log = host_log(host)
     assert "clone-unsafe-config worker=core14 reason=fsmonitor key=core.fsmonitor" in log
     assert plant.as_posix() not in log and not canary.exists()
+
+
+def test_a_refused_model_with_the_healthy_sessions_warnings_never_blocks_the_engine(wip, tmp_path, monkeypatch):
+    """The test VM, 2 Dec 2026: a task for "gpt-5.5" (not offered there) logged Copilot's routine catalog and policy
+    lines, was taken as signed out, and blocked Copilot on the host for half an hour though it worked."""
+    host, origin, clone, run = wip
+    copilot_home(tmp_path, monkeypatch, host=host, copilot_log=(
+        "[INFO] [managedSettings] server policy fetch skipped: no authenticated GitHub host available\n"
+        "[WARNING] failed to load the SDK session model catalog "
+        '{"error":"GenericFailure, Session was not created with authentication info"}\n'))
+    run.log.write_text('Execution failed: Model "gpt-5.5" is not available.\n', encoding="utf-8")
+    run.proc = SimpleNamespace(pid=4242)
+    run.code = 1
+    host.supervise()
+    body = run.session.posts[-1]
+    assert body["failure"] == "engine-model" and body["failure_model"] == "gpt-5.5"
+    assert "ghcp" in host.available_engines() and not getattr(host, "ghcp_signed_out", False)
