@@ -24,6 +24,13 @@ BRIEF_TEXT = "Build the findings export.\n"
 NOW = datetime(2026, 10, 9, 0, 0, tzinfo=timezone.utc)
 
 
+@pytest.fixture(autouse=True)
+def _local_origins_for_tests(monkeypatch):
+    """The tests' origins are local bare repositories (the file protocol), which safegit refuses in real use."""
+    from workerhost import safegit
+    monkeypatch.setattr(safegit, "TEST_PROTOCOLS", ("file",))
+
+
 def pytest_configure(config):
     config.addinivalue_line("markers", "fleet: uses real (local) fleet.toml fetches and its own signing keys")
     config.addinivalue_line("markers", "update: sets its own clock for the self-update window")

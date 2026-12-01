@@ -24,6 +24,7 @@ from pathlib import Path
 
 from . import ghcp
 from . import prompt as prompt_mod
+from . import safegit
 from . import winapi
 from .cleanup import uncommitted
 from .redact import redact
@@ -43,9 +44,10 @@ class LaunchError(Exception):
         self.reason = reason
 
 
-def _git(git_exe: str, clone: Path, *args: str, timeout: float = 600) -> subprocess.CompletedProcess:
-    return subprocess.run([git_exe, "-C", str(clone), *args], capture_output=True, timeout=timeout,
-                          stdin=subprocess.DEVNULL)
+def _git(git_exe: str, clone: Path, *args: str, timeout: float = 600, gh_exe: str | None = None
+         ) -> subprocess.CompletedProcess:
+    """Every git in a worker clone, through safegit (B-98): config allowlisted first, hardened environment."""
+    return safegit.run(git_exe, clone, *args, timeout=timeout, gh_exe=gh_exe)
 
 
 def resolve_exe(name: str) -> str:
@@ -105,15 +107,19 @@ def prepare_clone(workers_root: Path, worker: str, repo: str, branch: str, gh_ex
             cmd = [gh_exe, "repo", "clone", url, str(clone), "--", "-q"]  # gh's own sign-in, as before
         else:
             cmd = [git_exe, "clone", "-q", "--", url, str(clone)]  # e.g. the LAN Forgejo
-        r = subprocess.run(cmd, capture_output=True, timeout=1800, stdin=subprocess.DEVNULL,
-                           env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+        # No clone config yet, but the account's global ~/.gitconfig is the workers' to write: hardened too (B-98).
+        r = subprocess.run(cmd, capture_output=True, timeout=1800, stdin=subprocess.DEVNULL, env=safegit.env(gh_exe))
         if r.returncode != 0:
             raise LaunchError("clone")
     else:
+        try:
+            safegit.check(clone)
+        except safegit.UnsafeClone:
+            raise LaunchError(safegit.UNSAFE) from None  # held as it is; no git under a worker-planted config
         origin = _git(git_exe, clone, "remote", "get-url", "origin")
         if origin.returncode != 0 or not _origin_matches(origin.stdout.decode("utf-8", "replace"), repo):
             raise LaunchError("clone-mismatch")
-        if _git(git_exe, clone, "fetch", "-q", "--prune", "origin").returncode != 0:
+        if _git(git_exe, clone, "fetch", "-q", "--prune", "origin", gh_exe=gh_exe).returncode != 0:
             raise LaunchError("fetch")
         if require_clean and dirty(clone, git_exe):
             raise LaunchError("clone-dirty")

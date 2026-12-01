@@ -17,6 +17,8 @@ import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 
+from . import safegit
+from . import safegit
 from .vault import remove_tree
 
 KEEP = ".ds-worker.json"
@@ -28,9 +30,11 @@ class Verdict:
     reason: str
 
 
-def _git(git_exe: str, clone: Path, *args: str, timeout: float = 300) -> subprocess.CompletedProcess:
-    return subprocess.run([git_exe, "-C", str(clone), *args], capture_output=True, timeout=timeout,
-                          stdin=subprocess.DEVNULL)
+def _git(git_exe: str, clone: Path, *args: str, timeout: float = 300, gh_exe: str | None = None
+         ) -> subprocess.CompletedProcess:
+    """Every git in a worker clone goes through safegit (B-98): its config allowlisted first (UnsafeClone, an OSError,
+    otherwise), and a hardened environment."""
+    return safegit.run(git_exe, clone, *args, timeout=timeout, gh_exe=gh_exe)
 
 
 def _out(r: subprocess.CompletedProcess) -> str:
@@ -82,6 +86,11 @@ def unpushed(clone: Path, git_exe: str = "git") -> str | None:
     return _out(r) if r.returncode == 0 else None
 
 
+def _gh_path(gh_exe: str) -> str | None:
+    gh = gh_exe if os.path.isabs(gh_exe) else shutil.which(gh_exe)
+    return gh if gh and os.path.isabs(gh) and os.path.isfile(gh) else None
+
+
 def squash_merged(clone: Path, gh_exe: str, git_exe: str = "git") -> bool:
     """Every unpushed local branch has a merged PR whose head commit equals the branch tip."""
     # gh runs with the clone as cwd: only ever by absolute path, never a bare name a clone could shadow.
@@ -99,7 +108,7 @@ def squash_merged(clone: Path, gh_exe: str, git_exe: str = "git") -> bool:
         try:
             pr = subprocess.run([gh, "pr", "list", "--head", branch, "--state", "merged", "--json", "headRefOid",
                                  "--limit", "20"], cwd=str(clone), capture_output=True, timeout=120,
-                                stdin=subprocess.DEVNULL)
+                                stdin=subprocess.DEVNULL, env=safegit.env(gh))  # gh's own git calls, hardened
         except (OSError, subprocess.TimeoutExpired):
             return False
         if pr.returncode != 0:
@@ -119,7 +128,11 @@ def may_delete(clone: Path, in_use: bool, git_exe: str = "git", gh_exe: str = "g
     if not (clone / ".git").exists():
         return Verdict(False, "not-a-clone")
     try:
-        if _git(git_exe, clone, "fetch", "-q", "origin").returncode != 0:
+        safegit.check(clone)
+    except safegit.UnsafeClone:
+        return Verdict(False, safegit.UNSAFE)
+    try:
+        if _git(git_exe, clone, "fetch", "-q", "origin", gh_exe=_gh_path(gh_exe)).returncode != 0:
             return Verdict(False, "fetch-failed")
         dirty = uncommitted(clone, git_exe)
         if dirty is None:
@@ -150,7 +163,12 @@ def hold_reason(clone: Path, git_exe: str = "git") -> str | None:
     """Why a clone that exited 0 is kept as it is rather than cleaned, or None: "unpushed" (its branch is ahead of its
     upstream, or that can't be read), "uncommitted" (a tracked file left modified: since B-64 a clean finish pushes
     no salvage, so `git clean` mustn't be the last word on it), "git-failed". The one rule for both the `finished`
-    reply's `clone: held` and clean_after_finish. Only git status and rev-list: nothing that writes or runs a hook."""
+    reply's `clone: held` and clean_after_finish. Only git status and rev-list, hardened (safegit), and none at all
+    under a config that isn't allowlisted: "unsafe-config"."""
+    try:
+        safegit.check(clone)
+    except safegit.UnsafeClone:
+        return safegit.UNSAFE  # no git at all under a worker-planted config (B-98)
     ahead = unpushed(clone, git_exe)
     if ahead is None or ahead:
         return "unpushed"

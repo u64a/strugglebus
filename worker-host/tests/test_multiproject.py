@@ -7,6 +7,7 @@ variable is SB_*. Before the first signed fleet, nothing changes.
 """
 from __future__ import annotations
 
+import os
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
@@ -239,6 +240,9 @@ def test_a_new_clone_uses_gh_for_github_and_git_elsewhere(tmp_path, monkeypatch,
 
     def run(cmd, **kw):
         calls.append((cmd, kw.get("env", {})))
+        if "clone" in cmd[1:3]:  # what a real clone leaves: the config safegit reads before any git in it (B-98)
+            (tmp_path / "w1" / ".git").mkdir(parents=True)
+            (tmp_path / "w1" / ".git" / "config").write_text("[core]\n\tbare = false\n")
         return subprocess.CompletedProcess(cmd, 0, b"", b"")
 
     monkeypatch.setattr(launcher.subprocess, "run", run)
@@ -250,6 +254,8 @@ def test_a_new_clone_uses_gh_for_github_and_git_elsewhere(tmp_path, monkeypatch,
     else:
         assert cmd == ["git", "clone", "-q", "--", url, clone]  # "--": a URL can never be read as an option
     assert env["GIT_TERMINAL_PROMPT"] == "0"
+    # the account's global config is the workers' to write: never read for a clone (B-98)
+    assert env["GIT_CONFIG_GLOBAL"] == os.devnull and "sb-git-system-" in env["GIT_CONFIG_SYSTEM"]
 
 
 @pytest.mark.parametrize("origin, repo, same", [
