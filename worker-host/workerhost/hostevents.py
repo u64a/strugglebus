@@ -34,12 +34,13 @@ KINDS = {
     "code": re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*"),
     "type-name": re.compile(r"[A-Za-z_][A-Za-z0-9_.]*"),
     "tool-version": re.compile(r"[0-9]+(?:\.[0-9]+){1,3}(?:-[0-9A-Za-z.]+)?"),  # an agent program's own version
+    "worker": re.compile(r"[A-Za-z0-9_-]+"),  # a worker name, as the bus's own kind of that name (B-100)
 }
 SHORT = 64
 SEQ_MAX = 2 ** 53 - 1   # command_seq's bound, the same on the bus
 FIELDS = {"version": "version", "previous": "version", "reason": "code", "code": "code", "step": "code",
           "error": "type-name", "exit_code": "int", "attempt": "int", "tool_version": "tool-version",
-          "command_seq": "seq", "worker": "code"}
+          "command_seq": "seq", "worker": "worker"}
 
 # type -> the fields it may carry (all optional). The order here is the contract's.
 TYPES = {
