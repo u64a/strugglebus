@@ -19,6 +19,9 @@ internal interface IWindowPlatform
     /// <summary>A Yes/No warning dialog that defaults to No. True only for Yes.</summary>
     bool Confirm(Window owner, string message, string caption);
 
+    /// <summary>An OK/Cancel warning dialog whose default button is Cancel. True only for OK.</summary>
+    bool ConfirmOrCancel(Window owner, string message, string caption);
+
     /// <summary>Asks where to save the CSV export. Null when the operator cancels.</summary>
     string? PickExportPath(Window owner, string suggestedName);
 
@@ -125,6 +128,9 @@ internal sealed class WindowPlatform : IWindowPlatform
 
     public bool Confirm(Window owner, string message, string caption) =>
         MessageBox.Show(owner, message, caption, MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes;
+
+    public bool ConfirmOrCancel(Window owner, string message, string caption) =>
+        MessageBox.Show(owner, message, caption, MessageBoxButton.OKCancel, MessageBoxImage.Warning, MessageBoxResult.Cancel) == MessageBoxResult.OK;
 
     public string? PickExportPath(Window owner, string suggestedName)
     {

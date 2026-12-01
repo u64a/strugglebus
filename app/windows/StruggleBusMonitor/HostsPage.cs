@@ -5,8 +5,17 @@ using System.Windows.Media;
 
 namespace StruggleBusMonitor;
 
-/// <summary>One worker running on a host, as the host reported it.</summary>
-public sealed record HostWorker(string Slot, string Engine, string Model, int Minutes);
+/// <summary>
+/// One worker running on a host, as the host reported it. <see cref="TaskId"/>, <see cref="Worker"/>
+/// and <see cref="LaunchedAt"/> are which task it runs, its name and when it started: an operator is
+/// given them by a host from serial 26 through a bus from 0.2.82. Each is empty (or null) when the
+/// host did not send it or sent it in any other form, and is otherwise exactly as received.
+/// </summary>
+public sealed record HostWorker(string Slot, string Engine, string Model, int Minutes, string TaskId = "", string Worker = "", long? LaunchedAt = null)
+{
+    /// <summary>The exact task a stop-worker command can name; null unless the row carries all three in their form.</summary>
+    public StopTarget? Target => StopWorkerLogic.Target(TaskId, Worker, LaunchedAt);
+}
 
 /// <summary>A host's machine figures. A figure the host has not measured yet is null.</summary>
 public sealed record HostMachine(double? CpuPct, double? RamFreeGb, double? DiskFreeGb, double? CommitPct);
@@ -123,7 +132,10 @@ internal static class HostsParser
         HostStatusParser.Text(worker, "slot"),
         HostStatusParser.Text(worker, "engine"),
         HostStatusParser.Text(worker, "model"),
-        (int)Math.Clamp(HostStatusParser.Number(worker, "minutes") ?? 0, 0, 100_000));
+        (int)Math.Clamp(HostStatusParser.Number(worker, "minutes") ?? 0, 0, 100_000),
+        StopWorkerLogic.TaskIdOf(HostStatusParser.Property(worker, "task_id")),
+        StopWorkerLogic.WorkerOf(HostStatusParser.Property(worker, "worker")),
+        StopWorkerLogic.LaunchedAtOf(HostStatusParser.Property(worker, "launched_at")));
 
     private static HostMachine Machine(JsonElement? machine) => new(
         Figure(machine, "cpu_pct"), Figure(machine, "ram_free_gb"), Figure(machine, "disk_free_gb"), Figure(machine, "commit_pct"));
@@ -169,6 +181,9 @@ public sealed partial class HostCard
     /// <summary>"Ok", "Warn" or "Off": colours the state badge. The state is always written out as well.</summary>
     public required string Tone { get; init; }
     public string Seen { get; init; } = string.Empty;
+
+    /// <summary>When the bus received the host's last report, by the bus's clock; null before any.</summary>
+    public DateTimeOffset? ReceivedAt { get; init; }
     public string Workers { get; init; } = string.Empty;
 
     /// <summary>The workers running now, one per line. Empty when none are.</summary>
@@ -257,21 +272,23 @@ internal static class HostsPageLogic
             StateLabel = label,
             Tone = tone,
             Seen = Seen(report.ReceivedAt, now),
+            ReceivedAt = report.ReceivedAt,
             Agent = report.Agent,
             Computer = Computer(report),
             Facts = HostsListLogic.NameFacts(report.Agent, Computer(report))
         };
-        return report.Snapshot is { } snapshot ? Filled(card, snapshot) : card;
+        return report.Snapshot is { } snapshot ? Filled(card, snapshot, now) : card;
     }
 
     /// <summary>The card with what the host reported about itself.</summary>
-    private static HostCard Filled(HostCard card, HostSnapshot snapshot) => new()
+    private static HostCard Filled(HostCard card, HostSnapshot snapshot, DateTimeOffset now) => new()
     {
         AgentId = card.AgentId,
         Name = card.Name,
         StateLabel = card.StateLabel,
         Tone = card.Tone,
         Seen = card.Seen,
+        ReceivedAt = card.ReceivedAt,
         Agent = card.Agent,
         Computer = card.Computer,
         Channel = snapshot.Channel,
@@ -294,7 +311,7 @@ internal static class HostsPageLogic
         CpuPct = snapshot.Machine.CpuPct,
         RamFreeGb = snapshot.Machine.RamFreeGb,
         Version = snapshot.Basic.Version,
-        WorkerBlocks = snapshot.Running.Select(HostsListLogic.Block).ToList(),
+        WorkerBlocks = snapshot.Running.Select(worker => HostsListLogic.Block(worker, now) with { AgentId = card.AgentId }).ToList(),
         Facts = [.. card.Facts, .. HostsListLogic.Facts(snapshot)]
     };
 

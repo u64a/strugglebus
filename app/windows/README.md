@@ -57,7 +57,7 @@ removes the saved enrollment so you can enroll again.
   listening and when it was last posted in, with **Show in Monitor**. A channel's purpose often
   carries its rules (for example "no secrets"), so it is shown in full.
 - **Hosts**: what each worker host last reported: whether it is reporting, its workers and what each
-  is running, processor, memory and disk, how its tasks have ended, its version and engines, and any
+  is running (with a **Stop** for each, see below), processor, memory and disk, how its tasks have ended, its version and engines, and any
   problem or warning, with a chart of the last 12 hours. Whether a host is reporting is worked out
   from the bus's clock; everything else is the host's own word and is shown as plain text.
 - **Admin**: the operator's console. See below.
@@ -253,6 +253,59 @@ A command the bus did not take can be sent again, unchanged, while it is still i
 carries it out at most once. On a PC with no key file the app says so and sends nothing: a command
 lives five minutes, so it is not saved for signing elsewhere.
 
+### Stopping one worker (Hosts page)
+
+In the chosen host's details each running worker shows its name, its engine and model, how long it
+has run (from when it started, where the host says), and the task it runs in short: hover for the
+whole task id, or press **Copy**. With operator access saved, each worker whose row names its task
+has its own **Stop**. There is no "stop all" and no shortcut: one press stops one task, and always
+asks first.
+
+The question leads with the host's bus identity, the name the command is signed for; the computer
+name the host reports about itself comes second, as a label. It names the worker, the task id and
+how long it has run, and says plainly what happens: the process is ended now; the worker's folder, and
+any unfinished work in it, is **kept**; the task is reported as interrupted and is **not resumed
+automatically**, though its coordinator can resume it. Its default button is Cancel. Then the
+hardware key, the checks and Windows Hello, exactly as for any command to a host.
+
+The command is `stop-worker`, with three fields copied exactly from that worker's row in the
+host's status: `task_id`, `worker` and `launched_at` (a whole number). The app never makes, edits
+or guesses them, and nothing typed goes into the command. They, the host and its channel are
+captured once, when the question opens: what the question shows is what the key signs, even if the
+host reports again while the question is open. The host acts only if all three still match a task
+running at that moment; otherwise it refuses and touches nothing.
+
+One press is one fresh signature and one send. The app never sends a stop again by itself: not
+when the host is slow to answer, not after `kill-failed`, not when the bus comes back. A stop the
+bus did not take is dropped, and pressing Stop again signs a new one.
+
+While the stop is signed, sent and waits for the host, that row says so and its Stop cannot be
+pressed; other rows are not held up. Then one sentence in the notice bar says what the host
+reported:
+
+| The host reported | The app says |
+| --- | --- |
+| done | Stopped *worker* on *host*. Its folder was kept. |
+| refused, `not-running` | It had already finished; nothing was stopped. |
+| refused, `mismatch` | That worker is now running something else; nothing was stopped. Look again. |
+| refused, `kill-failed` (an error) | The host could not end the process. It needs someone at the machine. |
+| refused, `rate-limited` | The host has had ten stops in ten minutes and is refusing more for now. |
+| nothing, once the command has expired | The host has not answered. It may be offline; nothing is known to have been stopped. |
+
+Other refusals (expired, replayed, a bad signature, another host) are said in the same words as
+for any command; a refusal is a warning. Only the host's answer naming this command's nonce
+counts, and the app waits until the command has expired and the host has had two and a half
+minutes to report before it says there was no answer. If the worker left the status with no
+answer, the app says only that, not that it was stopped. After no answer, that row's Stop stays
+held until a later report from the host shows the same task still running.
+
+A host older than worker-host serial 26, or a bus older than 0.2.82, does not say which task each
+worker runs: its rows look as they did, with no Stop, and one line says "This host does not yet
+say which task each worker runs; update it to stop a worker from here."
+
+Each attempt is written to the app's log (Settings, Logs): the host, the worker, the task id and
+what came of it, including a Cancel at the question. The signature is never logged.
+
 ### Giving a host a Claude token (Hosts page)
 
 A worker host's own Windows account cannot be signed in to, so when its Claude sign-in gets old
@@ -375,6 +428,7 @@ the YubiKey, its PIN and a touch.
 | Signing a host in to Copilot or GitHub with a device code (its sign-in in the status) | 0.2.75 |
 | Giving a host a Claude token (its sign-in key and answer in the status) | 0.2.76 |
 | The GitHub token's dates in a host's status | 0.2.77 |
+| Stopping one worker (which task each worker runs, in the status) | 0.2.82 |
 
 Against an older bus the app detects what is missing and says so.
 

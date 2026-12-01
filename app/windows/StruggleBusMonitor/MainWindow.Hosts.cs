@@ -93,6 +93,7 @@ public partial class MainWindow
         foreach (var card in cards)
             HostCommandLogic.Offer(card, whole, _hostCommands.GetValueOrDefault(card.AgentId), DateTimeOffset.UtcNow);
         ShowDeviceSignIns(cards);
+        ShowStops(cards);
         ShowHosts(cards, HostsPageLogic.Summary(cards, whole));
         _hostsLoadedAt = DateTimeOffset.Now;
     }

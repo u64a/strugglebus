@@ -96,6 +96,7 @@ public partial class MainWindow
         foreach (var card in _allHostCards)
             HostCommandLogic.Offer(card, operatorAccess, _hostCommands.GetValueOrDefault(card.AgentId), DateTimeOffset.UtcNow);
         ShowDeviceSignIns(_allHostCards);
+        ShowStops(_allHostCards);
         ArrangeHosts();
     }
 }
