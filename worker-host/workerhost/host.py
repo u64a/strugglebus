@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import re
 import shutil
@@ -46,7 +47,7 @@ from .hostevents import EventLog
 from .logs import HostLog
 from .state import TERMINAL, StateStore, atomic_write_json, take_controls
 from .validate import (REPLY_KIND, TASK_KIND, UUID_RE, WORKER_RE, Context, Decision, Pin, Policy, classify,
-                       digest_of, parse_body, sender_is, sender_of, validate_task)
+                       digest_of, parse_body, parse_created, sender_is, sender_of, validate_task)
 
 # Refresh outcomes that are posted on the bus (once per commit): the file on main is not one the host accepts.
 FLEET_PROBLEMS = {"fleet-unsigned", "fleet-bad-signature", "fleet-cannot-verify", "fleet-invalid", "fleet-old"}
@@ -792,6 +793,7 @@ class Host:
             # every task will be ignored as the wrong sender: fail closed
             self.log("no-coordinator-pin", fleet=self.fleet_status)
             self._warned_no_pin = True
+        self.ensure_running_cancel_boundary()  # before any message is read under the new rule (u64-security 31490)
         try:
             if self.st.data["cursor"] is None:
                 newest = self.bus.newest_seq(self.cfg.channel)
@@ -871,7 +873,8 @@ class Host:
             self.log("ignored", seq=seq, sender=sender, reason=reason)
             return
         if kind == "cancel":
-            self.cancel(obj["task"], seq, sender_of(m, ctx.coordinators))
+            self.cancel(obj["task"], seq, sender_of(m, ctx.coordinators), stop_started=obj.get("stop_started") is True,
+                        created_at=m.get("created_at"))
             return
         if kind == "set-model":
             self.st.data["default_model"] = obj["model"]
@@ -901,11 +904,16 @@ class Host:
                 self.set_last_command(m["seq"], e.nonce, e.verb, "refused", e.reason)
             return True
         self.log("command", seq=m["seq"], verb=cmd.verb, nonce=cmd.nonce, signer=cmd.signer)
-        self.run_command(cmd.verb, cmd.nonce, dict(cmd.extra))
+        try:
+            self.run_command(cmd.verb, cmd.nonce, dict(cmd.extra), seq=m["seq"])
+        except commands_mod.Refused as e:  # decided when carried out (stop-worker: not-running, mismatch, kill-failed)
+            self.log("command-refused", seq=m["seq"], reason=e.reason, verb=cmd.verb, nonce=cmd.nonce)
+            self.set_last_command(m["seq"], cmd.nonce, cmd.verb, "refused", e.reason)
+            return True
         self.set_last_command(m["seq"], cmd.nonce, cmd.verb, "done", None)
         return True
 
-    def run_command(self, verb: str, nonce: str = "", extra: dict | None = None) -> None:
+    def run_command(self, verb: str, nonce: str = "", extra: dict | None = None, seq: int | None = None) -> None:
         """The fixed verbs, mapped to the existing control paths. A remote drain leaves the host running and paused
         (unlike a local drain, which stops it), so the App can resume it. A sign-in starts in the background, as this
         host's own account; its code and outcome follow in the status's sign_in (section 4a)."""
@@ -918,6 +926,9 @@ class Host:
             return
         if verb == "sign-in-github-token":
             self.github_token_sign_in(nonce, extra or {})
+            return
+        if verb == "stop-worker":
+            self.stop_worker(extra or {}, seq)
             return
         if verb == "pause":
             d["paused"] = True
@@ -933,6 +944,58 @@ class Host:
             self.update_now = True
             self.update_check(announce=True)
         self.st.save()
+
+    STOP_WAIT_SECONDS = 15.0
+
+    def launched_second(self, task_id: str, run) -> int:
+        """The task's launch time as whole epoch seconds (the floor of what the host stored). The ONE function both the
+        status row and stop-worker's check use, so the App's copy always compares equal (u64-security 31476)."""
+        stored = self.st.data["tasks"].get(task_id, {}).get("launched_at")
+        try:
+            return math.floor(float(stored if stored is not None else run.started))
+        except (TypeError, ValueError):
+            return math.floor(float(run.started))
+
+    def stop_worker(self, fields: dict, seq: int | None) -> None:
+        """stop-worker (B-101; u64-security 31466, prox-manager 31469): end ONE running task, as an operator. It acts
+        only if that task_id is running now, under that worker, launched at that second (what the App read from this
+        host's status); else Refused not-running or mismatch, nothing touched. A worker that ended on its own in the
+        meantime ends by the normal path with its real exit code, and the stop is not-running. The kill is the task's
+        whole Job; `worker-stopped` is logged (the event) only once that Job is seen ended, else kill-failed. The end
+        is the timeout's: held as it is (B-64), interrupted with cause operator, by_stop (no automatic resume)."""
+        task_id = fields.get("task_id", "")
+        run = self.runs.get(task_id)
+        if run is None:
+            raise commands_mod.Refused("not-running")
+        if run.worker != fields.get("worker") or self.launched_second(task_id, run) != fields.get("launched_at"):
+            raise commands_mod.Refused("mismatch")
+        self.take_stop_allowance("operator", self.OPERATOR_STOPS)
+        self.stop_running(task_id, run, "operator", seq)
+
+    def stop_running(self, task_id: str, run, cause: str, seq: int | None) -> None:
+        """End one running task on purpose (operator or coordinator), as the time limit does. A worker that ended on
+        its own in the meantime takes its normal path, and the stop is not-running. The kill is the whole Job, and
+        worker-stopped is logged (the event) only once that Job is seen ended; else kill-failed (prox-manager 31469).
+        The end: held as it is (B-64), interrupted with this cause, by_stop (no automatic resume)."""
+        code = run.poll()
+        if code is not None:
+            self.finish(task_id, run, code)
+            raise commands_mod.Refused("not-running")
+        run.kill()
+        deadline = time.monotonic() + self.STOP_WAIT_SECONDS
+        while run.poll() is None:
+            if time.monotonic() >= deadline:
+                self.log("stop-kill-failed", task_id=task_id, worker=run.worker)
+                raise commands_mod.Refused("kill-failed")
+            time.sleep(0.2)
+        wip = self.save_wip(task_id, run, cause) or {}
+        self.st.mark_terminal(task_id, "interrupted", by_stop=True, cause=cause, exit_code=-1)
+        run.session.post("interrupted", worker=run.worker, cause=cause,
+                         minutes=round((time.time() - run.started) / 60),
+                         project=getattr(run, "project", "") or "-", **wip)
+        self.end(task_id, run, "interrupted", -1)
+        self.log("worker-stopped", worker=run.worker, seq=seq if seq is not None else "-", reason=cause,
+                 task_id=task_id)
 
     @property
     def signin_store(self) -> creds.Store:
@@ -1067,8 +1130,10 @@ class Host:
                          digest=decision.digest, project=policy.project, repo_url=decision.repo_url,
                          coordinator={"agent_id": coord.agent_id, "agent_name": coord.agent_name} if coord else None)
 
-    def cancel(self, task_seq: int, seq: int, by: Pin | None) -> None:
-        """Only the coordinator that posted a task can cancel it."""
+    def cancel(self, task_seq: int, seq: int, by: Pin | None, stop_started: bool = False,
+               created_at: str | None = None) -> None:
+        """Only the coordinator that posted a task can cancel it. Before it starts: dropped, as always. Once started:
+        stopped only under every condition of running_cancel (B-101); otherwise a started task is never touched."""
         if by is None:
             return
         self.cancelled_seqs.add((task_seq, by.agent_id))
@@ -1078,7 +1143,70 @@ class Host:
                 if p.session.claim_seq is not None:
                     p.session.yield_("cancelled")
                 self.drop_pending(task_id, "cancelled")
-        # A started worker is not killed by a bus message: there is no remote stop (design section 3).
+        running = next((tid for tid, r in self.runs.items()
+                        if self.st.data["tasks"].get(tid, {}).get("seq") == task_seq), None)
+        if running is None:
+            return
+        try:
+            self.running_cancel(running, seq, by, stop_started, created_at)
+        except commands_mod.Refused as e:
+            self.log("command-refused", seq=seq, reason=e.reason, verb="cancel", nonce="-")
+
+    RUNNING_CANCEL_MAX_AGE = 600           # a cancel older than this, by the bus's own clock, never stops a task
+    COORDINATOR_STOPS = ((3, 600), (20, 86400))   # per coordinator per host (u64-security 31481)
+    OPERATOR_STOPS = ((10, 600),)                 # per host, a brake on a misused signing key
+
+    def running_cancel(self, task_id: str, seq: int, by: Pin, stop_started: bool, created_at: str | None) -> None:
+        """A coordinator stopping its OWN started task (B-101; u64-security 31481/31486/31490, prox-manager 31485/31489).
+        Every one of these, or Refused with nothing touched: the cancel says stop_started; the host has its
+        running-cancel boundary and the cancel's seq is above it; the bus's created_at is within 10 minutes; this cancel
+        seq hasn't been handled before; the host's OWN record says this sender posted the task; the rate limits allow
+        it. Then it ends exactly as an operator's stop does, with cause coordinator."""
+        handled = self.st.data.setdefault("running_cancels", {})
+        if str(seq) in handled:
+            return  # each cancel message acts at most once: a re-delivery is no effect, and no new report
+        handled[str(seq)] = time.time()
+        if len(handled) > 1000:
+            self.st.data["running_cancels"] = dict(sorted(handled.items(), key=lambda kv: kv[1])[-1000:])
+        self.st.save()
+        if not stop_started:
+            raise commands_mod.Refused("not-pending")  # an old-style cancel keeps its pending-only meaning
+        boundary = self.st.data.get("running_cancel_boundary")
+        if not isinstance(boundary, int):
+            raise commands_mod.Refused("not-ready")
+        created = parse_created(created_at)
+        if seq <= boundary or created is None or time.time() - created.timestamp() > self.RUNNING_CANCEL_MAX_AGE:
+            raise commands_mod.Refused("stale")
+        owner = (self.st.data["tasks"].get(task_id, {}).get("coordinator") or {}).get("agent_id")
+        if not owner or owner != by.agent_id:
+            raise commands_mod.Refused("not-owner")
+        self.take_stop_allowance(f"coordinator:{by.agent_id}", self.COORDINATOR_STOPS)
+        self.stop_running(task_id, self.runs[task_id], "coordinator", seq)
+
+    def take_stop_allowance(self, key: str, limits: tuple) -> None:
+        """Refused rate-limited past any (count, seconds) limit for this key; else counts this stop. Kept in state, so a
+        restart doesn't reset it."""
+        now = time.time()
+        times = [t for t in self.st.data.setdefault("stop_counts", {}).get(key, []) if now - t < 86400]
+        if any(sum(1 for t in times if now - t < seconds) >= count for count, seconds in limits):
+            raise commands_mod.Refused("rate-limited")
+        self.st.data["stop_counts"][key] = times + [now]
+        self.st.save()
+
+    def ensure_running_cancel_boundary(self) -> None:
+        """The running-cancel boundary: the bus's LIVE newest seq on this host's channel, read once, the first time this
+        release polls, before any message is handled under the new rule, and kept for good. A cancel at or below it
+        can never stop a started task, so a pre-upgrade or delayed cancel replayed by catch-up stays pending-only. Until
+        it is read, running-task cancels are refused not-ready."""
+        if isinstance(self.st.data.get("running_cancel_boundary"), int) or self.bus is None:
+            return
+        try:
+            newest = int(self.bus.newest_seq(self.cfg.channel))
+        except (BusError, OSError, ValueError, TypeError):
+            return
+        self.st.data["running_cancel_boundary"] = newest
+        self.st.save()
+        self.log("running-cancel-boundary", seq=newest)
 
     def drop_pending(self, task_id: str, status: str) -> None:
         self.pending.pop(task_id, None)
@@ -1357,6 +1485,7 @@ class Host:
             return
         run.session = s
         run.project = plan.project
+        run.max_minutes = task.get("max_minutes")  # the task's own limit, if any (only ever shortens the host's)
         run.model = plan.model
         run.engine = plan.engine
         run.warned = run.stalled = False
@@ -1488,7 +1617,7 @@ class Host:
                 self.finish(task_id, run, code)
                 continue
             elapsed = now - run.started
-            limit = rt.max_runtime_hours * 3600
+            limit = self.run_limit_seconds(run)
             if elapsed >= limit:
                 run.kill()
                 run.poll()
@@ -1508,6 +1637,12 @@ class Host:
                 run.session.post("stalled", worker=run.worker, quiet_minutes=round(quiet / 60))
             elif quiet < rt.stall_minutes * 60:
                 run.stalled = False
+
+    def run_limit_seconds(self, run) -> float:
+        """The worker's time limit: the host's max_runtime_hours, or the task's max_minutes when that is shorter."""
+        host = self.cfg.runtime.max_runtime_hours * 3600
+        own = getattr(run, "max_minutes", None)
+        return min(host, own * 60) if type(own) is int and own > 0 else host
 
     def finish(self, task_id: str, run, code: int) -> None:
         # B-64: a failed worker's clone is held as it is, and the host runs no git in it to say so, not even to read
@@ -1888,8 +2023,10 @@ class Host:
             if rec.get("status") in tasks and float(rec.get("updated", 0) or 0) >= since:
                 tasks[rec["status"]] += 1
         return {
+            # task_id, worker and launched_at: the exact task, for the App's Stop (B-101); operator-only.
             "running": [{"slot": r.worker, "engine": getattr(r, "engine", "ghcp"), "model": getattr(r, "model", "?"),
-                         "minutes": round((now - r.started) / 60)} for r in self.runs.values()],
+                         "minutes": round((now - r.started) / 60), "task_id": tid, "worker": r.worker,
+                         "launched_at": self.launched_second(tid, r)} for tid, r in self.runs.items()],
             "machine": {} if s is None else {"cpu_pct": self.cpu_now, "commit_pct": s.commit_pct,
                                              "ram_free_gb": s.free_phys / resources.GB,
                                              "disk_free_gb": s.free_disk / resources.GB},
