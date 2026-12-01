@@ -29,6 +29,7 @@ PINNED = {
     "snapshot-v2-command-seq.json": "43ba0c9e412c3254c7d7bbe967a58fc6c363fb8247f04c2e1d5cf1deb3454a61",
     "snapshot-v2-limits.json": "84810d151b5b7d9628b849ec159c4af560bfdd602c8cc07487d51567649b1fc5",
     "snapshot-v2-copilot-signin.json": "4286d005530da0c895d033373f8a5d73081b9afabf3b02e90124f7872da9d8a3",
+    "snapshot-v2-running-tasks.json": "e78d77dbfeced3ab2a374b4c3c468ccff7e0aa72ef2d56f5c0996474cdcb6ff7",
 }
 STATUS = "/api/hosts/status"
 HOSTS = "/api/mobile/hosts/status"
@@ -847,3 +848,184 @@ def test_reports_that_worked_stay_out_of_the_devices_short_log_and_refusals_stay
     assert server_log._request_entry(line("POST /api/hosts/events", 201)) is None
     assert server_log._request_entry(line("POST /api/hosts/status", 403))["level"] == "warning"
     assert server_log._request_entry(line("POST /api/enrollments/redeem", 201))["level"] == "info"
+
+
+# ---- which task each running worker has, for the owner's stop-worker command ------------------
+
+
+RUNNING_TASKS = "snapshot-v2-running-tasks.json"
+#: The keys in a running row that only an operator is given.
+TASK_KEYS = ("task_id", "worker", "launched_at")
+TASK = {"task_id": "00000000-0000-4000-8000-00000000a001", "worker": "w01", "launched_at": 1795749480}
+
+
+def running_refusal(**row) -> str | None:
+    whole = contract("snapshot-v2.json")
+    rows = [{"slot": "w01", "engine": "ghcp", "model": "claude-opus-5.5", "minutes": 42, **row}]
+    return host_status.refusal({**whole, "workers": {**whole["workers"], "running": rows}}, HOST)
+
+
+def device_rows(snapshot: dict) -> list[dict]:
+    return snapshot["workers"]["running"]
+
+
+def assert_no_task_keys(answer) -> None:
+    """Not in any row, and none of the shared case's values anywhere in what was sent."""
+    for host in answer.json().get("hosts", []):
+        for row in device_rows(host["snapshot"]):
+            assert not set(row) & set(TASK_KEYS), row
+    for value in ("task_id", "launched_at", '"worker"', "00000000-0000-4000-8000-00000000a00", "Worker_7", "179574"):
+        assert value not in answer.text, value
+
+
+def test_the_contract_snapshot_with_running_tasks_is_accepted_and_its_rows_are_for_an_operator_only() -> None:
+    whole = contract(RUNNING_TASKS)
+    before = json.loads(json.dumps(whole))
+
+    assert host_status.refusal(whole, HOST) is None
+    rows = device_rows(whole)
+    assert [set(TASK_KEYS) <= set(row) for row in rows] == [True, True, False]
+    shown = host_status.for_device(whole)
+    # Only the three keys go: the rest of every row, and of the snapshot, is what any device saw before.
+    assert device_rows(shown) == [{k: v for k, v in row.items() if k not in TASK_KEYS} for row in rows]
+    device = contract("snapshot-v2-device.json")
+    assert {**shown, "workers": None} == {**device, "workers": None}
+    assert device_rows(shown)[:2] == device_rows(device)
+    # The filter works on a copy.
+    assert whole == before
+
+
+def test_a_device_never_gets_the_running_tasks_in_the_status_or_its_history_and_an_operator_gets_them_whole(hosts) -> None:
+    client, secret, grant, key, target, clock, *_ = hosts
+    whole = contract(RUNNING_TASKS)
+
+    assert report(client, key, whole).status_code == 201
+    clock.forward(60)
+    # A second report replaces the first: neither is ever served with the tasks to a device.
+    later = json.loads(json.dumps(whole))
+    later["workers"]["running"][0]["minutes"] = 43
+    assert report(client, key, later).status_code == 201
+
+    answer = client.get(HOSTS, headers=_auth(secret))
+    assert answer.status_code == 200
+    assert_no_task_keys(answer)
+    assert device_rows(answer.json()["hosts"][0]["snapshot"]) == device_rows(host_status.for_device(later))
+
+    kept = history(client, secret, target)
+    assert kept.status_code == 200 and len(kept.json()["samples"]) == 2
+    assert_no_task_keys(kept)
+    # The sample a chart reads carries no running rows at all.
+    assert all("running" not in sample["workers"] for sample in kept.json()["samples"])
+
+    admin = client.post(ADMIN_HOSTS, json={"grant_secret": grant}, headers=_auth(secret))
+    assert admin.json()["hosts"][0]["snapshot"] == later
+    assert [{k: row.get(k) for k in TASK_KEYS} for row in device_rows(admin.json()["hosts"][0]["snapshot"])] == [
+        {k: row.get(k) for k in TASK_KEYS} for row in device_rows(whole)
+    ]
+
+
+def test_a_status_whose_rows_have_no_tasks_is_served_to_both_readers_as_before(hosts) -> None:
+    client, secret, grant, key, *_ = hosts
+    assert report(client, key, contract("snapshot-v2.json")).status_code == 201
+
+    assert client.get(HOSTS, headers=_auth(secret)).json()["hosts"][0]["snapshot"] == contract("snapshot-v2-device.json")
+    admin = client.post(ADMIN_HOSTS, json={"grant_secret": grant}, headers=_auth(secret)).json()["hosts"][0]["snapshot"]
+    assert admin == contract("snapshot-v2.json")
+
+
+@pytest.mark.parametrize("name", TASK_KEYS)
+def test_each_task_key_may_be_sent_alone(name) -> None:
+    assert running_refusal(**{name: TASK[name]}) is None
+
+
+@pytest.mark.parametrize("row", [
+    {},
+    TASK,
+    {"task_id": "ffffffff-ffff-ffff-ffff-ffffffffffff", "worker": "w" * 64, "launched_at": 9_999_999_999},
+    {"task_id": "00000000-0000-0000-0000-000000000000", "worker": "a", "launched_at": 1},
+    {"worker": "Worker_7-b"},
+])
+def test_the_task_keys_are_accepted_at_their_bounds_or_left_out(row) -> None:
+    assert running_refusal(**row) is None
+
+
+@pytest.mark.parametrize("task_id", [
+    "00000000-0000-4000-8000-00000000A001",
+    "00000000000040008000000000000a001",
+    "00000000-0000-4000-8000-00000000a00",
+    "00000000-0000-4000-8000-00000000a001 ",
+    " 00000000-0000-4000-8000-00000000a001",
+    "00000000-0000-4000-8000-00000000a001\n",
+    "{00000000-0000-4000-8000-00000000a001}",
+    "",
+    1,
+    None,
+    True,
+])
+def test_a_task_id_that_is_not_a_lower_case_uuid_is_refused(task_id) -> None:
+    assert running_refusal(task_id=task_id) == "bad-value:workers.running.task_id"
+
+
+@pytest.mark.parametrize("worker", ["", "w" * 65, "w 01", "w/01", "w\01", "w.01", "w01\n", 1, None, True, ["w01"]])
+def test_a_worker_name_that_does_not_fit_is_refused(worker) -> None:
+    assert running_refusal(worker=worker) == "bad-value:workers.running.worker"
+
+
+@pytest.mark.parametrize("launched_at", [
+    0, -1, 10_000_000_000, 1795749480.0, 1795749480.5, True, False, "1795749480", None, [1795749480],
+])
+def test_a_launch_time_that_is_not_whole_seconds_since_1970_is_refused(launched_at) -> None:
+    assert running_refusal(launched_at=launched_at) == "bad-value:workers.running.launched_at"
+
+
+@pytest.mark.parametrize("row", [
+    {**TASK, "task": "x"},
+    {"pid": 4242},
+    {"path": "C:/work/w01"},
+    {"launched": 1795749480},
+])
+def test_a_running_row_with_any_other_key_is_still_refused(row) -> None:
+    assert running_refusal(**row) == "unknown-field:workers.running"
+
+
+def test_a_running_row_without_its_first_keys_is_still_refused() -> None:
+    whole = contract("snapshot-v2.json")
+    rows = [{"engine": "ghcp", "model": "claude-opus-5.5", "minutes": 42, **TASK}]
+    snapshot_ = {**whole, "workers": {**whole["workers"], "running": rows}}
+    assert host_status.refusal(snapshot_, HOST) == "missing-field:workers.running"
+
+
+def test_the_task_keys_are_kept_from_devices_in_rows_only() -> None:
+    assert ("worker",) not in host_status.ADMIN_ONLY
+    assert {name for _, name in host_status.ADMIN_ONLY_IN_EACH_ROW} == set(TASK_KEYS)
+    # A snapshot with no rows, or rows without them, comes through untouched.
+    whole = contract("snapshot-v2.json")
+    empty = {**whole, "workers": {**whole["workers"], "running": []}}
+    assert host_status.for_device(empty)["workers"] == empty["workers"]
+
+
+def test_a_history_from_before_and_after_the_task_keys_is_read_safely_by_a_device_and_whole_by_an_operator(hosts) -> None:
+    """One report as a host sent it before these keys existed, then one with them."""
+    client, secret, grant, key, target, clock, *_ = hosts
+    before, after = contract("snapshot-v2.json"), contract(RUNNING_TASKS)
+
+    def both_reads():
+        device = client.get(HOSTS, headers=_auth(secret))
+        admin = client.post(ADMIN_HOSTS, json={"grant_secret": grant}, headers=_auth(secret))
+        kept = history(client, secret, target)
+        assert device.status_code == admin.status_code == kept.status_code == 200
+        assert_no_task_keys(device)
+        assert_no_task_keys(kept)
+        return device.json()["hosts"][0]["snapshot"], admin.json()["hosts"][0]["snapshot"], kept.json()["samples"]
+
+    assert report(client, key, before).status_code == 201
+    device, admin, samples = both_reads()
+    assert (device, admin, len(samples)) == (contract("snapshot-v2-device.json"), before, 1)
+
+    clock.forward(60)
+    assert report(client, key, after).status_code == 201
+    device, admin, samples = both_reads()
+    assert device == host_status.for_device(after)
+    assert admin == after
+    assert [sample["workers"] for sample in samples] == [{"busy": 2, "max": 12}, {"busy": 3, "max": 12}]
+    assert all("running" not in json.dumps(sample) for sample in samples)

@@ -112,6 +112,10 @@ HOST_TYPES: dict[str, tuple[tuple[str, ...], str]] = {
     # the key's name nor its value, both of which the worker chose. A sign of an attack, or of an
     # agent steered by something it read.
     "clone-unsafe-config": (("worker", "reason"), "error"),
+    # The host stopped a worker: the worker in `worker`; in `command_seq` the bus's number for the
+    # message that carried the signed `stop-worker` command; in `reason` who stopped it, as the
+    # host's own short code (`operator`, `coordinator`).
+    "worker-stopped": (("worker", "command_seq", "reason"), "warning"),
 }
 
 #: The bus's own event types, by source: the fields each may carry and its level. ``reason`` is
