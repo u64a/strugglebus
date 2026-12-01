@@ -186,6 +186,36 @@ def test_the_stand_in_system_config_carries_only_plain_values_of_the_listed_keys
     assert text == "[core]\n\tautocrlf = true\n[http]\n\tsslbackend = schannel\n"
 
 
+@pytest.mark.parametrize("key, want", [
+    ("core.fsmonitor", "fsmonitor"), ("core.hookspath", "hook"), ("uploadpack.packobjectshook", "hook"),
+    ("filter.clean", "filter-or-driver"), ("diff.textconv", "filter-or-driver"), ("merge.driver", "filter-or-driver"),
+    ("include", "include"), ("includeif", "include"),
+    ("credential.helper", "credential-or-ssh"), ("core.sshcommand", "credential-or-ssh"),
+    ("core.askpass", "credential-or-ssh"), ("http.askpass", "credential-or-ssh"),
+    ("core.editor", "program"), ("core.pager", "program"), ("gpg.program", "program"), ("alias.st", "program"),
+    ("gitdir-link", "gitdir-link"), ("commondir", "gitdir-link"),
+    ("header", "unparseable"), ("line", "unparseable"), ("continuation", "unparseable"), ("no-config", "unparseable"),
+    ("evil.key", "unknown"), ("", "unknown"), (None, "unknown"),
+])
+def test_every_refusal_maps_to_one_fixed_category(key, want):
+    """u64-security 31244's list: the event says only one of these words."""
+    assert safegit.category(key) == want and want in safegit.CATEGORIES
+
+
+def test_a_planted_evil_key_is_reported_as_unknown_and_neither_word_leaves_the_host(remote_and_clone):
+    """u64-security 31244: `[evil] key = x` gives reason unknown, with neither word in what the bus would get."""
+    _, clone = remote_and_clone
+    cfg = clone / ".git" / "config"
+    cfg.write_text(cfg.read_text() + "[evil]\n\tkey = x\n")
+    key = safegit.unsafe_key(clone)
+    assert key == "evil.key" and safegit.category(key) == "unknown"
+    from workerhost import hostevents
+    event = hostevents.Tap(hostevents.Queue.__new__(hostevents.Queue))._event(
+        "clone-unsafe-config", {"worker": "core14", "reason": safegit.category(key), "key": key})
+    text = __import__("json").dumps(event)
+    assert "evil" not in text and '"key"' not in text and event["reason"] == "unknown"
+
+
 def test_the_environment_drops_inherited_git_variables_and_pins_the_rest():
     env = safegit.env("C:\\Program Files\\GitHub CLI\\gh.exe",
                       base={"PATH": "x", "GIT_DIR": "C:/evil", "git_exec_path": "C:/evil", "GH_TOKEN": "t"})

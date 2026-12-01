@@ -1,0 +1,20 @@
+{
+ "v": 1,
+ "agent": "host-box1-host",
+ "events": [
+  {
+   "id": "00000000-0000-4000-8000-000000000001",
+   "type": "clone-unsafe-config",
+   "at": "2026-12-01T04:01:00Z",
+   "worker": "core14",
+   "reason": "fsmonitor"
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000002",
+   "type": "clone-unsafe-config",
+   "at": "2026-12-01T05:01:00Z",
+   "worker": "busdev-bus1",
+   "reason": "unknown"
+  }
+ ]
+}

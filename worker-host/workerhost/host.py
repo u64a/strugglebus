@@ -30,6 +30,7 @@ from . import signin as signin_mod
 from . import claudesignin as claudesignin_mod
 from . import enginefail as enginefail_mod
 from . import githubsignin as githubsignin_mod
+from . import safegit as safegit_mod
 from . import sealed as sealed_mod
 from . import engines as engines_mod
 from . import models as models_mod
@@ -1347,6 +1348,8 @@ class Host:
         try:
             run, log = self._launch(p, plan, agent)
         except launcher.LaunchError as e:
+            if e.reason == safegit_mod.UNSAFE:
+                self.clone_unsafe(worker, Path(self.cfg.workers_root) / worker)
             self._launch_failed(task_id, s, worker, plan.project, e.reason, e.reason)
             return
         except (OSError, KeyError, ValueError) as e:
@@ -1533,6 +1536,13 @@ class Host:
                          project=getattr(run, "project", "") or "-", **extra, **spent)
         self.end(task_id, run, kind, code, spent)
 
+    def clone_unsafe(self, worker: str, clone: Path) -> None:
+        """B-98: the host refused to run git in this clone because of its config. One log line, which is also the
+        clone-unsafe-config event (u64-security alerts on it). The event takes only `worker` and `reason`, a fixed
+        category (safegit.CATEGORIES); `key`, the worker's own text, stays in this host's log for an operator."""
+        key = safegit_mod.unsafe_key(clone)
+        self.log("clone-unsafe-config", worker=worker, reason=safegit_mod.category(key), key=key or "-")
+
     def finished_clone(self, run) -> dict:
         """`clone: held` on a `finished` reply when the host will keep the clone as it is (cleanup.hold_reason, the
         same rule end() applies a moment later): the coordinator learns at once that work is waiting there for a
@@ -1676,6 +1686,8 @@ class Host:
                                                              f"{run.worker}-{task_id}", self.cfg.cleanup.salvage_cap_mb,
                                                              self.cfg.git_exe)
                                   if status == "finished" else (False, status, []))
+        if reason == safegit_mod.UNSAFE:
+            self.clone_unsafe(run.worker, clone)
         held = self.held_reasons()
         if cleaned:
             held.pop(run.worker, None)

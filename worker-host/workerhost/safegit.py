@@ -101,6 +101,44 @@ def check(clone: Path) -> None:
 # Tests only (their origins are local bare repositories): never set by configuration, as the bootstrap's $GitTestAllow.
 TEST_PROTOCOLS: tuple[str, ...] = ()
 
+def unsafe_key(clone: Path) -> str | None:
+    """The offending key (section.name, or one word) when the clone is refused, else None. For the host's own log
+    only: it is the worker's text."""
+    try:
+        check(clone)
+    except UnsafeClone as e:
+        return e.key
+    return None
+
+
+# What the clone-unsafe-config event may say: one of these words, chosen here, never anything from the clone
+# (u64-security 31244's list). A key, section, subsection, value or path is the worker's own text, so none reaches the
+# bus or the SIEM; the host's own log keeps the exact key for an operator.
+CATEGORIES = ("fsmonitor", "hook", "filter-or-driver", "include", "credential-or-ssh", "program", "gitdir-link",
+              "unparseable", "unknown")
+_BY_KEY = {"core.fsmonitor": "fsmonitor", "core.hookspath": "hook", "uploadpack.packobjectshook": "hook",
+           "core.sshcommand": "credential-or-ssh", "core.askpass": "credential-or-ssh",
+           "core.editor": "program", "core.pager": "program", "core.gitproxy": "program", "gpg.program": "program",
+           "sequence.editor": "program", "include": "include", "includeif": "include",
+           "gitdir-link": "gitdir-link", "commondir": "gitdir-link"}
+_BY_SECTION = {"filter": "filter-or-driver", "diff": "filter-or-driver", "merge": "filter-or-driver",
+               "credential": "credential-or-ssh", "alias": "program", "gpg": "program"}
+_UNPARSEABLE = {"header", "line", "continuation", "config-encoding", "no-config", "not-a-clone"}
+
+
+def category(key: str | None) -> str:
+    """The fixed category for a refused key (UnsafeClone.key): always one of CATEGORIES."""
+    key = (key or "").lower()
+    if key in _BY_KEY:
+        return _BY_KEY[key]
+    if key in _UNPARSEABLE:
+        return "unparseable"
+    section, _, name = key.partition(".")
+    if name == "askpass":
+        return "credential-or-ssh"
+    return _BY_SECTION.get(section, "unknown")
+
+
 _NO_HOOKS = str(Path(tempfile.gettempdir()) / f"sb-no-hooks-{secrets.token_hex(8)}")  # never created
 
 # The machine's system config (Git for Windows: C:\Program Files\Git\etc\gitconfig) is not read, but a few of its
