@@ -11,7 +11,7 @@
 > `tools/sign-config.ps1`), and for hosts installed by hand, which pin keys with `install.ps1 -PinSigners`. A host's
 > pinned keys can only be changed by an administrator on that PC (section 7).
 
-Hosts check SSH signatures on `fleet.toml` and `release.toml`. `tools/sign-config.ps1` signs and merges a change.
+Hosts check SSH signatures on `fleet.toml` and `release.toml`. `tools/sign-config.ps1` signs a change and pushes the signature; `-Merge` also merges it.
 `install.ps1 -PinSigners` pins the keys on a host (section 7; a later `setup.ps1 -Only signers` will replace it).
 Steps marked **(verify)** have not been tried on real hardware yet.
 
@@ -214,7 +214,8 @@ list, so adding one later does not mean pinning again.
 
 **Signing a release** is the same flow as a `fleet.toml` change. `python tools/make-release.py` opens a PR that
 changes only `release.toml`. `tools/sign-config.ps1 -Pr <n> -KeyFile <your key handle>` signs it in the
-`strugglebus-release` namespace, merges it, and creates the GitHub Release page. Hosts announce it at their nightly
+`strugglebus-release` namespace and pushes the signature, and leaves the PR **open** for whoever holds its gate to merge
+(add `-Merge` to merge it yourself; that also creates the GitHub Release page). Hosts announce it at their nightly
 check and apply it in their update window (`design.md` §10a). The serial rule is the same: exactly one more than
 main's.
 
@@ -309,11 +310,14 @@ What the script does, step by step:
 5. **Verifies** the new signature against `keys/allowed_signers` from `main`, as a host would: good for any
    principal the list allows in that namespace.
 6. **Commits** the `.sig` file to the PR branch and pushes it.
-7. **Waits** for the checks, then merges. `-NoMerge` leaves the merge to you.
-8. **Checks** the merged file and signature on `main` once more and prints the commit. Hosts pick up `fleet.toml`
+7. **Stops** there: the PR is signed and **not merged**, so a change can wait for its gate (the bus first, a test host,
+   a window) and whoever holds the gate merges it. Serials 23 to 25 merged themselves before their gate on 1 Dec 2026
+   while merging was the default. **With `-Merge`** it waits for the checks, then merges. (`-NoMerge` is still
+   accepted and changes nothing.)
+8. **With `-Merge`:** checks the merged file and signature on `main` once more and prints the commit. Hosts pick up `fleet.toml`
    within 15 minutes (`wh fleet status --refresh` on a host does it at once), and each heartbeat then shows
    `fleet=<short sha>`.
-9. **For a release:** creates the GitHub Release page (not with `-Path`, in a shared repository). Hosts read the
+9. **For a release, with `-Merge`:** creates the GitHub Release page (not with `-Path`, in a shared repository). Hosts read the
    signed `release.toml`, never the page.
 
 ### 6.1 By hand, if the script is broken
