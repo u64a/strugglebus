@@ -154,6 +154,20 @@ def test_running_rows_carry_the_exact_task_for_operators_only():
     assert all(k not in old_bus["workers"]["running"][0] for k in hoststatus.ROW_ADMIN_ONLY)
 
 
+def test_the_buses_own_running_tasks_snapshot_is_what_the_host_makes_and_strips():
+    """contracts/host-status/snapshot-v2-running-tasks.json (bus B-101a): every row the bus expects is one the host's
+    row builder keeps exactly as it is, and the device view of it has none of the three fields in any row."""
+    import json
+    from vectors import path
+    snap = json.loads(path("host-status", "snapshot-v2-running-tasks.json").read_text(encoding="utf-8"))
+    rows = snap["workers"]["running"]
+    assert [hoststatus._running_row(r) for r in rows] == rows
+    assert any("task_id" in r for r in rows) and any("task_id" not in r for r in rows)   # with and without
+    dev = hoststatus.for_device(snap)
+    assert all(k not in r for r in dev["workers"]["running"] for k in hoststatus.ROW_ADMIN_ONLY)
+    assert hoststatus.has_newer(snap)
+
+
 @pytest.mark.parametrize("bad", [{"task_id": "x"}, {"worker": "a b"}, {"launched_at": 1.5}, {"launched_at": 0}])
 def test_a_malformed_row_field_is_left_out_never_sent(bad):
     row = hoststatus.build_v2(facts_with([{**ROW, **bad}]))["workers"]["running"][0]

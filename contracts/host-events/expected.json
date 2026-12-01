@@ -44,6 +44,10 @@
   "batch-clone-unsafe-config.json": {
    "status": 201,
    "reason": null
+  },
+  "batch-worker-stopped.json": {
+   "status": 201,
+   "reason": null
   }
  }
 }
