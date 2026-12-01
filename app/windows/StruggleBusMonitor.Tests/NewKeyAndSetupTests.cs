@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.IO;
 using System.Text;
 using System.Text.Json;
@@ -36,26 +37,60 @@ public sealed class NewKeyTests
             NewKeyLogic.Arguments("spare", @"C:\u\.ssh\id_ed25519_sk_strugglebus_spare"));
     }
 
-    [Fact]
-    public async Task AKeyIsMadeInTheFolderUnderTheAppsOwnNameAndItsPublicFileComesBack()
+    private static byte[] Field(byte[] value)
     {
-        var folder = Path.Combine(Path.GetTempPath(), "new-key-test-" + Guid.NewGuid().ToString("N"), ".ssh");
+        var field = new byte[4 + value.Length];
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(field, (uint)value.Length);
+        value.CopyTo(field, 4);
+        return field;
+    }
+
+    /// <summary>A hardware key's public file as ssh-keygen writes it, with made-up key bytes.</summary>
+    private static string HardwarePublic(string application = NewKeyLogic.Application) =>
+        "sk-ssh-ed25519@openssh.com " + Convert.ToBase64String(
+            [.. Field("sk-ssh-ed25519@openssh.com"u8.ToArray()), .. Field(Enumerable.Repeat((byte)7, 32).ToArray()), .. Field(Encoding.ASCII.GetBytes(application))]) + " strugglebus-spare\n";
+
+    /// <summary>A tool that writes these of the two files and exits with this code.</summary>
+    private static Func<string[], Task<int?>> Writes(int? exit, string? keyText, string? publicText, List<string[]>? asked = null) => arguments =>
+    {
+        asked?.Add(arguments);
+        if (keyText is not null) File.WriteAllText(arguments[^1], keyText);
+        if (publicText is not null) File.WriteAllText(arguments[^1] + ".pub", publicText);
+        return Task.FromResult(exit);
+    };
+
+    private static async Task<NewKeyResult> Run(Func<string[], Task<int?>> tool)
+    {
+        var folder = Directory.CreateTempSubdirectory("new-key-test-").FullName;
         try
         {
-            string[]? asked = null;
-            var made = await SshKeygen.CreateKeyAsync(folder, "spare", arguments =>
-            {
-                asked = arguments;
-                File.WriteAllText(arguments[^1] + ".pub", "sk-ssh-ed25519@openssh.com AAAA\n");
-                return Task.FromResult((0, string.Empty));
-            });
-
-            Assert.Equal(Path.Combine(folder, "id_ed25519_sk_strugglebus_spare.pub"), made);
-            Assert.Equal(NewKeyLogic.Arguments("spare", Path.Combine(folder, "id_ed25519_sk_strugglebus_spare")), asked);
+            return await SshKeygen.CreateKeyAsync(Path.Combine(folder, ".ssh"), "spare", tool);
         }
         finally
         {
-            Directory.Delete(Path.GetDirectoryName(folder)!, recursive: true);
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task AKeyIsMadeInTheFolderUnderTheAppsOwnNameWithTheSameArguments()
+    {
+        var asked = new List<string[]>();
+        var folder = Directory.CreateTempSubdirectory("new-key-test-").FullName;
+        try
+        {
+            var ssh = Path.Combine(folder, ".ssh");
+            var made = await SshKeygen.CreateKeyAsync(ssh, "spare", Writes(0, "a key handle", HardwarePublic(), asked));
+
+            var keyFile = Path.Combine(ssh, "id_ed25519_sk_strugglebus_spare");
+            Assert.Equal(new NewKeyResult(NewKeyOutcome.Made, 0, keyFile), made);
+            Assert.Equal(keyFile + ".pub", made.PublicFile);
+            Assert.Equal(NewKeyLogic.Arguments("spare", keyFile), Assert.Single(asked));
+            Assert.Equal(FleetPublishLogic.Signers(SiteSignersLogic.LineFor(HardwarePublic()))[0].Fingerprint, NewKeyLogic.FingerprintOf(File.ReadAllText(made.PublicFile)));
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
         }
     }
 
@@ -68,16 +103,14 @@ public sealed class NewKeyTests
         try
         {
             File.WriteAllText(Path.Combine(folder, existing), "mine");
-            var started = false;
+            var asked = new List<string[]>();
 
-            var error = await Assert.ThrowsAsync<InvalidOperationException>(() => SshKeygen.CreateKeyAsync(folder, "spare", _ =>
-            {
-                started = true;
-                return Task.FromResult((0, string.Empty));
-            }));
+            var result = await SshKeygen.CreateKeyAsync(folder, "spare", Writes(0, "x", "y", asked));
 
-            Assert.Equal(NewKeyLogic.Exists("id_ed25519_sk_strugglebus_spare"), error.Message);
-            Assert.False(started);
+            Assert.Equal(NewKeyOutcome.NameTaken, result.Outcome);
+            Assert.Null(result.ExitCode);
+            Assert.Equal(NewKeyLogic.Exists("id_ed25519_sk_strugglebus_spare"), NewKeyLogic.Sentence(result));
+            Assert.Empty(asked);
             Assert.Equal("mine", File.ReadAllText(Path.Combine(folder, existing)));
         }
         finally
@@ -95,28 +128,136 @@ public sealed class NewKeyTests
         Assert.Equal(NewKeyLogic.NameNeeded, error.Message);
     }
 
-    [Theory]
-    [InlineData(1, "Key enrollment failed: invalid format", false)]
-    [InlineData(0, "", false)]
-    public async Task AToolThatMakesNoKeyIsAFailureWithWhatItSaid(int exit, string said, bool writes)
+    /// <summary>Each outcome, decided from the exit code and what is on disk; the console's text is never read.</summary>
+    [Fact]
+    public async Task WhatTheToolLeftDecidesTheOutcome()
     {
-        var folder = Directory.CreateTempSubdirectory("new-key-test-").FullName;
-        try
-        {
-            var error = await Assert.ThrowsAsync<SshSigningException>(() => SshKeygen.CreateKeyAsync(folder, "spare", arguments =>
-            {
-                if (writes) File.WriteAllText(arguments[^1] + ".pub", "x");
-                return Task.FromResult((exit, said));
-            }));
+        Assert.Equal(NewKeyOutcome.Failed, (await Run(Writes(255, null, null))).Outcome);
+        Assert.Equal(NewKeyOutcome.Failed, (await Run(Writes(0, null, HardwarePublic()))).Outcome);
+        Assert.Equal(NewKeyOutcome.Failed, (await Run(Writes(0, "a key handle", null))).Outcome);
+        Assert.Equal(NewKeyOutcome.Failed, (await Run(Writes(1, "a key handle", HardwarePublic()))).Outcome);
+        Assert.Equal(NewKeyOutcome.Closed, (await Run(Writes(NewKeyLogic.ConsoleClosed, null, null))).Outcome);
+        Assert.Equal(NewKeyOutcome.NotStarted, (await Run(Writes(null, null, null))).Outcome);
+        Assert.Equal(NewKeyOutcome.WrongKind, (await Run(Writes(0, "a key handle", "ssh-ed25519 AAAA spare\n"))).Outcome);
+        Assert.Equal(NewKeyOutcome.WrongKind, (await Run(Writes(0, "a key handle", HardwarePublic("ssh:")))).Outcome);
+    }
 
-            Assert.Equal(said, error.Message);
-            Assert.Contains(said.Length == 0 ? "stopped without saying why" : "ssh-keygen said: " + said, NewKeyLogic.Failed(error.Message));
-            Assert.Contains("has no PIN yet", NewKeyLogic.Failed(error.Message));
-        }
-        finally
-        {
-            Directory.Delete(folder, recursive: true);
-        }
+    [Theory]
+    [InlineData(0, true, true, nameof(NewKeyOutcome.Made))]
+    [InlineData(0, true, false, nameof(NewKeyOutcome.WrongKind))]
+    [InlineData(0, false, false, nameof(NewKeyOutcome.Failed))]
+    [InlineData(255, true, true, nameof(NewKeyOutcome.Failed))]
+    [InlineData(1, false, false, nameof(NewKeyOutcome.Failed))]
+    [InlineData(unchecked((int)0xC000013A), false, false, nameof(NewKeyOutcome.Closed))]
+    [InlineData(null, false, false, nameof(NewKeyOutcome.NotStarted))]
+    public void TheOutcomeComesFromTheExitCodeAndTheFiles(int? exit, bool bothFiles, bool expectedKind, string outcome) =>
+        Assert.Equal(Enum.Parse<NewKeyOutcome>(outcome), NewKeyLogic.OutcomeOf(exit, bothFiles, expectedKind));
+
+    [Fact]
+    public void EachOutcomeIsOneSentence()
+    {
+        static NewKeyResult Result(NewKeyOutcome outcome, int? exit) => new(outcome, exit, @"C:\u\.ssh\id_ed25519_sk_strugglebus_spare");
+
+        Assert.Equal("The key spare was made. Fingerprint: SHA256:abc", NewKeyLogic.Made("spare", "SHA256:abc"));
+        Assert.Equal("No key was made: the console was closed or the answer was no.", NewKeyLogic.Sentence(Result(NewKeyOutcome.Closed, NewKeyLogic.ConsoleClosed)));
+        Assert.Equal(NewKeyLogic.NotStarted, NewKeyLogic.Sentence(Result(NewKeyOutcome.NotStarted, null)));
+        Assert.Equal(NewKeyLogic.Exists("id_ed25519_sk_strugglebus_spare"), NewKeyLogic.Sentence(Result(NewKeyOutcome.NameTaken, null)));
+        Assert.Contains("id_ed25519_sk_strugglebus_spare.pub", NewKeyLogic.Sentence(Result(NewKeyOutcome.WrongKind, 0)));
+
+        var failed = NewKeyLogic.Sentence(Result(NewKeyOutcome.Failed, 255));
+        Assert.StartsWith("No key was made. The console showed why (ssh-keygen stopped with code 255); the usual causes are:", failed);
+        Assert.Contains("cancelled or timed out", failed);
+        Assert.Contains("has no PIN yet", failed);
+        Assert.Contains("\"Overwrite key in token (y/n)?\" and the answer was n", failed);
+    }
+
+    /// <summary>The Logs say what was tried and how it ended: the name, the tool, its version and exit code, never the console's text.</summary>
+    [Fact]
+    public void EachOutcomeHasItsLogLine()
+    {
+        var at = new DateTimeOffset(2030, 1, 2, 3, 4, 5, TimeSpan.Zero);
+        static string Line(NewKeyOutcome outcome, int? exit) =>
+            NewKeyLogic.Ended(DateTimeOffset.UnixEpoch, "spare", new(outcome, exit, @"C:\u\.ssh\id_ed25519_sk_strugglebus_spare")).Text;
+
+        Assert.Equal(new ConnectionEvent(at, "Ok", "Key setup started for \"spare\": C:\\Windows\\System32\\OpenSSH\\ssh-keygen.exe, version OpenSSH_9.5p2 for Windows (9.5.6.4)."),
+            NewKeyLogic.Started(at, "spare", @"C:\Windows\System32\OpenSSH\ssh-keygen.exe", "OpenSSH_9.5p2 for Windows (9.5.6.4)"));
+        Assert.Equal("Key setup for \"spare\" ended, exit code 0: the key was made.", Line(NewKeyOutcome.Made, 0));
+        Assert.Equal("Key setup for \"spare\" ended, exit code none: refused before ssh-keygen was started, a key file of that name is already in .ssh.", Line(NewKeyOutcome.NameTaken, null));
+        Assert.Equal("Key setup for \"spare\" ended, exit code none: ssh-keygen could not be started.", Line(NewKeyOutcome.NotStarted, null));
+        Assert.Equal("Key setup for \"spare\" ended, exit code 0xC000013A: the console was closed or the answer was no.", Line(NewKeyOutcome.Closed, NewKeyLogic.ConsoleClosed));
+        Assert.Equal("Key setup for \"spare\" ended, exit code 255: ssh-keygen ended with an error.", Line(NewKeyOutcome.Failed, 255));
+        Assert.Equal("Key setup for \"spare\" ended, exit code 0: ssh-keygen finished, but its file is not a hardware key made for this app.", Line(NewKeyOutcome.WrongKind, 0));
+
+        Assert.Equal(["Ok", "Warn", "Bad", "Warn", "Bad", "Bad"],
+            Enum.GetValues<NewKeyOutcome>().Select(outcome => NewKeyLogic.Ended(at, "A", new(outcome, 0, "k")).Tone));
+        Assert.Equal(new ConnectionEvent(at, "Bad", "Key setup for \"A\" stopped with an error in the app; the notice said why."), NewKeyLogic.Broke(at, "A"));
+    }
+
+    [Theory]
+    [InlineData("OpenSSH_9.5p2 for Windows", "9.5.6.4", "OpenSSH_9.5p2 for Windows (9.5.6.4)")]
+    [InlineData("OpenSSH_9.5p2 for Windows", null, "OpenSSH_9.5p2 for Windows")]
+    [InlineData(" ", "9.5.6.4", "9.5.6.4")]
+    [InlineData(null, "", "unknown")]
+    public void TheVersionIsWhatTheFileSays(string? product, string? file, string expected) => Assert.Equal(expected, NewKeyLogic.VersionText(product, file));
+
+    [Fact]
+    public void TheVersionIsReadFromTheFileWithoutRunningIt()
+    {
+        Assert.Equal("unknown", SshKeygen.VersionOf(@"C:\no\such\ssh-keygen.exe"));
+        var where = Path.Combine(Environment.SystemDirectory, "where.exe");
+        var info = FileVersionInfo.GetVersionInfo(where);
+        Assert.Equal(NewKeyLogic.VersionText(info.ProductVersion, info.FileVersion), SshKeygen.VersionOf(where));
+    }
+
+    [Theory]
+    [InlineData(0, "0")]
+    [InlineData(255, "255")]
+    [InlineData(null, "none")]
+    [InlineData(unchecked((int)0xC000013A), "0xC000013A")]
+    public void AnExitCodeIsShownAsWindowsShowsIt(int? exit, string shown) => Assert.Equal(shown, NewKeyLogic.Code(exit));
+
+    /// <summary>
+    /// The owner answers the tool, never the app: it is started through the shell, in a console of
+    /// its own, not elevated, with its input, output and errors left to that console.
+    /// </summary>
+    [Fact]
+    public void TheToolIsStartedInAVisibleConsoleThatOnlyTheOwnerCanAnswer()
+    {
+        var arguments = NewKeyLogic.Arguments("spare", @"C:\Users\Alex Smith\.ssh\id_ed25519_sk_strugglebus_spare");
+        var start = SshKeygen.ConsoleStart(@"C:\Windows\System32\OpenSSH\ssh-keygen.exe", arguments);
+
+        Assert.Equal(@"C:\Windows\System32\OpenSSH\ssh-keygen.exe", start.FileName);
+        Assert.Equal(arguments, start.ArgumentList);
+        Assert.Empty(start.Arguments);
+        Assert.True(start.UseShellExecute);
+        Assert.Equal(string.Empty, start.Verb);
+        Assert.Equal(ProcessWindowStyle.Normal, start.WindowStyle);
+        Assert.False(start.CreateNoWindow);
+        Assert.False(start.RedirectStandardInput);
+        Assert.False(start.RedirectStandardOutput);
+        Assert.False(start.RedirectStandardError);
+    }
+
+    [Fact]
+    public async Task AProcessStartedThatWayHasNoInputTheAppCouldWriteTo()
+    {
+        var start = SshKeygen.ConsoleStart(Path.Combine(Environment.SystemDirectory, "where.exe"), ["/q", "no-such-program-strugglebus"]);
+        start.WindowStyle = ProcessWindowStyle.Hidden;
+        using var process = Process.Start(start)!;
+
+        Assert.Throws<InvalidOperationException>(() => process.StandardInput);
+        await process.WaitForExitAsync();
+    }
+
+    [Fact]
+    public async Task WaitingForTheConsoleGivesItsExitCodeOrNullWhenItCannotStart()
+    {
+        // where.exe, asked quietly for a program no PC has, says no with exit code 1.
+        var start = SshKeygen.ConsoleStart(Path.Combine(Environment.SystemDirectory, "where.exe"), ["/q", "no-such-program-strugglebus"]);
+        start.WindowStyle = ProcessWindowStyle.Hidden;
+
+        Assert.Equal(1, await SshKeygen.RunInConsoleAsync(start));
+        Assert.Null(await SshKeygen.RunInConsoleAsync(SshKeygen.ConsoleStart(@"C:\no\such\ssh-keygen.exe", [])));
     }
 
     [Fact]
@@ -127,12 +268,58 @@ public sealed class NewKeyTests
         {
             File.WriteAllText(Path.Combine(folder, "id_ed25519_sk_strugglebus_A"), "mine");
 
-            await Assert.ThrowsAsync<InvalidOperationException>(() => SshKeygen.CreateKeyAsync(@"C:\no\such\ssh-keygen.exe", folder, "A", TimeSpan.FromSeconds(5)));
+            Assert.Equal(NewKeyOutcome.NameTaken, (await SshKeygen.CreateKeyAsync(@"C:\no\such\ssh-keygen.exe", folder, "A")).Outcome);
         }
         finally
         {
             Directory.Delete(folder, recursive: true);
         }
+    }
+
+    [Fact]
+    public async Task AToolThatCannotBeStartedMakesNoKey()
+    {
+        var folder = Directory.CreateTempSubdirectory("new-key-test-").FullName;
+        try
+        {
+            var result = await SshKeygen.CreateKeyAsync(@"C:\no\such\ssh-keygen.exe", folder, "A");
+
+            Assert.Equal(new NewKeyResult(NewKeyOutcome.NotStarted, null, Path.Combine(folder, "id_ed25519_sk_strugglebus_A")), result);
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task APluggedInKeyIsLookedForAmongWindowsOwnDevicesOnly()
+    {
+        string? asked = null;
+        Assert.True(await SecurityKeyPresence.PluggedInAsync(selector =>
+        {
+            asked = selector;
+            return Task.FromResult(1);
+        }));
+        Assert.Equal(Windows.Devices.HumanInterfaceDevice.HidDevice.GetDeviceSelector(0xF1D0, 0x0001), asked);
+        Assert.False(await SecurityKeyPresence.PluggedInAsync(_ => Task.FromResult(0)));
+        Assert.Null(await SecurityKeyPresence.PluggedInAsync(_ => throw new System.Runtime.InteropServices.COMException("no")));
+
+        // On this PC, whatever is plugged in, asking Windows never fails the setup.
+        _ = await SecurityKeyPresence.PluggedInAsync();
+    }
+
+    [Fact]
+    public void ThePageSaysWhatHappensAndWhatTheOverwriteQuestionMeans()
+    {
+        Assert.Contains("console window", NewKeyLogic.Steps);
+        Assert.Contains("PIN", NewKeyLogic.Steps);
+        Assert.Contains("Touch the key when it flashes", NewKeyLogic.Steps);
+        Assert.Contains("\"Overwrite key in token (y/n)?\"", NewKeyLogic.Steps);
+        Assert.Contains("Answer y only if this security key has no signing key of that name that any site still trusts", NewKeyLogic.Steps);
+        Assert.Contains("answer n and choose another name", NewKeyLogic.Steps);
+        Assert.StartsWith("Waiting for the console window: enter the PIN there and touch the key. If you cannot see it, look behind this window.", NewKeyLogic.WaitText);
+        Assert.Contains("Windows gives up after a short while", NewKeyLogic.WaitText);
     }
 }
 
@@ -291,7 +478,8 @@ public sealed class NewKeyAndSetupWindowTests(StaWindowAdminFixture sta)
             window.ShowAdminPlace(AdminPlace.SigningKeys);
             scene.Platform.NewKey = name =>
             {
-                Assert.Equal(NewKeyLogic.TouchText, window.NewKeyText.Text);
+                Assert.Equal(NewKeyLogic.WaitText, window.NewKeyText.Text);
+                Assert.StartsWith("Key setup started for \"spare\": " + scene.Platform.HardwareSigningTool + ", version OpenSSH_9.5p2", LogLines(window)[0]);
                 File.WriteAllText(Path.Combine(folder, NewKeyLogic.FileName(name)), "a key handle");
                 var publicFile = Path.Combine(folder, NewKeyLogic.FileName(name) + ".pub");
                 File.WriteAllText(publicFile, $"sk-ssh-ed25519@openssh.com {KeyA} strugglebus-{name}\n");
@@ -311,7 +499,9 @@ public sealed class NewKeyAndSetupWindowTests(StaWindowAdminFixture sta)
             Assert.Contains(SiteSignersLogic.AddHelloPrompt(FleetPublishLogic.Signers(LineA)[0]), scene.Platform.HelloPrompts);
             Assert.Equal(Path.Combine(folder, "id_ed25519_sk_strugglebus_spare"), AppSettings.Load().SignerKeyFiles[KeyA]);
             Assert.Equal(string.Empty, window.NewKeyName.Text);
-            Assert.Equal(string.Empty, window.NewKeyText.Text);
+            Assert.Equal(NewKeyLogic.Made("spare", FleetPublishLogic.Signers(LineA)[0].Fingerprint), window.NewKeyText.Text);
+            Assert.Equal("Key setup for \"spare\" ended, exit code 0: the key was made.", LogLines(window)[0]);
+            Assert.Equal(NewKeyLogic.Steps, window.NewKeySteps.Text);
             Assert.Equal(string.Empty, scene.Notice);
         }
         finally
@@ -369,10 +559,76 @@ public sealed class NewKeyAndSetupWindowTests(StaWindowAdminFixture sta)
 
         scene.Platform.HardwareSigningTool = tool;
         StaWindowAdminScene.ClickAndWait(window.NewKeyButton);
-        Assert.Equal(NewKeyLogic.Failed("Key enrollment failed: invalid format"), scene.Notice);
+        Assert.Equal(NewKeyLogic.Failed(255), scene.Notice);
         Assert.Equal("spare", window.NewKeyName.Text);
         Assert.Equal(string.Empty, window.NewKeyText.Text);
         Assert.Equal(string.Empty, window.HostSigners.Text);
         Assert.Empty(scene.Platform.Confirmations);
+        Assert.Equal("Key setup for \"spare\" ended, exit code 255: ssh-keygen ended with an error.", LogLines(window)[0]);
+        Assert.StartsWith("Key setup started for \"spare\"", LogLines(window)[1]);
+    });
+
+    private static List<string> LogLines(MainWindow window) =>
+        ((IEnumerable<ConnectionEvent>)window.ConnectionLogList.ItemsSource).Select(entry => entry.Text).ToList();
+
+    [Fact]
+    public void AClosedConsoleOrANameTakenEachSayTheirOwnSentenceAndAreLogged() => sta.Run(() =>
+    {
+        using var scene = Open(fleet: null);
+        var window = scene.Window;
+        window.NewKeyName.Text = "spare";
+
+        scene.Platform.NewKeyRun = name => new(NewKeyOutcome.Closed, NewKeyLogic.ConsoleClosed, @"C:\u\.ssh\" + NewKeyLogic.FileName(name));
+        StaWindowAdminScene.ClickAndWait(window.NewKeyButton);
+        Assert.Equal(NewKeyLogic.Closed, scene.Notice);
+        Assert.Equal("Key setup for \"spare\" ended, exit code 0xC000013A: the console was closed or the answer was no.", LogLines(window)[0]);
+
+        scene.Platform.NewKeyRun = name => new(NewKeyOutcome.NameTaken, null, @"C:\u\.ssh\" + NewKeyLogic.FileName(name));
+        StaWindowAdminScene.ClickAndWait(window.NewKeyButton);
+        Assert.Equal(NewKeyLogic.Exists("id_ed25519_sk_strugglebus_spare"), scene.Notice);
+        Assert.Equal("Key setup for \"spare\" ended, exit code none: refused before ssh-keygen was started, a key file of that name is already in .ssh.", LogLines(window)[0]);
+        Assert.Empty(scene.Platform.Confirmations);
+    });
+
+    [Fact]
+    public void AnErrorInTheAppIsLoggedAndShown() => sta.Run(() =>
+    {
+        using var scene = Open(fleet: null);
+        var window = scene.Window;
+        window.NewKeyName.Text = "spare";
+        scene.Platform.NewKeyFailure = new IOException("The .ssh folder could not be made.");
+
+        StaWindowAdminScene.ClickAndWait(window.NewKeyButton);
+
+        Assert.Contains("The .ssh folder could not be made.", scene.Notice);
+        Assert.Equal("Key setup for \"spare\" stopped with an error in the app; the notice said why.", LogLines(window)[0]);
+        Assert.Equal(string.Empty, window.NewKeyText.Text);
+    });
+
+    /// <summary>Windows lists no security key: the owner is asked, and No starts nothing and logs nothing.</summary>
+    [Fact]
+    public void NoSecurityKeyFoundAsksFirstAndNoStartsNothing() => sta.Run(() =>
+    {
+        using var scene = Open(fleet: null);
+        var window = scene.Window;
+        window.NewKeyName.Text = "spare";
+        scene.Platform.SecurityKeyPresent = false;
+        var logged = LogLines(window).Count;
+
+        scene.Platform.ConfirmAnswers.Enqueue(false);
+        StaWindowAdminScene.ClickAndWait(window.NewKeyButton);
+        Assert.Equal((NewKeyLogic.NoKeyFound, NewKeyLogic.Caption), Assert.Single(scene.Platform.Confirmations));
+        Assert.Empty(scene.Platform.KeysAsked);
+        Assert.Equal(logged, LogLines(window).Count);
+        Assert.Equal(string.Empty, scene.Notice);
+
+        // Yes carries on, and so does a Windows that cannot say.
+        scene.Platform.ConfirmAnswers.Enqueue(true);
+        StaWindowAdminScene.ClickAndWait(window.NewKeyButton);
+        Assert.Single(scene.Platform.KeysAsked);
+        scene.Platform.SecurityKeyPresent = null;
+        StaWindowAdminScene.ClickAndWait(window.NewKeyButton);
+        Assert.Equal(2, scene.Platform.KeysAsked.Count);
+        Assert.Equal(2, scene.Platform.Confirmations.Count);
     });
 }

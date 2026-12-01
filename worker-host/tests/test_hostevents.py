@@ -62,12 +62,12 @@ VECTORS = {
         {"id": "00000000-0000-4000-8000-000000000002", "type": "copilot-auth", "at": "2026-12-01T05:01:00Z",
          "code": "device"}]), None),
     # B-98 (u64-security 31231, bus-dev 31243): a clone the host refused to run git in, `reason` a fixed category the
-    # host chose (safegit.CATEGORIES), never anything from the clone.
+    # host chose (safegit.CATEGORIES), never anything from the clone. The bytes are the bus's own (B-100, PR 195).
     "batch-clone-unsafe-config.json": (batch([
         {"id": "00000000-0000-4000-8000-000000000001", "type": "clone-unsafe-config", "at": "2026-12-01T04:01:00Z",
-         "worker": "core14", "reason": "fsmonitor"},
+         "worker": "w01", "reason": "fsmonitor"},
         {"id": "00000000-0000-4000-8000-000000000002", "type": "clone-unsafe-config", "at": "2026-12-01T05:01:00Z",
-         "worker": "busdev-bus1", "reason": "unknown"}]), None),
+         "worker": "w02", "reason": "include"}]), None),
 }
 
 

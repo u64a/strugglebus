@@ -87,7 +87,7 @@ PINNED = {
     "host-events/batch-unknown-type.json": "0635459985075b2b1347a8bde778a99f2be11f493ce5b1a47a4436e276b46bc5",
     "host-events/batch-wrong-agent.json": "7d28fc908d328aabd9b7d19c1940436dd279071a4d9ed79efc3575a8b72b3c9a",
     "host-events/expected.json": "e00d4f8903b4f02b8ed3c1215ad5b72c21a9475f79f74cf9ce5f496add4b54b7",
-    "host-events/batch-clone-unsafe-config.json": "d3933ff926990681d6a05fb13ab2611c51af17801092a53db53440b74d17a331",
+    "host-events/batch-clone-unsafe-config.json": "0f4071ff35df47c70a8ffea09caffd0f9e8ee9785f73d141751835e9b660b64b",
     "host-events/batch-copilot-signin.json": "7449977f5e5d85005849b23b174f8d72839b86cc4ea7906d2fb168ec53c3b3df",
     "host-events/batch-limits-cannot-admit.json": "fc04d1f016dc040cc28086515d53a01bb84775c7487d6f68b457300da7cf1ec1",
     "host-events/batch-command-refused.json": "012413ab19a99a168420b64f9e6900d203051c4f3f5079410252a9af737a969f",

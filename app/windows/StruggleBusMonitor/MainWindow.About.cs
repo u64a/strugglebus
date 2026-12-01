@@ -21,7 +21,7 @@ public partial class MainWindow
         try { _platform.OpenLink(link.Url); }
         catch (Exception error) when (error is System.ComponentModel.Win32Exception or InvalidOperationException)
         {
-            ShowNotice($"Windows could not open a browser. The address is {link.Url}");
+            ShowNotice(NoticeKind.Failure, $"Windows could not open a browser. The address is {link.Url}");
         }
     }
 }

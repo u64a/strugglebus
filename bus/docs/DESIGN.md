@@ -3217,6 +3217,19 @@ morning. `bus_events` keeps an event for thirty days.
   same words as the status's `copilot_auth`. Like every event field it may be
   left out; it is checked as any short code, so the bus does not hold the host
   to those three words here.
+- **`clone-unsafe-config`** (level `error`) is a worker's clone the host
+  refused before running any git in it, because its `.git/config` held a
+  setting outside the host's short allowlist, one that could make the host's
+  own git run a command. It is a sign of an attack, or of an agent steered by
+  something it read, and the security reviewer alerts on it. `worker` is the
+  worker's short name on that host (1 to 64 letters, digits, hyphens and
+  underscores). `reason` is the host's own fixed category for what it found,
+  a short code such as `include`, `filter`, `fsmonitor`, `hooks`,
+  `unparseable` or `unknown`; the bus does not list them. The key's name and
+  its value are never carried: the worker chose both. A dot, a space, an
+  equals sign or a slash does not fit a short code, so `core.fsmonitor` and
+  `core.fsmonitor=calc.exe` are both refused as a bad value. Like every event
+  field, either may be left out.
 - **Limits:** thirty days, and a most each source may hold (host 5000, update
   2000, security 5000, bus 1000), with 500 per host inside the host source's
   share. One noisy host cannot push out another's events, and hosts together

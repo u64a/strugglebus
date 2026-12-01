@@ -30,10 +30,11 @@ PINNED = {
     "batch-command-refused-no-seq.json": "a3d7674cf69d45b0233ba65125114651ae8d41b93ae5db401a7cbb15a1d218ac",
     "batch-limits-cannot-admit.json": "fc04d1f016dc040cc28086515d53a01bb84775c7487d6f68b457300da7cf1ec1",
     "batch-copilot-signin.json": "7449977f5e5d85005849b23b174f8d72839b86cc4ea7906d2fb168ec53c3b3df",
+    "batch-clone-unsafe-config.json": "0f4071ff35df47c70a8ffea09caffd0f9e8ee9785f73d141751835e9b660b64b",
 }
 #: Types and fields the bus accepts before the worker host sends them (B-82): the bus is released first.
-BUS_FIRST_TYPES = {"command-refused", "limits-cannot-admit", "github-token-stored", "copilot-auth"}
-BUS_FIRST_FIELDS = {"command_seq"}
+BUS_FIRST_TYPES = {"command-refused", "limits-cannot-admit", "github-token-stored", "copilot-auth", "clone-unsafe-config"}
+BUS_FIRST_FIELDS = {"command_seq", "worker"}
 EVENTS = "/api/hosts/events"
 LOG = "/api/mobile/admin/logs"
 FULL = "/api/mobile/admin/logs/full"
@@ -371,6 +372,110 @@ def test_the_same_copilot_event_offered_again_is_stored_once(log, once) -> None:
     assert [row["event"] for row in host_rows(full(client, secret, grant))] == [once["type"]]
 
 
+# ---- a clone refused for a setting in its git configuration -----------------------------------
+
+
+def unsafe_config(**fields) -> dict:
+    return batch(event("clone-unsafe-config", **fields))
+
+
+@pytest.mark.parametrize("fields", [
+    {"worker": "w01", "reason": "fsmonitor"},
+    {"worker": "busdev-bus3", "reason": "include"},
+    {"worker": "Worker_7", "reason": "filter"},
+    {"worker": "w" * 64, "reason": "r" * 64},
+    {"worker": "w01", "reason": "hooks"},
+    {"worker": "w01", "reason": "unparseable"},
+    {"worker": "w01", "reason": "unknown"},
+    {"worker": "w01"},
+    {"reason": "fsmonitor"},
+    {},
+])
+def test_a_refused_clone_is_accepted_with_both_fields_one_or_neither(fields) -> None:
+    assert bus_events.host_batch_refusal(unsafe_config(**fields), HOST) is None
+
+
+#: Forms neither field may take: empty, a space, a slash either way, a quote, an equals sign, a
+#: newline, a number, a boolean, a null, a list, an object.
+BAD_FORMS = ["", "a b", "a/b", "a\\b", 'a"b', "a'b", "a=b", "a\nb", "a\n", 1, 0, True, False, None, ["w01"], {"w01": 1}]
+
+
+@pytest.mark.parametrize("value", [*BAD_FORMS, "w" * 65, "w.01", "w*", "w:01"])
+def test_a_worker_that_does_not_fit_is_refused(value) -> None:
+    assert bus_events.host_batch_refusal(unsafe_config(worker=value, reason="fsmonitor"), HOST) == "bad-value"
+
+
+@pytest.mark.parametrize("value", [*BAD_FORMS, "r" * 65, "Include", "-include", "include-", "un_known"])
+def test_a_reason_that_does_not_fit_is_refused(value) -> None:
+    assert bus_events.host_batch_refusal(unsafe_config(worker="w01", reason=value), HOST) == "bad-value"
+
+
+@pytest.mark.parametrize("reason", [
+    "core.fsmonitor=calc.exe",
+    "core.fsmonitor",
+    "core.fsmonitor calc.exe",
+    "core.sshCommand=ssh -o ProxyCommand=calc",
+    "core.hooksPath=C:/Users/someone/hooks",
+    "/etc/gitconfig",
+    "C:\\Users\\someone\\.gitconfig",
+    "..\\..\\hooks",
+    "include.path=../x",
+    "fsmonitor=calc",
+    "fsmonitor calc",
+    "hooks/pre-commit",
+    "hooks\\pre-commit",
+    'filter="calc"',
+])
+def test_a_value_can_never_ride_in_on_the_reason(reason) -> None:
+    """A key and its value, a key's name, a space, a path: none fits, so none is stored."""
+    assert bus_events.host_batch_refusal(unsafe_config(worker="w01", reason=reason), HOST) == "bad-value"
+    # The host's own fixed category is what it sends, and it fits.
+    assert bus_events.host_batch_refusal(unsafe_config(worker="w01", reason="fsmonitor"), HOST) is None
+
+
+@pytest.mark.parametrize("fields", [
+    {"worker": "w01", "reason": "fsmonitor", "key": "core.fsmonitor"},
+    {"worker": "w01", "reason": "fsmonitor", "value": "calc"},
+    {"worker": "w01", "code": "fsmonitor"},
+    {"worker": "w01", "path": "core"},
+])
+def test_a_refused_clone_with_another_field_is_refused(fields) -> None:
+    assert bus_events.host_batch_refusal(unsafe_config(**fields), HOST) == "unknown-field"
+
+
+def test_the_worker_kind_does_not_loosen_the_others() -> None:
+    assert "key" not in bus_events.HOST_FIELDS
+    assert bus_events.host_batch_refusal(batch(event("stopped", reason="Worker_7")), HOST) == "bad-value"
+    assert bus_events.host_batch_refusal(batch(event("stopped", worker="w01")), HOST) == "unknown-field"
+
+
+def test_a_refused_clone_is_an_error() -> None:
+    assert bus_events.HOST_TYPES["clone-unsafe-config"] == (("worker", "reason"), "error")
+
+
+def test_two_refused_clones_in_one_batch_are_both_stored_in_order_as_errors(log) -> None:
+    client, secret, grant, key, *_ = log
+
+    assert send(client, key, contract_bytes("batch-clone-unsafe-config.json")).json() == {"stored": 2}
+
+    rows = host_rows(full(client, secret, grant))
+    assert [(row["event"], row["level"], row["detail"]) for row in reversed(rows)] == [
+        ("clone-unsafe-config", "error", "reason=fsmonitor worker=w01 at=2026-12-01T04:01:00Z"),
+        ("clone-unsafe-config", "error", "reason=include worker=w02 at=2026-12-01T05:01:00Z"),
+    ]
+
+
+def test_the_same_refused_clone_offered_again_is_stored_once(log) -> None:
+    client, secret, grant, key, _, clock, *_ = log
+    once = event("clone-unsafe-config", worker="w01", reason="fsmonitor")
+
+    assert send(client, key, batch(once)).json() == {"stored": 1}
+    clock.forward(3600)
+    assert send(client, key, batch(once)).json() == {"stored": 0}
+
+    assert [row["event"] for row in host_rows(full(client, secret, grant))] == ["clone-unsafe-config"]
+
+
 def test_an_event_that_is_not_an_object_is_refused() -> None:
     assert bus_events._host_event_fault("started") == "bad-batch"
     assert bus_events._host_event_fault({"id": "x"}) == "unknown-type"
@@ -610,6 +715,10 @@ def offer_and_poll(client, key: str, body: bytes, feed: audit_feed.AuditFeed, li
 
 
 @pytest.mark.parametrize(("name", "stored"), [
+    ("batch-clone-unsafe-config.json", [
+        ("clone-unsafe-config", "error", {"worker": "w01", "reason": "fsmonitor", "at": "2026-12-01T04:01:00Z"}),
+        ("clone-unsafe-config", "error", {"worker": "w02", "reason": "include", "at": "2026-12-01T05:01:00Z"}),
+    ]),
     ("batch-copilot-signin.json", [
         ("github-token-stored", "info", {"at": "2026-12-01T04:01:00Z"}),
         ("copilot-auth", "info", {"code": "device", "at": "2026-12-01T05:01:00Z"}),

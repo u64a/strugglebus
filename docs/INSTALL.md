@@ -60,9 +60,18 @@ itself.
 
 In the app, **Admin > Security**. Do this once for each key you own, spares included.
 
-- **A new key:** plug it in, give it a short name, and press **Set up a new hardware key**. Enter the key's PIN and
-  touch it when Windows asks. Windows' prompt may open behind the app. Write down or photograph the fingerprint
-  the app shows.
+- **A new key:** plug it in, give it a short name, and press **Set up a new hardware key**. A console window opens
+  (it may open behind the app): that is Windows' own `ssh-keygen`. Enter the key's PIN when Windows asks, and touch
+  the key when it flashes; Windows gives up after a short while if nothing happens. Write down or photograph the
+  fingerprint the app shows.
+
+  **If the console asks "Overwrite key in token (y/n)?":** some versions of Windows' OpenSSH ask this even when the
+  key holds nothing by that name. Answer `y` only if this security key has no signing key of that name that any
+  site still trusts; on a key where the clash is real, `y` destroys a key your hosts trust. If you are not sure,
+  answer `n` and choose another name. The app never answers for you.
+
+  If no key was made, the app says why in one sentence, and **Settings > Logs** shows the attempt with the tool's
+  version and exit code, which is what to send with a bug report.
 - **A key already set up on this PC:** press **Add this key** beside it.
 - **A key set up on another PC:** choose its `.pub` file.
 

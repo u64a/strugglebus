@@ -42,6 +42,7 @@ public partial class MainWindow
         ShowSigners();
         ShowSigningKey();
         ShowFoundKeys();
+        NewKeySteps.Text = NewKeyLogic.Steps;
         HostRemotes.Text = AddHostLogic.AddressText(_settings.HostRemotes);
         HostFleetGit.IsChecked = _settings.HostFleetSource == "git";
         HostFleetEither.IsChecked = _settings.HostFleetSource == "either";

@@ -1,3 +1,4 @@
+using System.IO;
 using System.Windows;
 
 namespace StruggleBusMonitor;
@@ -60,6 +61,9 @@ public partial class MainWindow
         if (NewKeyLogic.NameProblem(name) is { } problem) throw new InvalidOperationException(problem);
         if (_platform.HardwareSigningTool is not { } tool) throw new InvalidOperationException(NewKeyLogic.NoTool);
 
+        NewKeyText.Text = string.Empty;
+        if (await _platform.SecurityKeyPluggedInAsync() == false && !_platform.Confirm(this, NewKeyLogic.NoKeyFound, NewKeyLogic.Caption)) return;
+
         var publicFile = await MakeKeyAsync(tool, name);
         NewKeyName.Clear();
         try
@@ -72,22 +76,34 @@ public partial class MainWindow
         }
     }
 
-    /// <summary>Asks the tool for the key while the screen says what Windows is waiting for.</summary>
+    /// <summary>
+    /// Starts the tool in its own console and waits while the page says what it is waiting for,
+    /// then writes to Logs how it ended and says so in one sentence. The app only waits: the
+    /// owner answers everything the tool asks, in the console.
+    /// </summary>
     private async Task<string> MakeKeyAsync(string tool, string name)
     {
-        NewKeyText.Text = NewKeyLogic.TouchText;
+        NoteConnection(NewKeyLogic.Started(DateTimeOffset.Now, name, tool, _platform.ToolVersion(tool)));
+        NewKeyText.Text = NewKeyLogic.WaitText;
+        NewKeyResult result;
         try
         {
-            return await _platform.CreateHardwareKeyAsync(tool, name);
+            result = await _platform.CreateHardwareKeyAsync(tool, name);
         }
-        catch (SshSigningException refused)
+        catch
         {
-            throw new InvalidOperationException(NewKeyLogic.Failed(refused.Message));
+            NoteConnection(NewKeyLogic.Broke(DateTimeOffset.Now, name));
+            throw;
         }
         finally
         {
             NewKeyText.Text = string.Empty;
         }
+
+        NoteConnection(NewKeyLogic.Ended(DateTimeOffset.Now, name, result));
+        if (result.Outcome != NewKeyOutcome.Made) throw new InvalidOperationException(NewKeyLogic.Sentence(result));
+        NewKeyText.Text = NewKeyLogic.Made(name, NewKeyLogic.FingerprintOf(await File.ReadAllTextAsync(result.PublicFile)));
+        return result.PublicFile;
     }
 
     internal async void RestoreKey_Click(object sender, RoutedEventArgs e) => await RunBusy(RestoreKeysAsync, sender);

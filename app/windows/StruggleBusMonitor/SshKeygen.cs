@@ -86,22 +86,74 @@ internal static class SshKeygen
     }
 
     /// <summary>
-    /// Makes a new signing key on the security key that is plugged in, and returns the path of
-    /// its public file. Windows asks for the PIN and a touch. Nothing is ever overwritten: a name
-    /// already in the folder is refused before the tool is started, and the tool, given no
-    /// input, answers its own overwrite question with no. Throws <see cref="SshSigningException"/>
-    /// with what the tool said when no key was made. See <see cref="NewKeyLogic.Arguments"/>.
+    /// Makes a new signing key on the security key that is plugged in, in a console window of its
+    /// own that the owner sees and types into: Windows asks for the PIN and a touch, and any
+    /// question the tool asks is answered there, by the owner. The app starts it through the
+    /// shell, which gives it no way to write to the tool's input, and only waits for it to exit.
+    /// Not elevated: making a key goes through Windows' own security-key service, which any user
+    /// may use, so the files are the owner's. A name already in the folder is refused before the
+    /// tool is started. See <see cref="NewKeyLogic.Arguments"/> and <see cref="NewKeyLogic.OutcomeOf"/>.
     /// </summary>
-    public static Task<string> CreateKeyAsync(string tool, string folder, string name, TimeSpan patience) =>
-        CreateKeyAsync(folder, name, arguments => RunToEndAsync(tool, arguments, patience));
+    public static Task<NewKeyResult> CreateKeyAsync(string tool, string folder, string name) =>
+        CreateKeyAsync(folder, name, arguments => RunInConsoleAsync(ConsoleStart(tool, arguments)));
 
-    internal static async Task<string> CreateKeyAsync(string folder, string name, Func<string[], Task<(int Exit, string Said)>> run)
+    internal static async Task<NewKeyResult> CreateKeyAsync(string folder, string name, Func<string[], Task<int?>> run)
     {
-        var keyFile = UnusedKeyFile(folder, name);
+        if (NewKeyLogic.NameProblem(name) is { } problem) throw new InvalidOperationException(problem);
+        var keyFile = Path.Combine(folder, NewKeyLogic.FileName(name));
+        if (BothOrEither(keyFile, both: false)) return new(NewKeyOutcome.NameTaken, null, keyFile);
         Directory.CreateDirectory(folder);
-        var (exit, said) = await run(NewKeyLogic.Arguments(name, keyFile));
-        var publicFile = keyFile + ".pub";
-        return exit == 0 && File.Exists(publicFile) ? publicFile : throw new SshSigningException(said);
+        var exit = await run(NewKeyLogic.Arguments(name, keyFile));
+        return new(NewKeyLogic.OutcomeOf(exit, BothOrEither(keyFile, both: true), IsThisAppsKey(keyFile + ".pub")), exit, keyFile);
+    }
+
+    /// <summary>Whether the key file and its public file are both there, or either of them.</summary>
+    private static bool BothOrEither(string keyFile, bool both) =>
+        both ? File.Exists(keyFile) && File.Exists(keyFile + ".pub") : File.Exists(keyFile) || File.Exists(keyFile + ".pub");
+
+    /// <summary>A hardware key's public file, made for this app's application.</summary>
+    private static bool IsThisAppsKey(string publicFile) =>
+        HardwareLineOrNull(publicFile) is not null && RestoreKeyLogic.ApplicationOf(File.ReadAllText(publicFile)) == NewKeyLogic.Application;
+
+    /// <summary>
+    /// How the tool is started to make a key: by full path, through the shell, so Windows gives it
+    /// a console window of its own. Through the shell nothing can be redirected, so the app holds
+    /// no handle on the tool's input or output. No verb: it is not elevated.
+    /// </summary>
+    internal static ProcessStartInfo ConsoleStart(string tool, IEnumerable<string> arguments)
+    {
+        var start = new ProcessStartInfo(tool) { UseShellExecute = true, WindowStyle = ProcessWindowStyle.Normal };
+        foreach (var argument in arguments) start.ArgumentList.Add(argument);
+        return start;
+    }
+
+    /// <summary>Starts the process and waits for the owner to finish with it. Null when Windows could not start it.</summary>
+    internal static async Task<int?> RunInConsoleAsync(ProcessStartInfo start)
+    {
+        Process? process;
+        try
+        {
+            process = Process.Start(start);
+        }
+        catch (Win32Exception)
+        {
+            return null;
+        }
+
+        if (process is null) return null;
+        using (process)
+        {
+            await process.WaitForExitAsync();
+            return process.ExitCode;
+        }
+    }
+
+    /// <summary>The tool's version as its file says, for the Logs; the tool is not run to ask.</summary>
+    public static string VersionOf(string tool)
+    {
+        if (!File.Exists(tool)) return NewKeyLogic.VersionText(null, null);
+        var info = FileVersionInfo.GetVersionInfo(tool);
+        return NewKeyLogic.VersionText(info.ProductVersion, info.FileVersion);
     }
 
     /// <summary>
@@ -362,15 +414,6 @@ internal static class SshKeygen
         {
             return null;
         }
-    }
-
-    /// <summary>Where the new key's file will go. Throws, in words, for a name that cannot be used or is already taken.</summary>
-    private static string UnusedKeyFile(string folder, string name)
-    {
-        if (NewKeyLogic.NameProblem(name) is { } problem) throw new InvalidOperationException(problem);
-        var keyFile = Path.Combine(folder, NewKeyLogic.FileName(name));
-        var taken = File.Exists(keyFile) || File.Exists(keyFile + ".pub");
-        return taken ? throw new InvalidOperationException(NewKeyLogic.Exists(Path.GetFileName(keyFile))) : keyFile;
     }
 
     /// <summary>

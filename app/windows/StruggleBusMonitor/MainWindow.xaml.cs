@@ -23,7 +23,6 @@ public partial class MainWindow : Window
     private readonly ConnectionLog _connectionLog = ConnectionLog.Load();
     private readonly ConnectionTracker _tracker = new();
     private readonly bool _ready;
-    private Action? _noticeAction;
     private bool _isFrozen;
     private bool _shutdownStarted;
     private bool _shutdownComplete;
@@ -57,7 +56,7 @@ public partial class MainWindow : Window
         SourceInitialized += (_, _) => ApplyTitleBarTheme();
         SystemEvents.UserPreferenceChanged += OnWindowsPreferenceChanged;
 
-        if (_api.StartupWarning is { } warning) ShowNotice(warning);
+        if (_api.StartupWarning is { } warning) ShowNotice(NoticeKind.Failure, warning);
         if (_api.Session is { } session)
         {
             ShowWorkspace(session);
@@ -114,7 +113,7 @@ public partial class MainWindow : Window
                 ShowRevoked(BusErrors.CredentialInactive);
                 return false;
             default:
-                ShowNotice(error.Message);
+                ShowNotice(NoticeKind.Failure, error.Message);
                 return false;
         }
     }
@@ -271,30 +270,6 @@ public partial class MainWindow : Window
             SetConnectionState("RECONNECTING", detail, "Warn");
         }).Task;
 
-    private void ShowNotice(string message, string? actionLabel = null, Action? action = null)
-    {
-        NoticeText.Text = message;
-        _noticeAction = action;
-        NoticeActionButton.Content = actionLabel;
-        NoticeActionButton.Visibility = VisibleWhen(action is not null);
-        NoticeBar.Visibility = Visibility.Visible;
-    }
-
-    private void HideNotice()
-    {
-        NoticeBar.Visibility = Visibility.Collapsed;
-        _noticeAction = null;
-    }
-
-    internal void NoticeDismiss_Click(object sender, RoutedEventArgs e) => HideNotice();
-
-    private void NoticeAction_Click(object sender, RoutedEventArgs e)
-    {
-        var action = _noticeAction;
-        HideNotice();
-        action?.Invoke();
-    }
-
     /// <summary>
     /// Runs an operation, keeps the button that started it disabled so it cannot be fired twice, and
     /// reports a failure in the notice bar instead of a blocking dialog.
@@ -305,7 +280,7 @@ public partial class MainWindow : Window
         if (button is { IsEnabled: false }) return;
         SetEnabled(button, false);
         try { await operation(); }
-        catch (Exception error) { ShowNotice(WindowLogic.FailureText(error)); }
+        catch (Exception error) { ShowNotice(NoticeKind.Failure, WindowLogic.FailureText(error)); }
         finally { SetEnabled(button, true); }
     }
 
@@ -328,7 +303,7 @@ public partial class MainWindow : Window
     private void CopyToClipboard(string text)
     {
         try { _platform.SetClipboardText(text); }
-        catch (COMException) { ShowNotice("The clipboard is busy. Try copying again."); }
+        catch (COMException) { ShowNotice(NoticeKind.Failure, "The clipboard is busy. Try copying again."); }
     }
 
     internal void FlashTaskbar()

@@ -2,6 +2,36 @@ using System.Text.RegularExpressions;
 
 namespace StruggleBusMonitor;
 
+/// <summary>What one attempt to set up a key came to.</summary>
+internal enum NewKeyOutcome
+{
+    /// <summary>The key was made: both files are there and the public one is this app's kind.</summary>
+    Made,
+
+    /// <summary>A file of that name is already in .ssh; ssh-keygen was not started.</summary>
+    NameTaken,
+
+    /// <summary>Windows could not start ssh-keygen.</summary>
+    NotStarted,
+
+    /// <summary>The console was closed, or ssh-keygen stopped with Ctrl+C.</summary>
+    Closed,
+
+    /// <summary>ssh-keygen ended with an error, the answer n to its overwrite question included.</summary>
+    Failed,
+
+    /// <summary>ssh-keygen said it succeeded, but its public file is not a hardware key made for this app.</summary>
+    WrongKind
+}
+
+/// <summary>One attempt: its outcome, ssh-keygen's exit code (null when it was never started) and the key file it was asked for.</summary>
+internal sealed record NewKeyResult(NewKeyOutcome Outcome, int? ExitCode, string KeyFile)
+{
+    public string PublicFile => KeyFile + ".pub";
+
+    public string FileName => System.IO.Path.GetFileName(KeyFile);
+}
+
 /// <summary>
 /// Setting up a new signing key on a hardware security key, from the app. The key is made by
 /// Windows' own ssh-keygen; the private half never leaves the security key, and the app never
@@ -21,8 +51,34 @@ internal static partial class NewKeyLogic
     public const string NoTool =
         "This PC has no ssh-keygen signed by Microsoft that can talk to a hardware key. Install the Windows OpenSSH Client (Settings, System, Optional features), then try again.";
 
-    public const string TouchText =
-        "Windows is asking for the security key now: enter its PIN and touch it when it flashes. If no prompt appears, look behind this window.";
+    /// <summary>What happens when the button is pressed, shown on the page before anything starts.</summary>
+    public const string Steps =
+        "Plug the YubiKey in, give the key a short name, and press the button. Then:\n" +
+        "1. A console window (a black window) opens: Windows' own ssh-keygen, which makes the key.\n" +
+        "2. Windows asks for the security key's PIN. Type it where Windows asks; the app never sees it.\n" +
+        "3. Touch the key when it flashes.\n" +
+        "4. If the console asks \"Overwrite key in token (y/n)?\": some versions of Windows' OpenSSH ask this even when the key holds nothing by that name. " +
+        "Answer y only if this security key has no signing key of that name that any site still trusts. If you are not sure, answer n and choose another name.\n" +
+        "The secret half is made on the YubiKey and never leaves it.";
+
+    /// <summary>Shown while the console is open. Windows decides how long it waits, so no countdown is shown.</summary>
+    public const string WaitText =
+        "Waiting for the console window: enter the PIN there and touch the key. If you cannot see it, look behind this window. " +
+        "Windows gives up after a short while if nothing happens; then press the button again.";
+
+    public const string Caption = "Set up a new hardware key";
+
+    /// <summary>Asked when Windows lists no security key plugged in. Windows may still find one the check cannot see, so the owner may carry on.</summary>
+    public const string NoKeyFound =
+        "No security key was found plugged into this PC.\n\nPlug the YubiKey in now, then choose Yes to carry on. Choose No to stop; nothing has been started.";
+
+    /// <summary>The console was closed, or ssh-keygen was stopped with Ctrl+C: Windows ends it with this code.</summary>
+    public const int ConsoleClosed = unchecked((int)0xC000013A);
+
+    public const string Closed = "No key was made: the console was closed or the answer was no.";
+
+    public const string NotStarted =
+        "No key was made: ssh-keygen could not be started. Check that the Windows OpenSSH Client is installed (Settings, System, Optional features), then try again.";
 
     [GeneratedRegex(@"\A[A-Za-z0-9][A-Za-z0-9-]{0,23}\z")]
     private static partial Regex Name();
@@ -59,9 +115,95 @@ internal static partial class NewKeyLogic
     public static string Exists(string fileName) =>
         $"A key file named {fileName} is already in your .ssh folder, and the app never overwrites a key. Choose another name; if that file is the key you mean, add it from the list instead.";
 
-    public static string Failed(string toolSaid) =>
-        "No key was made. " + (toolSaid.Length == 0 ? "ssh-keygen stopped without saying why." : "ssh-keygen said: " + toolSaid) +
-        "\n\nThe usual causes: the prompt was cancelled or timed out, the security key has no PIN yet (set one in Windows Settings, Accounts, Sign-in options, Security key), or the key already holds one with this name.";
+    /// <summary>ssh-keygen ended with an error. The app does not read the console, so it points there.</summary>
+    public static string Failed(int? exitCode) =>
+        $"No key was made. The console showed why (ssh-keygen stopped with code {Code(exitCode)}); the usual causes are: the PIN prompt was cancelled or timed out, " +
+        "the PIN was wrong, the security key has no PIN yet (set one in Windows Settings, Accounts, Sign-in options, Security key), " +
+        "or the console asked \"Overwrite key in token (y/n)?\" and the answer was n.";
+
+    public static string WrongKind(string fileName) =>
+        $"No key was added: ssh-keygen finished, but {fileName}.pub in your .ssh folder is not a hardware key made for this app, so the app did not use it.";
+
+    public static string Made(string name, string fingerprint) => $"The key {name} was made. Fingerprint: {fingerprint}";
+
+    /// <summary>
+    /// What one run of ssh-keygen came to, from its exit code and what is on disk. A key counts as
+    /// made only when the tool said so, both files are there and the public one is this app's kind.
+    /// The answer n to the overwrite question ends the tool like any other error, so it cannot be
+    /// told apart from one.
+    /// </summary>
+    public static NewKeyOutcome OutcomeOf(int? exitCode, bool bothFiles, bool expectedKind) => exitCode switch
+    {
+        null => NewKeyOutcome.NotStarted,
+        ConsoleClosed => NewKeyOutcome.Closed,
+        0 => Finished(bothFiles, expectedKind),
+        _ => NewKeyOutcome.Failed
+    };
+
+    /// <summary>ssh-keygen said it succeeded: what it left decides.</summary>
+    private static NewKeyOutcome Finished(bool bothFiles, bool expectedKind) =>
+        !bothFiles ? NewKeyOutcome.Failed : expectedKind ? NewKeyOutcome.Made : NewKeyOutcome.WrongKind;
+
+    /// <summary>The one sentence for a run that made no key.</summary>
+    public static string Sentence(NewKeyResult result) => result.Outcome switch
+    {
+        NewKeyOutcome.NameTaken => Exists(result.FileName),
+        NewKeyOutcome.NotStarted => NotStarted,
+        NewKeyOutcome.Closed => Closed,
+        NewKeyOutcome.WrongKind => WrongKind(result.FileName),
+        _ => Failed(result.ExitCode)
+    };
+
+    /// <summary>The Logs line written before anything starts. The name is not a secret; the PIN never reaches the app.</summary>
+    public static ConnectionEvent Started(DateTimeOffset at, string name, string tool, string version) =>
+        new(at, "Ok", $"Key setup started for \"{name}\": {tool}, version {version}.");
+
+    /// <summary>The Logs line for how it ended: the exit code and the outcome, never what the console showed.</summary>
+    public static ConnectionEvent Ended(DateTimeOffset at, string name, NewKeyResult result) =>
+        new(at, Tone(result.Outcome), $"Key setup for \"{name}\" ended, exit code {Code(result.ExitCode)}: {LogWords(result.Outcome)}.");
+
+    /// <summary>The Logs line when something other than ssh-keygen stopped the setup.</summary>
+    public static ConnectionEvent Broke(DateTimeOffset at, string name) =>
+        new(at, "Bad", $"Key setup for \"{name}\" stopped with an error in the app; the notice said why.");
+
+    private static string LogWords(NewKeyOutcome outcome) => outcome switch
+    {
+        NewKeyOutcome.Made => "the key was made",
+        NewKeyOutcome.NameTaken => "refused before ssh-keygen was started, a key file of that name is already in .ssh",
+        NewKeyOutcome.NotStarted => "ssh-keygen could not be started",
+        NewKeyOutcome.Closed => "the console was closed or the answer was no",
+        NewKeyOutcome.WrongKind => "ssh-keygen finished, but its file is not a hardware key made for this app",
+        _ => "ssh-keygen ended with an error"
+    };
+
+    private static string Tone(NewKeyOutcome outcome) => outcome switch
+    {
+        NewKeyOutcome.Made => "Ok",
+        NewKeyOutcome.NameTaken or NewKeyOutcome.Closed => "Warn",
+        _ => "Bad"
+    };
+
+    /// <summary>An exit code as Windows shows it: small ones in decimal, Windows' own status codes in hex.</summary>
+    public static string Code(int? exitCode) => exitCode switch
+    {
+        null => "none",
+        < 0 => $"0x{exitCode:X8}",
+        _ => exitCode.Value.ToString(System.Globalization.CultureInfo.InvariantCulture)
+    };
+
+    /// <summary>The tool's version as its file says, for the Logs.</summary>
+    public static string VersionText(string? product, string? file) =>
+        (string.IsNullOrWhiteSpace(product), string.IsNullOrWhiteSpace(file)) switch
+        {
+            (false, false) => $"{product} ({file})",
+            (false, true) => product!,
+            (true, false) => file!,
+            _ => "unknown"
+        };
+
+    /// <summary>The fingerprint of a hardware key's public file, as the list of signers shows it.</summary>
+    public static string FingerprintOf(string publicFileText) =>
+        FleetPublishLogic.Signers(SiteSignersLogic.LineFor(publicFileText))[0].Fingerprint;
 
     /// <summary>
     /// The question for a key the app has just made. There is nothing to compare a new key's

@@ -50,6 +50,7 @@ internal sealed class StaWindowAdminPlatform : IWindowPlatform
 
     public bool WindowsPrefersLight() => PrefersLight;
     public Rect VirtualScreen => Screen;
+    public bool ShowsAnimations { get; set; } = true;
 
     public bool Confirm(Window owner, string message, string caption)
     {
@@ -89,15 +90,29 @@ internal sealed class StaWindowAdminPlatform : IWindowPlatform
         return Task.FromResult(HardwareKey!(document));
     }
 
-    /// <summary>What "making a key" does: given the name, the new public file's path. Null means the tool made none.</summary>
+    /// <summary>What "making a key" does: given the name, the new public file's path. Null means the run ends as <see cref="NewKeyRun"/> says.</summary>
     public Func<string, string>? NewKey { get; set; }
+
+    /// <summary>What comes of a run when <see cref="NewKey"/> is null: by default, ssh-keygen ended with an error.</summary>
+    public Func<string, NewKeyResult> NewKeyRun { get; set; } = name => new(NewKeyOutcome.Failed, 255, @"C:\u\.ssh\" + NewKeyLogic.FileName(name));
+
+    /// <summary>When set, making a key throws this, as something other than ssh-keygen going wrong.</summary>
+    public Exception? NewKeyFailure { get; set; }
     public List<(string Tool, string Name)> KeysAsked { get; } = [];
 
-    public Task<string> CreateHardwareKeyAsync(string tool, string name)
+    public Task<NewKeyResult> CreateHardwareKeyAsync(string tool, string name)
     {
         KeysAsked.Add((tool, name));
-        return NewKey is null ? Task.FromException<string>(new SshSigningException("Key enrollment failed: invalid format")) : Task.FromResult(NewKey(name));
+        if (NewKeyFailure is not null) return Task.FromException<NewKeyResult>(NewKeyFailure);
+        return Task.FromResult(NewKey is null ? NewKeyRun(name) : new NewKeyResult(NewKeyOutcome.Made, 0, NewKey(name)[..^".pub".Length]));
     }
+
+    public string ToolVersion(string tool) => "OpenSSH_9.5p2 for Windows (9.5.6.4)";
+
+    /// <summary>What Windows says about a plugged-in security key: by default, that one is.</summary>
+    public bool? SecurityKeyPresent { get; set; } = true;
+
+    public Task<bool?> SecurityKeyPluggedInAsync() => Task.FromResult(SecurityKeyPresent);
 
     /// <summary>What "reading keys back" does: what became of each key. Null means it fails as <see cref="RestoreFailure"/>.</summary>
     public Func<IReadOnlyList<RestoredKey>>? Restore { get; set; }
