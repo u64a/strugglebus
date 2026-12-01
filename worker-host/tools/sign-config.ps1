@@ -1,7 +1,7 @@
 <#
 .SYNOPSIS
-  Signs a fleet.toml / baseline.toml / release.toml change with your YubiKey and merges it (docs/signing-keys.md
-  section 6; releases: docs/design.md section 10a).
+  Signs a fleet.toml / baseline.toml / release.toml change with your YubiKey and pushes the signature; with -Merge it
+  also merges it (docs/signing-keys.md section 6; releases: docs/design.md section 10a).
 
 .DESCRIPTION
   Run on a signing PC (signing-keys.md section 5), from a clone of this repository, in PowerShell 7.
@@ -14,8 +14,9 @@
        ssh-keygen -Y sign. The YubiKey asks for its PIN and blinks: touch it.
     5. Verifies the signature against keys/allowed_signers from main, as a host would.
     6. Commits the .sig to the PR branch and pushes it (a push fails if the branch moved meanwhile).
-    7. Waits for the checks, then squash-merges.
-    8. Fetches main and verifies the merged file and signature once more, then prints the commit.
+    7. Stops there by default: the PR is signed and NOT merged, so a release can wait for its gate (bus first, a test
+       host, a window) and whoever holds that gate merges it. With -Merge: waits for the checks, then squash-merges.
+    8. (-Merge only) Fetches main and verifies the merged file and signature once more, then prints the commit.
        Hosts pick up fleet.toml within fleet_refresh_minutes (15); `wh fleet status --refresh` on a
        host does it at once.
     9. For a release.toml: creates the GitHub Release v<version> at the released commit (for people to
@@ -45,8 +46,11 @@
 .PARAMETER KeyFile
   The key handle file read back off the YubiKey (signing-keys.md 5.2). Default: ~\.ssh\id_ed25519_sk_strugglebus,
   else the one id_ed25519_sk_rk_strugglebus-signing_* file in ~\.ssh.
+.PARAMETER Merge
+  After signing, wait for the checks and squash-merge (the old default). Without it the PR is signed and left open:
+  serials 23 to 25 merged themselves before their gate on 1 Dec 2026 (strugglebus-work 31567, Chris 31583).
 .PARAMETER NoMerge
-  Sign and push the signature, but leave the merge to you.
+  Accepted so earlier commands still work; it changes nothing now that not merging is the default.
 .PARAMETER Path
   The host's folder in a shared repository (e.g. worker-host). Default: the repository's top level.
 .PARAMETER FirstSerial
@@ -70,6 +74,7 @@ param(
     [int]$Pr = 0,
     [switch]$Test,
     [string]$KeyFile = '',
+    [switch]$Merge,
     [switch]$NoMerge,
     [string]$Path = '',
     [int]$FirstSerial = 0,
@@ -79,6 +84,7 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+if ($Merge -and $NoMerge) { throw '-Merge and -NoMerge contradict each other: give one (not merging is the default)' }
 
 $Signed = [ordered]@{ 'fleet.toml' = 'strugglebus-fleet'; 'baseline.toml' = 'strugglebus-baseline'; 'release.toml' = 'strugglebus-release' }
 
@@ -352,7 +358,11 @@ try {
         Invoke-Native 'git' @('worktree', 'remove', '--force', $tree) | Out-Null
     }
 
-    if ($NoMerge) { Say "not merged (-NoMerge): merge PR #$Pr when its checks pass"; return }
+    if (-not $Merge) {
+        # The default (Chris, 31583): signed, pushed, and left open for whoever holds its gate to merge.
+        Say "signed and pushed; NOT merged. Merge PR #$Pr when its gate allows (or run this again with -Merge)."
+        return
+    }
     Say 'waiting for the checks'
     Start-Sleep -Seconds 10
     gh pr checks $Pr --watch --fail-fast | Out-Host

@@ -121,7 +121,7 @@ def test_no_script_variable_is_a_parameter_under_another_case():
     text = SCRIPT.read_text(encoding="utf-8")
     block = re.search(r"(?ms)^param\((.*?)^\)", text)
     params = {p.lower() for p in re.findall(r"\]\$(\w+)", block.group(1))}
-    assert {"pr", "test", "keyfile", "nomerge", "path", "firstserial", "signers"} <= params
+    assert {"pr", "test", "keyfile", "merge", "nomerge", "path", "firstserial", "signers"} <= params
     assigned = [m.group(1) for m in re.finditer(r"\$(\w+)\s*=(?!=)", text[block.end():]) if m.group(1).lower() in params]
     assert assigned == []
 
@@ -212,3 +212,19 @@ def test_file_mode_refuses_a_signature_without_touch_and_pin_and_writes_nothing(
     out = r.stdout + r.stderr
     assert r.returncode != 0 and 'Good "strugglebus-fleet" signature for chris' in out
     assert "not 0x05" in out and not (tmp_path / "fleet.toml.sig").exists()
+
+
+def test_not_merging_is_the_default_and_the_merge_runs_only_under_merge():
+    """Chris, 31583: sign and push only, unless -Merge. Serials 23 to 25 merged themselves before their gate while
+    merging was the default (31567). The merge and everything after it sit behind the one -Merge check."""
+    text = SCRIPT.read_text(encoding="utf-8")
+    guard = text.index("if (-not $Merge) {")
+    assert guard < text.index("gh pr merge $Pr") and guard < text.index("gh pr checks $Pr --watch")
+    assert guard < text.index("gh release create")
+    assert "return" in text[guard:text.index("gh pr checks $Pr --watch")]
+
+
+def test_merge_and_nomerge_together_are_refused_before_anything_runs(tmp_path):
+    r = subprocess.run([PWSH, "-NoProfile", "-NonInteractive", "-File", str(SCRIPT), "-Pr", "1", "-Merge", "-NoMerge"],
+                       cwd=tmp_path, capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL)
+    assert r.returncode != 0 and "contradict" in (r.stdout + r.stderr)

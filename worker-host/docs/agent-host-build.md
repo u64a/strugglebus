@@ -92,7 +92,7 @@ Tools, the worker drive layout and the host itself are installed in every profil
 6. `setup.ps1 -Only 90-selfcheck`: every step's check again, plus the sign-ins. If this host is not yet in
    `fleet.toml` (or its agent_id changed in a rebuild) it opens a PR adding or updating its entry. It posts
    `host=<name> state=ready` on `worker-hosts`.
-7. The owner signs and merges that PR with one command (section 7.2). Within 15 minutes every host counts the new
+7. The owner signs that PR with one command, adding `-Merge` to merge it at once (section 7.2). Within 15 minutes every host counts the new
    host's claims. There is no step on the coordinator side: any coordinator in `fleet.toml` can task it.
 
 ## 4. Repository layout for this work
@@ -729,7 +729,7 @@ The host updates its own code from releases the owner signs, in the same nightly
 
 - A release is `release.toml` (+ `release.toml.sig`, namespace `strugglebus-release`) on the fleet repository's
   `main`, signed with the same pinned keys as `fleet.toml`. It names a commit and a sha256 over the installed files
-  at that commit. `tools/make-release.py` writes it; `tools/sign-config.ps1` signs and merges it.
+  at that commit. `tools/make-release.py` writes it; `tools/sign-config.ps1` signs it (and merges it with `-Merge`).
 - The host reads it from the mirror it keeps for `fleet.toml`, checks the signature and the file hash, and runs
   nothing before that check.
 - Times come from `config.toml` `[update]`:
@@ -803,7 +803,7 @@ while the user is signed in, and keeps running if they disconnect without signin
 - **Existing dedicated boxes:** `setup.ps1 -WhatIf` first, then a step at a time, starting with
   `-Only 30-security`. Check that RDP still works from another machine before the rest runs.
 - **Acceptance on a fresh VM from the USB image:**
-  - the VM posts `state=ready` and opens its `fleet.toml` PR. The owner signs and merges it with `sign-config.ps1`;
+  - the VM posts `state=ready` and opens its `fleet.toml` PR. The owner signs it with `sign-config.ps1 -Merge`;
   - an unsigned or wrongly signed `fleet.toml` on a test branch is rejected (`fleet-unsigned`);
   - after the merge, the VM claims smoke tasks that open a PR in a scratch repository in each organisation and git
     server the site uses, with each engine (GHCP and Claude Code) and each GitHub account;
