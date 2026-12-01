@@ -61,6 +61,13 @@ VECTORS = {
         {"id": "00000000-0000-4000-8000-000000000001", "type": "github-token-stored", "at": "2026-12-01T04:01:00Z"},
         {"id": "00000000-0000-4000-8000-000000000002", "type": "copilot-auth", "at": "2026-12-01T05:01:00Z",
          "code": "device"}]), None),
+    # B-98 (u64-security 31231, bus-dev 31243): a clone the host refused to run git in, `reason` a fixed category the
+    # host chose (safegit.CATEGORIES), never anything from the clone. The bytes are the bus's own (B-100, PR 195).
+    "batch-clone-unsafe-config.json": (batch([
+        {"id": "00000000-0000-4000-8000-000000000001", "type": "clone-unsafe-config", "at": "2026-12-01T04:01:00Z",
+         "worker": "w01", "reason": "fsmonitor"},
+        {"id": "00000000-0000-4000-8000-000000000002", "type": "clone-unsafe-config", "at": "2026-12-01T05:01:00Z",
+         "worker": "w02", "reason": "include"}]), None),
 }
 
 
@@ -96,7 +103,8 @@ def test_every_type_and_field_is_in_the_fixed_lists():
     # 22 agreed in 1b, plus section 4a's 4 device-code sign-in types and claude-token-stored, plus the machine's
     # engine updater's tool-updated and tool-update-failed (#humans 29444), plus command-refused (#humans 30190), plus limits-cannot-admit (#humans-work 30385), plus github-token-stored and
     # copilot-auth (B-94, bus-dev 30797).
-    assert len(hostevents.TYPES) == 33
+    # ... plus clone-unsafe-config (B-98, u64-security 31231).
+    assert len(hostevents.TYPES) == 34
     assert all(f in hostevents.FIELDS for fields in hostevents.TYPES.values() for f in fields)
 
 
@@ -237,6 +245,17 @@ def test_a_command_for_another_host_is_no_event():
                                        (0, False), (-1, False), (2 ** 53, False), ("30068", False), (True, False)])
 def test_a_command_seq_is_a_bus_seq_with_no_small_cap(value, ok):
     assert hostevents.value_ok("command_seq", value) is ok
+
+
+def test_clone_unsafe_config_carries_the_worker_and_a_category_never_the_key():
+    """B-98 (bus-dev 31243, prox-manager 31240): the host's log line also names the exact key, which is the worker's
+    own text; the event takes only `worker` and `reason`, so the key never reaches the bus or the SIEM."""
+    event = hostevents.Tap(hostevents.Queue.__new__(hostevents.Queue))._event(
+        "clone-unsafe-config", {"worker": "core14", "reason": "unknown", "key": "evil.key"})
+    assert set(event) == {"id", "type", "at", "worker", "reason"}
+    assert event["type"] == "clone-unsafe-config" and event["worker"] == "core14" and event["reason"] == "unknown"
+    assert "evil" not in json.dumps(event)
+    assert "clone-unsafe-config" in hostevents.SECURITY
 
 
 def test_a_seq_beyond_the_bound_still_sends_the_refusal_never_drops_it():

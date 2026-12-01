@@ -287,3 +287,15 @@ def test_with_a_token_stored_a_copilot_success_proves_nothing_about_its_own_sign
     finally:
         for name in githubsignin.github_env("x", "x"):
             os.environ.pop(name, None)
+
+
+def test_a_freshly_started_host_runs_the_daily_check_without_error(host, monkeypatch):
+    """Serial 23 shipped without a starting value: every loop logged github-token-error (AttributeError,
+    github_expiry_checked), about once a second, on every host. The tests above had set it by hand."""
+    h, lines = host
+    assert "github_expiry_checked" not in vars(h)            # nothing set by hand: the class default
+    monkeypatch.setattr(githubsignin, "fetch_expiry", lambda tok: pytest.fail("no token, no call"))
+    h.github_token_tick(1_000_000.0)
+    assert h.github_expiry_checked == 1_000_000.0
+    h.github_token_tick(1_000_000.0 + 60)                    # the next loop: nothing, until a day has passed
+    assert h.github_expiry_checked == 1_000_000.0

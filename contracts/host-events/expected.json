@@ -40,6 +40,10 @@
   "batch-copilot-signin.json": {
    "status": 201,
    "reason": null
+  },
+  "batch-clone-unsafe-config.json": {
+   "status": 201,
+   "reason": null
   }
  }
 }

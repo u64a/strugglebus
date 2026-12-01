@@ -30,6 +30,7 @@ from . import signin as signin_mod
 from . import claudesignin as claudesignin_mod
 from . import enginefail as enginefail_mod
 from . import githubsignin as githubsignin_mod
+from . import safegit as safegit_mod
 from . import sealed as sealed_mod
 from . import engines as engines_mod
 from . import models as models_mod
@@ -222,6 +223,7 @@ class Host:
     leaf_subscribed = False
     leaf_issued_unposted = False
     next_spn_check = 0.0
+    github_expiry_checked = 0.0   # the sealed GitHub token's daily expiry check (github_token_tick); 0: due at once
 
     def __post_init__(self):
         cfg = self.cfg
@@ -1346,6 +1348,8 @@ class Host:
         try:
             run, log = self._launch(p, plan, agent)
         except launcher.LaunchError as e:
+            if e.reason == safegit_mod.UNSAFE:
+                self.clone_unsafe(worker, Path(self.cfg.workers_root) / worker)
             self._launch_failed(task_id, s, worker, plan.project, e.reason, e.reason)
             return
         except (OSError, KeyError, ValueError) as e:
@@ -1523,6 +1527,7 @@ class Host:
             except (OSError, subprocess.TimeoutExpired):
                 ahead = None
             extra["pushed"] = "yes" if ahead == "" else "no"
+            extra.update(self.finished_clone(run))
         kind = "finished" if code == 0 else "failed"
         self.st.mark_terminal(task_id, kind, exit_code=code)
         spent = self.read_spent(task_id)
@@ -1530,6 +1535,23 @@ class Host:
                          model=run.model, engine=getattr(run, "engine", "ghcp"), ghcp=self.ghcp_version or "?",
                          project=getattr(run, "project", "") or "-", **extra, **spent)
         self.end(task_id, run, kind, code, spent)
+
+    def clone_unsafe(self, worker: str, clone: Path) -> None:
+        """B-98: the host refused to run git in this clone because of its config. One log line, which is also the
+        clone-unsafe-config event (u64-security alerts on it). The event takes only `worker` and `reason`, a fixed
+        category (safegit.CATEGORIES); `key`, the worker's own text, stays in this host's log for an operator."""
+        key = safegit_mod.unsafe_key(clone)
+        self.log("clone-unsafe-config", worker=worker, reason=safegit_mod.category(key), key=key or "-")
+
+    def finished_clone(self, run) -> dict:
+        """`clone: held` on a `finished` reply when the host will keep the clone as it is (cleanup.hold_reason, the
+        same rule end() applies a moment later): the coordinator learns at once that work is waiting there for a
+        resume (Darkstar 31101). Never what is in it: B-64 keeps the host out of a worker's changes."""
+        clone = Path(self.cfg.workers_root) / run.worker
+        try:
+            return {"clone": "held"} if clone.exists() and cleanup.hold_reason(clone, self.cfg.git_exe) else {}
+        except (OSError, subprocess.TimeoutExpired):
+            return {"clone": "held"}  # end()'s clean fails the same way and keeps it
 
     @staticmethod
     def peak_commit_mb(run) -> int | None:
@@ -1664,6 +1686,8 @@ class Host:
                                                              f"{run.worker}-{task_id}", self.cfg.cleanup.salvage_cap_mb,
                                                              self.cfg.git_exe)
                                   if status == "finished" else (False, status, []))
+        if reason == safegit_mod.UNSAFE:
+            self.clone_unsafe(run.worker, clone)
         held = self.held_reasons()
         if cleaned:
             held.pop(run.worker, None)

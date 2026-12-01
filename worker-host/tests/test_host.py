@@ -342,7 +342,7 @@ def test_a_clean_finish_leaves_its_leftovers_alone(wip):
     run.code = 0
     host.supervise()
     body = run.session.posts[-1]
-    assert body["type"] == "finished" and "clone" not in body and "wip_branch" not in body
+    assert body["type"] == "finished" and body["clone"] == "held" and "wip_branch" not in body  # Darkstar 31101
     assert origin_refs(origin) == refs and git(clone, "rev-parse", "HEAD") == head
     assert host.held_reasons().get("core14") == "uncommitted"
     assert (clone / "README.md").read_text() == "a tracked leftover\n"
@@ -356,7 +356,7 @@ def test_a_clean_finish_with_its_own_unpushed_commit_pushes_nothing_and_is_held(
     git(clone, "commit", "-q", "-m", "worker commit")
     host.supervise()
     body = run.session.posts[-1]
-    assert body["type"] == "finished" and body["pushed"] == "no"
+    assert body["type"] == "finished" and body["pushed"] == "no" and body["clone"] == "held"
     assert origin_refs(origin) == refs
     assert host.held_reasons().get("core14") == "unpushed"
 
@@ -407,6 +407,7 @@ def test_wip_ignores_a_line_ending_only_change(wip):
     host.supervise()
     body = run.session.posts[-1]
     assert body["type"] == "finished" and body["pushed"] == "yes" and "wip_branch" not in body
+    assert "clone" not in body and "core14" not in host.held_reasons()  # cleaned, so not held
     assert og(origin, "rev-parse", "work") == before  # no WIP commit renormalising the file
 
 
@@ -723,3 +724,25 @@ def test_a_resume_with_no_session_is_refused_before_identity_started_or_clone(ho
     Host.start(host, SimpleNamespace(task={"worker": "core9", "task_id": "t-retask"}, session=session))  # the real one
     assert touched == [] and posts == [("failed", "no-session")]
     assert host.st.data["tasks"]["t-retask"]["status"] == "failed"
+
+
+def test_a_planted_git_setting_holds_the_clone_runs_no_git_and_is_reported(wip, tmp_path, monkeypatch):
+    """B-98 (u64-security 31186, 31231): a worker that plants core.fsmonitor finishes; the host runs no git in that
+    clone, holds it as unsafe-config, says clone: held, and logs clone-unsafe-config (an event) with the key's name."""
+    host, origin, clone, run = wip
+    canary = tmp_path / "RAN-AS-HOST"
+    plant = tmp_path / "plant.sh"
+    plant.write_text(f"#!/bin/sh\necho ran >> '{canary.as_posix()}'\nexit 1\n", newline="\n")
+    git(clone, "config", "core.fsmonitor", plant.as_posix())
+    seen = []
+    real_run = subprocess.run
+    monkeypatch.setattr(subprocess, "run", lambda cmd, *a, **k: seen.append(cmd) or real_run(cmd, *a, **k))
+    run.code = 0
+    host.supervise()
+    body = run.session.posts[-1]
+    assert body["type"] == "finished" and body["clone"] == "held"
+    assert git_calls_in(clone, seen) == []
+    assert host.held_reasons().get("core14") == "unsafe-config"
+    log = host_log(host)
+    assert "clone-unsafe-config worker=core14 reason=fsmonitor key=core.fsmonitor" in log
+    assert plant.as_posix() not in log and not canary.exists()
