@@ -597,9 +597,10 @@ could show one verb and run another. The parser uses `object_pairs_hook` to see 
 | `resume` | `wh resume` | |
 | `drain` | no new claims; when the last worker ends, the host stays **running and paused** | unlike local `wh drain`, which stops and disables the host: a remote drain must leave a host the App can resume |
 | `update` | `wh update now`: install the newest release signed by the **project release key**, as soon as no worker runs | the command cannot name a version, URL or file; a rolled-back release stays refused |
+| `stop-worker` | ends **one running task** as an operator, exactly as the time limit does: kills that task's whole Job, holds its clone as it is (B-64), ends it `interrupted` with `cause: operator` and no automatic resume, then sends the `worker-stopped` event | fields `task_id`, `worker`, `launched_at` (an integer), all three read from the task's row in this host's status; anything but that exact running task is refused `not-running` or `mismatch` with nothing touched; a Job that won't end is `kill-failed` (B-101, added 1 Dec 2026) |
 
 **Not remotely possible, on purpose:**
-- stop, restart or uninstall the host or the machine;
+- stop, restart or uninstall the host or the machine (stopping **one task** is `stop-worker`, above; never "stop all");
 - change config, models, engines, keys or the fleet;
 - touch credentials;
 - run anything;

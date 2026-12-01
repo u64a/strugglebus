@@ -222,13 +222,36 @@ MACHINE = ("cpu_pct", "ram_free_gb", "disk_free_gb", "commit_pct")
 PWSH_RE = re.compile(r"[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,5}(?:[-.][0-9A-Za-z.]{1,16})?")  # at most 32
 
 
+# Per running row, operator-only (B-101, bus B-101a): the exact task, so the App's Stop names it and the host can match
+# it. Each present only when well-formed; for_device takes them out of every row, and a bus that doesn't know them yet
+# gets the rows without them (without_newer).
+ROW_ADMIN_ONLY = ("task_id", "worker", "launched_at")
+_UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+_WORKER_RE = re.compile(r"[A-Za-z0-9_-]{1,64}")
+
+
+def _running_row(r: dict) -> dict:
+    row = {"slot": str(r.get("slot", "?")), "engine": str(r.get("engine", "?")), "model": str(r.get("model", "?")),
+           "minutes": int(r.get("minutes", 0))}
+    if isinstance(r.get("task_id"), str) and _UUID_RE.fullmatch(r["task_id"]):
+        row["task_id"] = r["task_id"]
+    if isinstance(r.get("worker"), str) and _WORKER_RE.fullmatch(r["worker"]):
+        row["worker"] = r["worker"]
+    if type(r.get("launched_at")) is int and 1 <= r["launched_at"] <= 9_999_999_999:
+        row["launched_at"] = r["launched_at"]
+    return row
+
+
+def _rows(snapshot: dict) -> list:
+    rows = (snapshot.get("workers") or {}).get("running")
+    return rows if isinstance(rows, list) else []
+
+
 def build_v2(f: Facts) -> dict:
     """The v2 snapshot for the bus's status API (section 1a): v1, plus worker rows, machine, bus and task totals."""
     s = build(f)
     s["v"] = 2
-    s["workers"]["running"] = [{"slot": str(r.get("slot", "?")), "engine": str(r.get("engine", "?")),
-                                "model": str(r.get("model", "?")), "minutes": int(r.get("minutes", 0))}
-                               for r in f.running]
+    s["workers"]["running"] = [_running_row(r) for r in f.running]
     s["machine"] = {k: (None if f.machine.get(k) is None else round(float(f.machine[k]), 1)) for k in MACHINE}
     s["bus"] = {"state": f.bus_state, "channel": f.channel, "channel_state": f.channel_state}
     s["model"] = f.model
@@ -396,11 +419,17 @@ NEWER_FIELDS = ("sign_in", "sign_in_key", "claude_token_since", "signers", "sign
 
 
 def has_newer(snapshot: dict) -> bool:
-    return any(k in snapshot for k in NEWER_FIELDS)
+    return any(k in snapshot for k in NEWER_FIELDS) or any(
+        k in row for row in _rows(snapshot) if isinstance(row, dict) for k in ROW_ADMIN_ONLY)
 
 
 def without_newer(snapshot: dict) -> dict:
-    return {k: v for k, v in snapshot.items() if k not in NEWER_FIELDS}
+    out = {k: v for k, v in snapshot.items() if k not in NEWER_FIELDS}
+    if _rows(out):
+        out = json.loads(json.dumps(out))
+        out["workers"]["running"] = [{k: v for k, v in row.items() if k not in ROW_ADMIN_ONLY}
+                                     for row in _rows(out) if isinstance(row, dict)]
+    return out
 
 
 def for_device(snapshot: dict) -> dict:
@@ -411,6 +440,10 @@ def for_device(snapshot: dict) -> dict:
         for key in path[:-1]:
             parent = parent.get(key) or {}
         parent.pop(path[-1], None)
+    for row in _rows(out):
+        for key in ROW_ADMIN_ONLY:
+            if isinstance(row, dict):
+                row.pop(key, None)
     return out
 
 

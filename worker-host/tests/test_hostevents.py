@@ -68,6 +68,13 @@ VECTORS = {
          "worker": "w01", "reason": "fsmonitor"},
         {"id": "00000000-0000-4000-8000-000000000002", "type": "clone-unsafe-config", "at": "2026-12-01T05:01:00Z",
          "worker": "w02", "reason": "include"}]), None),
+    # B-101 (bus B-101a, PR 198): an operator's stop and a coordinator's, each with the bus seq of what asked for it.
+    # The bytes are the bus's own.
+    "batch-worker-stopped.json": (batch([
+        {"id": "00000000-0000-4000-8000-000000000001", "type": "worker-stopped", "at": "2026-12-01T04:01:00Z",
+         "worker": "w01", "reason": "operator", "command_seq": 31001},
+        {"id": "00000000-0000-4000-8000-000000000002", "type": "worker-stopped", "at": "2026-12-01T05:01:00Z",
+         "worker": "Worker_7", "reason": "coordinator", "command_seq": 31002}]), None),
 }
 
 
@@ -103,8 +110,8 @@ def test_every_type_and_field_is_in_the_fixed_lists():
     # 22 agreed in 1b, plus section 4a's 4 device-code sign-in types and claude-token-stored, plus the machine's
     # engine updater's tool-updated and tool-update-failed (#humans 29444), plus command-refused (#humans 30190), plus limits-cannot-admit (#humans-work 30385), plus github-token-stored and
     # copilot-auth (B-94, bus-dev 30797).
-    # ... plus clone-unsafe-config (B-98, u64-security 31231).
-    assert len(hostevents.TYPES) == 34
+    # ... plus clone-unsafe-config (B-98, u64-security 31231), plus worker-stopped (B-101).
+    assert len(hostevents.TYPES) == 35
     assert all(f in hostevents.FIELDS for fields in hostevents.TYPES.values() for f in fields)
 
 

@@ -31,18 +31,40 @@ NS_COMMAND = "strugglebus-host-command"
 METADATA_KEY = "sb_host_command"
 # sign-in-gh / sign-in-copilot (section 4a): the host signs itself in with a device code shown in the App. Like the
 # others they carry no field of their own: the tool's command line is fixed in workerhost/signin.py.
-VERBS = ("pause", "resume", "drain", "update", "sign-in-gh", "sign-in-copilot", "sign-in-claude", "sign-in-github-token")
+VERBS = ("pause", "resume", "drain", "update", "sign-in-gh", "sign-in-copilot", "sign-in-claude", "sign-in-github-token",
+         "stop-worker")
 FIELDS = frozenset({"v", "type", "host", "verb", "nonce", "issued_at", "expires_at"})
 # The one verb with fields of its own: both required, nothing else (section 4a). epk: base64 of 32 bytes; ct: base64
 # of IV + ciphertext + tag (sealed.py checks them precisely).
-VERB_FIELDS = {"sign-in-claude": frozenset({"epk", "ct"}), "sign-in-github-token": frozenset({"epk", "ct"})}
 B64_RE = re.compile(r"[A-Za-z0-9+/]{4,1024}={0,2}")
+UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+WORKER_RE = re.compile(r"[A-Za-z0-9_-]{1,64}")
+
+
+def _b64(v) -> bool:
+    return isinstance(v, str) and bool(B64_RE.fullmatch(v))
+
+
+# Each verb's own fields, all required, each with its own check. stop-worker (B-101, u64-security 31466): the exact
+# running task, as the App read it from this host's status: its task_id, its worker and its launched_at (integer epoch
+# seconds); the host acts only if all three match a task running now.
+VERB_FIELDS = {
+    "sign-in-claude": {"epk": _b64, "ct": _b64},
+    "sign-in-github-token": {"epk": _b64, "ct": _b64},
+    "stop-worker": {"task_id": lambda v: isinstance(v, str) and bool(UUID_RE.fullmatch(v)),
+                    "worker": lambda v: isinstance(v, str) and bool(WORKER_RE.fullmatch(v)),
+                    "launched_at": lambda v: type(v) is int and 1 <= v <= 9_999_999_999},
+}
 MAX_DOC, MAX_SIG = 1024, 4096
 MAX_LIFETIME, MAX_AHEAD, NONCE_DAYS = 600, 120, 1
 NONCE_RE = re.compile(r"[0-9a-f]{32}")
 TIME_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
 REASONS = ("bad-document", "bad-signature", "duplicate-key", "not-this-host", "expired", "bad-time", "replayed",
-           "unknown-field", "bad-verb")
+           "unknown-field", "bad-verb",
+           # decided after the signature, when the command is carried out (stop-worker, B-101)
+           "not-running", "mismatch", "kill-failed", "rate-limited",
+           # a coordinator's cancel of a started task (B-101): refused, reported, nothing touched
+           "not-pending", "not-ready", "stale", "not-owner")
 
 
 class Refused(Exception):
@@ -125,12 +147,12 @@ def _content(obj: dict, host: str, now: float, nonces: "NonceStore") -> Command:
         raise Refused("bad-document", None, verb)
     if nonces.seen(nonce, now):
         raise Refused("replayed", nonce, verb)
-    own = VERB_FIELDS.get(verb or "", frozenset())
-    if set(obj) - FIELDS - own:
+    own = VERB_FIELDS.get(verb or "", {})
+    if set(obj) - FIELDS - set(own):
         raise Refused("unknown-field", nonce, verb)
     if verb not in VERBS:
         raise Refused("bad-verb", nonce, None)
-    if any(not isinstance(obj.get(k), str) or not B64_RE.fullmatch(obj[k]) for k in own):
+    if any(not ok(obj.get(k)) for k, ok in own.items()):
         raise Refused("bad-document", nonce, verb)
     return Command(verb, nonce, issued, expires, "", tuple(sorted((k, obj[k]) for k in own)))
 

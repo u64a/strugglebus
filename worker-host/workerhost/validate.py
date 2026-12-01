@@ -39,7 +39,10 @@ PROTECTED_BRANCHES = {"main", "master", "develop", "head"}
 WINDOWS_RESERVED = {"con", "prn", "aux", "nul", *(f"com{i}" for i in range(10)), *(f"lpt{i}" for i in range(10))}
 
 TASK_REQUIRED = ("v", "type", "task_id", "host", "worker", "repo", "branch", "brief", "vault_commit")
-TASK_OPTIONAL = ("model", "resume", "needs", "repo_instructions", "engine")
+TASK_OPTIONAL = ("model", "resume", "needs", "repo_instructions", "engine", "max_minutes")
+# max_minutes (Darkstar 31464, bus-dev 31472): a task's own time limit. It can only SHORTEN the host's
+# [runtime] max_runtime_hours, never lengthen it; the host enforces the smaller of the two.
+MAX_MINUTES_MIN, MAX_MINUTES_MAX = 10, 7 * 24 * 60
 ENGINES = ("ghcp", "claude")  # workerhost/engines.py
 
 
@@ -319,11 +322,14 @@ def _check_task_engine_and_model(obj: dict, ctx: Context) -> None:
 
 
 def _check_task_flags(obj: dict) -> None:
-    """resume, repo_instructions and needs."""
+    """resume, repo_instructions, needs and max_minutes."""
     if "resume" in obj and type(obj["resume"]) is not bool:
         raise ShapeError("resume")
     if "repo_instructions" in obj and type(obj["repo_instructions"]) is not bool:
         raise ShapeError("repo_instructions")  # JSON true/false only: "false" or 0 is refused, never guessed
+    if "max_minutes" in obj and not (type(obj["max_minutes"]) is int
+                                     and MAX_MINUTES_MIN <= obj["max_minutes"] <= MAX_MINUTES_MAX):
+        raise ShapeError("max_minutes")  # a JSON integer only: "30", 30.5 or true is refused, never guessed
     if "needs" in obj:
         needs = obj["needs"]
         if not isinstance(needs, list) or len(needs) > 8 or len(set(map(str, needs))) != len(needs):
@@ -335,14 +341,18 @@ def _check_task_flags(obj: dict) -> None:
 def check_control_fields(obj: dict, ctx: Context) -> dict:
     kind = obj["type"]
     allowed = {"cancel": {"v", "type", "task"}, "set-model": {"v", "type", "model"}, "status": {"v", "type"}}
+    # stop_started (B-101, u64-security 31486): a cancel may also stop its own task once started, only if it says so.
+    optional = {"cancel": {"stop_started"}}
     if kind not in allowed:
         raise ShapeError("type")
-    if set(obj) != allowed[kind]:
+    if not allowed[kind] <= set(obj) <= allowed[kind] | optional.get(kind, set()):
         raise ShapeError("unknown-key")
     if kind == "cancel":
         task = obj["task"]
         if type(task) is not int or task <= 0:
             raise ShapeError("task")
+        if "stop_started" in obj and type(obj["stop_started"]) is not bool:
+            raise ShapeError("stop_started")  # a JSON boolean only; "true" or 1 is refused, never taken as true
     if kind == "set-model":
         model = _str(obj, "model", MODEL_RE)
         if not ctx.model_allowed(model):

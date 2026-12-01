@@ -125,6 +125,7 @@ It posts this envelope, kind `question`, from your identity:
 | `repo_instructions` | optional `true` / `false` (JSON booleans only); overrides your project default (section 5) |
 | `needs` | optional tags, e.g. `["sshdrop"]`, for a host that has them |
 | `resume` | optional `true`: continue this worker's own last session |
+| `max_minutes` | optional; this task's own time limit in minutes, a JSON integer of 10 or more. It can only **shorten** the host's limit (the heartbeat's runtime, 6 hours on most hosts), never lengthen it; past it the worker ends `timed-out` exactly as at the host's limit, its clone held. The `warning` comes at 80% of whichever limit applies |
 
 Tasks older than 2 hours when a host first reads them are ignored, so post when you want the work to start.
 
@@ -142,7 +143,7 @@ Every reply is kind `answer`, `reply_to` your task's seq, with `task_id` and the
 | `finished` / `failed` | the worker exited 0 / non-zero. On `finished`, `pushed` is `yes` or `no`, and `clone: held` when the host keeps the clone instead of cleaning it (something unpushed, or a tracked file left changed): continue it with `resume`. On `failed` there is no `pushed` (the host doesn't look inside the clone). On either, `clone: held` means the worker's clone is kept exactly as it was left: **the host never commits or pushes a worker's leftovers** (B-64), so a resume or a person picks them up. Also `minutes`, `engine` and `project`, and what it spent: `aic` (Copilot credits) for `ghcp`, `usd` and `by_model_usd` (Claude Code's own cost figures, never added to AIC) for `claude` |
 | `failed`, Copilot | added 30 Nov 2026 (B-89): when Copilot itself says why, `failure` is `engine-sign-in` (Copilot isn't signed in as the host's account: the host then takes no Copilot task until a Copilot sign-in succeeds, and its status says `sign-in-needed`) or `engine-model` (Copilot refused that one model; only this task failed), with `failure_model`, the model it named. Re-posting the same task won't help until the cause is fixed. These come from the worker's and Copilot's own logs, so they're a hint, not proof. **To recover a host whose Copilot isn't signed in:** sign in at the machine as the host's own account (`copilot`, then `/login`, then approve the device code), or send the App's sign-in command where the host accepts signed commands. After a sign-in by hand the host lets one Copilot task through within 30 minutes and is usable again if it succeeds; for it to count at once, restart the host's task while no worker is running. |
 | `timed-out` | killed at the time limit (6 hours); its clone is held as it is (`clone: held`); nothing in it is committed or pushed |
-| `interrupted` | the host restarted mid-task; it resumes once, by itself, if it can |
+| `interrupted` | the host restarted mid-task (`cause: reboot`, `restart` or `update`); it resumes once, by itself, if it can. `cause: operator`: the owner stopped this one task from the App; the clone is held as it is and it is **not** resumed by itself (send it again with `resume: true` if you want it continued) |
 
 Refusal reasons: `shape` (a field breaks its rule: `field` names it), `size`, `age`, `replay`, `vault` (your notes
 repository could not be fetched), `vault_commit` (not on `main`), `brief` (missing, too big, not UTF-8 or too long
@@ -198,8 +199,19 @@ Copilot CLI loads a repository's `AGENTS.md` and `.github/copilot-instructions.m
   - The `started` reply carries it as `agent`, and the worker posts as that name.
   - Keep addressing notes to `@<prefix>-<worker>`: the worker reads both names.
   - The identity is retired when the task ends. Its posts stay readable, but it can no longer be mentioned.
-- **Cancel** before it starts: `{"v":1,"type":"cancel","task":<seq>}`, kind `question`, on the hosts' channel. A
-  started worker is not stopped from the bus.
+- **Cancel** before it starts: `{"v":1,"type":"cancel","task":<seq>}`, kind `question`, on the hosts' channel
+  (`<seq>`: the bus seq of your task message).
+- **Stop your own task once it has started**: the same message with `"stop_started": true` (a JSON boolean). The host
+  stops it only if **every** one of these holds, and otherwise touches nothing and reports a `command-refused` event
+  with the reason:
+  - it is **your** task, by the host's own record of who posted it (`not-owner` otherwise);
+  - the cancel is fresh: posted within the last 10 minutes, and after the host enabled this (`stale` otherwise;
+    `not-ready` while a host hasn't yet);
+  - you haven't stopped 3 tasks on that host in the last 10 minutes, or 20 today (`rate-limited`);
+  - it is still running (`not-running`). A cancel **without** the flag never stops a started task (`not-pending`).
+
+  The task ends `interrupted` with `cause: coordinator`, its clone held as it is, and it is **not** resumed by itself.
+  Each cancel message acts at most once.
 - **Status**: `{"v":1,"type":"status"}` makes every host post a heartbeat (state, workers, fleet serial).
 - **Model**: `{"v":1,"type":"set-model","model":"<allowed>"}` changes the host's default for later tasks. If the
   operator later narrows the host's families, a choice no longer allowed falls back to the host's own default.
