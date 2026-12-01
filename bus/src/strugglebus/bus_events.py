@@ -50,6 +50,8 @@ _KINDS = {
     "code": re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*"),
     "type-name": re.compile(r"[A-Za-z_][A-Za-z0-9_.]*"),
     "tool-version": re.compile(r"[0-9]+(?:\.[0-9]+){1,3}(?:-[0-9A-Za-z.]+)?"),
+    # A worker's short name on its host.
+    "worker": re.compile(r"[A-Za-z0-9_-]+"),
 }
 _SHORT = 64
 _UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
@@ -60,7 +62,7 @@ _EVENT_KEYS = frozenset({"id", "type", "at"})
 HOST_FIELDS = {
     "version": "version", "previous": "version", "reason": "code", "code": "code", "step": "code",
     "error": "type-name", "exit_code": "int", "attempt": "int", "tool_version": "tool-version",
-    "command_seq": "seq",
+    "command_seq": "seq", "worker": "worker",
 }
 #: A host's event types: the fields each may carry, and the level the bus gives it. A host sends
 #: no level; how much an event matters is the bus's judgement.
@@ -104,6 +106,12 @@ HOST_TYPES: dict[str, tuple[tuple[str, ...], str]] = {
     "command-refused": (("command_seq", "reason"), "warning"),
     # Raised once at start when the host's limits could never admit a first worker, even idle: `ram` or `commit`.
     "limits-cannot-admit": (("reason",), "warning"),
+    # The host refused a worker's clone: its `.git/config` held a key outside the host's short
+    # allowlist, which could make the host's own git run a command. The worker in `worker`, and in
+    # `reason` the host's own fixed category (`include`, `fsmonitor`, `hooks`, `unknown`...), never
+    # the key's name nor its value, both of which the worker chose. A sign of an attack, or of an
+    # agent steered by something it read.
+    "clone-unsafe-config": (("worker", "reason"), "error"),
 }
 
 #: The bus's own event types, by source: the fields each may carry and its level. ``reason`` is
