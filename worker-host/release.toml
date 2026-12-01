@@ -1,14 +1,14 @@
-serial = 24
+serial = 25
 
 # release.toml: the worker-host code hosts install, signed by a pinned key (release.toml.sig, namespace
 # strugglebus-release). Made by tools/make-release.py; signed and merged with tools/sign-config.ps1 -Pr <n>.
 # Hosts announce it at check_at (01:00) and apply it in their maintenance window (03:00): docs/design.md 10a.
 
-version = "2026.12.01"
-commit = "3ae4c7228fa0109030e32f83b6ed5b591e598f14"
-tree_sha256 = "c96b489cdcdfa91c54a04d2f88863609547ae8ad7908af80e16054a6d508c1fb"
+version = "2026.12.01.2"
+commit = "eb56c0e55c8753d8c7627b93f1d16275fbb9ffbd"
+tree_sha256 = "d7c27a72b373de3447221052eb365b812c4d57b18bfffedc754fc0ce91da6daa"
 needs_install = false
-notes = "Copilot's own device sign-in now takes precedence over a GitHub token sent from the App, and the status reports which one Copilot uses. A coordinator's resume continues that worker's last session from the same coordinator, or is refused as no-session before anything starts. New bus events record a s"
+notes = "Hosts never run git in a worker's folder under a git setting the worker planted there: such a folder is held as unsafe-config and reported on the bus. A finished report says clone: held when the folder is kept, and the GitHub token check no longer logs an error on every loop."
 installer_sha256 = "faf7d2b1d9e5d8f6200681857feaca74688c511e830cda05e5f284b9ee7db413"
 bootstrap_sha256 = "b4e4b607161869e145f7b4260aae8e6a1f742d7ee4a5eeca9ddf99cf084a329d"
 authenticode_thumbprints = ["3FF059FA28ED74ACB229CBA2E670CEA565015238"]
