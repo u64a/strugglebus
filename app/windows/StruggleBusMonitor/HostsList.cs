@@ -16,12 +16,36 @@ public sealed record HostSort(HostColumn Column, bool Descending)
 }
 
 /// <summary>
-/// One worker in the chosen host's details. <see cref="Task"/> is what it is working on; the host
-/// does not report that yet (backlog B-87), so it is always empty and the line is not shown.
+/// One worker in the chosen host's details. <see cref="Task"/> is the task it runs, in short; it is
+/// empty for a host that does not say, and then the line is not shown. <see cref="Target"/> is
+/// what a Stop names, exactly as the host's status row carried it; null when the row lacks any of
+/// it. <see cref="ShowStop"/>, <see cref="CanStop"/> and <see cref="StopState"/> are set by
+/// <see cref="StopWorkerLogic.Offer"/>.
 /// </summary>
 public sealed record HostWorkerBlock(string Name, string Running, string Engine, string Task = "")
 {
     public bool HasTask => Task.Length > 0;
+
+    /// <summary>The host's agent id: which host's Stop this is.</summary>
+    public string AgentId { get; init; } = string.Empty;
+
+    /// <summary>The full task id, for the tooltip and Copy. Empty when the host does not say.</summary>
+    public string TaskId => Target?.TaskId ?? string.Empty;
+
+    public StopTarget? Target { get; init; }
+
+    /// <summary>The Stop button is there: operator access, a channel, and a row that names its task.</summary>
+    public bool ShowStop { get; init; }
+
+    /// <summary>The Stop button can be pressed: not while a stop of this task is being signed, sent or answered.</summary>
+    public bool CanStop { get; init; }
+
+    /// <summary>What is happening to a stop of this task, in words. Empty when nothing is.</summary>
+    public string StopState { get; init; } = string.Empty;
+    public bool HasStopState => StopState.Length > 0;
+
+    /// <summary>What a screen reader says for the button: which worker it stops.</summary>
+    public string StopName => $"Stop {Name}";
 }
 
 /// <summary>One fact about a host in its details, with what it is: "Runs as", "sbworker".</summary>
@@ -38,9 +62,13 @@ public sealed partial class HostCard
     public double? RamFreeGb { get; init; }
     public string Version { get; init; } = string.Empty;
 
-    /// <summary>The workers running now, one block each.</summary>
-    public IReadOnlyList<HostWorkerBlock> WorkerBlocks { get; init; } = [];
+    /// <summary>The workers running now, one block each. <see cref="StopWorkerLogic.Offer"/> puts each one's Stop on it.</summary>
+    public IReadOnlyList<HostWorkerBlock> WorkerBlocks { get; set; } = [];
     public bool HasWorkerBlocks => WorkerBlocks.Count > 0;
+
+    /// <summary>Said once under the workers when one of them cannot be stopped from here because the host does not say which task it runs.</summary>
+    public string StopNote { get; set; } = string.Empty;
+    public bool HasStopNote => StopNote.Length > 0;
 
     /// <summary>The facts the old card's small grey line held, each with what it is.</summary>
     public IReadOnlyList<HostFact> Facts { get; init; } = [];
@@ -339,11 +367,23 @@ internal static class HostsListLogic
 
     // ---- The chosen host's details ----
 
-    /// <summary>A worker's block: its name, how long it has run, and its engine and model.</summary>
-    public static HostWorkerBlock Block(HostWorker worker) => new(
-        worker.Slot.Length > 0 ? worker.Slot : "worker",
-        "running " + Elapsed(worker.Minutes),
-        string.Join(", ", new[] { worker.Engine, worker.Model }.Where(part => part.Length > 0)));
+    /// <summary>
+    /// A worker's block: its name, how long it has run, its engine and model, and the task it runs
+    /// in short. A host that says which task it runs gives the worker's own name and when it
+    /// started; one that does not gives its slot and its minutes, and its block looks as it did.
+    /// </summary>
+    public static HostWorkerBlock Block(HostWorker worker, DateTimeOffset now)
+    {
+        var target = worker.Target;
+        return new HostWorkerBlock(
+            target?.Worker ?? (worker.Slot.Length > 0 ? worker.Slot : "worker"),
+            "running " + Elapsed(StopWorkerLogic.Minutes(target, worker.Minutes, now)),
+            string.Join(", ", new[] { worker.Engine, worker.Model }.Where(part => part.Length > 0)),
+            target is null ? string.Empty : "task " + StopWorkerLogic.Short(target.TaskId))
+        {
+            Target = target
+        };
+    }
 
     public static string Elapsed(int minutes) =>
         minutes < 60 ? $"{minutes} min" : $"{minutes / 60} h {minutes % 60} min";

@@ -218,6 +218,10 @@ repositories. The hardware key signs, Windows Hello confirms.
 ### 9. Day to day
 
 - **Hosts** page: what each host is doing now and over the last twelve hours. Built.
+- **Stop one worker** on the Hosts page: a Stop beside each running worker that names its task,
+  signed by the hardware key like any command to a host. The process ends; its folder is kept;
+  the task is not resumed automatically. Needs worker-host serial 26 and bus 0.2.82. Built
+  (B-101c).
 - **Channels**, **Monitor**, **Humans**, the bus log in Settings. Built.
 - **Take away** an agent's authority, or **remove** a host: Who may task the hosts. Built. The
   app says that this is not instant, and names what is: block or retire the agent, or freeze
@@ -237,6 +241,7 @@ repositories. The hardware key signs, Windows Hello confirms.
 | A host PC is retired or reused | The same, off the bus. The PC itself still holds the host's Windows account, its scheduled task, its profile and its saved sign-ins | Off the bus: built. **Gap:** clearing the PC itself (stop the task, the processes, the profile, the account), which is the worker host's offboarding and is not built |
 | A worker-host update goes wrong | Nothing. After three quick failures the host puts back the release it had and never retries the failed one. Hosts shows each host's release | Built |
 | The wrong PC used a host code | The comparison in step 6 catches it and shuts it out | Built |
+| A worker is stuck, or still running work its coordinator no longer wants | Hosts, the host's details: **Stop** on that worker's row. The question names the host, the worker, the task and how long it has run. The process ends at once; the worker's folder and any unfinished work in it are kept; the task is reported as interrupted and is not resumed automatically, though its coordinator can resume it. If the host says it could not end the process, someone has to go to the machine | Built (B-101c) |
 | An agent misbehaves | Blocks or retires it on Admin, Agents, or freezes agent access | Built |
 | The bus's machine fails | Restores a tested backup of the **whole** deployment (the container, or the stopped Docker data volume), not the database alone: the bus's configuration and its web server's state are needed too. Then checks the HTTPS name still answers and that a signed-in read works, before going on | Outside the app. In the install guide |
 | A bus update goes wrong | Follows the bus's own rollback procedure on its machine, with the matching release and the backup taken before the update. The app cannot roll the bus back | Outside the app. In the install guide |

@@ -336,12 +336,12 @@ public sealed class HostsListLogicTests
         var card = Card("a", "box1");
 
         Assert.Equal(
-            [new HostWorkerBlock("w01", "running 42 min", "ghcp, claude-opus-5.5"), new HostWorkerBlock("w02", "running 7 min", "claude, claude-sonnet-5.5")],
+            [new HostWorkerBlock("w01", "running 42 min", "ghcp, claude-opus-5.5") { AgentId = card.AgentId }, new HostWorkerBlock("w02", "running 7 min", "claude, claude-sonnet-5.5") { AgentId = card.AgentId }],
             card.WorkerBlocks);
         Assert.True(card.HasWorkerBlocks);
         Assert.False(card.WorkerBlocks[0].HasTask);
         Assert.True(new HostWorkerBlock("w", "r", "e", "Reviewing B-86a").HasTask);
-        Assert.Equal(new HostWorkerBlock("worker", "running 2 h 5 min", "claude"), HostsListLogic.Block(new HostWorker("", "claude", "", 125)));
+        Assert.Equal(new HostWorkerBlock("worker", "running 2 h 5 min", "claude"), HostsListLogic.Block(new HostWorker("", "claude", "", 125), DateTimeOffset.UnixEpoch));
         Assert.Equal("1 h 0 min", HostsListLogic.Elapsed(60));
         Assert.False(Never("b", "h").HasWorkerBlocks);
     }

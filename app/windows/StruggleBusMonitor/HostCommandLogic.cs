@@ -189,18 +189,61 @@ internal static partial class HostCommandLogic
     {
         var fields = (extra ?? []).ToList();
         RequireDocumentVerb(verb, fields);
+        var written = Fixed(host, verb, nonce, issuedAt);
+        written.AddRange(fields.Select(field => Field(field.Key, field.Value)));
+        return Bytes(written);
+    }
+
+    /// <summary>The fields every command starts with, in the specification's order, once the host and nonce are checked.</summary>
+    private static List<string> Fixed(string host, string verb, string nonce, DateTimeOffset issuedAt)
+    {
         RequireHost(host);
         if (!NonceForm().IsMatch(nonce)) throw new InvalidOperationException("A command's nonce must be 32 lower-case hex characters.");
-        var written = new List<string>
-        {
+        return
+        [
             $"\"v\":{Version}", Field("type", Type), Field("host", host), Field("verb", verb), Field("nonce", nonce),
             Field("issued_at", Time(issuedAt)), Field("expires_at", Time(issuedAt + Lifetime))
-        };
-        written.AddRange(fields.Select(field => Field(field.Key, field.Value)));
+        ];
+    }
+
+    /// <summary>The written fields as one line of UTF-8 JSON, refused over the size a host reads.</summary>
+    private static byte[] Bytes(IEnumerable<string> written)
+    {
         var bytes = Encoding.UTF8.GetBytes("{" + string.Join(",", written) + "}");
         return bytes.Length <= MaxBytes
             ? bytes
             : throw new InvalidOperationException($"The command is {bytes.Length:N0} bytes. A host reads at most {MaxBytes:N0}, so it is not signed.");
+    }
+
+    /// <summary>
+    /// The exact bytes signed to stop one running task: the fixed fields, then <c>task_id</c>,
+    /// <c>worker</c> and <c>launched_at</c>, the last a JSON integer. Nothing else is added. The
+    /// three are refused here, before any key is asked, unless each is in its form.
+    /// </summary>
+    public static byte[] StopDocument(string host, string nonce, DateTimeOffset issuedAt, StopTarget? target)
+    {
+        var stop = StopWorkerLogic.Require(target);
+        var written = Fixed(host, StopWorkerLogic.Verb, nonce, issuedAt);
+        written.Add(Field("task_id", stop.TaskId));
+        written.Add(Field("worker", stop.Worker));
+        written.Add($"\"launched_at\":{stop.LaunchedAt.ToString(CultureInfo.InvariantCulture)}");
+        return Bytes(written);
+    }
+
+    /// <summary>Throws, in words, unless a stop of this task can be sent to this host on this channel.</summary>
+    public static StopTarget RequireStopSendable(string host, string channel, StopTarget? target)
+    {
+        var stop = StopWorkerLogic.Require(target);
+        RequireHost(host);
+        return channel.Length > 0 ? stop : throw new InvalidOperationException(NoChannel);
+    }
+
+    /// <summary>A new command to stop one task, issued now to the whole second, with a fresh request id.</summary>
+    public static HostCommand ComposeStop(string agentId, string host, string channel, DateTimeOffset now, string nonce, StopTarget? target)
+    {
+        var stop = RequireStopSendable(host, channel, target);
+        var issued = new DateTimeOffset(now.UtcTicks - now.UtcTicks % TimeSpan.TicksPerSecond, TimeSpan.Zero);
+        return new HostCommand(agentId, host, StopWorkerLogic.Verb, channel, nonce, issued, issued + Lifetime, StopDocument(host, nonce, issued, stop), Guid.NewGuid().ToString("D"));
     }
 
     private static string Field(string name, string value)
@@ -291,7 +334,7 @@ internal static partial class HostCommandLogic
     }
 
     /// <summary>Whether the host's report is about this command: its nonce, and its verb when it names one.</summary>
-    private static bool IsAbout(HostCommand sent, HostLastCommand? last) =>
+    internal static bool IsAbout(HostCommand sent, HostLastCommand? last) =>
         last is not null && last.Nonce == sent.Nonce && (last.Verb.Length == 0 || last.Verb == sent.Verb);
 
     private static readonly Dictionary<string, string> Dones = new(StringComparer.Ordinal)

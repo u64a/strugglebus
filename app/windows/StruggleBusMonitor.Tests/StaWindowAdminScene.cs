@@ -58,6 +58,19 @@ internal sealed class StaWindowAdminPlatform : IWindowPlatform
         return ConfirmAnswers.Count > 0 ? ConfirmAnswers.Dequeue() : ConfirmAnswer;
     }
 
+    /// <summary>The OK/Cancel questions asked, apart from the Yes/No ones; each is answered as <see cref="Confirm"/> is.</summary>
+    public List<(string Message, string Caption)> CancelDefaultConfirmations { get; } = [];
+
+    /// <summary>Run while an OK/Cancel question is open, before it is answered: what happens behind an open dialog.</summary>
+    public Action? WhileAsking { get; set; }
+
+    public bool ConfirmOrCancel(Window owner, string message, string caption)
+    {
+        CancelDefaultConfirmations.Add((message, caption));
+        WhileAsking?.Invoke();
+        return ConfirmAnswers.Count > 0 ? ConfirmAnswers.Dequeue() : ConfirmAnswer;
+    }
+
     public string? PickExportPath(Window owner, string suggestedName)
     {
         SuggestedExportNames.Add(suggestedName);
