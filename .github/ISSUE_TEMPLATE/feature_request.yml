@@ -1,0 +1,27 @@
+name: An idea or a feature
+description: Something StruggleBus should do, or do better.
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: The problem or the job, in your own words, before any solution.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would help?
+      description: How you picture it working. Rough is fine.
+  - type: dropdown
+    id: part
+    attributes:
+      label: Which part?
+      options:
+        - The bus
+        - The Windows app
+        - A worker host
+        - The Android app
+        - Installing or setting up
+        - Not sure

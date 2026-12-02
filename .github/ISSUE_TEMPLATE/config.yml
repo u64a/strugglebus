@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: A question, or showing your setup
+    url: https://github.com/u64a/strugglebus/discussions
+    about: Ask in Discussions.
+  - name: A security problem
+    url: https://github.com/u64a/strugglebus/security/advisories/new
+    about: Please report it privately, not as an issue.

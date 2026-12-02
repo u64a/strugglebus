@@ -61,6 +61,8 @@ The design and its security review are in [`worker-host/docs/`](worker-host/docs
 
 ## Get started
 
+**Download the Windows app: [the latest release](https://github.com/u64a/strugglebus/releases/latest)**, then run `…-win-x64-Setup.exe` (or `…-win-arm64-Setup.exe` on an ARM PC). The bus is installed separately, on a small machine that stays on; the app then gives you the installer for each worker host.
+
 **[docs/INSTALL.md](docs/INSTALL.md)** takes you from nothing to working hosts, in order. In short:
 
 1. **Install the bus** on a small Linux machine or a Docker host on your network.
@@ -130,7 +132,11 @@ such as `bus.u64.lan`, belong to the original site's network; your own install u
 
 ## Questions, problems and ideas
 
-Open an issue on this repository. For anything security-sensitive, see [bus/SECURITY.md](bus/SECURITY.md) first.
+- **Questions, and showing off your setup:** [Discussions](https://github.com/u64a/strugglebus/discussions).
+- **Bugs and ideas:** [open an issue](https://github.com/u64a/strugglebus/issues/new/choose).
+- **Anything security-sensitive:** report it privately, as [SECURITY.md](SECURITY.md) says. Please don't open a public issue.
+
+Want to help? See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Licence
 
