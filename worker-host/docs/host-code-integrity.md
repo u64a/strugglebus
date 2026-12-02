@@ -51,6 +51,32 @@ only its own task.
 A dev install from source (serial 0, `RELEASE.json` "manual") has no signed release to check against. It says so in
 its status (`self-check: none`) and runs, as today.
 
+**(b) runs before anything else of the host's is imported** (u64-security 32451.4). `wh.py` imports only the standard
+library and one checker module, `workerhost/selfcheck.py`, which imports only the standard library too. Only after
+the check passes does `wh.py` import `workerhost.cli` and the rest. `wh.py` today does
+`sys.path.insert(0, <app>)`; that becomes an **append**, so a file planted in `app\` (a `json.py`, say) can never
+shadow the standard library, which is in the machine's admin-only `Program Files`. A test plants a module whose
+import leaves a marker file, changes the tree, and proves the marker is never written and the host refuses.
+
+**(c) Interpreter isolation** (32451.1). Today every host's scheduled task starts
+`python.exe "<app>\wh.py" --home <home> supervise`, read on the VM, the DevBox and the Surface on 2 Dec, and the
+supervisor starts its child the same way. **Without `-I`**, Python reads the account's user `site-packages` (a
+`usercustomize.py` or a `.pth` there runs inside the host), `PYTHONPATH` and `PYTHONSTARTUP`, and all of those are
+the worker's to write. So:
+- **every Python the host starts gets `-I`**: the supervisor's child, `wh start` without a task, the release
+  self-test (`update.run_selftest`), the probe and the panel's `wh` calls;
+- **the scheduled tasks' arguments get `-I`** in `install.ps1` and `tools/bootstrap.ps1`. **This one needs each
+  existing host's task re-registered.** The supervisor is the task's own process, so `-I` in the child alone doesn't
+  help: a `usercustomize.py` in the supervisor controls every child. It's the same kind of step as a re-pin (Chris
+  OKs each, an elevated command, nothing of the host's run as admin);
+- **the host reports it:** the self-check fails `not-isolated` when `sys.flags.isolated` is 0 in a host from a
+  signed release, so a host whose task wasn't re-registered takes no work and says why.
+
+**(d) No profiles, no AutoRun** (32451.2). The host's own PowerShell calls already pass `-NoProfile -NonInteractive`
+(the pwsh version, the leaf key, winupdate), as does the engine updater's task, and the host starts no `cmd`. The one
+`cmd` is the sign-in window the bootstrap opens for Chris (`cmd /k`); it gets `/d`. A test keeps it so: every
+`pwsh`/`powershell` the code starts carries both flags, and every `cmd` carries `/d`.
+
 ## 4. Phase 2: the boundary (bootstrap and engine updater)
 
 - **`<home>\app` becomes admin-only:** Administrators and SYSTEM have full control; the host's account gets **read
@@ -66,6 +92,10 @@ its status (`self-check: none`) and runs, as today.
   admin-only copy, so a worker can't edit it. On a mismatch it restores the signed tree from its own admin-only
   cache, and records `self-check-failed` in its admin-only `result.json` for the host to report. The DevBox's Wazuh
   FIM (rule 100711) independently alerts on any change outside an update.
+- **The host's own `config.toml` moves under the admin-only part too** (32451.3). Today it's the account's to write,
+  unlike the signed `fleet.toml`, and its change only shows as `models-changed-at-start`. In phase 2 it's written by
+  the bootstrap or the App's deploy step and read-only to the host, so a worker can't change the host's channel,
+  models or limits for later tasks. Changing it is then an owner step, like the fleet.
 
 Phase 2 changes the self-update path: it's the largest piece, and gets its own review and a VM trial like serial 26's.
 
@@ -73,7 +103,9 @@ Phase 2 changes the self-update path: it's the largest piece, and gets its own r
 
 | Part | Owner | Bus first? |
 |---|---|---|
-| Host event `self-check-failed` (`reason`) and the status problem `self-check-failed` | **bus** | yes |
+| Host event `self-check-failed` (`reason`: `tree-mismatch`, `signature-invalid`, `release-missing`, `not-isolated`) and the status problem `self-check-failed` | **bus** | yes |
+| SIEM rule for `self-check-failed` at level 12 (u64-security 32451.5) | **u64-security** | after the bus |
+| Each existing host's scheduled task re-registered with `-I` | **host** (me) + Chris's OK per host | before the release that refuses `not-isolated` |
 | Phase 1: the bus client copy, the start check, the kept signed release | **host** (me) | after the bus |
 | Phase 2: the admin-only `app\`, the SYSTEM task applying releases and checking `app\` hourly, the bootstrap and re-pin steps | **host** (me) + Chris for each existing host's re-pin | |
 | The App shows `self-check-failed` as a problem, with its reason | **App** | after the bus |
