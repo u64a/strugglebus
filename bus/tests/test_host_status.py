@@ -30,6 +30,7 @@ PINNED = {
     "snapshot-v2-limits.json": "84810d151b5b7d9628b849ec159c4af560bfdd602c8cc07487d51567649b1fc5",
     "snapshot-v2-copilot-signin.json": "4286d005530da0c895d033373f8a5d73081b9afabf3b02e90124f7872da9d8a3",
     "snapshot-v2-running-tasks.json": "e78d77dbfeced3ab2a374b4c3c468ccff7e0aa72ef2d56f5c0996474cdcb6ff7",
+    "snapshot-v2-tools.json": "6db9e27b63a056cbe88b9ec815427df24b71b560420485283179562bbf3ee833",
 }
 STATUS = "/api/hosts/status"
 HOSTS = "/api/mobile/hosts/status"
@@ -1029,3 +1030,149 @@ def test_a_history_from_before_and_after_the_task_keys_is_read_safely_by_a_devic
     assert admin == after
     assert [sample["workers"] for sample in samples] == [{"busy": 2, "max": 12}, {"busy": 3, "max": 12}]
     assert all("running" not in json.dumps(sample) for sample in samples)
+
+
+# ---- the tools a host installed ---------------------------------------------------------------
+
+TOOLS_CASE = "snapshot-v2-tools.json"
+TOOLS = contract(TOOLS_CASE)["tools"]
+INSTALLED = TOOLS["installed"][0]
+FAILED = TOOLS["failed"][0]
+
+
+def tools_refusal(**changed) -> str | None:
+    return host_status.refusal(snapshot(tools={**TOOLS, **changed}), HOST)
+
+
+def assert_no_tools(answer) -> None:
+    """Not in any snapshot or sample, and none of the shared case's values anywhere in what was sent."""
+    for host in answer.json().get("hosts", []):
+        assert "tools" not in host["snapshot"]
+    for value in ('"tools"', "installed", "psgallery", "Pester", "0123456789abcdef", "PyYAML", "hash-mismatch"):
+        assert value not in answer.text, value
+
+
+def test_the_contract_snapshot_with_tools_is_accepted_and_kept_from_every_device() -> None:
+    whole = contract(TOOLS_CASE)
+    before = json.loads(json.dumps(whole))
+
+    assert set(whole) - set(contract("snapshot-v2.json")) == {"tools"}
+    assert host_status.refusal(whole, HOST) is None
+    assert host_status.for_device(whole) == contract("snapshot-v2-device.json")
+    assert whole == before
+    assert {row["kind"] for row in whole["tools"]["installed"]} == set(host_status.TOOL_KINDS)
+
+
+def test_a_device_never_gets_the_tools_in_the_status_or_its_history_and_an_operator_gets_them_whole(hosts) -> None:
+    client, secret, grant, key, target, clock, *_ = hosts
+    whole = contract(TOOLS_CASE)
+
+    assert report(client, key, contract("snapshot-v2.json")).status_code == 201
+    clock.forward(60)
+    assert report(client, key, whole).status_code == 201
+
+    device = client.get(HOSTS, headers=_auth(secret))
+    assert device.status_code == 200
+    assert_no_tools(device)
+    assert device.json()["hosts"][0]["snapshot"] == contract("snapshot-v2-device.json")
+    kept = history(client, secret, target)
+    assert kept.status_code == 200 and len(kept.json()["samples"]) == 2
+    assert_no_tools(kept)
+
+    admin = client.post(ADMIN_HOSTS, json={"grant_secret": grant}, headers=_auth(secret))
+    assert admin.json()["hosts"][0]["snapshot"] == whole
+
+
+def test_a_status_without_tools_is_accepted_as_before() -> None:
+    assert "tools" not in contract("snapshot-v2.json")
+    assert host_status.refusal(snapshot(), HOST) is None
+
+
+def test_empty_tool_lists_and_serial_zero_are_accepted() -> None:
+    assert tools_refusal(serial=0, installed=[], failed=[]) is None
+    assert tools_refusal(serial=host_status.MAX_SEQ) is None
+
+
+@pytest.mark.parametrize("row", [
+    {**INSTALLED, "kind": "wheel"},
+    {**INSTALLED, "name": "a"},
+    {**INSTALLED, "name": "A" * 100},
+    {**INSTALLED, "name": "my.pkg-name_2"},
+    {**INSTALLED, "version": "1.0.0+local_build-3"},
+    {**INSTALLED, "version": "9" * 64},
+])
+def test_installed_rows_are_accepted_at_their_bounds(row) -> None:
+    assert tools_refusal(installed=[row]) is None
+
+
+def test_two_hundred_rows_are_accepted_and_two_hundred_and_one_are_not() -> None:
+    assert tools_refusal(installed=[INSTALLED] * 200, failed=[FAILED] * 200) is None
+    assert tools_refusal(installed=[INSTALLED] * 201) == "bad-value:tools.installed"
+    assert tools_refusal(failed=[FAILED] * 201) == "bad-value:tools.failed"
+
+
+@pytest.mark.parametrize(("changed", "reason"), [
+    ({"kind": "npm"}, "bad-value:tools.installed.kind"),
+    ({"kind": "Wheel"}, "bad-value:tools.installed.kind"),
+    ({"sha256": "0123456789abcde"}, "bad-value:tools.installed.sha256"),
+    ({"sha256": "0123456789abcdef0"}, "bad-value:tools.installed.sha256"),
+    ({"sha256": "0123456789ABCDEF"}, "bad-value:tools.installed.sha256"),
+    ({"sha256": "0123456789abcdeg"}, "bad-value:tools.installed.sha256"),
+    ({"name": "Pester 5"}, "bad-value:tools.installed.name"),
+    ({"name": "a/b"}, "bad-value:tools.installed.name"),
+    ({"name": 'Pester"'}, "bad-value:tools.installed.name"),
+    ({"name": ""}, "bad-value:tools.installed.name"),
+    ({"name": "A" * 101}, "bad-value:tools.installed.name"),
+    ({"version": "5.7 1"}, "bad-value:tools.installed.version"),
+    ({"version": ""}, "bad-value:tools.installed.version"),
+    ({"version": "9" * 65}, "bad-value:tools.installed.version"),
+    ({"version": 5}, "bad-value:tools.installed.version"),
+    ({"path": "C:/x"}, "unknown-field:tools.installed"),
+])
+def test_an_installed_row_that_does_not_fit_is_refused(changed, reason) -> None:
+    assert tools_refusal(installed=[{**INSTALLED, **changed}]) == reason
+
+
+def test_an_installed_row_missing_a_key_is_refused() -> None:
+    for name in INSTALLED:
+        row = {k: v for k, v in INSTALLED.items() if k != name}
+        assert tools_refusal(installed=[row]) == "missing-field:tools.installed"
+
+
+@pytest.mark.parametrize(("changed", "reason"), [
+    ({"reason": "hash.mismatch"}, "bad-value:tools.failed.reason"),
+    ({"reason": "hash mismatch"}, "bad-value:tools.failed.reason"),
+    ({"reason": "Hash-mismatch"}, "bad-value:tools.failed.reason"),
+    ({"reason": "-hash"}, "bad-value:tools.failed.reason"),
+    ({"reason": "hash--mismatch"}, "bad-value:tools.failed.reason"),
+    ({"reason": ""}, "bad-value:tools.failed.reason"),
+    ({"reason": "a" * 65}, "bad-value:tools.failed.reason"),
+    ({"name": "Py YAML"}, "bad-value:tools.failed.name"),
+    ({"name": "py/yaml"}, "bad-value:tools.failed.name"),
+    ({"name": "'PyYAML'"}, "bad-value:tools.failed.name"),
+    ({"detail": "x"}, "unknown-field:tools.failed"),
+])
+def test_a_failed_row_that_does_not_fit_is_refused(changed, reason) -> None:
+    assert tools_refusal(failed=[{**FAILED, **changed}]) == reason
+
+
+def test_a_failed_reason_of_64_characters_is_accepted() -> None:
+    assert tools_refusal(failed=[{**FAILED, "reason": "a" * 64}]) is None
+
+
+@pytest.mark.parametrize("serial", [-1, 1.0, 0.5, True, False, "1", None, 2**53])
+def test_a_tools_serial_that_is_not_a_whole_number_from_0_is_refused(serial) -> None:
+    assert tools_refusal(serial=serial) == "bad-value:tools.serial"
+
+
+@pytest.mark.parametrize(("tools", "reason"), [
+    ({**TOOLS, "source": "bus"}, "unknown-field:tools"),
+    ({"installed": [], "failed": []}, "missing-field:tools"),
+    (None, "bad-value:tools"),
+    ([], "bad-value:tools"),
+    ("tools", "bad-value:tools"),
+    ({**TOOLS, "installed": {}}, "bad-value:tools.installed"),
+    ({**TOOLS, "failed": None}, "bad-value:tools.failed"),
+])
+def test_tools_of_another_shape_are_refused(tools, reason) -> None:
+    assert host_status.refusal(snapshot(tools=tools), HOST) == reason

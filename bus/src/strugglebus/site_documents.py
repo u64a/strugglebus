@@ -18,8 +18,9 @@ from strugglebus.models import LifecycleActor
 from strugglebus.store import SQLiteStore, _audit_text, utc_now
 from strugglebus.store._site_documents import SiteDocument
 
-#: The documents a site may publish. One for now: the fleet.
-DOCUMENT_NAMES = frozenset({"fleet"})
+#: The documents a site may publish: the fleet, and the tools its hosts install
+#: (`worker-host/docs/host-tools.md`). Each is stored and served the same way.
+DOCUMENT_NAMES = frozenset({"fleet", "tools"})
 MAX_DOCUMENT_BYTES = 64 * 1024
 MAX_SIGNATURE_CHARACTERS = 4096
 MAX_SERIAL = 2**53 - 1

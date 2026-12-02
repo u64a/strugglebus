@@ -19,6 +19,7 @@ import pytest
 from strugglebus.errors import ConfigurationError
 from strugglebus.site_documents import (
     MAX_DOCUMENT_BYTES,
+    MAX_SIGNATURE_CHARACTERS,
     decode_document,
     validate_document_name,
 )
@@ -52,9 +53,9 @@ def _agent_key(agents, name: str) -> str:
     return created.api_key
 
 
-def _publish(client, secret, grant, *, serial=1, body=BODY, signature=SIGNATURE, **extra):
+def _publish(client, secret, grant, *, serial=1, body=BODY, signature=SIGNATURE, path=FLEET, **extra):
     return client.post(
-        FLEET,
+        path,
         json={
             "serial": serial, "body": base64.b64encode(body).decode("ascii"),
             "signature": signature, "signer_fingerprint": FINGERPRINT,
@@ -226,3 +227,98 @@ def test_the_operators_log_names_the_host_and_the_document(surface) -> None:
     assert by_event["host-code-minted"]["detail"] == "host enrollments"
     assert by_event["site-document-stored"]["subject"] == "fleet serial 7"
     assert minted.json()["code"] not in json.dumps(entries)
+
+
+# ---- the tools document: stored and served exactly as the fleet ------------------------------
+
+TOOLS = "/api/mobile/site-documents/tools"
+TOOLS_BODY = b'serial = 1\r\n[[tool]]\nkind = "psgallery"\nname = "Pester"\nversion = "5.7.1"'
+
+
+def _audit(store) -> list[tuple[str, int, str]]:
+    with sqlite3.connect(store.database_path) as connection:
+        return connection.execute("SELECT name, serial, body_sha256 FROM site_document_audit ORDER BY seq").fetchall()
+
+
+def test_a_published_tool_list_comes_back_byte_for_byte_to_the_operator_and_an_agent(surface) -> None:  # noqa: F811
+    client, secret, agents, store = surface
+    grant = _grant(client, secret)
+    agent_key = _agent_key(agents, "host-office1-host")
+    assert client.get(TOOLS, headers=_auth(secret)).status_code == 404
+    assert client.get("/api/site-documents/tools", headers=_auth(agent_key)).status_code == 404
+
+    published = _publish(client, secret, grant, path=TOOLS, body=TOOLS_BODY)
+    assert published.status_code == 201, published.text
+    stored = published.json()
+    assert (stored["name"], stored["serial"], stored["signature"]) == ("tools", 1, SIGNATURE)
+    assert base64.b64decode(stored["body"]) == TOOLS_BODY
+    assert client.get(TOOLS, headers=_auth(secret)).json() == stored
+    assert client.get("/api/site-documents/tools", headers=_auth(agent_key)).json() == stored
+    assert _audit(store) == [("tools", 1, hashlib.sha256(TOOLS_BODY).hexdigest())]
+
+
+def test_a_tool_list_serial_must_rise_and_its_limits_are_the_fleets(surface) -> None:  # noqa: F811
+    client, secret, _agents, _store = surface
+    grant = _grant(client, secret)
+    assert _publish(client, secret, grant, path=TOOLS, serial=5, body=TOOLS_BODY).status_code == 201
+    for stale in (5, 4):
+        refused = _publish(client, secret, grant, path=TOOLS, serial=stale, body=b"older")
+        assert refused.status_code == 409 and "serial 5" in refused.json()["detail"]
+
+    assert _publish(client, secret, grant, path=TOOLS, serial=6, body=b"x" * MAX_DOCUMENT_BYTES).status_code == 201
+    for change in (
+        {"body": b"x" * (MAX_DOCUMENT_BYTES + 1)},
+        {"body": b""},
+        {"signature": "not a signature"},
+        {"signature": "-----BEGIN SSH SIGNATURE-----\n" + "A" * MAX_SIGNATURE_CHARACTERS + "\n-----END SSH SIGNATURE-----\n"},
+        {"serial": 2**60},
+        {"signer_fingerprint": "MD5:00:11"},
+    ):
+        assert _publish(client, secret, grant, path=TOOLS, **{"serial": 7, **change}).status_code == 422, change
+    current = client.get(TOOLS, headers=_auth(secret)).json()
+    assert (current["serial"], len(base64.b64decode(current["body"]))) == (6, MAX_DOCUMENT_BYTES)
+
+
+def test_publishing_a_tool_list_needs_the_device_and_its_write_grant(surface) -> None:  # noqa: F811
+    client, secret, agents, _store = surface
+    grant = _grant(client, secret)
+    agent_key = _agent_key(agents, "curious-agent")
+
+    assert _publish(client, secret, "wrong-grant", path=TOOLS).status_code == 401
+    assert _publish(client, agent_key, grant, path=TOOLS).status_code in {401, 403}
+    assert client.get(TOOLS).status_code == 401
+    assert client.get("/api/site-documents/tools").status_code == 401
+    assert client.get("/api/site-documents/tools", headers=_auth(secret)).status_code in {401, 403}
+    assert client.get(TOOLS, headers=_auth(secret)).status_code == 404
+
+
+def test_the_tool_list_and_the_fleet_do_not_touch_each_other(surface) -> None:  # noqa: F811
+    client, secret, _agents, store = surface
+    grant = _grant(client, secret)
+    empty = store.retire_protections().sha256
+
+    assert _publish(client, secret, grant, path=TOOLS, serial=3, body=TOOLS_BODY).status_code == 201
+    assert client.get(FLEET, headers=_auth(secret)).status_code == 404
+    # The fleet is what protects coordinators from a bulk retire; a tool list is not.
+    assert store.retire_protections().sha256 == empty
+    assert store.retire_protections().fleet_body is None
+
+    # Each has its own serial: a fleet at 1 is fine below the tool list's 3, and the reverse.
+    assert _publish(client, secret, grant, serial=1).status_code == 201
+    fleet = client.get(FLEET, headers=_auth(secret)).json()
+    tools = client.get(TOOLS, headers=_auth(secret)).json()
+    assert (fleet["serial"], base64.b64decode(fleet["body"])) == (1, BODY)
+    assert (tools["serial"], base64.b64decode(tools["body"])) == (3, TOOLS_BODY)
+    assert store.retire_protections().fleet_body == BODY
+
+    assert _publish(client, secret, grant, path=TOOLS, serial=4, body=b"newer tools").status_code == 201
+    assert client.get(FLEET, headers=_auth(secret)).json() == fleet
+    assert store.retire_protections().fleet_body == BODY
+    assert [(name, serial) for name, serial, _ in _audit(store)] == [("tools", 3), ("fleet", 1), ("tools", 4)]
+
+
+def test_only_the_fleet_and_the_tool_list_are_known_names() -> None:
+    assert validate_document_name("tools") == "tools"
+    for name in ("tool", "Tools", "tools2", "../tools", "tools "):
+        with pytest.raises(ConfigurationError):
+            validate_document_name(name)
