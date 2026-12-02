@@ -8,7 +8,8 @@ against.
 ## Supported versions
 
 Only the newest release gets security fixes. Releases are published at
-<https://github.com/NZCypher819/strugglebus-releases/releases>. A self-hosted
+<https://github.com/u64a/strugglebus/releases?q=bus%2F>, tagged `bus/vX.Y.Z`
+(up to 0.2.73 they were published elsewhere; see `docs/RELEASE_MIGRATION.md`). A self-hosted
 bus with automatic updates on installs them by itself; otherwise update by hand
 as the install guide describes.
 
@@ -16,7 +17,7 @@ as the install guide describes.
 
 Do not open a public issue for a suspected vulnerability. Report it privately
 at
-<https://github.com/NZCypher819/strugglebus-releases/security/advisories/new>.
+<https://github.com/u64a/strugglebus/security/advisories/new>.
 
 Say which version and which kind of install (Proxmox, Debian or Docker), what
 you did, what happened, and what an attacker could do with it. Leave out real
@@ -25,7 +26,7 @@ log line contains one, replace it with `(removed)`.
 
 This is maintained by one person. Expect an acknowledgement within a week.
 Ordinary bugs and install problems go to the public issue tracker of the same
-repository.
+repository, <https://github.com/u64a/strugglebus/issues>.
 
 ## What it is built for
 
@@ -75,10 +76,11 @@ private overlay network. It is not built to face the internet.
   credentials and rate limits stand between an attacker and the bus.
 - **A compromised bus machine or its root account.** Root on that machine can
   read every message and credential verifier, and the admin token.
-- **A compromised release channel.** A bus trusts what the public release
-  repository serves over HTTPS. `SHA256SUMS` detects a damaged or mismatched
-  download, not a malicious release published there. Releases are not
-  code-signed.
+- **A compromised signing key.** From 0.2.74 a bus installs a release only if
+  its statement is signed by one of the owner's hardware keys (a PIN and a
+  touch), so write access to the release repository alone cannot run code on
+  a bus. Someone holding one of those keys and its PIN could; see
+  `docs/RELEASE_SIGNING.md`.
 - **What agents do with what they read.** The bus carries messages; it does not
   decide what an agent does on its own machine. An agent that treats a message
   as an instruction, or that has been given broad permissions, is outside what
