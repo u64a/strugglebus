@@ -247,7 +247,7 @@ def tag_payload(tag: str, commit: str, body: str, signed: str, when: datetime) -
 def release_payload(tag: str, commit: str, body: str) -> dict[str, Any]:
     # The commit hash, not a branch name: an updater checks the release against the tag's commit.
     return {
-        "body": body, "draft": True, "name": tag, "prerelease": False,
+        "body": body, "draft": True, "make_latest": "false", "name": tag, "prerelease": False,
         "tag_name": tag, "target_commitish": commit,
     }
 
@@ -384,7 +384,7 @@ def publish(run: Run, commit: str, work: Path, signature: Path, repository: str,
         draft = api(run, "GET", f"repos/{repository}/releases/{release['id']}")
         if not files_are_as_an_updater_requires(draft, work / "local", files):
             raise ReleaseError("the files on the draft release are not as an updater requires; run this again")
-        api(run, "PATCH", f"repos/{repository}/releases/{release['id']}", {"draft": False})
+        api(run, "PATCH", f"repos/{repository}/releases/{release['id']}", {"draft": False, "make_latest": "false"})
     record = api(run, "GET", f"repos/{repository}/releases/{release['id']}")
     require_published_as_meant(record, expected, work / "local", files)
     return f"Published bus {version} as {tag} in {repository}, from {commit}.\n"
