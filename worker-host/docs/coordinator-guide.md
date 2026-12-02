@@ -129,6 +129,8 @@ It posts this envelope, kind `question`, from your identity:
 
 Tasks older than 2 hours when a host first reads them are ignored, so post when you want the work to start.
 
+**Who the commits are from.** Before every launch the host sets the clone's git identity to your project's: `user.name` = `<project> worker`, `user.email` = `<project>@workers.invalid` (a reserved domain: never a mailbox, and no GitHub account can claim it). Every worker of a project commits as the same author, whatever model or engine runs it. A brief doesn't need to set an identity, and shouldn't: the next launch sets it back.
+
 ## 4. What comes back
 
 Every reply is kind `answer`, `reply_to` your task's seq, with `task_id` and the digest of the body the host checked.
@@ -155,7 +157,7 @@ cannot reach it; it says `vault unreachable, no new tasks` and takes tasks again
 `vault reachable, taking tasks`: another host may take it), `engine` (this host does not have the engine the task
 asked for, or its default: not configured, not installed, or Claude Code not signed in; another host may take it).
 Launch failures come as `failed` with a `reason`: `clone`, `clone-mismatch`, `clone-dirty`, `fetch`, `checkout`,
-`branch`, `identity`, `vault-export`, `claude-missing` (Claude Code's executable vanished after the task was
+`branch`, `identity`, `identity-config` (the host couldn't set your project's git identity in the clone), `vault-export`, `claude-missing` (Claude Code's executable vanished after the task was
 accepted), `no-session` (the task asked to `resume`, and this worker has no session of yours, of that engine, run in its own
 clone, to continue; nothing was started and the clone is untouched).
 

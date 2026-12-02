@@ -226,3 +226,24 @@ def test_the_environment_drops_inherited_git_variables_and_pins_the_rest():
     assert ("credential.https://github.com.helper", '!"C:/Program Files/GitHub CLI/gh.exe" auth git-credential') in pairs
     hooks = dict(pairs)["core.hooksPath"]
     assert not Path(hooks).exists()
+
+
+# --- B-103: one commit identity per project, set by the host -------------------------------------------------------
+
+@pytest.mark.parametrize("project, name, email", [
+    ("darkstar", "darkstar worker", "darkstar@workers.invalid"),
+    ("", "worker-host worker", "worker-host@workers.invalid"),
+    ("Evil Name <x@y>", "worker-host worker", "worker-host@workers.invalid"),   # never anything but the fleet's form
+])
+def test_the_commit_identity_comes_from_the_project_name(project, name, email):
+    assert launcher.commit_identity(project) == (name, email)
+
+
+def test_the_host_sets_the_projects_identity_in_the_clone_over_whatever_was_there(remote_and_clone):
+    _, clone = remote_and_clone
+    git(clone, "config", "user.name", "the owner's real name")
+    git(clone, "config", "user.email", "someone@example.com")
+    launcher.set_commit_identity(clone, "darkstar", "git")
+    assert git(clone, "config", "--local", "user.name") == "darkstar worker"
+    assert git(clone, "config", "--local", "user.email") == "darkstar@workers.invalid"
+    safegit.check(clone)                    # both keys stay on the allowlist: the clone is never held for them

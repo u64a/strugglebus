@@ -1559,6 +1559,7 @@ class Host:
         token = self._worker_token(agent, plan.policy.notes_channel)
         clone = launcher.prepare_clone(self.cfg.workers_root, worker, plan.repo_url, task["branch"],
                                        self.cfg.gh_exe, self.cfg.git_exe, require_clean=not plan.resume)
+        launcher.set_commit_identity(clone, plan.project, self.cfg.git_exe)  # B-103: the project's, never the worker's
         meta = {"name": worker, "agent": agent, "project": plan.project, "repo": plan.repo_url, "clone": str(clone),
                 "branch": task["branch"]}
         vault = plan.policy.vault

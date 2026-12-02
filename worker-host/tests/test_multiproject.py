@@ -349,6 +349,7 @@ def test_host_start_runs_a_fleet_task_as_its_project(tmp_path, monkeypatch):
         return tmp_path
 
     monkeypatch.setattr(launcher, "prepare_clone", fake_clone)
+    monkeypatch.setattr(launcher, "set_commit_identity", lambda clone, project, git: calls.update(identity=project))
     monkeypatch.setattr(launcher, "write_meta", lambda clone, meta: calls.setdefault("meta", meta))
     monkeypatch.setattr(launcher, "build", fake_build)
     monkeypatch.setattr(launcher, "worker_env", fake_env)
@@ -371,6 +372,7 @@ def test_host_start_runs_a_fleet_task_as_its_project(tmp_path, monkeypatch):
     assert calls["repo"] == SANDBOX and calls["meta"]["project"] == "test" and calls["meta"]["repo"] == SANDBOX
     assert calls["build"][8] is pol  # the preamble is this project's
     assert calls["env"]["notes_channel"] == "worker-hosts-test" and calls["env"]["project"] == "test"
+    assert calls["identity"] == "test"  # B-103: the clone commits as this project, set by the host
     assert channels == [("p-w1", "worker-hosts-test")]  # subscribed before it is told to post there
     kinds = {kind: k for kind, k in posts}
     assert kinds["started"]["project"] == "test" and kinds["failed"]["project"] == "test"
