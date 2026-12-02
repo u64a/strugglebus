@@ -1,0 +1,116 @@
+# Host tools from the App (B-106, first cut): design
+
+Status: **design for review**, not built. Chris asked for it "quick as" (bus-dev 32408). The conditions are
+u64-security's (31891). This first cut gets **Pester 5 and Darkstar's Python packages** onto the Surface and the test
+VM **with nobody at an elevated prompt**. Adding, configuring and retiring a host from the App (the rest of B-106,
+and B-88's limits) come after.
+
+## 1. The shape
+
+The owner keeps one **signed tool list** (`tools.toml`), edited in the App and signed with his hardware key, exactly as
+`fleet.toml` is. Each dedicated host's machine already runs the **engine updater**: a SYSTEM scheduled task
+(`setup\Update-Engines.ps1`) that updates Copilot and Claude from verified sources and reads nothing the host
+account can write. That task also installs the list's tools system-wide. Workers still install nothing.
+
+```
+App (edit, sign: strugglebus-tools)  ->  bus (stores the signed document)  ->  host (fetches it, as for the fleet)
+     ->  engine updater, as SYSTEM (verifies the signature itself, downloads, checks each hash, installs)
+     ->  result.json (admin-only)  ->  host status `tools` and events  ->  App shows what each host has
+```
+
+**The host only carries the document; it never vouches for it.** The updater verifies the signature against the
+machine's admin-only `C:\ProgramData\strugglebus\allowed_signers`, in the `strugglebus-tools` namespace, and refuses
+a serial lower than the last one it applied (kept in its own admin-only state). A host that lies can only withhold
+the list, never change it.
+
+## 2. The list (`tools.toml`)
+
+```toml
+serial = 1
+
+[[tool]]
+kind = "psgallery"                  # a PowerShell Gallery module
+name = "Pester"
+version = "5.7.1"
+sha256 = "<sha256 of the exact .nupkg>"
+publisher = "<Authenticode O= of its signed files>"  # optional; checked when given (Pester is signed)
+hosts = ["surface", "desktop-5nevpi5"]               # optional; every host when absent
+
+[[tool]]
+kind = "wheel"                      # a Python wheel for the machine's Python
+python = "3.12"                     # which one: C:\Program Files\Python312
+name = "PyYAML"
+version = "6.0.2"
+file = "PyYAML-6.0.2-cp312-cp312-win_amd64.whl"
+sha256 = "<sha256 of that exact wheel>"
+```
+
+- **Pinned by hash** (u64-security 31891.1): every entry names the exact artifact and its sha256. Nothing is
+  resolved at install time: there's no "latest" and no version range.
+- **Wheels only** (31891.1): a `.whl` file, never an sdist, so no build script ever runs as SYSTEM. **Dependencies are
+  listed as entries of their own** (the App resolves them when the owner adds a package). The updater installs with
+  `--no-deps --no-index --only-binary=:all: --require-hashes` from the files it downloaded, so pip never reaches the
+  network and never picks anything itself.
+- **`kind` is one of two words** in this cut: `psgallery` and `wheel`. Anything else refuses the whole list.
+
+## 3. Sources: a fixed allowlist (31891.2)
+
+| kind | Downloaded from (https only, built by the updater, never read from the list) |
+|---|---|
+| `psgallery` | `https://www.powershellgallery.com/api/v2/package/<name>/<version>` |
+| `wheel` | `https://files.pythonhosted.org/…`: the URL PyPI's JSON API (`https://pypi.org/pypi/<name>/<version>/json`) gives for that exact `file` |
+
+The list can't name a URL, a path or a command. A redirect to any other host is refused.
+
+## 4. Where they land (31891.3)
+
+System-wide, in folders only Administrators and SYSTEM can write, never in the worker account's profile:
+
+- **`psgallery`:** `C:\Program Files\PowerShell\Modules\<name>\<version>` (PowerShell 7's machine module path; Windows
+  PowerShell's inbox Pester 3.4.0 is left alone). The files are checked after extraction: the hash of the `.nupkg`
+  before, and the Authenticode publisher of its signed `.psd1`/`.psm1` files when `publisher` is given.
+- **`wheel`:** the machine Python's own `site-packages` (`C:\Program Files\Python312\Lib\site-packages`), installed
+  as `python -I -s -m pip install …` so no user site and no environment variable is read.
+
+**Removal:** an entry dropped from a newer list is uninstalled, but only if this updater installed it (it keeps its
+own admin-only record). Something installed by hand is never touched.
+
+## 5. When
+
+The same rules as the engines, and the same task:
+- only while every host on the PC is idle;
+- under the same `updating.json` marker, so hosts admit nothing while a tool is being changed;
+- in the 04:00 to 06:00 window, **and** within the hour after the host fetches a new serial (the task's existing
+  hourly trigger). So a new list is in effect the same day, not the next morning.
+
+## 6. What the host reports (31891.5, bus first)
+
+- **Status field `tools`, operator-only:** `{"serial": 1, "installed": [{"kind", "name", "version", "sha256": first
+  16 hex}], "failed": [{"name", "reason"}]}`. It's read from the updater's admin-only `result.json`, so the App
+  shows drift per host. This is a **new status field: bus first.**
+- **Events: no new types.** The existing `tool-updated` (`code` = the tool's name, `tool_version`) and
+  `tool-update-failed` (`code`, `reason`) carry them. Reasons are fixed words: `hash-mismatch`, `publisher-mismatch`,
+  `source-refused`, `signature-invalid`, `serial-old`, `install-failed`. The SIEM's existing rule for a failed hash
+  or signature (100867) applies unchanged.
+
+## 7. The signature namespace (31891.4)
+
+`strugglebus-tools`, new. **Every host's `allowed_signers` needs it added**, the same kind of re-pin as the Surface's
+`strugglebus-host-command` on 1 Dec: an elevated edit of one file, Chris's OK, u64-security reading the exact lines.
+New hosts get it from the bootstrap.
+
+## 8. Who builds what
+
+| Part | Owner | Bus first? |
+|---|---|---|
+| Store and serve the signed `tools.toml` (as the fleet: a site document, its history, the operator's publish) | **bus** | yes |
+| Status field `tools` (operator-only, stripped for devices, as `limits`) | **bus** | yes |
+| Edit the list: add a module or a package, resolve exact versions, artifact hashes and wheel dependencies; sign in `strugglebus-tools`; publish; show `tools` per host | **App** | after the bus |
+| Fetch the document as the fleet is fetched; pass it to the updater; read `result.json` into `tools` and the events | **host** (me) | after the bus |
+| Verify, download, check, install and remove, in `Update-Engines.ps1`'s task | **host** (me) | |
+| Add `strugglebus-tools` to each host's `allowed_signers` (re-pin), and to the bootstrap | **host** (me) + Chris | before first use |
+
+## 9. Not in this cut
+
+Per-project tool sets (the list is per site, with `hosts` to narrow it); anything but PowerShell Gallery modules and
+Python wheels (no MSI, no winget package, no npm); a Python the machine doesn't already have.
