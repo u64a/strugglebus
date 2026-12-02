@@ -217,7 +217,8 @@ changes only `release.toml`. `tools/sign-config.ps1 -Pr <n> -KeyFile <your key h
 `strugglebus-release` namespace and pushes the signature, and leaves the PR **open** for whoever holds its gate to merge
 (add `-Merge` to merge it yourself; that also creates the GitHub Release page). Hosts announce it at their nightly
 check and apply it in their update window (`design.md` §10a). The serial rule is the same: exactly one more than
-main's.
+the highest serial the file has ever had on main (after a step-back, main shows an older signed file, and its serial
+is not the one to count from: u64-security 32917.2).
 
 **A release in a shared repository** (the host's code in a folder, for example `worker-host/` in
 u64a/strugglebus) is the same flow with the folder named:
@@ -301,8 +302,8 @@ What the script does, step by step:
 
 1. **Refuses** a PR that changes anything other than `fleet.toml`, `baseline.toml`, `release.toml` and their `.sig`
    files. Code never rides in on a config signature.
-2. **Shows** each changed file's diff against `main`, and checks that the file's `serial` is exactly one more than on
-   `main` (section 8).
+2. **Shows** each changed file's diff against `main`, and checks that the file's `serial` is exactly one more than the
+   highest it has ever had on `main`, step-backs included (section 8).
 3. **Asks** "sign?". Read the change; this is the moment that counts.
 4. **Signs** the file's exact bytes as git stores them in the PR (not the copy in your working folder) with
    `ssh-keygen -Y sign` and the right namespace. The key asks for the PIN and blinks: touch it. A PR that changes
@@ -395,7 +396,8 @@ anything lower, logging `fleet-old`.
 
 Without that, someone with push access could put back an *older* signed `fleet.toml`, for example one that still
 lists a coordinator you removed, and its signature would still be good. `sign-config.ps1` requires each new
-serial to be exactly one more than `main`'s (a new file starts at 1), so you never pick a number by hand.
+serial to be exactly one more than the highest the file has ever had on `main` (a new file starts at 1), so you never
+pick a number by hand, and a step-back to an older signed file never leads to a serial being signed twice.
 
 ## 9. When something goes wrong with a key
 
