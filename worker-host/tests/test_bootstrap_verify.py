@@ -421,7 +421,7 @@ def test_only_a_winget_package_folder_has_its_permissions_reset(target, want, sh
     assert got == [want]
 
 
-ISOLATION_SHA256 ="15c089c5da80b693375e5f3bf522afdbe842466eefda45434897031abb962ca4"  # u64-security 08662d3, 29022
+ISOLATION_SHA256 ="a938e45975903be20b672258d34e951648912485b4a5fa863857969e3bc8302c"  # u64-security 32606: env-free paths reviewed
 
 
 def test_the_vendored_isolation_check_is_u64_securitys_reviewed_version():
