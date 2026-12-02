@@ -9,6 +9,8 @@ import com.strugglebus.app.core.model.HumanChannel
 import com.strugglebus.app.core.model.HumanMessageKind
 import com.strugglebus.app.core.network.ApiException
 import com.strugglebus.app.core.network.WriteOutcomeUnknownException
+import com.strugglebus.app.core.settings.DismissedQuestionStore
+import com.strugglebus.app.core.settings.MemoryDismissedQuestionStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
@@ -43,12 +45,19 @@ data class HumansUiState(
     val replyTo: ReplyTarget? = null,
     val outbox: List<OutgoingPost> = emptyList(),
     val error: String? = null,
+    /** Sequence numbers of "Waiting on you" questions dismissed on this phone. */
+    val dismissed: Set<Long> = emptySet(),
+    /** The last dismissal, while its UNDO is still offered. */
+    val undo: DismissChange? = null,
 )
 
 class HumansViewModel(
     private val poster: HumansPoster,
+    private val dismissedStore: DismissedQuestionStore = MemoryDismissedQuestionStore(),
 ) : ViewModel() {
-    private val _uiState = MutableStateFlow(HumansUiState(grantConfigured = poster.canPost()))
+    private val _uiState = MutableStateFlow(
+        HumansUiState(grantConfigured = poster.canPost(), dismissed = dismissedStore.load()),
+    )
     val uiState: StateFlow<HumansUiState> = _uiState.asStateFlow()
     private val postedMessages = Channel<BusMessage>(Channel.UNLIMITED)
 
@@ -57,6 +66,34 @@ class HumansViewModel(
 
     fun refreshGrant() {
         _uiState.update { it.copy(grantConfigured = poster.canPost()) }
+    }
+
+    /** Reads the dismissed set again, in case the phone now follows a different bus profile. */
+    fun reloadDismissed() {
+        val stored = dismissedStore.load()
+        _uiState.update { if (it.dismissed == stored) it else it.copy(dismissed = stored, undo = null) }
+    }
+
+    /** Hides [questions] from "Waiting on you", for good, with UNDO offered. */
+    fun dismiss(questions: List<BusMessage>) {
+        val state = _uiState.value
+        val (kept, change) = WaitingDismissals.dismiss(state.dismissed, questions.map(BusMessage::sequence))
+        if (change.added.isEmpty()) return
+        dismissedStore.save(kept)
+        _uiState.update { it.copy(dismissed = kept, undo = change) }
+    }
+
+    /** Puts back what the last dismissal hid. */
+    fun undoDismiss() {
+        val undo = _uiState.value.undo ?: return
+        val restored = WaitingDismissals.undo(_uiState.value.dismissed, undo)
+        dismissedStore.save(restored)
+        _uiState.update { it.copy(dismissed = restored, undo = null) }
+    }
+
+    /** UNDO for [undo] is no longer offered. A newer dismissal keeps its own. */
+    fun forgetUndo(undo: DismissChange) {
+        _uiState.update { if (it.undo == undo) it.copy(undo = null) else it }
     }
 
     fun updateDraft(text: String) {

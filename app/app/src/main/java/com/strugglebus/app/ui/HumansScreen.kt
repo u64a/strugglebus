@@ -1,5 +1,6 @@
 package com.strugglebus.app.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -15,22 +16,34 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
@@ -56,9 +69,24 @@ fun HumansScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val conversation = remember(messages) { HumanChannel.conversation(messages).asReversed() }
-    val waiting = remember(messages) { FeedLogic.waitingOnOperator(messages) }
+    val unanswered = remember(messages) { FeedLogic.waitingOnOperator(messages) }
+    val waiting = remember(unanswered, state.dismissed) { WaitingDismissals.visible(unanswered, state.dismissed) }
+    val snackbar = remember { SnackbarHostState() }
 
-    LaunchedEffect(Unit) { viewModel.refreshGrant() }
+    LaunchedEffect(Unit) {
+        viewModel.refreshGrant()
+        viewModel.reloadDismissed()
+    }
+    LaunchedEffect(state.undo) {
+        val undo = state.undo ?: return@LaunchedEffect
+        val count = undo.added.size
+        val result = snackbar.showSnackbar(
+            message = if (count == 1) "Dismissed." else "Dismissed $count questions.",
+            actionLabel = "UNDO",
+            duration = SnackbarDuration.Short,
+        )
+        if (result == SnackbarResult.ActionPerformed) viewModel.undoDismiss() else viewModel.forgetUndo(undo)
+    }
 
     Column(modifier = modifier.fillMaxSize().imePadding()) {
         if (!state.grantConfigured) {
@@ -70,7 +98,7 @@ fun HumansScreen(
         }
         state.error?.let { HumansNotice(it, error = true) }
         if (waiting.isNotEmpty()) {
-            WaitingStrip(waiting = waiting, onReply = viewModel::replyTo)
+            WaitingStrip(waiting = waiting, onReply = viewModel::replyTo, onDismiss = viewModel::dismiss)
         }
         LazyColumn(
             modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -103,6 +131,7 @@ fun HumansScreen(
                 }
             }
         }
+        SnackbarHost(snackbar)
         Composer(
             state = state,
             agents = agents,
@@ -114,9 +143,16 @@ fun HumansScreen(
     }
 }
 
-/** Agent questions nobody has answered yet, so they are not lost in a busy channel. */
+/**
+ * Agent questions nobody has answered yet, so they are not lost in a busy channel. Each can be
+ * swiped away or dismissed with its DISMISS button; CLEAR ALL dismisses every one listed.
+ */
 @Composable
-private fun WaitingStrip(waiting: List<BusMessage>, onReply: (BusMessage) -> Unit) {
+private fun WaitingStrip(
+    waiting: List<BusMessage>,
+    onReply: (BusMessage) -> Unit,
+    onDismiss: (List<BusMessage>) -> Unit,
+) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -125,22 +161,20 @@ private fun WaitingStrip(waiting: List<BusMessage>, onReply: (BusMessage) -> Uni
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Text(
-            "WAITING ON YOU (${waiting.size})",
-            style = MaterialTheme.typography.labelMedium,
-            color = RetroAmber,
-        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "WAITING ON YOU (${waiting.size})",
+                modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
+                style = MaterialTheme.typography.labelMedium,
+                color = RetroAmber,
+            )
+            if (waiting.size >= 2) {
+                BubbleAction("CLEAR ALL", RetroTealMuted) { onDismiss(waiting) }
+            }
+        }
         waiting.take(3).forEach { question ->
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    "${question.agentName}: ${MessagePreview.summarise(question.body).preview}",
-                    modifier = Modifier.weight(1f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = RetroCream,
-                )
-                BubbleAction("ANSWER", RetroAmber) { onReply(question) }
+            key(question.sequence) {
+                WaitingRow(question = question, onReply = onReply, onDismiss = { onDismiss(listOf(question)) })
             }
         }
         if (waiting.size > 3) {
@@ -149,6 +183,37 @@ private fun WaitingStrip(waiting: List<BusMessage>, onReply: (BusMessage) -> Uni
                 style = MaterialTheme.typography.bodySmall,
                 color = RetroTealMuted,
             )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun WaitingRow(question: BusMessage, onReply: (BusMessage) -> Unit, onDismiss: () -> Unit) {
+    val swipe = rememberSwipeToDismissBoxState(
+        confirmValueChange = { value ->
+            if (value != SwipeToDismissBoxValue.Settled) onDismiss()
+            value != SwipeToDismissBoxValue.Settled
+        },
+    )
+    SwipeToDismissBox(
+        state = swipe,
+        backgroundContent = {},
+    ) {
+        Row(
+            modifier = Modifier.background(MaterialTheme.colorScheme.surface),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                "${question.agentName}: ${MessagePreview.summarise(question.body).preview}",
+                modifier = Modifier.weight(1f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.bodySmall,
+                color = RetroCream,
+            )
+            BubbleAction("DISMISS", RetroTealMuted, onDismiss)
+            BubbleAction("ANSWER", RetroAmber) { onReply(question) }
         }
     }
 }

@@ -10,7 +10,9 @@ import com.strugglebus.app.core.network.MobileApiClient
 import com.strugglebus.app.core.network.MobileWriteApiClient
 import com.strugglebus.app.core.network.PinnedHttpClientProvider
 import com.strugglebus.app.core.security.AndroidCredentialStore
+import com.strugglebus.app.core.settings.AndroidDismissedQuestionStore
 import com.strugglebus.app.core.settings.AppSettings
+import com.strugglebus.app.core.settings.DismissedQuestionStore
 import com.strugglebus.app.core.security.AndroidOperatorGrantStore
 import com.strugglebus.app.core.security.AndroidProfileStore
 import com.strugglebus.app.enrollment.EnrollmentPayloadParser
@@ -24,6 +26,8 @@ class StruggleBusApplication : Application() {
         private set
     lateinit var settings: AppSettings
         private set
+    lateinit var dismissedQuestions: DismissedQuestionStore
+        private set
 
     override fun onCreate() {
         super.onCreate()
@@ -35,6 +39,7 @@ class StruggleBusApplication : Application() {
             context = this,
             credentialStore = AndroidCredentialStore(this),
         )
+        dismissedQuestions = AndroidDismissedQuestionStore(this, profileStore::endpoint)
         val operatorGrantStore = AndroidOperatorGrantStore(this)
         val clientProvider = PinnedHttpClientProvider()
         repository = MobileMonitorRepository(
