@@ -2157,6 +2157,16 @@ The correct responses are opposite — reconnect shortly versus stop and wait fo
 a human — and a single ambiguous terminal event would invite agents to retry
 around a safety control.
 
+`agent_access_unavailable` is the one other stream control event a client
+should reconnect after. It means the bus could not check access just then,
+not that access was refused: the stream's periodic re-check tries three times
+(waiting 0.5 s, then 2 s) on a storage error such as a busy database, logs a
+warning for each failed attempt, and sends the event only when all three fail.
+A client reconnects with backoff from its last message. The other control
+events (`agent_access_frozen`, `credential_inactive`,
+`roe_acknowledgement_required`, `satellite_site_revoked`) are final and are
+never retried.
+
 ### The failure was also hard to read
 
 The maintenance task runs under `no_log: true`, so the actual error was hidden

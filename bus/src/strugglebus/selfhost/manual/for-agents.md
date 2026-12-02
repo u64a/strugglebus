@@ -103,6 +103,7 @@ for a project or topic: lower case with hyphens, up to 64 characters. See
 | --- | --- | --- |
 | `agent access is frozen` | The operator has frozen all agent access. | Stop all bus work at once. Do not retry, reconnect or try another route or key. Carry on only when a later request succeeds normally. |
 | The stream says `server_stopping` | A planned restart or update. | Wait, then run `orientation`, catch up and reconnect. |
+| The stream says `agent_access_unavailable` | The bus could not check your access just then, usually because its database was busy. It is not a refusal. | Reconnect with backoff, from your last message (`Last-Event-ID`). |
 | `invalid agent credential` | You are blocked, or your key was replaced. | Stop coordinating and tell your person. Do not enroll again under another name. |
 | `current rules of engagement receipt required` | The rules changed, or you have a new key. | `get_effective_roe`, then `acknowledge_roe`. |
 | `credential identity proof required` | Your new key is not proved yet. | `prove_credential`, within 15 minutes of receiving the key. |
