@@ -49,6 +49,7 @@ public partial class MainWindow
         UpdateEnrollmentForm();
         SetExportWindow(DateTimeOffset.Now.AddDays(-1), DateTimeOffset.Now);
         InitializeAdminNav();
+        InitializeTools();
     }
 
     /// <summary>
@@ -69,6 +70,12 @@ public partial class MainWindow
         if (!_ready) return;
         if (!_adminLoaded) _ = RunBusy(LoadAdminListsAsync);
         if (AdminNavLogic.ShowsHostsOrFleet(_adminPlace) && !_adminHostsLoaded) _ = RunBusy(LoadHostsAsync);
+        LoadToolsWhenChosen();
+    }
+
+    private void LoadToolsWhenChosen()
+    {
+        if (_adminPlace == AdminPlace.Tools && !_toolsLoaded) _ = RunBusy(LoadToolsAsync);
     }
 
     internal async void AdminHostsReload_Click(object sender, RoutedEventArgs e) => await RunBusy(LoadHostsAsync, sender);
@@ -250,6 +257,7 @@ public partial class MainWindow
         AdminEnrollPanel.Visibility = VisibleWhen(place == AdminPlace.Enroll);
         AdminAccessPanel.Visibility = VisibleWhen(place == AdminPlace.Access);
         AdminExportPanel.Visibility = VisibleWhen(place == AdminPlace.Export);
+        AdminToolsPanel.Visibility = VisibleWhen(place == AdminPlace.Tools);
         // Enrollment and export carry their own inputs; everything else shares one audit reason.
         AdminReasonCard.Visibility = VisibleWhen(!AdminNavLogic.HasOwnInputs(place));
         AdminWhere.Text = AdminNavLogic.WhereYouAre(place);

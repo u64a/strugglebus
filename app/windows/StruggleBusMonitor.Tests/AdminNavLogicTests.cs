@@ -13,7 +13,7 @@ public class AdminNavLogicTests
         Assert.Equal(
             [
                 ("Who is on the bus", "Agents"), ("Who is on the bus", "Devices"), ("Who is on the bus", "Service principals"), ("Who is on the bus", "Enroll someone new"),
-                ("Worker hosts", "Hosts"), ("Worker hosts", "Add a host"), ("Worker hosts", "Who may task the hosts"),
+                ("Worker hosts", "Hosts"), ("Worker hosts", "Add a host"), ("Worker hosts", "Who may task the hosts"), ("Worker hosts", "Host tools"),
                 ("Keeping it safe", "Signing keys"), ("Keeping it safe", "Access and freeze"),
                 ("Records", "Export")
             ],
@@ -28,6 +28,7 @@ public class AdminNavLogicTests
     [InlineData(AdminPlace.Enroll, "Admin > Who is on the bus", "Enroll someone new")]
     [InlineData(AdminPlace.WhoMayTask, "Admin > Worker hosts", "Who may task the hosts")]
     [InlineData(AdminPlace.SigningKeys, "Admin > Keeping it safe", "Signing keys")]
+    [InlineData(AdminPlace.Tools, "Admin > Worker hosts", "Host tools")]
     [InlineData(AdminPlace.Export, "Admin > Records", "Export")]
     public void TheLineAboveTheHeadingSaysWhereYouAre(AdminPlace place, string where, string label)
     {

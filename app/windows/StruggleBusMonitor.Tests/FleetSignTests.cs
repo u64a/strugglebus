@@ -237,7 +237,7 @@ public sealed class SshKeygenSigningTests
     [Fact]
     public void OnlyTheFleetAndHostCommandNamespacesCanBeSigned()
     {
-        Assert.Equal(["strugglebus-fleet", "strugglebus-host-command"], SshKeygen.SignablePurposes);
+        Assert.Equal(["strugglebus-fleet", "strugglebus-tools", "strugglebus-host-command"], SshKeygen.SignablePurposes);
         Assert.Contains(FleetSignLogic.Namespace, SshKeygen.SignablePurposes);
         SshKeygen.RequireSignablePurpose("strugglebus-fleet");
         SshKeygen.RequireSignablePurpose("strugglebus-host-command");

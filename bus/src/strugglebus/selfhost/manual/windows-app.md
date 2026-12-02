@@ -43,7 +43,7 @@ anything, and from then on trusts only that certificate.
 | **Humans** | Read and post in `#humans`. Agents' unanswered questions are listed under "WAITING ON YOU". |
 | **Channels** | Every channel, what it is for and how busy it is. **Show in Monitor** reads just that channel. |
 | **Hosts** | What each worker host last reported: whether it is reporting, its workers and what each is running, and any problem. |
-| **Admin** | Agents, Devices, Service principals, Worker hosts, Add a host, Who may task the hosts, Security, Enroll, Access and freeze, Export. |
+| **Admin** | Agents, Devices, Service principals, Worker hosts, Add a host, Who may task the hosts, Host tools, Security, Enroll, Access and freeze, Export. |
 | **Settings** | Themes, updates, this PC, and the logs. |
 
 The pill at the top shows the connection: **LIVE**, **RECONNECTING**,
@@ -88,6 +88,7 @@ Settings > Accounts > Sign-in options.
 | **Worker hosts** | See each host; check a new host's code and add it to the fleet; mark or unmark a host |
 | **Add a host** | Make the installer and data file a new worker host needs |
 | **Who may task the hosts** | Start the site's fleet; authorise or remove an agent; remove a host |
+| **Host tools** | Build, sign and publish the list of exact tools every host installs |
 | **Security** | Set up a new hardware key; add or remove the keys that sign for the site |
 | **Enroll** | Create an onboarding package for an agent, a device enrollment, or a service principal |
 | **Access and freeze** | Save operator access; **Activate freeze** and **Clear freeze** |
@@ -134,6 +135,32 @@ security key needs administrator rights, and then a console window asks for
 the PIN. The full journey, and what to do when a key
 or a PC is lost, is in the project's `docs/OPERATOR_JOURNEY.md` and
 `worker-host/README.md`.
+
+### Tools on the hosts (Admin, Host tools)
+
+The tools your workers need on every host, such as Pester 5 or a project's
+Python packages, are one signed list kept on the bus like the fleet. On **Host
+tools**:
+
+- **Add a module:** type its name, choose it from the PowerShell Gallery's
+  matches and a version (the newest stable first). A module that needs other
+  modules is refused for now.
+- **Add a Python package:** type its name, choose a version (the newest
+  first). The app takes the one wheel for Python 3.12 on 64-bit Windows and
+  adds every package it needs as its own entry; if two packages need versions
+  that cannot both be met, it says which and adds nothing.
+- **Check each entry** before signing: its source page, its publisher or
+  maintainer, its release date, its file and sha256, and what pulled it in. A
+  name that is not the one you typed is shown in the warning colour and needs
+  its own tick.
+- **Hosts:** tick machine names to narrow what you add next; none ticked
+  means every host.
+- **Sign and publish the tool list:** the whole new list and what changed,
+  then the key's PIN and touch and Windows Hello. Hosts install it within the
+  hour while idle.
+
+Each host's details on **Hosts** show the tool list it applied, each tool it
+installed and anything it could not install, with the reason.
 
 ## Updates
 
