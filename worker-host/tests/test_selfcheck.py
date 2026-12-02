@@ -29,13 +29,55 @@ FILES = {"wh.py": b"print('wh')\n", "config.template.toml": b"x = 1\n", "README.
 def test_the_copies_match_what_they_stand_in_for():
     assert selfcheck.ROOT_FILES == update.ROOT_FILES and selfcheck.PACKAGE == update.PACKAGE
     assert selfcheck.INSTALLED == update.INSTALLED and (selfcheck.KEPT, selfcheck.KEPT_SIG) == (update.KEPT, update.KEPT_SIG)
-    assert selfcheck.NAMESPACE == signing.NS_RELEASE and selfcheck.KEYGEN_CANDIDATES == signing.KEYGEN_CANDIDATES
+    assert selfcheck.NAMESPACE == signing.NS_RELEASE and selfcheck.KEYGEN_CANDIDATES is signing.KEYGEN_CANDIDATES
     assert selfcheck.PRINCIPAL_RE.pattern == signing.PRINCIPAL_RE.pattern
     assert selfcheck.tree_sha256(FILES) == update.tree_sha256(FILES)
-    # conftest stubs signing.pinned_path for every test, so compare with the same expression in both sources
-    expr = r'Path(os.environ.get("ProgramData", r"C:\ProgramData")) / "strugglebus" / "allowed_signers"'
-    for module in ("signing.py", "selfcheck.py"):
-        assert expr in (ROOT / "workerhost" / module).read_text(encoding="utf-8"), module
+    # conftest stubs signing.pinned_path for every test, so read the source: it is selfcheck's
+    assert "return selfcheck.pinned_signers()" in (ROOT / "workerhost" / "signing.py").read_text(encoding="utf-8")
+
+
+# --- the machine's folders come from Windows, never the environment (u64-security 32593) ---------------------------
+
+def test_planted_programdata_and_systemroot_are_never_followed(monkeypatch, tmp_path):
+    from workerhost import engineupdate, winupdate
+
+    real = (selfcheck.program_data(), selfcheck.windows_dir(), selfcheck.pinned_signers(),
+            engineupdate.folder())
+    for name in ("ProgramData", "ALLUSERSPROFILE", "SystemRoot", "windir"):
+        monkeypatch.setenv(name, str(tmp_path / f"planted-{name}"))
+    assert (selfcheck.program_data(), selfcheck.windows_dir(), selfcheck.pinned_signers(),
+            engineupdate.folder()) == real
+    assert str(tmp_path) not in selfcheck.pycache_prefix()
+    assert not any(str(tmp_path) in c for c in selfcheck.KEYGEN_CANDIDATES)
+    assert sorted(selfcheck.env_overridden()) == ["ALLUSERSPROFILE", "ProgramData", "SystemRoot", "windir"]
+
+
+def test_no_trust_or_tool_path_reads_these_variables():
+    """The sweep (u64-security 32593): only selfcheck's env_overridden and safe_environment may name them."""
+    names = ("ProgramData", "SystemRoot", "windir", "ALLUSERSPROFILE", "ProgramFiles", "ComSpec")
+    for p in sorted((ROOT / "workerhost").glob("*.py")):
+        for n, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1):
+            code = line.split("#")[0]
+            if any(f'environ.get("{v}"' in code or f'environ["{v}"]' in code or f'getenv("{v}"' in code for v in names):
+                raise AssertionError(f"{p.name}:{n} reads a machine folder from the environment: {line.strip()}")
+
+
+def test_after_the_check_the_environment_is_the_machines_and_no_current_folder_search(monkeypatch, tmp_path):
+    monkeypatch.setenv("ProgramData", str(tmp_path / "planted"))
+    monkeypatch.setenv("SystemRoot", str(tmp_path / "planted-sr"))
+    monkeypatch.delenv("NoDefaultCurrentDirectoryInExePath", raising=False)
+    monkeypatch.setattr(selfcheck, "RESULT", None)
+    r = selfcheck.startup(tmp_path / "app", tmp_path, isolated=True)
+    assert r.state == "none"  # a dev install: nothing to check, the environment is still made safe
+    assert os.environ["ProgramData"] == selfcheck.program_data() and os.environ["SystemRoot"] == selfcheck.windows_dir()
+    assert os.environ["NoDefaultCurrentDirectoryInExePath"] == "1"
+
+
+@needs_keygen
+def test_an_overridden_environment_fails_the_check_after_the_tree_passes(tmp_path):
+    app, signers, _, _ = install(tmp_path)
+    r = selfcheck.check(app, signers, KEYGEN, tmp_path / "w", True, env={"ProgramData": str(tmp_path)})
+    assert r.reason == "env-override" and "ProgramData" in r.detail
 
 
 def test_it_imports_only_the_standard_library():
@@ -194,30 +236,42 @@ def test_wh_py_checks_before_a_planted_module_can_run(tmp_path):
         "import sys\nr = sys.modules['workerhost.selfcheck'].RESULT\n"
         f"open({str(marker)!r}, 'w').write(r.reason if r else 'not-checked')\n", encoding="utf-8")
     (app / "json.py").write_text(f"open({str(shadow)!r}, 'w').write('shadowed')\n", encoding="utf-8")
-    pd = tmp_path / "ProgramData" / "strugglebus"
-    pd.mkdir(parents=True)
-    shutil.copy(signers, pd / "allowed_signers")
-    env = {**os.environ, "ProgramData": str(tmp_path / "ProgramData")}
-    r = subprocess.run([sys.executable, "-I", str(app / "wh.py"), "--home", str(app.parent), "status"], env=env,
+    r = subprocess.run([sys.executable, "-I", str(app / "wh.py"), "--home", str(app.parent), "status"],
                        capture_output=True, text=True, timeout=120, cwd=str(tmp_path), stdin=subprocess.DEVNULL)
     assert r.returncode == 0, r.stderr
-    assert marker.read_text() == "tree-mismatch"       # the planted import ran only after the check, which caught it
+    # the planted import ran only after the check, which had already failed (this PC's pinned signers don't hold the
+    # test key, so the first failure is the signature; the tree and the planted file would fail it next)
+    assert marker.read_text() in selfcheck.REASONS
     assert not shadow.exists()                         # the standard library was never shadowed
     assert not list(app.rglob("*.pyc"))                # and no bytecode was written
 
 
 @needs_keygen
-def test_wh_py_reports_ok_for_its_signed_release(tmp_path):
+def test_wh_py_never_trusts_signers_planted_through_programdata(tmp_path):
+    """A worker's HKCU ProgramData pointing at a folder with its own allowed_signers (which DOES hold the key that
+    signed this release): the real wh.py still checks against the machine's own pinned file, so it never says ok."""
     real = {p: (ROOT / p).read_bytes() for p in ("wh.py", "workerhost/selfcheck.py")}
-    cli = b"import sys\ndef main():\n    print(sys.modules['workerhost.selfcheck'].RESULT.state)\n    return 0\n"
+    cli = b"import sys\ndef main():\n    r = sys.modules['workerhost.selfcheck'].RESULT\n    print(r.state, r.reason)\n    return 0\n"
     app, signers, _, _ = install(tmp_path, {**FILES, **real, "workerhost/cli.py": cli})
     pd = tmp_path / "ProgramData" / "strugglebus"
     pd.mkdir(parents=True)
     shutil.copy(signers, pd / "allowed_signers")
-    env = {**os.environ, "ProgramData": str(tmp_path / "ProgramData")}
+    env = {**os.environ, "ProgramData": str(tmp_path / "ProgramData"), "SystemRoot": str(tmp_path / "Windows")}
     r = subprocess.run([sys.executable, "-I", str(app / "wh.py"), "--home", str(app.parent), "status"], env=env,
                        capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL)
-    assert r.stdout.strip() == "ok", r.stderr
+    state, reason = r.stdout.strip().splitlines()[-1].split()
+    assert state == "failed" and reason in ("signature-invalid", "env-override"), r.stderr
+
+
+@needs_keygen
+def test_startup_says_ok_for_its_signed_release(tmp_path, monkeypatch):
+    app, signers, _, _ = install(tmp_path)
+    monkeypatch.setattr(selfcheck, "pinned_signers", lambda: signers)
+    monkeypatch.setattr(selfcheck, "find_keygen", lambda: KEYGEN)
+    for name in ("ProgramData", "SystemRoot"):  # the machine's own values, so no override is seen
+        monkeypatch.setenv(name, selfcheck.program_data() if name == "ProgramData" else selfcheck.windows_dir())
+    monkeypatch.setattr(selfcheck, "RESULT", None)
+    assert selfcheck.startup(app, app.parent, isolated=True) == selfcheck.Result("ok")
 
 
 # --- applying a release keeps it; a rollback restores the previous one ----------------------------------------------
@@ -423,24 +477,36 @@ def test_neither_engine_is_given_the_hosts_code(tmp_path, monkeypatch):
 @needs_keygen
 def test_wh_py_never_reads_bytecode_beside_the_sources(tmp_path):
     """A .pyc planted in app's __pycache__ (with a header matching its source) would run instead of the source; with
-    the prefix set before anything else, Python looks only under ProgramData/strugglebus/no-bytecode."""
+    the prefix set before anything else, Python looks only under the machine's ProgramData/strugglebus/no-bytecode,
+    found from Windows, so a planted ProgramData doesn't move it either."""
     real = {p: (ROOT / p).read_bytes() for p in ("wh.py", "workerhost/selfcheck.py")}
     cli = (b"import importlib.util, sys\ndef main():\n"
            b"    print(sys.pycache_prefix)\n"
            b"    print(importlib.util.cache_from_source(__file__))\n    return 0\n")
-    app, signers, _, _ = install(tmp_path, {**FILES, **real, "workerhost/cli.py": cli})
-    pd = tmp_path / "ProgramData" / "strugglebus"
-    pd.mkdir(parents=True)
-    shutil.copy(signers, pd / "allowed_signers")
-    env = {**os.environ, "ProgramData": str(tmp_path / "ProgramData")}
+    app, _, _, _ = install(tmp_path, {**FILES, **real, "workerhost/cli.py": cli})
+    env = {**os.environ, "ProgramData": str(tmp_path / "planted")}
     r = subprocess.run([sys.executable, "-I", str(app / "wh.py"), "--home", str(app.parent), "status"], env=env,
                        capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL)
     prefix, cached = r.stdout.strip().splitlines()[-2:]
-    assert prefix == str(pd / "no-bytecode"), r.stderr
+    assert prefix == selfcheck.pycache_prefix() and str(tmp_path) not in prefix, r.stderr
     assert cached.startswith(prefix) and "__pycache__" not in cached   # never app\workerhost\__pycache__
-    assert not (pd / "no-bytecode").exists()                           # and nothing is written there
+    assert not Path(prefix).exists()                                   # and nothing is written there
 
 
 def test_the_prefix_is_set_before_any_other_import():
     src = (ROOT / "wh.py").read_text(encoding="utf-8")
-    assert src.index("sys.pycache_prefix =") < src.index("import importlib.util") < src.index("spec_from_file_location")
+    # selfcheck compiled from its source (never bytecode), then the prefix, then the check, then any other import
+    assert (src.index("exec(compile(") < src.index("sys.pycache_prefix =") < src.index("selfcheck.startup(")
+            < src.index("from workerhost.cli import"))
+    assert "importlib" not in src and "spec_from_file_location" not in src
+
+
+def test_no_script_takes_a_machine_folder_from_the_environment():
+    """install.ps1, the bootstrap, the setup scripts and the signing tools: [Environment]::GetFolderPath, never
+    $env:ProgramData, SystemRoot, windir, ProgramFiles or ALLUSERSPROFILE (u64-security 32593). On an owner-account
+    host the workers run as the account an owner might run these from, elevated."""
+    import re as _re
+    for p in sorted([*ROOT.glob("*.ps1"), *(ROOT / "tools").glob("*.ps1"), *(ROOT / "setup").glob("*.ps1")]):
+        for n, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1):
+            if _re.search(r"\$env:(ProgramData|SystemRoot|windir|ProgramFiles|ALLUSERSPROFILE)\b", line.split("#")[0]):
+                raise AssertionError(f"{p.relative_to(ROOT)}:{n}: {line.strip()}")

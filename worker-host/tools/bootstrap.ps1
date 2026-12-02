@@ -256,7 +256,7 @@ function Say([string]$text) { Write-Host "[bootstrap] $text" }
 # Where the host code comes from, built in (like the release keys): the data file can't point the install elsewhere.
 $ReleaseRepo = 'https://github.com/u64a/strugglebus'
 $ReleaseFolder = 'worker-host'
-$Keygen = Join-Path $env:SystemRoot 'System32\OpenSSH\ssh-keygen.exe'   # Windows' own, never another on PATH
+$Keygen = Join-Path ([Environment]::GetFolderPath('Windows')) 'System32\OpenSSH\ssh-keygen.exe'   # Windows' own, never another on PATH
 
 # What step 2 installs, only where missing, with winget (signed packages only), machine-wide so the host's account
 # sees them too. The first existing path wins.
@@ -360,7 +360,7 @@ function Install-Pwsh([string]$work) {
     if ($bad.Count) { throw "PowerShell files not signed by Microsoft: $(($bad | Select-Object -First 5) -join ', '): refused" }
     New-Item -ItemType Directory -Path (Split-Path $PwshHome) -Force | Out-Null
     Move-Item -LiteralPath $unpacked -Destination $PwshHome
-    $icacls = Join-Path $env:SystemRoot 'System32\icacls.exe'
+    $icacls = Join-Path ([Environment]::GetFolderPath('Windows')) 'System32\icacls.exe'
     & $icacls $PwshHome /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX' | Out-Null
     if ($LASTEXITCODE -ne 0 -or (Test-UserWritable $PwshHome)) { throw "could not make $PwshHome writable by administrators only" }
     $machine = [Environment]::GetEnvironmentVariable('Path', 'Machine')
@@ -388,7 +388,7 @@ function Get-Winget {
         Sort-Object { [version]$_.Version } -Descending | Select-Object -First 1
     if (-not $pkg) { throw 'App Installer (winget) is not installed: get "App Installer" from the Microsoft Store, then run this again' }
     $exe = Join-Path $pkg.InstallLocation 'winget.exe'
-    $programFilesApps = Join-Path $env:ProgramFiles 'WindowsApps'
+    $programFilesApps = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'WindowsApps'
     if (-not $exe.StartsWith($programFilesApps + '\', [StringComparison]::OrdinalIgnoreCase) -or -not (Test-Path -LiteralPath $exe)) {
         throw "winget.exe is not where App Installer keeps it ($exe): refused"
     }
@@ -399,7 +399,7 @@ function Get-Winget {
     return $exe
 }
 
-$WingetPackages = Join-Path $env:ProgramFiles 'WinGet\Packages'
+$WingetPackages = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'WinGet\Packages'
 
 function Get-WingetPackageDir([string]$target, [string]$root = $WingetPackages) {
     # Pure: the winget package folder (root\<package>) holding this file, or $null if it isn't under the root.
@@ -434,7 +434,7 @@ $EngineUpdateTask = 'StrugglebusEngineUpdate'
 function Get-EngineUpdateAction([string]$script) {
     # Pure: the task's one fixed action. Windows' own PowerShell by full path, the admin-only copy of the script, and
     # nothing else: no argument from anywhere (u64-security, #humans 29444 condition 6).
-    $ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    $ps = Join-Path ([Environment]::GetFolderPath('Windows')) 'System32\WindowsPowerShell\v1.0\powershell.exe'
     return @{ execute = $ps; arguments = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$script`"" }
 }
 
@@ -494,10 +494,10 @@ function Set-EngineTaskOwnersOnly {
     if ($problem) { throw "the $EngineUpdateTask task is open to others ($problem): refused" }
 }
 
-function Remove-WorkFolder([string]$work) {
+function Remove-WorkFolder([string]$work, [string]$root = ([Environment]::GetFolderPath('CommonApplicationData'))) {
     # Only ever this run's own folder: a bootstrap-<32 hex> folder directly under ProgramData\strugglebus. A git
     # mirror's files are read-only, hence -Force. A failure is said, never thrown: the folder is admin-only.
-    $parent = Join-Path $env:ProgramData 'strugglebus'
+    $parent = Join-Path $root 'strugglebus'
     $leaf = Split-Path -Leaf $work
     if ((Split-Path -Parent $work) -ne $parent -or $leaf -notmatch '^bootstrap-[0-9a-f]{32}$') { return }
     if (-not (Test-Path -LiteralPath $work)) { return }
@@ -535,7 +535,7 @@ function Repair-WingetPackageAcl([string]$path) {
     $dir = Get-WingetPackageDir $target
     if (-not $dir -or -not (Test-Path -LiteralPath $dir)) { return }
     Assert-WingetRootSafe
-    $icacls = Join-Path $env:SystemRoot 'System32\icacls.exe'
+    $icacls = Join-Path ([Environment]::GetFolderPath('Windows')) 'System32\icacls.exe'
     & $icacls $dir /reset /T /C /Q | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "could not reset the permissions of $dir" }
     Say "permissions of $dir reset to Program Files' (users read and run, administrators write)"
@@ -576,7 +576,7 @@ function New-AdminOnlyFolder([string]$path) {
     # exists already: a fresh folder every run.
     if (Test-Path -LiteralPath $path) { throw "$path exists already" }
     New-Item -ItemType Directory -Path $path -Force | Out-Null
-    $icacls = Join-Path $env:SystemRoot 'System32\icacls.exe'
+    $icacls = Join-Path ([Environment]::GetFolderPath('Windows')) 'System32\icacls.exe'
     & $icacls $path /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "could not restrict $path to Administrators and SYSTEM" }
     return $path
@@ -672,7 +672,7 @@ function Get-VerifiedRelease([string]$git, [string]$work, [string]$repo = $Relea
 # recorded so offboarding deletes only an account made here; hidden from the sign-in screen, kept out of the remote
 # groups, and (after the engine sign-in, step 7) denied every logon but the scheduled task's.
 
-$SbRoot = Join-Path $env:ProgramData 'strugglebus'
+$SbRoot = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'strugglebus'
 function Get-AccountRecordPath([string]$account, [string]$root = $SbRoot) {
     # Pure: one offboarding record PER ACCOUNT. One shared host-account.json was overwritten by a second host's install
     # on the same PC (seen on the test VM, 28 Nov), losing the first host's record.
@@ -685,7 +685,7 @@ function Protect-SbRoot {
     # C:\ProgramData\strugglebus: ProgramData lets Users create files and folders by default, so inheritance is cut and
     # the folder owned by Administrators: Administrators and SYSTEM full, Users read and execute, nothing else.
     New-Item -ItemType Directory -Force -Path $SbRoot | Out-Null
-    $icacls = Join-Path $env:SystemRoot 'System32\icacls.exe'
+    $icacls = Join-Path ([Environment]::GetFolderPath('Windows')) 'System32\icacls.exe'
     & $icacls $SbRoot /setowner '*S-1-5-32-544' /Q | Out-Null
     & $icacls $SbRoot /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX' /Q | Out-Null
     if ($LASTEXITCODE -ne 0 -or (Test-UserWritable $SbRoot)) { throw "could not lock down $SbRoot" }
@@ -772,7 +772,7 @@ function Write-PinnedFiles($data) {
     $kept = @(Save-IfDifferent $PinnedSigners $signers $stamp) + @(Save-IfDifferent $PinnedCa $ca $stamp) | Where-Object { $_ }
     [IO.File]::WriteAllBytes($PinnedSigners, $signers)
     [IO.File]::WriteAllBytes($PinnedCa, $ca)
-    $icacls = Join-Path $env:SystemRoot 'System32\icacls.exe'
+    $icacls = Join-Path ([Environment]::GetFolderPath('Windows')) 'System32\icacls.exe'
     foreach ($f in @($PinnedSigners, $PinnedCa) + @($kept)) {
         & $icacls $f /reset /Q | Out-Null
         & $icacls $f /setowner '*S-1-5-32-544' /Q | Out-Null
@@ -912,9 +912,9 @@ function Invoke-SignIn([string]$account, $password, $engines, $tools, [string]$m
             # C:\Windows (seen on the test VM: gh auth setup-git could not lock C:/WINDOWS/.gitconfig).
             # Wait for the window only: -Wait also waits for everything it started, and a browser the sign-in opened
             # as the account keeps running after the window closes (seen on the test VM: the script hung).
-            $p = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\cmd.exe') `
+            $p = Start-Process -FilePath (Join-Path ([Environment]::GetFolderPath('Windows')) 'System32\cmd.exe') `
                 -ArgumentList '/d', '/k', "title Sign in $engine as $account && set `"HOME=%USERPROFILE%`" && $cmd" `
-                -Credential $cred -LoadUserProfile -WorkingDirectory $env:SystemRoot -PassThru -ErrorAction Stop
+                -Credential $cred -LoadUserProfile -WorkingDirectory ([Environment]::GetFolderPath('Windows')) -PassThru -ErrorAction Stop
             $p.WaitForExit()
             Stop-AccountProcesses $account
         } catch {
@@ -951,7 +951,7 @@ function Update-UserRightsInf([string]$inf, [string]$sid, [string[]]$rights) {
 
 function Add-UserRights([string]$sid, [string[]]$rights) {
     # Adds the SID to these user rights (secedit export, Update-UserRightsInf, import); other holders are kept.
-    $secedit = Join-Path $env:SystemRoot 'System32\secedit.exe'
+    $secedit = Join-Path ([Environment]::GetFolderPath('Windows')) 'System32\secedit.exe'
     $tag = [guid]::NewGuid().ToString('n')
     $infFile = Join-Path $work "rights-$tag.inf"
     $db = Join-Path $work "rights-$tag.sdb"
@@ -992,7 +992,7 @@ function Invoke-AsAccount([string]$exe, [string[]]$arguments, [string]$account, 
     $psi.RedirectStandardInput = $true
     $psi.RedirectStandardOutput = $true
     $psi.RedirectStandardError = $true
-    $psi.WorkingDirectory = $env:SystemRoot
+    $psi.WorkingDirectory = ([Environment]::GetFolderPath('Windows'))
     $p = [Diagnostics.Process]::Start($psi)
     $err = $p.StandardError.ReadToEndAsync()
     if ($stdinLine) { $p.StandardInput.WriteLine($stdinLine) }
@@ -1062,7 +1062,7 @@ function Invoke-IsolationCheck([string]$stage, [string]$account, [string]$hostHo
     [IO.File]::WriteAllText((Join-Path $state 'isolation.json'), ((ConvertTo-Json $record) + "`n"), (New-Object Text.UTF8Encoding($false)))
 }
 
-$StrayGitConfig = Join-Path $env:SystemRoot '.gitconfig'
+$StrayGitConfig = Join-Path ([Environment]::GetFolderPath('Windows')) '.gitconfig'
 
 function Test-StrayGitConfig([switch]$Remove) {
     # Any git run with no HOME and no profile (SYSTEM, a service, another account's batch job) takes
@@ -1133,7 +1133,7 @@ if (-not $Yes) { Read-Host '[bootstrap] press Enter to continue, or close this w
 $mode = Read-SignInMode $SignIn $Yes                    # asked now, so the rest runs unattended up to the sign-ins
 Test-StrayGitConfig
 
-$work = New-AdminOnlyFolder (Join-Path $env:ProgramData ('strugglebus\bootstrap-' + [guid]::NewGuid().ToString('n')))
+$work = New-AdminOnlyFolder (Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) ('strugglebus\bootstrap-' + [guid]::NewGuid().ToString('n')))
 # The work folder (a git mirror and staged copies of the release) is removed at the end, whether the run succeeds or
 # fails (u64-security, #humans 29403: tonight's DevBox runs left three). The host runs from its own home, never this.
 try {

@@ -534,8 +534,8 @@ def test_the_work_folder_is_removed_and_nothing_else_ever_is(shell, tmp_path):
     outside = tmp_path / ("bootstrap-" + "c" * 32)
     outside.mkdir()
     pd = str(tmp_path)
-    run(f"$env:ProgramData = '{pd}'; function Say([string]$t) {{ }}; "
-        f"foreach ($w in @('{work}', '{other}', '{odd}', '{outside}')) {{ Remove-WorkFolder $w }}; ConvertTo-Json @('ok')", shell)
+    run(f"function Say([string]$t) {{ }}; "  # the root as a parameter: the script never reads $env:ProgramData
+        f"foreach ($w in @('{work}', '{other}', '{odd}', '{outside}')) {{ Remove-WorkFolder $w '{pd}' }}; ConvertTo-Json @('ok')", shell)
     assert not work.exists() and other.is_dir() and odd.is_dir() and outside.is_dir()
 
 
