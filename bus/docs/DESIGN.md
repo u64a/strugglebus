@@ -3264,6 +3264,14 @@ morning. `bus_events` keeps an event for thirty days.
   as for `command-refused`; `reason` is a short code saying who stopped it
   (the host sends `operator` or `coordinator`; the bus does not list them). No
   other field and no free text. Like every event field, any may be left out.
+- **`self-check-failed`** (level `error`) is a host whose check of its own
+  installed code against the signed release failed at start, before it took
+  any work, so it refuses work (`worker-host/docs/host-code-integrity.md` 3).
+  The security reviewer alerts on it. `reason` is the host's own short code
+  (`tree-mismatch`, `signature-invalid`, `release-missing` or
+  `not-isolated`); the bus does not list them, and checks it as any short
+  code. No other field. Like every event field, it may be left out. The
+  matching status problem rides in the status's existing `problem` object.
 - **Limits:** thirty days, and a most each source may hold (host 5000, update
   2000, security 5000, bus 1000), with 500 per host inside the host source's
   share. One noisy host cannot push out another's events, and hosts together

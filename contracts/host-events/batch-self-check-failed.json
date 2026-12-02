@@ -1,0 +1,18 @@
+{
+ "v": 1,
+ "agent": "host-box1-host",
+ "events": [
+  {
+   "id": "00000000-0000-4000-8000-000000000001",
+   "type": "self-check-failed",
+   "at": "2026-12-01T04:01:00Z",
+   "reason": "tree-mismatch"
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000002",
+   "type": "self-check-failed",
+   "at": "2026-12-01T05:01:00Z",
+   "reason": "signature-invalid"
+  }
+ ]
+}
