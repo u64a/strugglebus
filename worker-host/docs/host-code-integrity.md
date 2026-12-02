@@ -31,10 +31,10 @@ phase 2 does (c).
 
 ## 3. Phase 1 (one host release; bus first for one event)
 
-**(a) A copy of the bus client, per task.** Before each launch the host copies the one file
-`app\workerhost\busclient.py` (standard library only, no imports from `workerhost`) to the task's own folder,
-`<home>\worker-bin\<task_id>\busclient.py`. It checks the copy's sha256 against the installed tree's entry for that
-file and marks it read-only. The worker's prompt and environment name that copy, and the agent gets `--add-dir` for
+**(a) A copy of the bus client, per task.** Before each launch the host copies the client's files to the task's own
+folder, `<workers_root>\bin\<worker>-<seq>\workerhost\`: `busclient.py` and what it imports of the host's package
+(`creds.py`, `redact.py`, `winapi.py`, `__init__.py`; a test keeps that set closed). Each copy is hash-checked against
+its source (which the start check verified) and marked read-only. The worker's prompt and environment name that copy, and the agent gets `--add-dir` for
 that folder **instead of `app\`**. The folder is deleted when the task ends. A worker that edits its own copy changes
 only its own task.
 
