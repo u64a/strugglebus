@@ -416,3 +416,31 @@ def test_neither_engine_is_given_the_hosts_code(tmp_path, monkeypatch):
     monkeypatch.setattr(engines, "resolve", lambda exe: str(exe))
     claude, _ = launcher.build_claude("claude.exe", "x", str(client), "m", "0cb916db-26aa-40f2-86b5-1ba81b225fd2", False)
     assert claude[claude.index("--add-dir") + 1] == str(client.parent) and str(INSTALL_DIR) not in claude
+
+
+# --- no bytecode is read from app\ at all (u64-security 32482.2) ----------------------------------------------------
+
+@needs_keygen
+def test_wh_py_never_reads_bytecode_beside_the_sources(tmp_path):
+    """A .pyc planted in app's __pycache__ (with a header matching its source) would run instead of the source; with
+    the prefix set before anything else, Python looks only under ProgramData/strugglebus/no-bytecode."""
+    real = {p: (ROOT / p).read_bytes() for p in ("wh.py", "workerhost/selfcheck.py")}
+    cli = (b"import importlib.util, sys\ndef main():\n"
+           b"    print(sys.pycache_prefix)\n"
+           b"    print(importlib.util.cache_from_source(__file__))\n    return 0\n")
+    app, signers, _, _ = install(tmp_path, {**FILES, **real, "workerhost/cli.py": cli})
+    pd = tmp_path / "ProgramData" / "strugglebus"
+    pd.mkdir(parents=True)
+    shutil.copy(signers, pd / "allowed_signers")
+    env = {**os.environ, "ProgramData": str(tmp_path / "ProgramData")}
+    r = subprocess.run([sys.executable, "-I", str(app / "wh.py"), "--home", str(app.parent), "status"], env=env,
+                       capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL)
+    prefix, cached = r.stdout.strip().splitlines()[-2:]
+    assert prefix == str(pd / "no-bytecode"), r.stderr
+    assert cached.startswith(prefix) and "__pycache__" not in cached   # never app\workerhost\__pycache__
+    assert not (pd / "no-bytecode").exists()                           # and nothing is written there
+
+
+def test_the_prefix_is_set_before_any_other_import():
+    src = (ROOT / "wh.py").read_text(encoding="utf-8")
+    assert src.index("sys.pycache_prefix =") < src.index("import importlib.util") < src.index("spec_from_file_location")
