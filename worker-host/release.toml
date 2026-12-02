@@ -1,14 +1,14 @@
-serial = 26
+serial = 27
 
 # release.toml: the worker-host code hosts install, signed by a pinned key (release.toml.sig, namespace
 # strugglebus-release). Made by tools/make-release.py; signed and merged with tools/sign-config.ps1 -Pr <n>.
 # Hosts announce it at check_at (01:00) and apply it in their maintenance window (03:00): docs/design.md 10a.
 
-version = "2026.12.01.3"
-commit = "601a3fbc1d362644784742e9c4b62fb1f236fe59"
-tree_sha256 = "2497fa63d6cb56f2d2f1ab5726345f1291a8bc4d5bf74da0cd23f6042ffb1c13"
+version = "2026.12.02"
+commit = "76a72c6502982f84bfce7965b5d46ebe6cead091"
+tree_sha256 = "f4d3956596cfd1c22c0876de40f4bc7433fc389b27d391ae0c24f2f2771f3970"
 needs_install = false
-notes = "The owner can stop one running task from the App, and a coordinator can stop its own started task with a fresh, flagged cancel; either ends it interrupted with its folder kept. A task may set max_minutes to shorten the host's time limit. The status names each running task for operators."
+notes = "Every worker of a project commits as the project, set by the host. A model Copilot doesn't offer fails only that task instead of reading as signed out, and a status push answered 5xx is retried in a minute, not an hour."
 installer_sha256 = "faf7d2b1d9e5d8f6200681857feaca74688c511e830cda05e5f284b9ee7db413"
 bootstrap_sha256 = "b4e4b607161869e145f7b4260aae8e6a1f742d7ee4a5eeca9ddf99cf084a329d"
 authenticode_thumbprints = ["3FF059FA28ED74ACB229CBA2E670CEA565015238"]
