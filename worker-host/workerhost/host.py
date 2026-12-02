@@ -780,8 +780,15 @@ class Host:
             handled_seqs=self.st.handled_seqs(), terminal_task_ids=self.st.terminal_task_ids(),
             max_age=timedelta(hours=self.cfg.max_task_age_hours), resources=self.resource_verdict,
             uniqueness=self.uniqueness, git_exe=self.cfg.git_exe,
-            fits_command_line=lambda text, policy=None: prompt.fits(text, str(self.cfg.busclient_path), copilot,
-                                                                    str(self.cfg.export_dir), policy))
+            fits_command_line=lambda text, policy=None: prompt.fits(
+                text, self.longest_task_paths()[0], copilot, export_root=self.longest_task_paths()[1], project=policy))
+
+    def longest_task_paths(self) -> tuple[str, str]:
+        """(bus client, vault export root) as the longest task folder would have them: <workers_root>\\bin\\<a 31-letter
+        worker>-<a 16-digit seq>\\... (validate.WORKER_RE, the bus's seq bound). Both are the task's own now (B-104,
+        B-110), so whether a brief fits the command line is measured with the longest such folder."""
+        folder = launcher.client_dir_for(Path(self.cfg.workers_root) / "tmp" / ("w" * 31 + "-" + "9" * 16))
+        return str(folder / "workerhost" / "busclient.py"), str(folder / "vault")
 
     # --- bus polling --------------------------------------------------------------------------
     def poll(self) -> None:
@@ -1566,14 +1573,17 @@ class Host:
         launcher.set_commit_identity(clone, plan.project, self.cfg.git_exe)  # B-103: the project's, never the worker's
         meta = {"name": worker, "agent": agent, "project": plan.project, "repo": plan.repo_url, "clone": str(clone),
                 "branch": task["branch"]}
+        temp = Path(self.cfg.workers_root) / "tmp" / f"{worker}-{p.msg_seq}"
         vault = plan.policy.vault
         if vault.referenced_files(task["vault_commit"], p.brief.text, task["brief"]):
-            export = vault.export(task["vault_commit"], self.cfg.export_dir)
+            # B-110: this task's own export, beside its bus-client copy, removed with it when the task ends. A shared
+            # export reused by later tasks at the same commit let one worker change what the next one runs (u64-security
+            # 33008; the read-only attribute is the account's own to clear).
+            export = vault.export(task["vault_commit"], launcher.client_dir_for(temp) / "vault")
             if export is None:
                 raise launcher.LaunchError("vault-export")
             meta["vault_export"] = str(export)
         launcher.write_meta(clone, meta)
-        temp = Path(self.cfg.workers_root) / "tmp" / f"{worker}-{p.msg_seq}"
         client = launcher.client_copy(self.cfg.busclient_path, temp)  # B-104: never <home>\app in the agent's reach
         cmd, stdin_text = self._command(p, plan, meta.get("vault_export"), str(client))
         own_name = self.cfg.worker_agent(worker)
@@ -2823,6 +2833,11 @@ class Host:
                                in_use, self.cfg.git_exe, self.cfg.gh_exe, dry_run=dry_run, disk_pressure=disk_pressure,
                                finished=self.finished_workers(), retry=retry,
                                budget_seconds=60 * self.cfg.cleanup.sweep_budget_minutes if budget else None)
+        legacy = Path(self.cfg.export_dir)
+        if not dry_run and legacy.exists():
+            # B-110: the old shared exports (<home>\vault-export), reused across tasks; each task has its own now.
+            gone = remove_tree(legacy)
+            self.log("cleanup", action="deleted" if gone else "delete-failed", item="vault-export")
         if report["deferred"] and not dry_run:
             # Out of time with candidates left (a backlog): the next sweep comes in 15 minutes, not sweep_hours.
             self.st.data["last_cleanup"] = time.time() - 3600 * self.cfg.cleanup.sweep_hours + 900

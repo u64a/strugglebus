@@ -262,6 +262,8 @@ class Config:
 
     @property
     def export_dir(self) -> Path:
+        # B-110: only the OLD shared exports live here now; each task exports into its own folder
+        # (launcher.client_dir_for) and the host's cleanup removes this one.
         return self.home / "vault-export"
 
     @property

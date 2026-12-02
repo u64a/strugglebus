@@ -221,6 +221,7 @@ def old_files(folder: Path, pattern: str, days: float, now: float | None = None)
 
 
 TMP_ROOT = "tmp"
+BIN_ROOT = "bin"  # the tasks' own bus-client and vault copies (launcher.client_dir_for), removed when each task ends
 
 
 def worker_dirs(workers_root: Path) -> tuple[list[Path], list[Path]]:
@@ -234,7 +235,7 @@ def worker_dirs(workers_root: Path) -> tuple[list[Path], list[Path]]:
         return [], []
     clones, strays = [], []
     for p in workers_root.iterdir():
-        if not p.is_dir() or p.name == TMP_ROOT:
+        if not p.is_dir() or p.name in (TMP_ROOT, BIN_ROOT):
             continue
         (clones if (p / ".git").exists() else strays).append(p)
     return sorted(clones, key=lambda p: p.stat().st_mtime), sorted(strays, key=lambda p: p.stat().st_mtime)
@@ -262,6 +263,11 @@ def daily(workers_root: Path, logs_dir: Path, salvage_dir: Path, cfg_cleanup, in
         for p in old_files(tmp_root, "*", 2):
             if p.name.split("-")[0] not in in_use and not sweep.over():
                 sweep.drop(p, f"tmp:{p.name}")
+    bin_root = workers_root / BIN_ROOT
+    if bin_root.exists():  # a task's copy whose removal failed, or a host that stopped mid-task (B-104, B-110)
+        for p in old_files(bin_root, "*", 2):
+            if p.name.rsplit("-", 1)[0] not in in_use and not sweep.over():
+                sweep.drop(p, f"bin:{p.name}")
     clones, strays = worker_dirs(workers_root)
     left = len(clones)
     for clone in clones:
