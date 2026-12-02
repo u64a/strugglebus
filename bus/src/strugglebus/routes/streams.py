@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
+import sqlite3
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
@@ -63,6 +65,46 @@ def _never_shutting_down() -> bool:
     return False
 
 
+#: Uvicorn's server logger, so the line reaches the journal and the
+#: operator's recent server log alike.
+LOGGER = logging.getLogger("uvicorn.error")
+
+#: Waits before the second and third access re-checks after a storage error.
+RECHECK_DELAYS = (0.5, 2.0)
+
+_ACCESS_UNAVAILABLE = (
+    "event: agent_access_unavailable\n"
+    'data: {"detail":"agent access is unavailable"}\n\n'
+)
+
+
+async def _recheck_with_retries(check, subject) -> str | None:
+    """Run ``check``, retrying only a storage error, never a refusal.
+
+    A lock held past SQLite's busy timeout is transient, so it must not end a
+    stream on the first try. Refusals are returned by ``check`` itself and
+    pass straight through.
+    """
+
+    attempts = len(RECHECK_DELAYS) + 1
+    for attempt in range(1, attempts + 1):
+        try:
+            return await check()
+        except StorageError as error:
+            cause = error.__cause__
+            reason = str(cause) if isinstance(cause, sqlite3.Error) else str(error)
+            LOGGER.warning(
+                "stream access re-check failed (attempt %d of %d) for %s: %s",
+                attempt,
+                attempts,
+                subject(),
+                reason,
+            )
+            if attempt < attempts:
+                await asyncio.sleep(RECHECK_DELAYS[attempt - 1])
+    return _ACCESS_UNAVAILABLE
+
+
 def _agent_revalidator(request: Request, identity: AuthenticatedIdentity):
     """Freeze, credential and receipt checks for an agent stream.
 
@@ -76,6 +118,9 @@ def _agent_revalidator(request: Request, identity: AuthenticatedIdentity):
     site = None if header is None else site_fingerprint(header)
 
     async def revalidate() -> str | None:
+        return await _recheck_with_retries(check, lambda: f"agent {agent.name!r}")
+
+    async def check() -> str | None:
         try:
             state = await asyncio.to_thread(
                 request.app.state.access_freeze_service.status
@@ -116,11 +161,6 @@ def _agent_revalidator(request: Request, identity: AuthenticatedIdentity):
                 "event: roe_acknowledgement_required\n"
                 'data: {"detail":"current rules of engagement receipt required"}\n\n'
             )
-        except StorageError:
-            return (
-                "event: agent_access_unavailable\n"
-                'data: {"detail":"agent access is unavailable"}\n\n'
-            )
         return None
 
     return revalidate
@@ -134,6 +174,11 @@ def _mobile_revalidator(request: Request, identity: MobileIdentity):
     """
 
     async def revalidate() -> str | None:
+        return await _recheck_with_retries(
+            check, lambda: f"device {identity.device_label!r}"
+        )
+
+    async def check() -> str | None:
         try:
             live = await asyncio.to_thread(
                 request.app.state.mobile_service.authorize_device,
@@ -145,11 +190,6 @@ def _mobile_revalidator(request: Request, identity: MobileIdentity):
             return (
                 "event: credential_inactive\n"
                 'data: {"detail":"authenticated credential is inactive"}\n\n'
-            )
-        except StorageError:
-            return (
-                "event: agent_access_unavailable\n"
-                'data: {"detail":"agent access is unavailable"}\n\n'
             )
         return None
 
