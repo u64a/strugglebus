@@ -233,6 +233,7 @@ def test_host_start_adds_the_export_only_when_the_task_has_one(tmp_path, monkeyp
         raise launcher.LaunchError("stop-here")
 
     monkeypatch.setattr(launcher, "prepare_clone", lambda *a, **k: tmp_path)
+    monkeypatch.setattr(launcher, "set_commit_identity", lambda *a, **k: None)  # a stub clone has no .git
     monkeypatch.setattr(launcher, "write_meta", lambda clone, meta: calls.setdefault("meta", meta))
     monkeypatch.setattr(launcher, "build", fake_build)
     h = object.__new__(host_mod.Host)
@@ -269,6 +270,7 @@ def test_host_start_passes_the_tasks_repo_instructions_choice_and_reports_it(tmp
         raise launcher.LaunchError("stop-here")
 
     monkeypatch.setattr(launcher, "prepare_clone", lambda *a, **k: tmp_path)
+    monkeypatch.setattr(launcher, "set_commit_identity", lambda *a, **k: None)  # a stub clone has no .git
     monkeypatch.setattr(launcher, "write_meta", lambda clone, meta: None)
     monkeypatch.setattr(launcher, "build", fake_build)
     h = object.__new__(host_mod.Host)

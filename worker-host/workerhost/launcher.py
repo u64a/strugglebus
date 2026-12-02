@@ -146,6 +146,27 @@ def prepare_clone(workers_root: Path, worker: str, repo: str, branch: str, gh_ex
     return clone
 
 
+IDENTITY_PROJECT_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,30}")  # fleet.PROJECT_RE
+
+
+def commit_identity(project: str) -> tuple[str, str]:
+    """The git identity every worker of a project commits as (B-103; Chris, bus-dev 32408: one identity per project).
+    Chosen by the host from the project's name, never by the worker or the task. The address is in `.invalid`
+    (RFC 2606): never a mailbox, and no GitHub account can claim it, so it can't credit a stranger."""
+    p = project if IDENTITY_PROJECT_RE.fullmatch(project or "") else "worker-host"
+    return f"{p} worker", f"{p}@workers.invalid"
+
+
+def set_commit_identity(clone: Path, project: str, git_exe: str) -> None:
+    """Write the project's identity into the clone's own config before every launch (both keys are on safegit's
+    allowlist), so a worker never invents one: Darkstar's commits on 1 Dec ran under the owner's login, his first name
+    and three made-up shapes (31648). A worker could still change it; the next launch sets it back."""
+    name, email = commit_identity(project)
+    for key, value in (("user.name", name), ("user.email", email)):
+        if _git(git_exe, clone, "config", "--local", key, value).returncode != 0:
+            raise LaunchError("identity-config")
+
+
 def write_meta(clone: Path, meta: dict) -> None:
     (clone / META).write_text(json.dumps(meta, indent=1) + "\n", encoding="utf-8")
 
