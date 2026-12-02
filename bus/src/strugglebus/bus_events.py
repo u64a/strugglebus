@@ -116,6 +116,11 @@ HOST_TYPES: dict[str, tuple[tuple[str, ...], str]] = {
     # message that carried the signed `stop-worker` command; in `reason` who stopped it, as the
     # host's own short code (`operator`, `coordinator`).
     "worker-stopped": (("worker", "command_seq", "reason"), "warning"),
+    # The host's check of its own installed code against the signed release, at start and before
+    # any work, failed, so it refuses work. In `reason` the host's own short code
+    # (`tree-mismatch`, `signature-invalid`, `release-missing`, `not-isolated`); the bus does not
+    # list them. The security reviewer alerts on it.
+    "self-check-failed": (("reason",), "error"),
 }
 
 #: The bus's own event types, by source: the fields each may carry and its level. ``reason`` is
