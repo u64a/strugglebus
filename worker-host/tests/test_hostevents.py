@@ -77,6 +77,15 @@ VECTORS = {
          "worker": "Worker_7", "reason": "coordinator", "command_seq": 31002}]), None),
 }
 
+# B-104 (bus B-104a, PR 211): the host's check of its own code failed. The bus committed this batch without adding it
+# to expected.json (its own test holds the answer), so it is checked here on its own: the host makes the same bytes,
+# and its reference check takes them.
+SELF_CHECK_BATCH = batch([
+    {"id": "00000000-0000-4000-8000-000000000001", "type": "self-check-failed", "at": "2026-12-01T04:01:00Z",
+     "reason": "tree-mismatch"},
+    {"id": "00000000-0000-4000-8000-000000000002", "type": "self-check-failed", "at": "2026-12-01T05:01:00Z",
+     "reason": "signature-invalid"}])
+
 
 def vector_bytes(data) -> bytes:
     return (json.dumps(data, indent=1, ensure_ascii=True) + "\n").encode("ascii")
@@ -110,8 +119,9 @@ def test_every_type_and_field_is_in_the_fixed_lists():
     # 22 agreed in 1b, plus section 4a's 4 device-code sign-in types and claude-token-stored, plus the machine's
     # engine updater's tool-updated and tool-update-failed (#humans 29444), plus command-refused (#humans 30190), plus limits-cannot-admit (#humans-work 30385), plus github-token-stored and
     # copilot-auth (B-94, bus-dev 30797).
-    # ... plus clone-unsafe-config (B-98, u64-security 31231), plus worker-stopped (B-101).
-    assert len(hostevents.TYPES) == 35
+    # ... plus clone-unsafe-config (B-98, u64-security 31231), plus worker-stopped (B-101), plus self-check-failed
+    # (B-104, bus first as B-104a).
+    assert len(hostevents.TYPES) == 36
     assert all(f in hostevents.FIELDS for fields in hostevents.TYPES.values() for f in fields)
 
 
@@ -270,3 +280,8 @@ def test_a_seq_beyond_the_bound_still_sends_the_refusal_never_drops_it():
     event = hostevents.Tap(hostevents.Queue.__new__(hostevents.Queue))._event(
         "command-refused", {"seq": hostevents.SEQ_MAX + 1, "reason": "bad-signature"})
     assert event["type"] == "command-refused" and event["reason"] == "bad-signature" and "command_seq" not in event
+
+
+def test_the_bus_self_check_failed_batch_is_what_the_host_makes_and_takes():
+    assert contract("batch-self-check-failed.json") == vector_bytes(SELF_CHECK_BATCH)
+    assert hostevents.validate_batch(SELF_CHECK_BATCH, CALLER) is None

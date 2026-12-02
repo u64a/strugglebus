@@ -350,6 +350,7 @@ def test_host_start_runs_a_fleet_task_as_its_project(tmp_path, monkeypatch):
 
     monkeypatch.setattr(launcher, "prepare_clone", fake_clone)
     monkeypatch.setattr(launcher, "set_commit_identity", lambda clone, project, git: calls.update(identity=project))
+    monkeypatch.setattr(launcher, "client_copy", lambda source, temp: Path(source))  # the copy itself: test_selfcheck
     monkeypatch.setattr(launcher, "write_meta", lambda clone, meta: calls.setdefault("meta", meta))
     monkeypatch.setattr(launcher, "build", fake_build)
     monkeypatch.setattr(launcher, "worker_env", fake_env)

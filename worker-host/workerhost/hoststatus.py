@@ -23,6 +23,8 @@ MAX_BYTES = 16 * 1024  # the bus's metadata cap
 
 STATES = ("online", "paused", "draining", "needs-sign-in", "needs-fleet", "updating", "error")
 PROBLEMS = {  # code -> the one plain sentence the App shows
+    "self-check-failed": "The host's installed code doesn't match the signed release it came from, or Python wasn't "
+                         "started isolated: an operator should check this host.",
     "channel-missing": "The host's channel is missing on the bus, so no tasks can arrive.",
     "fleet-unavailable": "The kept signed fleet list failed its check: no coordinator is trusted until it refreshes.",
     "bus-unreachable": "The host cannot reach StruggleBus; running workers carry on.",
@@ -94,6 +96,8 @@ class Facts:
     limits_cannot_admit: dict | None = None  # these limits could never admit a first worker here (capacity)
     isolation_weak: bool = False
     engine_update_interrupted: bool = False  # the machine's engine updater died part-way (engineupdate)
+    self_check_failed: bool = False          # B-104: wh.py's check of the installed code failed (selfcheck)
+    self_check_refuses: bool = False         # ... and it is enforced: the host takes no work
     identity_retire_failed: bool = False     # a finished worker's identity could not be retired (host.identity_idle_tick)
     identity_retire_unconfirmed: bool = False  # the bus answered 404: no proof the credential is revoked
     extra_warnings: list[str] = field(default_factory=list)
@@ -126,7 +130,7 @@ def state_of(f: Facts) -> str:
     """The App's one-word state; the first that applies wins."""
     if f.reported_state == "maintenance" or (f.update or {}).get("applying"):
         return "updating"
-    if f.fleet.get("state") == "unavailable" or not f.channel_ok:
+    if f.fleet.get("state") == "unavailable" or not f.channel_ok or f.self_check_refuses:
         return "error"
     if not any(e.get("usable", True) for e in f.engines) or not f.engines:
         return "needs-sign-in"
@@ -141,6 +145,8 @@ def state_of(f: Facts) -> str:
 
 def problem_of(f: Facts) -> str | None:
     """The most important current problem's code, or None."""
+    if f.self_check_failed:
+        return "self-check-failed"
     if not f.channel_ok:
         return "channel-missing"
     if f.fleet.get("state") == "unavailable":

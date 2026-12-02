@@ -268,7 +268,7 @@ def test_scheduled_task_runs_the_supervisor(ps):
     own RestartOnFailure only covers a task that fails to launch."""
     app = r"C:\Users\x\AppData\Local\strugglebus-worker-host\app"
     home = r"C:\Users\x\AppData\Local\strugglebus-worker-host"
-    assert ps["task_args"] == f'"{app}\\wh.py" --home "{home}" supervise'
+    assert ps["task_args"] == f'-I "{app}\\wh.py" --home "{home}" supervise'  # -I: B-104, u64-security 32451
     source = INSTALL.read_text(encoding="utf-8")
     assert "$runArgs = Get-HostTaskArguments $App $HostHome" in source
 
@@ -294,7 +294,7 @@ def test_pin_signers_needs_elevation_and_a_typed_yes():
 def test_the_status_window_starts_at_sign_in_without_a_console(ps):
     # no pythonw.exe beside a python.exe that does not exist: falls back to python.exe itself
     assert ps["panel"]["Exe"] == r"C:\Nowhere\python.exe"
-    assert ps["panel"]["Arguments"] == r'"C:\h\app\wh.py" --home "C:\h" panel'
+    assert ps["panel"]["Arguments"] == r'-I "C:\h\app\wh.py" --home "C:\h" panel'
     assert ps["panel_lnk"].endswith(r"\Startup\Strugglebus host.lnk")
     text = INSTALL.read_text(encoding="utf-8")
     assert "if (-not $NoPanel) {" in text and "Remove-Item -Force $lnk" in text

@@ -237,7 +237,8 @@ function New-HostTaskXml {
 
 function Get-HostTaskArguments([string]$App, [string]$HostHome) {
     # The scheduled task runs the supervisor, which runs and restarts the host after a crash. Pure, for the tests.
-    return "`"$App\wh.py`" --home `"$HostHome`" supervise"
+    # -I: no user site-packages, PYTHONPATH or PYTHONSTARTUP, all the account's to write (B-104, u64-security 32451).
+    return "-I `"$App\wh.py`" --home `"$HostHome`" supervise"
 }
 
 function Test-PythonVersion([string]$line) {
@@ -345,7 +346,7 @@ function Get-PanelLaunch([string]$python, [string]$App, [string]$HostHome) {
     # pythonw.exe (no console window) beside python.exe when there is one.
     $w = Join-Path (Split-Path $python) 'pythonw.exe'
     $exe = if (Test-Path $w) { $w } else { $python }
-    return [pscustomobject]@{ Exe = $exe; Arguments = "`"$App\wh.py`" --home `"$HostHome`" panel" }
+    return [pscustomobject]@{ Exe = $exe; Arguments = "-I `"$App\wh.py`" --home `"$HostHome`" panel" }
 }
 
 function Get-PanelShortcutPath {
@@ -550,7 +551,7 @@ if (Get-ChildItem -Force $HostHome | Select-Object -First 1) {
 
 Copy-Item -Force (Join-Path $Source 'workerhost\*.py') (Join-Path $App 'workerhost')
 Copy-Item -Force (Join-Path $Source 'wh.py'), (Join-Path $Source 'config.template.toml'), (Join-Path $Source 'README.md') $App
-$whCmd = "@echo off`r`n`"$python`" `"$App\wh.py`" --home `"$HostHome`" %*`r`nexit /b %ERRORLEVEL%`r`n"
+$whCmd = "@echo off`r`n`"$python`" -I `"$App\wh.py`" --home `"$HostHome`" %*`r`nexit /b %ERRORLEVEL%`r`n"
 [IO.File]::WriteAllText((Join-Path $App 'wh.cmd'), $whCmd, [Text.Encoding]::ASCII)
 Say "code installed in $App"
 # What is installed, for self-update (workerhost/update.py): a hand install is "manual", serial 0, so the next signed
@@ -678,7 +679,7 @@ $probeOut = Join-Path $HostHome 'state\probe.txt'
 New-Item -ItemType Directory -Force -Path (Split-Path $probeOut) | Out-Null
 Remove-Item -Force $probeOut -ErrorAction SilentlyContinue
 $probeAction = New-ScheduledTaskAction -Execute $python `
-    -Argument "`"$App\wh.py`" --home `"$HostHome`" probe --out `"$probeOut`"" -WorkingDirectory $App
+    -Argument "-I `"$App\wh.py`" --home `"$HostHome`" probe --out `"$probeOut`"" -WorkingDirectory $App
 Register-ScheduledTask -TaskName $ProbeTask -Action $probeAction -Settings (New-ScheduledTaskSettingsSet) `
     -User $user -Password $password -RunLevel Limited -Force -ErrorAction Stop | Out-Null
 $password = $null; $cred = $null
