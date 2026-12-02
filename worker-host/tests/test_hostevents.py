@@ -77,6 +77,15 @@ VECTORS = {
          "worker": "Worker_7", "reason": "coordinator", "command_seq": 31002}]), None),
 }
 
+# B-104 (bus B-104a, PR 211): the host's check of its own code failed. The bus committed this batch without adding it
+# to expected.json (its own test holds the answer), so it is checked here on its own: the host makes the same bytes,
+# and its reference check takes them.
+SELF_CHECK_BATCH = batch([
+    {"id": "00000000-0000-4000-8000-000000000001", "type": "self-check-failed", "at": "2026-12-01T04:01:00Z",
+     "reason": "tree-mismatch"},
+    {"id": "00000000-0000-4000-8000-000000000002", "type": "self-check-failed", "at": "2026-12-01T05:01:00Z",
+     "reason": "signature-invalid"}])
+
 
 def vector_bytes(data) -> bytes:
     return (json.dumps(data, indent=1, ensure_ascii=True) + "\n").encode("ascii")
@@ -271,3 +280,8 @@ def test_a_seq_beyond_the_bound_still_sends_the_refusal_never_drops_it():
     event = hostevents.Tap(hostevents.Queue.__new__(hostevents.Queue))._event(
         "command-refused", {"seq": hostevents.SEQ_MAX + 1, "reason": "bad-signature"})
     assert event["type"] == "command-refused" and event["reason"] == "bad-signature" and "command_seq" not in event
+
+
+def test_the_bus_self_check_failed_batch_is_what_the_host_makes_and_takes():
+    assert contract("batch-self-check-failed.json") == vector_bytes(SELF_CHECK_BATCH)
+    assert hostevents.validate_batch(SELF_CHECK_BATCH, CALLER) is None
