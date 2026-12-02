@@ -3032,19 +3032,23 @@ id.
 
 ### The site document store
 
-A site's fleet document is opaque signed bytes. The bus stores and returns the
+A site's signed documents are opaque bytes. There are two: `fleet`, and
+`tools`, the hash-pinned tools each host's updater installs
+(`worker-host/docs/host-tools.md`). Both are handled the same way, under their
+own name and serial; any other name is refused. The bus stores and returns the
 bytes and their detached signature, and refuses a serial that does not rise. It
 never verifies or interprets a document: hosts do, against keys an
 administrator pinned on each host. A compromised bus can withhold a document;
-it cannot forge one.
+it cannot forge one. Only the fleet is read by the bus itself (the fleet offer
+and the bulk retire's protections), and those read `fleet` by name alone.
 
-- `POST /api/mobile/site-documents/fleet`: an operator device with its write
+- `POST /api/mobile/site-documents/{fleet,tools}`: an operator device with its write
   grant publishes. The body is base64 of exactly the signed bytes, so nothing
   can reformat them, with the armored SSH signature beside it. The limits are
   64 KB for the document and 4096 characters for the signature.
-- `GET /api/site-documents/fleet`: any proved agent reads, which is how a
+- `GET /api/site-documents/{fleet,tools}`: any proved agent reads, which is how a
   worker host fetches it with its own agent credential.
-- `GET /api/mobile/site-documents/fleet`: an operator device reads the same.
+- `GET /api/mobile/site-documents/{fleet,tools}`: an operator device reads the same.
 
 Publishing is allowed while agent access is frozen. Removing a coordinator from
 the fleet is something an operator may need to do during the very incident the
@@ -3161,6 +3165,16 @@ stored status, so it stops appearing as a host.
   Any other key in a row is still refused. They go to an operator only: they
   are taken out of every row for any other device, and the history sample
   carries no rows at all.
+- **`tools`** (optional): what the host's updater installed from the site's
+  signed `tools` document, as `{"serial", "installed", "failed"}`, all three
+  required. `serial` is the list it applied, an integer from 0 (none yet) to
+  2^53 − 1. `installed` is up to 200 rows of exactly `kind` (`psgallery` or
+  `wheel`), `name` (1 to 100 letters, digits, `.`, `-`, `_`), `version` (1 to
+  64 letters, digits, `.`, `-`, `+`, `_`) and `sha256` (the first 16 lower-case
+  hex characters of the artifact's hash). `failed` is up to 200 rows of exactly
+  `name` and `reason` (lower-case words joined by hyphens, up to 64). Any other
+  key is refused. It goes to an operator only and is left out of the history
+  sample.
 
 Reporting works during an access freeze. A report gives a host no authority,
 and what the hosts are doing is something an operator wants to see then.
@@ -3172,7 +3186,7 @@ and what the hosts are doing is something an operator wants to see then.
   The account a host runs as, whether that account is its own, its warnings
   and its channel are left out, and so are the keys it trusts, anything
   about signing it in (`copilot_auth` included), its `limits`, its
-  `problem_detail`, and `task_id`, `worker` and `launched_at` from every row
+  `problem_detail`, its `tools`, and `task_id`, `worker` and `launched_at` from every row
   of `workers.running` (`ADMIN_ONLY_IN_EACH_ROW`). The history is samples,
   which never hold any of these.
 - `POST /api/mobile/admin/hosts/status`: the whole snapshot, with the device's

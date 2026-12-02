@@ -44,6 +44,8 @@ ADMIN_ONLY = (
     # Which sign-in the host's Copilot uses: its own device sign-in may reach every private
     # repository the account it signed in with can.
     ("copilot_auth",),
+    # Which tools a host installed, at which versions and hashes, and which it could not.
+    ("tools",),
 )
 #: Like ``ADMIN_ONLY``, for a key inside every row of a list: the path to the list, then the key.
 #: Which task a worker runs, and the worker's name, are a coordinator's business.
@@ -97,6 +99,11 @@ SOURCES = ("table", "config", "migrated")
 #: How the host's Copilot is signed in: `device`, its own device sign-in (which wins when both
 #: are there); `token`, the GitHub token sealed to the host; `none`, neither.
 COPILOT_AUTH = ("device", "token", "none")
+#: The kinds of tool a host installs from the site's signed tool list.
+TOOL_KINDS = ("psgallery", "wheel")
+#: The most rows in each of a host's tool lists.
+MAX_TOOL_ROWS = 200
+_TOOL_NAME = r"[A-Za-z0-9._-]{1,100}"
 _GB = _between(0, 1024)
 _PCT = _between(1, 100)
 
@@ -205,6 +212,23 @@ SNAPSHOT: dict[str, object] = {
     # Which sign-in the host's Copilot uses (COPILOT_AUTH). Never null: a host that does not know
     # leaves it out.
     "copilot_auth": _later(("one-of", COPILOT_AUTH)),
+    # What the host's updater installed from the site's signed tool list (`serial` 0: none applied
+    # yet), and what it could not, with a short code for why. `sha256` is the first 16 hex
+    # characters of the artifact's hash. Operators only.
+    "tools": _later({
+        "serial": ("int", 0, MAX_SEQ),
+        "installed": ("list", {
+            "kind": ("one-of", TOOL_KINDS),
+            "name": _match(_TOOL_NAME),
+            "version": _match(r"[A-Za-z0-9.+_-]{1,64}"),
+            "sha256": _match(r"[0-9a-f]{16}"),
+        }, MAX_TOOL_ROWS),
+        "failed": ("list", {
+            "name": _match(_TOOL_NAME),
+            # The `code` kind of `bus_events.py`: lower-case words joined by hyphens, up to 64.
+            "reason": _match(r"(?=.{1,64}\Z)[a-z0-9]+(?:-[a-z0-9]+)*"),
+        }, MAX_TOOL_ROWS),
+    }),
 }
 
 
