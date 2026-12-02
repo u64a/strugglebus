@@ -76,7 +76,7 @@ def test_after_the_check_the_environment_is_the_machines_and_no_current_folder_s
 @needs_keygen
 def test_an_overridden_environment_fails_the_check_after_the_tree_passes(tmp_path):
     app, signers, _, _ = install(tmp_path)
-    r = selfcheck.check(app, signers, KEYGEN, tmp_path / "w", True, env={"ProgramData": str(tmp_path)})
+    r = selfcheck.check(app, signers, KEYGEN, tmp_path / "w", True, env={"ProgramData": str(tmp_path)}, user_site=[])
     assert r.reason == "env-override" and "ProgramData" in r.detail
 
 
@@ -137,7 +137,8 @@ def install(tmp_path, files=FILES, serial=5):
 
 
 def check(app, signers, tmp_path, isolated=True):
-    return selfcheck.check(app, signers, KEYGEN, tmp_path / "work", isolated)
+    # user_site=[]: this machine's own user site is not what these tests are about (see the user-site tests)
+    return selfcheck.check(app, signers, KEYGEN, tmp_path / "work", isolated, user_site=[])
 
 
 @needs_keygen
@@ -268,6 +269,7 @@ def test_startup_says_ok_for_its_signed_release(tmp_path, monkeypatch):
     app, signers, _, _ = install(tmp_path)
     monkeypatch.setattr(selfcheck, "pinned_signers", lambda: signers)
     monkeypatch.setattr(selfcheck, "find_keygen", lambda: KEYGEN)
+    monkeypatch.setattr(selfcheck, "user_site_problems", lambda: [])
     for name in ("ProgramData", "SystemRoot"):  # the machine's own values, so no override is seen
         monkeypatch.setenv(name, selfcheck.program_data() if name == "ProgramData" else selfcheck.windows_dir())
     monkeypatch.setattr(selfcheck, "RESULT", None)
@@ -510,3 +512,141 @@ def test_no_script_takes_a_machine_folder_from_the_environment():
         for n, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1):
             if _re.search(r"\$env:(ProgramData|SystemRoot|windir|ProgramFiles|ALLUSERSPROFILE)\b", line.split("#")[0]):
                 raise AssertionError(f"{p.relative_to(ROOT)}:{n}: {line.strip()}")
+
+
+# --- STOPGAP: isolated mode without changing the task, and the user-site check (u64-security 32911.2) -------------
+
+def test_only_the_machines_own_python_is_run_again(tmp_path, monkeypatch):
+    monkeypatch.setattr(selfcheck, "program_files", lambda: str(tmp_path / "PF"))
+    good = tmp_path / "PF" / "Python313" / "python.exe"
+    good.parent.mkdir(parents=True)
+    good.write_bytes(b"")
+    old = tmp_path / "PF" / "Python27" / "python.exe"
+    old.parent.mkdir(parents=True)
+    old.write_bytes(b"")
+    mine = tmp_path / "Users" / "x" / "Python313" / "python.exe"
+    mine.parent.mkdir(parents=True)
+    mine.write_bytes(b"")
+    assert selfcheck.admin_python(str(good))
+    assert not selfcheck.admin_python(str(old)) and not selfcheck.admin_python(str(mine))
+    assert not selfcheck.admin_python(str(tmp_path / "PF" / "Python313" / "pythonw.exe"))   # not there
+
+
+def test_wh_runs_itself_again_under_dash_i_once(tmp_path, monkeypatch):
+    monkeypatch.setattr(selfcheck, "admin_python", lambda exe: exe == "C:/PF/Python313/python.exe")
+    ran = []
+    fake = lambda cmd: (ran.append(cmd), type("R", (), {"returncode": 7})())[1]  # noqa: E731
+    argv = ["--home", "C:/h", "supervise"]
+    assert selfcheck.reexec_isolated("C:/app/wh.py", argv, False, "C:/PF/Python313/python.exe", fake) == 7
+    assert ran == [["C:/PF/Python313/python.exe", "-I", "C:/app/wh.py", selfcheck.REEXEC_FLAG, *argv]]
+    # never again: already isolated, a re-run that still isn't isolated (the loop guard), or not the machine's Python
+    assert selfcheck.reexec_isolated("w", argv, True, "C:/PF/Python313/python.exe", fake) is None
+    assert selfcheck.reexec_isolated("w", [selfcheck.REEXEC_FLAG, *argv], False, "C:/PF/Python313/python.exe",
+                                     fake) is None
+    assert selfcheck.reexec_isolated("w", argv, False, "C:/Users/x/python.exe", fake) is None
+    assert len(ran) == 1
+    assert selfcheck.strip_reexec_flag([selfcheck.REEXEC_FLAG, *argv]) == (argv, True)
+    assert selfcheck.strip_reexec_flag(argv) == (argv, False)
+
+
+def test_user_site_finds_redirects_and_hooks(tmp_path):
+    site = tmp_path / "Python" / "Python313" / "site-packages"
+    site.mkdir(parents=True)
+    for name in ("usercustomize.py", "evil.pth", "harmless.py"):
+        (site / name).write_text("x = 1\n", encoding="utf-8")
+    found = selfcheck.user_site_problems(["Path", "TEMP", "PYTHONPATH", "pythonstartup", "APPDATA", "OneDrive"],
+                                         [site, tmp_path / "missing"])
+    assert found == ["env:PYTHONPATH", "env:pythonstartup", "env:APPDATA", "hook:evil.pth", "hook:usercustomize.py"]
+    assert selfcheck.user_site_problems(["Path", "TEMP", "TMP", "DARKSTAR_BUS_CA"], [tmp_path / "missing"]) == []
+
+
+def test_user_site_folders_follow_the_known_folder_and_appdata(monkeypatch, tmp_path):
+    monkeypatch.setattr(selfcheck, "known_folder", lambda fid, default: str(tmp_path / "Roaming"))
+    tail = Path("Python") / f"Python{sys.version_info[0]}{sys.version_info[1]}" / "site-packages"
+    assert selfcheck.user_site_folders({"APPDATA": str(tmp_path / "Planted")}) == [
+        tmp_path / "Roaming" / tail, tmp_path / "Planted" / tail]
+    assert selfcheck.user_site_folders({"APPDATA": str(tmp_path / "Roaming")}) == [tmp_path / "Roaming" / tail]
+
+
+@needs_keygen
+def test_a_user_site_hook_fails_the_check_after_the_environment_passes(tmp_path):
+    app, signers, _, _ = install(tmp_path)
+    r = selfcheck.check(app, signers, KEYGEN, tmp_path / "w", True, env={}, user_site=["hook:usercustomize.py"])
+    assert r.reason == "user-site" and "usercustomize.py" in r.detail
+
+
+def test_wh_py_carries_on_when_its_python_is_not_the_machines(tmp_path):
+    """This PC's and CI's Python live outside Program Files, so the real wh.py must NOT run itself again: it carries
+    on, and the check says not-isolated (the honest answer). With the loop guard and -I, it records the re-run and the
+    guard never reaches the host's own arguments."""
+    real = {p: (ROOT / p).read_bytes() for p in ("wh.py", "workerhost/selfcheck.py")}
+    cli = (b"import sys\ndef main():\n    s = sys.modules['workerhost.selfcheck']\n"
+           b"    print(s.RESULT.reason or s.RESULT.state, s.REEXECUTED, sys.flags.isolated, ' '.join(sys.argv[1:]))\n"
+           b"    return 0\n")
+    app, _, _, _ = install(tmp_path, {**FILES, **real, "workerhost/cli.py": cli})
+    plain = subprocess.run([sys.executable, str(app / "wh.py"), "--home", str(app.parent), "status"],
+                           capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL)
+    reason, reexec, isolated, rest = plain.stdout.strip().splitlines()[-1].split(" ", 3)
+    assert isolated == "0" and reexec == "False" and reason != "ok", plain.stderr  # it never ran itself again
+    guarded = subprocess.run([sys.executable, "-I", str(app / "wh.py"), selfcheck.REEXEC_FLAG, "--home",
+                              str(app.parent), "status"], capture_output=True, text=True, timeout=120,
+                             stdin=subprocess.DEVNULL)
+    _, reexec, isolated, rest = guarded.stdout.strip().splitlines()[-1].split(" ", 3)
+    assert reexec == "True" and isolated == "1" and selfcheck.REEXEC_FLAG not in rest and rest.endswith("status")
+
+
+def test_the_host_logs_how_it_is_isolated(host, monkeypatch):
+    monkeypatch.setattr(selfcheck, "RESULT", selfcheck.Result("ok"))
+    monkeypatch.setattr(selfcheck, "REEXECUTED", True)
+    host.self_check_at_start()
+    assert "self-check state=ok isolation=reexec" in log_of(host)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Job Objects are Windows'")
+def test_the_re_run_never_outlives_the_process_that_started_it(tmp_path):
+    """u64-security 32920: Task Scheduler stopping the task ends only the task's own (non-isolated) process. The
+    isolated re-run is in a kill-on-close Job that process holds, so it ends too: no second, unseen host."""
+    import time
+    from workerhost import winapi
+
+    pid_file = tmp_path / "child.pid"
+    child = f"import os, time; open({str(pid_file)!r}, 'w').write(str(os.getpid())); time.sleep(120)"
+    helper = ("import sys, types\n"
+              "m = types.ModuleType('selfcheck'); sys.modules['selfcheck'] = m\n"  # its dataclass needs this
+              f"exec(compile(open({str(ROOT / 'workerhost' / 'selfcheck.py')!r}, 'rb').read(), 'selfcheck', 'exec'),"
+              " m.__dict__)\n"
+              f"m.run_in_kill_job([sys.executable, '-I', '-c', {child!r}])\n")
+    parent = subprocess.Popen([sys.executable, "-I", "-c", helper], stdin=subprocess.DEVNULL)
+    try:
+        for _ in range(100):
+            if pid_file.exists() and pid_file.read_text().strip():
+                break
+            time.sleep(0.1)
+        pid = int(pid_file.read_text())
+        assert winapi.pid_alive(pid)            # the re-run is running under the parent
+        parent.kill()                           # what Stop-ScheduledTask does to the task's process
+        parent.wait(timeout=30)
+        for _ in range(50):
+            if not winapi.pid_alive(pid):
+                break
+            time.sleep(0.1)
+        assert not winapi.pid_alive(pid)        # and it ended with it
+    finally:
+        if parent.poll() is None:
+            parent.kill()
+
+
+def test_a_re_run_that_cannot_be_isolated_leaves_the_host_running(monkeypatch, host):
+    """u64-security 32929: if the Job can't be made (or the child can't be assigned or resumed), wh.py carries on in
+    this process as the host, the check says not-isolated, and the host logs why. A stopgap never takes a host down."""
+    monkeypatch.setattr(selfcheck, "admin_python", lambda exe: True)
+    monkeypatch.setattr(selfcheck, "REEXEC_ERROR", "")
+
+    def failing(cmd):
+        raise OSError(5, "AssignProcessToJobObject failed")
+
+    assert selfcheck.reexec_isolated("C:/app/wh.py", ["supervise"], False, "C:/PF/Python313/python.exe", failing) is None
+    assert "AssignProcessToJobObject failed" in selfcheck.REEXEC_ERROR
+    monkeypatch.setattr(selfcheck, "RESULT", selfcheck.Result("failed", "not-isolated"))
+    host.self_check_at_start()
+    assert "self-check-reexec-failed" in log_of(host) and "reason=not-isolated" in log_of(host)

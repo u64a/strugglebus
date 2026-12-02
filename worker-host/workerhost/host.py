@@ -3055,10 +3055,15 @@ class Host:
             r = selfcheck.check(self.app_dir, self.signers, self.ssh_keygen, self.cfg.state_dir / "selfcheck-tmp",
                                 bool(sys.flags.isolated))
         self.self_check = r
+        # how this host is isolated: "task" (-I on its task line, the real fix), "reexec" (the STOPGAP) or "none"
+        isolation = "reexec" if selfcheck.REEXECUTED else "task" if sys.flags.isolated else "none"
+        if selfcheck.REEXEC_ERROR:  # the STOPGAP tried and couldn't: the host runs on, not isolated, and says why
+            self.log("self-check-reexec-failed", error=selfcheck.REEXEC_ERROR)
         if r.failed:
-            self.log("self-check-failed", reason=r.reason, detail=r.detail, enforced=selfcheck.ENFORCE)
+            self.log("self-check-failed", reason=r.reason, detail=r.detail, enforced=selfcheck.ENFORCE,
+                     isolation=isolation)
         else:
-            self.log("self-check", state=r.state)
+            self.log("self-check", state=r.state, isolation=isolation)
 
     def adopt_kept_release(self) -> bool:
         """Keep the mirror's signed release.toml in app when it is exactly what is installed (same serial and

@@ -19,6 +19,13 @@ selfcheck = types.ModuleType("workerhost.selfcheck")
 selfcheck.__file__ = str(_path)
 sys.modules["workerhost.selfcheck"] = selfcheck
 exec(compile(_path.read_bytes(), str(_path), "exec"), selfcheck.__dict__)
+# STOPGAP (selfcheck.reexec_isolated): started without -I, run again under -I and pass its exit code on. Weaker than -I
+# on the task line, because the account's user-site hooks have already run in this interpreter; the re-run looks for
+# them (`user-site`). Remove when every host's task line carries -I.
+_code = selfcheck.reexec_isolated(str(Path(__file__).resolve()), sys.argv[1:])
+if _code is not None:
+    raise SystemExit(_code)
+sys.argv[1:], selfcheck.REEXECUTED = selfcheck.strip_reexec_flag(sys.argv[1:])
 # Then, before any other import of the host's (u64-security 32482.2): bytecode only under a prefix in the admin-only
 # strugglebus folder that doesn't exist, found from Windows itself, never %ProgramData% (u64-security 32593).
 sys.pycache_prefix = selfcheck.pycache_prefix()
