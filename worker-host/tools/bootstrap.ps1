@@ -913,7 +913,7 @@ function Invoke-SignIn([string]$account, $password, $engines, $tools, [string]$m
             # Wait for the window only: -Wait also waits for everything it started, and a browser the sign-in opened
             # as the account keeps running after the window closes (seen on the test VM: the script hung).
             $p = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\cmd.exe') `
-                -ArgumentList '/k', "title Sign in $engine as $account && set `"HOME=%USERPROFILE%`" && $cmd" `
+                -ArgumentList '/d', '/k', "title Sign in $engine as $account && set `"HOME=%USERPROFILE%`" && $cmd" `
                 -Credential $cred -LoadUserProfile -WorkingDirectory $env:SystemRoot -PassThru -ErrorAction Stop
             $p.WaitForExit()
             Stop-AccountProcesses $account

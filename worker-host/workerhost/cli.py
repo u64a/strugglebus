@@ -72,7 +72,7 @@ def cmd_start(cfg, args) -> int:
         return code
     py = cfg.python_exe or sys.executable
     flags = winapi.DETACHED_PROCESS | winapi.CREATE_NEW_PROCESS_GROUP if winapi.IS_WINDOWS else 0
-    subprocess.Popen([py, str(config_mod.INSTALL_DIR / "wh.py"), "--home", str(cfg.home), "supervise"],
+    subprocess.Popen([py, "-I", str(config_mod.INSTALL_DIR / "wh.py"), "--home", str(cfg.home), "supervise"],
                      cwd=str(config_mod.INSTALL_DIR), creationflags=flags, stdin=subprocess.DEVNULL,
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     print("host started (no scheduled task configured)")

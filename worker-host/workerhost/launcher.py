@@ -12,8 +12,10 @@ output passes a redaction filter on the way to the log, the bus credential lives
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+import stat
 import re
 import shutil
 import subprocess
@@ -144,6 +146,48 @@ def prepare_clone(workers_root: Path, worker: str, repo: str, branch: str, gh_ex
             fh.write(("" if existing.endswith("\n") or not existing else "\n") + META + "\n")
     os.utime(clone)
     return clone
+
+
+def client_dir_for(temp: Path) -> Path:
+    """<workers_root>\\bin\\<worker>-<seq>: beside the task's own TEMP (<workers_root>\\tmp\\<worker>-<seq>), so
+    it is found from that alone, after a host restart too."""
+    return Path(temp).parent.parent / "bin" / Path(temp).name
+
+
+# What busclient.py needs of the host's package, and nothing else: its imports and theirs (a test keeps this closed).
+CLIENT_FILES = ("__init__.py", "busclient.py", "creds.py", "redact.py", "winapi.py")
+
+
+def client_copy(source: Path, temp: Path) -> Path:
+    """The task's own read-only copy of the bus client (B-104 phase 1, u64-security 31793), as a small package:
+    <bin>\\workerhost\\{CLIENT_FILES}. busclient.py, run as a script, imports workerhost.creds and .redact from its
+    folder's parent, so that is the copy. The worker's agent is given <bin>, never <home>\\app, so the host's code is
+    out of its file tools' reach. A worker that changes its copy changes only its own task. Returns busclient.py."""
+    package = Path(source).parent
+    dest_pkg = client_dir_for(temp) / package.name
+    dest_pkg.mkdir(parents=True, exist_ok=True)
+    for name in CLIENT_FILES:
+        data = (package / name).read_bytes()
+        dest = dest_pkg / name
+        if dest.exists():
+            os.chmod(dest, stat.S_IREAD | stat.S_IWRITE)  # a resumed task's earlier copy
+        dest.write_bytes(data)
+        if hashlib.sha256(dest.read_bytes()).hexdigest() != hashlib.sha256(data).hexdigest():
+            raise LaunchError("client-copy")
+        os.chmod(dest, stat.S_IREAD)
+    return dest_pkg / Path(source).name
+
+
+def remove_client_copy(temp: Path) -> bool:
+    """Remove the task's copy when it ends. True when nothing is left."""
+    folder = client_dir_for(temp)
+    for f in folder.rglob("*") if folder.is_dir() else []:
+        try:
+            os.chmod(f, stat.S_IREAD | stat.S_IWRITE)
+        except OSError:
+            pass
+    shutil.rmtree(folder, ignore_errors=True)
+    return not folder.exists()
 
 
 IDENTITY_PROJECT_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,30}")  # fleet.PROJECT_RE
@@ -303,7 +347,7 @@ def build(copilot_exe: str, brief_text: str, busclient: str, model: str, session
           vault_export: str | None = None, repo_instructions: bool = True, project=None) -> list[str]:
     prompt = prompt_mod.build_prompt(brief_text, busclient, vault_export, project)
     return prompt_mod.command(resolve_exe(copilot_exe), prompt, model, session_id, resume, vault_export,
-                              repo_instructions)
+                              repo_instructions, client_dir=str(Path(busclient).parent))
 
 
 def build_claude(claude_exe: str, brief_text: str, busclient: str, model: str, session_id: str, resume: bool,
@@ -311,10 +355,9 @@ def build_claude(claude_exe: str, brief_text: str, busclient: str, model: str, s
                  project=None) -> tuple[list[str], str]:
     """Claude Code: (argument list, prompt for stdin). See workerhost/engines.py for the flags and why."""
     from . import engines
-    from .config import INSTALL_DIR
     exe = engines.resolve(claude_exe)
     if exe is None:
         raise LaunchError("claude-missing")
     prompt = prompt_mod.build_prompt(brief_text, busclient, vault_export, project,
                                      engines.CLAUDE_REPO_NOTE if repo_instructions else "")
-    return engines.claude_command(exe, model, session_id, resume, str(INSTALL_DIR), vault_export), prompt
+    return engines.claude_command(exe, model, session_id, resume, str(Path(busclient).parent), vault_export), prompt

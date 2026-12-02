@@ -26,6 +26,7 @@ from . import cleanup, creds, fleet as fleet_mod, ghcp, launcher, prompt, resour
 from . import capacity as capacity_mod
 from . import hoststatus
 from . import engineupdate
+from . import selfcheck
 from . import commands as commands_mod
 from . import signin as signin_mod
 from . import claudesignin as claudesignin_mod
@@ -303,6 +304,7 @@ class Host:
             else update_mod.mirror_for(cfg.release_mirrors_dir, self.release_where.url),
             cfg.git_exe, self.ssh_keygen, self.signers, cfg.state_dir / "release-tmp", path=self.release_where.path)
         self.started_at = time.time()
+        self.self_check: selfcheck.Result | None = None  # B-104: set at start from wh.py's check
         self.metadata_refused = False  # set when the bus refuses message metadata (an older bus): see post()
         self.update_now = False
         self.models_sig = self._config_signature()  # [models] hot reload: the file as loaded at start
@@ -724,6 +726,8 @@ class Host:
         d = self.st.data
         if not self.listed_in_fleet():
             return "needs-fleet", {}
+        if getattr(self, "self_check", None) is not None and self.self_check.refuses:
+            return "self-check", {}  # B-104: the installed code isn't the signed release's (only when enforced)
         if d["draining"]:
             return "draining", {}
         if self.maintenance or self.update_when_idle or self.ustate.get("phase") == "announced":
@@ -1569,8 +1573,9 @@ class Host:
                 raise launcher.LaunchError("vault-export")
             meta["vault_export"] = str(export)
         launcher.write_meta(clone, meta)
-        cmd, stdin_text = self._command(p, plan, meta.get("vault_export"))
         temp = Path(self.cfg.workers_root) / "tmp" / f"{worker}-{p.msg_seq}"
+        client = launcher.client_copy(self.cfg.busclient_path, temp)  # B-104: never <home>\app in the agent's reach
+        cmd, stdin_text = self._command(p, plan, meta.get("vault_export"), str(client))
         own_name = self.cfg.worker_agent(worker)
         env = launcher.worker_env(dict(os.environ), bus_ca=self.cfg.bus_ca, bus_url=self.cfg.bus_url,
                                   store=None if token else self.cfg.creds_dir, token=token, temp=temp,
@@ -1593,13 +1598,15 @@ class Host:
         run = launcher.launch(cmd, clone, env, log, temp, worker, task["task_id"], head, stdin_text=stdin_text)
         return run, log
 
-    def _command(self, p: Pending, plan: SimpleNamespace, vault_export: str | None) -> tuple[list[str], str | None]:
-        """(command, stdin text) for the task's engine: Claude Code takes the prompt on stdin, Copilot CLI in -p."""
+    def _command(self, p: Pending, plan: SimpleNamespace, vault_export: str | None,
+                 client: str) -> tuple[list[str], str | None]:
+        """(command, stdin text) for the task's engine: Claude Code takes the prompt on stdin, Copilot CLI in -p.
+        `client` is the task's own copy of the bus client (launcher.client_copy)."""
         if plan.claude:
-            return launcher.build_claude(plan.claude_cfg.exe, p.brief.text, str(self.cfg.busclient_path), plan.model,
+            return launcher.build_claude(plan.claude_cfg.exe, p.brief.text, client, plan.model,
                                          plan.session_id, plan.resume, vault_export, plan.repo_instructions,
                                          plan.policy)
-        return launcher.build(self.cfg.copilot_exe, p.brief.text, str(self.cfg.busclient_path), plan.model,
+        return launcher.build(self.cfg.copilot_exe, p.brief.text, client, plan.model,
                               plan.session_id, plan.resume, vault_export, plan.repo_instructions, plan.policy), None
 
     def _launch_failed(self, task_id: str, s, worker: str, project: str, reason: str, log_reason: str) -> None:
@@ -1817,6 +1824,8 @@ class Host:
             pass
         if run.temp.exists() and not remove_tree(run.temp):
             self.log("temp-delete-failed", task_id=task_id, worker=run.worker)  # the sweep retries it
+        if not launcher.remove_client_copy(run.temp):
+            self.log("client-delete-failed", task_id=task_id, worker=run.worker)
         clone = Path(self.cfg.workers_root) / run.worker
         cleaned, reason, names = (cleanup.clean_after_finish(clone, code, self.cfg.salvage_dir,
                                                              f"{run.worker}-{task_id}", self.cfg.cleanup.salvage_cap_mb,
@@ -2008,6 +2017,8 @@ class Host:
             limits_cannot_admit=self.cannot_admit_detail(),
             isolation_weak=bool((read_json_file(self.cfg.state_dir / "isolation.json") or {}).get("exec_hits")),
             engine_update_interrupted=self.dedicated() and engineupdate.marker_interrupted(),
+            self_check_failed=self.self_check is not None and self.self_check.failed,
+            self_check_refuses=self.self_check is not None and self.self_check.refuses,
             identity_retire_failed=self.identity_retire_failing,
             identity_retire_unconfirmed=self.identity_retire_unconfirmed,
             last_command=self.st.data.get("last_command"),
@@ -3010,6 +3021,7 @@ class Host:
         self.ghcp_version = ghcp.version(self.cfg.copilot_exe)
         self.ghcp_ok = None if self.ghcp_version else False
         self.log("host-start", host=self.cfg.host_name, channel=self.cfg.channel, ghcp=self.ghcp_version or "?")
+        self.self_check_at_start()
         if self.release_where.refused:
             self.log("release-redirect-refused", to=self.release_where.refused, using="fleet",
                      reason="outside-remotes-allowed")
@@ -3029,6 +3041,38 @@ class Host:
             time.sleep(1)
         self.write_status_safely()
         return self.exit_code or 0
+
+    def self_check_at_start(self) -> None:
+        """What wh.py's self-check found before the host was imported (selfcheck.py, B-104). A host installed by a
+        release before the check existed has no kept signed release.toml: it is adopted from the mirror when the
+        mirror's verified release is exactly the installed one, and the check is made again. Every failure is
+        logged (the event self-check-failed) and is the problem of that name; only selfcheck.ENFORCE closes
+        admission."""
+        r = selfcheck.RESULT
+        if r is None:  # not started through wh.py (tests, a library use): nothing was checked
+            return
+        if r.failed and r.reason == "release-missing" and self.adopt_kept_release():
+            r = selfcheck.check(self.app_dir, self.signers, self.ssh_keygen, self.cfg.state_dir / "selfcheck-tmp",
+                                bool(sys.flags.isolated))
+        self.self_check = r
+        if r.failed:
+            self.log("self-check-failed", reason=r.reason, detail=r.detail, enforced=selfcheck.ENFORCE)
+        else:
+            self.log("self-check", state=r.state)
+
+    def adopt_kept_release(self) -> bool:
+        """Keep the mirror's signed release.toml in app when it is exactly what is installed (same serial and
+        commit). The tree is then checked against it like any other kept release."""
+        try:
+            rel, _ = self.release_source.read()
+        except Exception:  # noqa: BLE001 - a broken mirror leaves the check failed, as it was
+            return False
+        inst = update_mod.installed(self.app_dir)
+        if rel is None or rel.serial != inst["serial"] or rel.commit != inst["commit"] or not rel.signed:
+            return False
+        update_mod.keep_release(self.app_dir, rel)
+        self.log("self-check-adopted", serial=rel.serial)
+        return True
 
     def write_status_safely(self) -> None:
         """status.json is a convenience for `wh status`; failing to write it (the file held open by a

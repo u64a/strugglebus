@@ -110,8 +110,9 @@ def test_every_type_and_field_is_in_the_fixed_lists():
     # 22 agreed in 1b, plus section 4a's 4 device-code sign-in types and claude-token-stored, plus the machine's
     # engine updater's tool-updated and tool-update-failed (#humans 29444), plus command-refused (#humans 30190), plus limits-cannot-admit (#humans-work 30385), plus github-token-stored and
     # copilot-auth (B-94, bus-dev 30797).
-    # ... plus clone-unsafe-config (B-98, u64-security 31231), plus worker-stopped (B-101).
-    assert len(hostevents.TYPES) == 35
+    # ... plus clone-unsafe-config (B-98, u64-security 31231), plus worker-stopped (B-101), plus self-check-failed
+    # (B-104, bus first as B-104a).
+    assert len(hostevents.TYPES) == 36
     assert all(f in hostevents.FIELDS for fields in hostevents.TYPES.values() for f in fields)
 
 

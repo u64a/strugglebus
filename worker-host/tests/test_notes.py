@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+from pathlib import Path
+
 import pytest
 
 from conftest import COORD, STRANGER
@@ -213,6 +215,7 @@ def test_host_start_records_the_task_seq_and_passes_it_to_the_worker(tmp_path, m
 
     monkeypatch.setattr(launcher, "prepare_clone", lambda *a, **k: tmp_path)
     monkeypatch.setattr(launcher, "set_commit_identity", lambda *a, **k: None)  # a stub clone has no .git
+    monkeypatch.setattr(launcher, "client_copy", lambda source, temp: Path(source))  # the copy itself: test_selfcheck
     monkeypatch.setattr(launcher, "write_meta", lambda clone, meta: None)
     monkeypatch.setattr(launcher, "build", lambda *a: ["copilot"])
     monkeypatch.setattr(launcher, "worker_env", fake_env)
