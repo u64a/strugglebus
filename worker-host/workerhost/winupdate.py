@@ -17,6 +17,8 @@ import base64
 import os
 import subprocess
 
+from . import selfcheck
+
 # Prints "<reboot flag 0|1> <waiting updates that may need a restart, or -1 if the search failed>".
 SCRIPT = r"""
 $ErrorActionPreference = 'Stop'
@@ -50,7 +52,7 @@ def parse(out: str) -> bool | None:
 def restart_expected(run=subprocess.run, timeout: float = 120) -> bool | None:
     if os.name != "nt":
         return False
-    exe = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "WindowsPowerShell", "v1.0",
+    exe = os.path.join(selfcheck.windows_dir(), "System32", "WindowsPowerShell", "v1.0",
                        "powershell.exe")
     encoded = base64.b64encode(SCRIPT.encode("utf-16-le")).decode("ascii")
     try:

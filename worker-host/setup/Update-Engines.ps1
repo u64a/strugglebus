@@ -22,11 +22,11 @@
 #   6. The task: SYSTEM, one fixed action, no arguments.
 $ErrorActionPreference = 'Stop'
 
-$SbRoot = Join-Path $env:ProgramData 'strugglebus'
+$SbRoot = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'strugglebus'
 $Here = Join-Path $SbRoot 'engine-update'
 $ResultFile = Join-Path $Here 'result.json'
-$WingetPackages = Join-Path $env:ProgramFiles 'WinGet\Packages'
-$WingetLinks = Join-Path $env:ProgramFiles 'WinGet\Links'
+$WingetPackages = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'WinGet\Packages'
+$WingetLinks = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'WinGet\Links'
 $WindowStart, $WindowEnd = '04:00', '06:00'   # the hosts' [ghcp] window; fixed here, never read from a host's config
 $Marker = Join-Path $Here 'updating.json'
 $BusyFreshSeconds = 900                       # a host's status.json older than this has no live workers
@@ -185,7 +185,7 @@ function Get-SystemWinget {
         Sort-Object { [version]$_.Version } -Descending | Select-Object -First 1
     if (-not $pkg) { throw 'winget-missing' }
     $exe = Join-Path $pkg.InstallLocation 'winget.exe'
-    $apps = Join-Path $env:ProgramFiles 'WindowsApps'
+    $apps = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'WindowsApps'
     if (-not $exe.StartsWith($apps + '\', [StringComparison]::OrdinalIgnoreCase) -or -not (Test-Path -LiteralPath $exe)) { throw 'winget-missing' }
     $s = Get-AuthenticodeSignature -LiteralPath $exe
     if ($s.Status -ne 'Valid' -or (Get-OrgFromSubject $s.SignerCertificate.SubjectName) -cne 'Microsoft Corporation') { throw 'winget-untrusted' }
@@ -205,7 +205,7 @@ function Get-SystemWinget {
 
 function Get-SystemPath([string]$vcLibs) {
     # Pure: the only folders a SYSTEM run searches. All admin-protected.
-    $w = $env:SystemRoot
+    $w = ([Environment]::GetFolderPath('Windows'))
     return (@($vcLibs, "$w\System32", $w, "$w\System32\Wbem", "$w\System32\WindowsPowerShell\v1.0") -join ';')
 }
 
@@ -225,7 +225,7 @@ function Get-ArchiveSettingsText([string]$current) {
 function Set-WingetArchiveTar([string]$winget) {
     # The file is SYSTEM's own (its profile, SYSTEM-only), never anything the host account can reach (u64-security,
     # #humans 29447): where `winget settings export` says it reads it, and refused anywhere outside that profile.
-    $profileDir = Join-Path $env:SystemRoot 'System32\config\systemprofile'
+    $profileDir = Join-Path ([Environment]::GetFolderPath('Windows')) 'System32\config\systemprofile'
     $export = (& $winget settings export 2>&1) -join ''
     $file = $null
     try { $file = [IO.Path]::GetFullPath(($export | ConvertFrom-Json).userSettingsFile) } catch { throw 'winget-settings-unreadable' }
@@ -255,7 +255,7 @@ function Get-PackageDir([string]$target, [string]$root = $WingetPackages) {
 }
 
 function Invoke-Robocopy([string]$from, [string]$to) {
-    $rc = Join-Path $env:SystemRoot 'System32\robocopy.exe'
+    $rc = Join-Path ([Environment]::GetFolderPath('Windows')) 'System32\robocopy.exe'
     & $rc $from $to /MIR /R:1 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
     return ($LASTEXITCODE -lt 8)
 }
@@ -283,7 +283,7 @@ function Reset-PackageAcl($engine, [string]$dir) {
     # read and run), the root checked first (u64-security, #humans 29070); then the program checked runnable by a
     # standard user. $null, or why not, as a host event reason.
     Assert-WingetRootSafe
-    & (Join-Path $env:SystemRoot 'System32\icacls.exe') $dir /reset /T /C /Q | Out-Null
+    & (Join-Path ([Environment]::GetFolderPath('Windows')) 'System32\icacls.exe') $dir /reset /T /C /Q | Out-Null
     if ($LASTEXITCODE -ne 0) { return 'acl-reset-failed' }
     if (-not (Test-UsersCanRun (Get-LinkTarget (Join-Path $WingetLinks $engine.exe)))) { return 'not-runnable-by-users' }
     return $null
@@ -314,7 +314,7 @@ function Invoke-Winget([string]$winget, [string[]]$wingetArgs, [int]$timeoutSeco
     while (-not $p.WaitForExit($BeatSeconds * 1000)) {
         Set-Marker 'updating'
         if ((Get-Date) -gt $end) {
-            & (Join-Path $env:SystemRoot 'System32\taskkill.exe') /PID $p.Id /T /F 2>&1 | Out-Null
+            & (Join-Path ([Environment]::GetFolderPath('Windows')) 'System32\taskkill.exe') /PID $p.Id /T /F 2>&1 | Out-Null
             [void]$p.WaitForExit(30000)
             return @{ code = $null; timedOut = $true; out = '' }
         }

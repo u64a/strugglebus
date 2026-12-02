@@ -161,7 +161,7 @@ if ($PSVersionTable.PSEdition -eq 'Core') {
     $argv = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $PSCommandPath, '-List', $List)
     if ($WhatIf) { $argv += '-WhatIf' }
     if ($Check) { $argv += '-Check' }
-    & (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') @argv
+    & (Join-Path ([Environment]::GetFolderPath('Windows')) 'System32\WindowsPowerShell\v1.0\powershell.exe') @argv
     exit $LASTEXITCODE
 }
 
@@ -252,7 +252,7 @@ function Invoke-Step($step) {
                 if (-not $rest) { $rest = '/uninstall' }
                 Start-Process -FilePath $exe -ArgumentList $rest -Wait
             } elseif (Test-Path (Join-Path $env:LOCALAPPDATA 'Microsoft\OneDrive\OneDrive.exe')) {
-                Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\OneDriveSetup.exe') -ArgumentList '/uninstall' -Wait
+                Start-Process -FilePath (Join-Path ([Environment]::GetFolderPath('Windows')) 'System32\OneDriveSetup.exe') -ArgumentList '/uninstall' -Wait
             }
             Remove-ItemProperty -Path "Registry::$DefaultHive\Software\Microsoft\Windows\CurrentVersion\Run" -Name 'OneDriveSetup' -ErrorAction SilentlyContinue
         }
@@ -261,7 +261,7 @@ function Invoke-Step($step) {
 
 $script:Log = $null
 if (-not $WhatIf -and -not $Check) {
-    $logDir = Join-Path $env:ProgramData 'strugglebus\logs'
+    $logDir = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'strugglebus\logs'
     New-Item -ItemType Directory -Force -Path $logDir | Out-Null
     $script:Log = Join-Path $logDir 'debloat.log'
 }

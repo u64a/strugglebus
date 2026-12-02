@@ -120,7 +120,7 @@ if ($Account) {
     if ($Account -notmatch '^[A-Za-z0-9][A-Za-z0-9_-]{0,19}$') { throw "-Account '$Account' is not a local account name" }
     $me = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
     if (-not $me.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw '-Account needs an elevated PowerShell' }
-    if (-not $PSBoundParameters.ContainsKey('HostHome')) { $HostHome = Join-Path $env:ProgramData "strugglebus\host\$Account" }
+    if (-not $PSBoundParameters.ContainsKey('HostHome')) { $HostHome = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) "strugglebus\host\$Account" }
     $NoPath = $true
     $NoPanel = $true
     $Logon = 'Password'
@@ -339,7 +339,7 @@ function Get-SignerList([string]$text) {
 }
 
 function Get-PinnedSignersPath {
-    return Join-Path $env:ProgramData 'strugglebus\allowed_signers'
+    return Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'strugglebus\allowed_signers'
 }
 
 function Get-PanelLaunch([string]$python, [string]$App, [string]$HostHome) {

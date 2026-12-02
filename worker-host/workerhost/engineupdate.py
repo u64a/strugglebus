@@ -22,6 +22,8 @@ import re
 import time
 from pathlib import Path
 
+from . import selfcheck
+
 STALE_SECONDS = 300  # the script beats every 30 s (setup\Update-Engines.ps1 $BeatSeconds); 10 missed beats = died
 TOOLS = ("ghcp", "claude")
 OUTCOMES = ("updated", "current", "failed", "not-installed")
@@ -30,7 +32,7 @@ REASON_RE = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 
 
 def folder() -> Path:
-    return Path(os.environ.get("ProgramData", r"C:\ProgramData")) / "strugglebus" / "engine-update"
+    return Path(selfcheck.program_data()) / "strugglebus" / "engine-update"  # never %ProgramData% (32593)
 
 
 def marker_present(path: Path | None = None) -> bool:

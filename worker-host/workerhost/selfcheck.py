@@ -49,15 +49,69 @@ PACKAGE = "workerhost"                                # update.PACKAGE
 ROOT_OTHER = frozenset({"wh.cmd", INSTALLED, KEPT, KEPT_SIG, PACKAGE, "__pycache__"})  # install.ps1 writes wh.cmd
 MODULE_RE = re.compile(r"[A-Za-z0-9_]+\.py")          # update.wanted's package module
 NAMESPACE = "strugglebus-release"                     # signing.NS_RELEASE
-KEYGEN_CANDIDATES = (                                 # signing.KEYGEN_CANDIDATES
-    r"C:\Program Files\OpenSSH\ssh-keygen.exe",
-    os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "OpenSSH", "ssh-keygen.exe"),
-    r"C:\Program Files\Git\usr\bin\ssh-keygen.exe",
+
+
+# --- the machine's folders: from Windows itself, NEVER from the environment (u64-security 32593) --------------------
+# The host's account can set ProgramData, SystemRoot and windir in HKCU\Environment, and a new logon session (the
+# host's next start) takes a user value over the system's. Every trust anchor and tool path the host uses is built
+# from these two functions; signing, engineupdate and winupdate use them too, and nothing reads the variables.
+DEFAULT_PROGRAM_DATA, DEFAULT_WINDOWS = "C:\\ProgramData", "C:\\Windows"
+
+
+def windows_dir() -> str:
+    """GetSystemWindowsDirectoryW: the system's Windows folder, from the kernel, not %SystemRoot%."""
+    try:
+        import ctypes
+        buf = ctypes.create_unicode_buffer(520)
+        n = ctypes.windll.kernel32.GetSystemWindowsDirectoryW(buf, len(buf))
+        if 0 < n < len(buf):
+            return buf.value
+    except (AttributeError, OSError):
+        pass
+    return DEFAULT_WINDOWS
+
+
+def program_data() -> str:
+    """SHGetKnownFolderPath(FOLDERID_ProgramData): read from the machine's own setting, not %ProgramData%."""
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class GUID(ctypes.Structure):
+            _fields_ = [("d1", wintypes.DWORD), ("d2", wintypes.WORD), ("d3", wintypes.WORD),
+                        ("d4", ctypes.c_ubyte * 8)]
+
+        fid = GUID(0x62AB5D82, 0xFDC1, 0x4DC3, (ctypes.c_ubyte * 8)(0xA9, 0xDD, 0x07, 0x0D, 0x1D, 0x49, 0x5D, 0x97))
+        out = ctypes.c_wchar_p()
+        # KF_FLAG_DONT_VERIFY | KF_FLAG_NO_ALIAS: the path itself, no environment expansion of the user's
+        if ctypes.windll.shell32.SHGetKnownFolderPath(ctypes.byref(fid), 0x00004000 | 0x00001000, None,
+                                                      ctypes.byref(out)) == 0 and out.value:
+            value = out.value
+            ctypes.windll.ole32.CoTaskMemFree(out)
+            return value
+    except (AttributeError, OSError):
+        pass
+    return DEFAULT_PROGRAM_DATA
+
+
+KEYGEN_CANDIDATES = (                                 # signing uses these (a test keeps them the same object)
+    "C:\\Program Files\\OpenSSH\\ssh-keygen.exe",
+    os.path.join(windows_dir(), "System32", "OpenSSH", "ssh-keygen.exe"),
+    "C:\\Program Files\\Git\\usr\\bin\\ssh-keygen.exe",
 )
+ENV_TRUTH = (("ProgramData", program_data), ("ALLUSERSPROFILE", program_data), ("SystemRoot", windows_dir),
+             ("windir", windows_dir))
+
+
+def env_overridden(env=None) -> list[str]:
+    """The names among ENV_TRUTH whose environment value isn't the machine's folder (case and slashes aside)."""
+    env = os.environ if env is None else env
+    norm = lambda p: os.path.normcase(os.path.normpath(p))  # noqa: E731
+    return [name for name, truth in ENV_TRUTH if name in env and norm(env[name]) != norm(truth())]
 PRINCIPAL_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._@-]{0,63}")  # signing.PRINCIPAL_RE
 SIG_HEADER = b"-----BEGIN SSH SIGNATURE-----"
 MAX_BYTES = 16 * 1024
-REASONS = ("tree-mismatch", "signature-invalid", "release-missing", "not-isolated")
+REASONS = ("tree-mismatch", "signature-invalid", "release-missing", "not-isolated", "env-override")
 
 
 @dataclass(frozen=True)
@@ -80,8 +134,14 @@ RESULT: Result | None = None  # what startup() found; the host reads it
 
 
 def pinned_signers() -> Path:
-    """signing.pinned_path(): C:\\ProgramData\\strugglebus\\allowed_signers, admin-write only."""
-    return Path(os.environ.get("ProgramData", r"C:\ProgramData")) / "strugglebus" / "allowed_signers"
+    """C:\\ProgramData\\strugglebus\\allowed_signers, admin-write only (signing.pinned_path is this)."""
+    return Path(program_data()) / "strugglebus" / "allowed_signers"
+
+
+def pycache_prefix() -> str:
+    """Where Python looks for bytecode (wh.py sets it first): a folder under the admin-only strugglebus folder that
+    doesn't exist and that the host's account can't create, so no .pyc is ever read (u64-security 32482.2)."""
+    return os.path.join(program_data(), "strugglebus", "no-bytecode")
 
 
 def find_keygen() -> str | None:
@@ -179,8 +239,8 @@ def installed_serial(app: Path) -> int:
         return 0
 
 
-def check(app: Path, signers: Path, keygen: str | None, workdir: Path, isolated: bool) -> Result:
-    """Pure apart from reading app, the signers and running ssh-keygen."""
+def check(app: Path, signers: Path, keygen: str | None, workdir: Path, isolated: bool, env=None) -> Result:
+    """Pure apart from reading app, the signers, the environment (env, default os.environ) and running ssh-keygen."""
     app = Path(app)
     if installed_serial(app) == 0 and not (app / KEPT).exists():
         return Result("none", detail="a dev install: no signed release to check against")
@@ -199,22 +259,38 @@ def check(app: Path, signers: Path, keygen: str | None, workdir: Path, isolated:
         return Result("failed", "tree-mismatch", "not in the release: " + ", ".join(extra[:5]))
     if tree_sha256(files) != want:
         return Result("failed", "tree-mismatch", "the installed files differ from the signed release")
+    overridden = env_overridden(env)
+    if overridden:
+        return Result("failed", "env-override", "set by the environment: " + ", ".join(overridden))
     if not isolated:
         return Result("failed", "not-isolated", "Python was started without -I")
     return Result("ok")
 
 
-def startup(app: Path, home: Path | None = None) -> Result:
-    """wh.py's first step: no bytecode, then the check. Never raises: a broken check is a failed one."""
+def startup(app: Path, home: Path | None = None, isolated: bool | None = None) -> Result:
+    """wh.py's first step: no bytecode, then the check, then the environment made safe for everything the host starts.
+    Never raises: a broken check is a failed one."""
     global RESULT
     sys.dont_write_bytecode = True
     try:
         purge_bytecode(app)
         workdir = (Path(home) / "state" if home else Path(app).parent / "state") / "selfcheck-tmp"
-        RESULT = check(app, pinned_signers(), find_keygen(), workdir, bool(sys.flags.isolated))
+        RESULT = check(app, pinned_signers(), find_keygen(), workdir,
+                       bool(sys.flags.isolated) if isolated is None else isolated)
     except Exception as e:  # noqa: BLE001 - nothing may stop the host from starting and saying so
         RESULT = Result("failed", "tree-mismatch", f"the check failed: {type(e).__name__}")
+    safe_environment()
     return RESULT
+
+
+def safe_environment() -> None:
+    """After the check (which reports an override): the machine's own folders back in the environment, for anything
+    the host or its workers start, and no program found in the current folder by a bare name (CreateProcess would
+    otherwise look in the host's current folder, app, before PATH)."""
+    for name, truth in ENV_TRUTH:
+        if name in os.environ:
+            os.environ[name] = truth()
+    os.environ["NoDefaultCurrentDirectoryInExePath"] = "1"
 
 
 def home_from_argv(argv: list[str]) -> Path | None:

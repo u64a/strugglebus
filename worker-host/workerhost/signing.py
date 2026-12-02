@@ -24,6 +24,8 @@ import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
+from . import selfcheck
+
 NS_FLEET = "strugglebus-fleet"
 NS_BASELINE = "strugglebus-baseline"
 NS_RELEASE = "strugglebus-release"
@@ -32,18 +34,14 @@ SIG_HEADER = b"-----BEGIN SSH SIGNATURE-----"
 
 # Win32-OpenSSH from winget first (the one the runbooks use), then the one built into Windows, then Git's.
 # All three verify the same way (checked 4 Nov 2026: 10.0p2, 9.5p2 and Git 2.54's).
-KEYGEN_CANDIDATES = (
-    r"C:\Program Files\OpenSSH\ssh-keygen.exe",
-    os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "OpenSSH", "ssh-keygen.exe"),
-    r"C:\Program Files\Git\usr\bin\ssh-keygen.exe",
-)
+KEYGEN_CANDIDATES = selfcheck.KEYGEN_CANDIDATES  # never from %SystemRoot% (u64-security 32593)
 KEY_TYPES = {"ssh-ed25519", "sk-ssh-ed25519@openssh.com", "ecdsa-sha2-nistp256", "ecdsa-sha2-nistp384",
              "ecdsa-sha2-nistp521", "sk-ecdsa-sha2-nistp256@openssh.com", "ssh-rsa"}
 
 
 def pinned_path() -> Path:
     """C:\\ProgramData\\strugglebus\\allowed_signers: admin-write only, pinned by install.ps1 -PinSigners."""
-    return Path(os.environ.get("ProgramData", r"C:\ProgramData")) / "strugglebus" / "allowed_signers"
+    return selfcheck.pinned_signers()  # never from %ProgramData% (u64-security 32593)
 
 
 def find_ssh_keygen(configured: str = "") -> str | None:

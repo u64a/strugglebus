@@ -124,7 +124,7 @@ function Test-SerialStep($mainSerial, $prSerial, [int]$first = 0) {
 }
 
 function Find-SshKeygen {
-    $candidates = @('C:\Program Files\OpenSSH\ssh-keygen.exe', (Join-Path $env:SystemRoot 'System32\OpenSSH\ssh-keygen.exe'))
+    $candidates = @('C:\Program Files\OpenSSH\ssh-keygen.exe', (Join-Path ([Environment]::GetFolderPath('Windows')) 'System32\OpenSSH\ssh-keygen.exe'))
     foreach ($c in $candidates) { if (Test-Path $c) { return $c } }
     throw 'ssh-keygen not found: install Win32-OpenSSH (signing-keys.md 4.1). Git''s ssh-keygen cannot use the YubiKey.'
 }

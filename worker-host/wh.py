@@ -1,19 +1,27 @@
 """Entry point for wh.cmd and the scheduled task: python -I wh.py [--home <folder>] <command>.
 
 Before anything else of the host's is imported, the host checks its own installed code (workerhost/selfcheck.py,
-loaded by path, standard library only; B-104, u64-security 32451.4). Its folder is APPENDED to sys.path, never put
-first, so a file planted beside this one (a json.py, say) can never stand in for the standard library.
+standard library only; B-104, u64-security 32451.4). Its folder is APPENDED to sys.path, never put first, so a file
+planted beside this one (a json.py, say) can never stand in for the standard library.
 """
-import importlib.util
 import sys
-from pathlib import Path
+
+sys.dont_write_bytecode = True
+
+import types  # noqa: E402
+from pathlib import Path  # noqa: E402
 
 APP = Path(__file__).resolve().parent
-sys.dont_write_bytecode = True  # before any import of the host's: a planted .pyc never runs instead of a source
-_spec = importlib.util.spec_from_file_location("workerhost.selfcheck", APP / "workerhost" / "selfcheck.py")
-selfcheck = importlib.util.module_from_spec(_spec)
-sys.modules["workerhost.selfcheck"] = selfcheck  # the host reads this same module's RESULT
-_spec.loader.exec_module(selfcheck)
+# selfcheck.py is compiled from its source, never from bytecode, and registered as workerhost.selfcheck: the host
+# reads this same module's RESULT, and signing and the rest take the machine's folders from it.
+_path = APP / "workerhost" / "selfcheck.py"
+selfcheck = types.ModuleType("workerhost.selfcheck")
+selfcheck.__file__ = str(_path)
+sys.modules["workerhost.selfcheck"] = selfcheck
+exec(compile(_path.read_bytes(), str(_path), "exec"), selfcheck.__dict__)
+# Then, before any other import of the host's (u64-security 32482.2): bytecode only under a prefix in the admin-only
+# strugglebus folder that doesn't exist, found from Windows itself, never %ProgramData% (u64-security 32593).
+sys.pycache_prefix = selfcheck.pycache_prefix()
 selfcheck.startup(APP, selfcheck.home_from_argv(sys.argv[1:]))
 
 if str(APP) not in sys.path:
