@@ -228,3 +228,25 @@ def test_merge_and_nomerge_together_are_refused_before_anything_runs(tmp_path):
     r = subprocess.run([PWSH, "-NoProfile", "-NonInteractive", "-File", str(SCRIPT), "-Pr", "1", "-Merge", "-NoMerge"],
                        cwd=tmp_path, capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL)
     assert r.returncode != 0 and "contradict" in (r.stdout + r.stderr)
+
+
+def test_the_serial_step_is_measured_from_the_highest_serial_ever_on_main(tmp_path):
+    """u64-security 32917.2: after a step-back main shows 26 again, but 27 is signed (and installed on the VM). The
+    next file must be 28: 'exactly one more' than main's current 26 would sign 27 a third time."""
+    def git(*args):
+        subprocess.run(["git", *args], cwd=tmp_path, check=True, capture_output=True)
+
+    git("init", "-q", "-b", "main")
+    for key, value in (("user.name", "t"), ("user.email", "t@example.invalid"), ("commit.gpgsign", "false"),
+                       ("core.autocrlf", "false")):
+        git("config", key, value)
+    rel = tmp_path / "worker-host" / "release.toml"
+    rel.parent.mkdir()
+    for serial in (25, 26, 27, 26):  # 27 merged, then the step-back to 26's file
+        rel.write_text(f'serial = {serial}\nversion = "v{serial}"\n', encoding="utf-8", newline="\n")
+        git("add", "-A")
+        git("commit", "-q", "-m", f"serial {serial}")
+    got = run_ps(f"Set-Location '{tmp_path}'; $h = Get-HighestSerial 'HEAD' 'worker-host/release.toml'; "
+                 "ConvertTo-Json @($h, (Test-SerialStep $h 28), (Test-SerialStep $h 27), "
+                 "(Get-HighestSerial 'HEAD' 'worker-host/none.toml'), (Get-MaxSerial @($null, 3, 9, $null)))")
+    assert got == [27, True, False, None, 9]

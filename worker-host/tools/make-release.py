@@ -134,6 +134,27 @@ def previous_release(main_head: str, path: str = "") -> dict:
     return tomllib.loads(r.stdout.decode("utf-8")) if r.returncode == 0 else {}
 
 
+def release_history(main_head: str, path: str = "") -> list[dict]:
+    """Every release.toml main has ever had, newest first (u64-security 32917.2): after a step-back, main's current
+    file is an older signed release, and the next serial and version must be above everything ever on main, or the
+    release would reuse a number that is already signed (and installed somewhere)."""
+    name = at(path, "release.toml")
+    out = []
+    for c in git("log", "--format=%H", main_head, "--", f":(top){name}").split():
+        r = subprocess.run(["git", "show", f"{c}:{name}"], cwd=ROOT, capture_output=True)
+        if r.returncode == 0:
+            try:
+                out.append(tomllib.loads(r.stdout.decode("utf-8")))
+            except (UnicodeDecodeError, tomllib.TOMLDecodeError):
+                pass
+    return out
+
+
+def highest_serial(history: list[dict]) -> int:
+    serials = [s for s in (h.get("serial") for h in history) if isinstance(s, int)]
+    return max(serials, default=0)
+
+
 def continued(prev: dict, old: str, notes: str) -> dict:
     """With --continue-from: the old place's release (its serial and version, never its commit, which is in another
     repository). Only for the first release at a new place: after that, this place's own release.toml counts."""
@@ -152,8 +173,9 @@ def continued(prev: dict, old: str, notes: str) -> dict:
     return {"serial": raw["serial"], "version": str(raw.get("version", ""))}
 
 
-def next_version(commit: str, prev: dict) -> str:
-    """The commit's date as YYYY.MM.DD, with .2, .3 ... when main's release or a tag already has that version."""
+def next_version(commit: str, prev: dict, used: set[str] | frozenset[str] = frozenset()) -> str:
+    """The commit's date as YYYY.MM.DD, with .2, .3 ... when main's release, any release main has ever had (`used`),
+    or a tag already has that version."""
     day = dt.datetime.fromtimestamp(int(git("show", "-s", "--format=%ct", commit))).strftime("%Y.%m.%d")
     version, n = day, 1
     # After the day's .2 comes .3, never the bare day again (which would read as going back).
@@ -161,7 +183,7 @@ def next_version(commit: str, prev: dict) -> str:
     if same_day:
         n = int(same_day.group(1) or 1) + 1
         version = f"{day}.{n}"
-    while str(prev.get("version", "")) == version or git("tag", "-l", f"v{version}"):
+    while str(prev.get("version", "")) == version or version in used or git("tag", "-l", f"v{version}"):
         n += 1
         version = f"{day}.{n}"
     return version
@@ -261,8 +283,9 @@ def main(argv: list[str]) -> int:
     if here.get("commit") == commit:
         raise SystemExit(f"release.toml on main already names {commit[:12]} (version {here.get('version')})")
     prev = continued(here, args.continue_from, args.notes)
-    serial = int(prev.get("serial", 0)) + 1
-    version = next_version(commit, prev)
+    history = release_history(main_head, args.path)
+    serial = max(int(prev.get("serial", 0)), highest_serial(history)) + 1  # above every serial ever on main
+    version = next_version(commit, prev, {str(h.get("version", "")) for h in history})
     notes = args.notes or default_notes(prev, commit, args.path)
     boot = bootstrap_sha256(commit, args.path)
     text = release_text(serial, version, commit, tree, args.needs_install, notes, boot, moved,

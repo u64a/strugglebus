@@ -309,3 +309,26 @@ def test_a_top_level_release_still_carries_no_redirect(repo, capsys):
 def test_a_failed_pr_is_a_failed_run(repo, monkeypatch, capsys):
     monkeypatch.setattr(make_release, "open_pr", lambda title, body: 1)
     assert make_release.main([]) == 1
+
+
+def test_after_a_step_back_the_next_release_is_above_every_serial_ever_on_main(repo, capsys):
+    """u64-security 32917.2: main restored to serial 26's signed pair after 27 was merged. The next release must be 28
+    with a version no release has used: one more than main's CURRENT serial would sign 27 a third time, and a host
+    already on 27 would refuse it as not newer."""
+    first = run(repo, "rev-parse", "HEAD")
+    day = day_of(repo, first)
+    r26 = make_release.release_text(26, f"{day}.3", first, "0" * 64, False, "26")
+    commit(repo, "release.toml", r26, "release 26")
+    commit(repo, "release.toml", make_release.release_text(27, f"{day}.4", first, "1" * 64, False, "27"), "release 27")
+    commit(repo, "release.toml", r26, "step back to 26")
+    new = commit(repo, "workerhost/host.py", "x = 3\n", "a fix")
+    push(repo)
+    assert make_release.main(["--dry-run"]) == 0
+    rel = released(capsys.readouterr().out)
+    assert rel.serial == 28 and rel.commit == new
+    assert rel.version not in (f"{day}.3", f"{day}.4")
+
+
+def test_highest_serial_ignores_a_file_that_does_not_parse():
+    assert make_release.highest_serial([{"serial": 26}, {"serial": 27}, {}, {"serial": "x"}]) == 27
+    assert make_release.highest_serial([]) == 0
