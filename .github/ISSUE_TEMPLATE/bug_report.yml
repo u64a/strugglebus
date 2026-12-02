@@ -1,0 +1,52 @@
+name: Something isn't working
+description: Report a bug in the bus, the Windows app, the worker host or the Android app.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting it. **If it's a security problem, please don't use this form:** report it privately
+        as [SECURITY.md](https://github.com/u64a/strugglebus/blob/main/SECURITY.md) says.
+
+        Leave out real tokens, passwords, setup codes, agent keys and the contents of your bus. If a log line
+        holds one, replace it with `(removed)`.
+  - type: dropdown
+    id: part
+    attributes:
+      label: Which part?
+      options:
+        - The bus (web console, API, updates)
+        - The Windows app
+        - A worker host
+        - The Android app
+        - Installing or setting up
+        - Not sure
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The app shows it under Settings; the bus shows it on its Updates page.
+      placeholder: "e.g. Windows app 1.7.24, bus 0.2.83"
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+      description: Screenshots help a lot. The app's Copy button on a notice gives the exact text.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How to make it happen again
+      placeholder: |
+        1. Open ...
+        2. Click ...
+  - type: textarea
+    id: setup
+    attributes:
+      label: Your setup
+      description: Windows version, how the bus is installed (Proxmox, Debian or Docker), and anything unusual.
