@@ -71,8 +71,14 @@ def windows_dir() -> str:
     return DEFAULT_WINDOWS
 
 
-def program_data() -> str:
-    """SHGetKnownFolderPath(FOLDERID_ProgramData): read from the machine's own setting, not %ProgramData%."""
+FOLDERID_PROGRAM_DATA = (0x62AB5D82, 0xFDC1, 0x4DC3, (0xA9, 0xDD, 0x07, 0x0D, 0x1D, 0x49, 0x5D, 0x97))
+FOLDERID_PROGRAM_FILES = (0x905E63B6, 0xC1BF, 0x494E, (0xB2, 0x9C, 0x65, 0xB7, 0x32, 0xD3, 0xD2, 0x1A))
+FOLDERID_ROAMING_APP_DATA = (0x3EB685DB, 0x65F9, 0x4CF6, (0xA0, 0x3A, 0xE3, 0xEF, 0x65, 0x72, 0x9F, 0x3D))
+
+
+def known_folder(fid: tuple, default: str | None) -> str | None:
+    """SHGetKnownFolderPath(fid) with KF_FLAG_DONT_VERIFY | KF_FLAG_NO_ALIAS: the folder itself, never an expansion
+    of the process environment. `default` when it can't be read (or off Windows)."""
     try:
         import ctypes
         from ctypes import wintypes
@@ -81,17 +87,26 @@ def program_data() -> str:
             _fields_ = [("d1", wintypes.DWORD), ("d2", wintypes.WORD), ("d3", wintypes.WORD),
                         ("d4", ctypes.c_ubyte * 8)]
 
-        fid = GUID(0x62AB5D82, 0xFDC1, 0x4DC3, (ctypes.c_ubyte * 8)(0xA9, 0xDD, 0x07, 0x0D, 0x1D, 0x49, 0x5D, 0x97))
+        guid = GUID(fid[0], fid[1], fid[2], (ctypes.c_ubyte * 8)(*fid[3]))
         out = ctypes.c_wchar_p()
-        # KF_FLAG_DONT_VERIFY | KF_FLAG_NO_ALIAS: the path itself, no environment expansion of the user's
-        if ctypes.windll.shell32.SHGetKnownFolderPath(ctypes.byref(fid), 0x00004000 | 0x00001000, None,
+        if ctypes.windll.shell32.SHGetKnownFolderPath(ctypes.byref(guid), 0x00004000 | 0x00001000, None,
                                                       ctypes.byref(out)) == 0 and out.value:
             value = out.value
             ctypes.windll.ole32.CoTaskMemFree(out)
             return value
     except (AttributeError, OSError):
         pass
-    return DEFAULT_PROGRAM_DATA
+    return default
+
+
+def program_data() -> str:
+    """FOLDERID_ProgramData: read from the machine's own setting, not %ProgramData%."""
+    return known_folder(FOLDERID_PROGRAM_DATA, DEFAULT_PROGRAM_DATA)
+
+
+def program_files() -> str:
+    """FOLDERID_ProgramFiles: where the admin-only machine Python lives, not %ProgramFiles%."""
+    return known_folder(FOLDERID_PROGRAM_FILES, "C:\\Program Files")
 
 
 KEYGEN_CANDIDATES = (                                 # signing uses these (a test keeps them the same object)
@@ -111,7 +126,98 @@ def env_overridden(env=None) -> list[str]:
 PRINCIPAL_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._@-]{0,63}")  # signing.PRINCIPAL_RE
 SIG_HEADER = b"-----BEGIN SSH SIGNATURE-----"
 MAX_BYTES = 16 * 1024
-REASONS = ("tree-mismatch", "signature-invalid", "release-missing", "not-isolated", "env-override")
+REASONS = ("tree-mismatch", "signature-invalid", "release-missing", "not-isolated", "env-override", "user-site")
+
+
+# --- STOPGAP: isolated mode without changing the scheduled task (u64-security 32911.2, bus-dev 32908) ---------------
+# The real fix is -I on the task line. Changing a task that stores its account's password needs that password, and
+# resetting it loses everything the account keeps under DPAPI (the VM, 2 Dec). Until the bootstrap keeps the password
+# sealed machine-side (phase 2), wh.py re-runs itself with -I when it was started without it. THIS IS WEAKER than -I on
+# the task line: the first interpreter has already run the account's user-site hooks (usercustomize, sitecustomize,
+# .pth) before wh.py's first line, and they control everything that interpreter does next, the re-run included. So the
+# isolated host also looks for exactly those hooks and fails `user-site` when it finds one, and `not-isolated` stays a
+# reason for a host whose Python couldn't be re-run. Remove this when every host's task line carries -I.
+REEXEC_FLAG = "--sb-isolated-reexec"   # the loop guard: on the re-run's command line, never needed on a task line
+USER_ENV_REFUSED = ("APPDATA", "LOCALAPPDATA", "USERPROFILE")  # plus any PYTHON* name
+
+
+def admin_python(exe: str) -> bool:
+    """Is exe the machine's own Python: <Program Files>\\Python3<n>\\python.exe, a folder only administrators write.
+    Weak while user-site hooks run first (they can change sys.executable), but it stops an accidental re-run of a
+    per-user Python."""
+    try:
+        p = Path(exe).resolve()
+        base = Path(program_files()).resolve()
+    except OSError:
+        return False
+    return (p.name.lower() == "python.exe" and p.parent.parent == base and p.parent.name.lower().startswith("python3")
+            and p.is_file())
+
+
+def reexec_isolated(wh: str, argv: list[str], isolated: bool | None = None, exe: str | None = None,
+                    run=None) -> int | None:
+    """wh.py's first step: when Python wasn't started with -I, run wh.py again under -I with the same arguments (plus
+    the loop guard), wait, and return its exit code. None means carry on in this process: already isolated, or this
+    IS a re-run that still isn't isolated (never loop), or the Python isn't the machine's own (then the check says
+    not-isolated)."""
+    isolated = bool(sys.flags.isolated) if isolated is None else isolated
+    exe = sys.executable if exe is None else exe
+    if isolated or REEXEC_FLAG in argv or not admin_python(exe):
+        return None
+    run = run or subprocess.run
+    return run([exe, "-I", wh, REEXEC_FLAG, *argv]).returncode
+
+
+def strip_reexec_flag(argv: list[str]) -> tuple[list[str], bool]:
+    """(the arguments without the loop guard, whether it was there)."""
+    return [a for a in argv if a != REEXEC_FLAG], REEXEC_FLAG in argv
+
+
+def user_environment_names() -> list[str]:
+    """The value names in the account's own Environment key (HKCU\\Environment), read from the REGISTRY: that is
+    what the first, non-isolated interpreter's process was given at logon, whatever this one's os.environ says."""
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment") as key:
+            names, i = [], 0
+            while True:
+                try:
+                    names.append(winreg.EnumValue(key, i)[0])
+                except OSError:
+                    return names
+                i += 1
+    except (ImportError, OSError):
+        return []
+
+
+def user_site_folders(env=None) -> list[Path]:
+    """Where this Python's user site-packages can be, for the account: under the known-folder Roaming AppData, and
+    under %APPDATA% as the first interpreter saw it (site follows the environment). Both are checked."""
+    env = os.environ if env is None else env
+    tail = Path("Python") / f"Python{sys.version_info[0]}{sys.version_info[1]}" / "site-packages"
+    roots = [r for r in (known_folder(FOLDERID_ROAMING_APP_DATA, None), env.get("APPDATA")) if r]
+    out: list[Path] = []
+    for r in roots:
+        p = Path(r) / tail
+        if p not in out:
+            out.append(p)
+    return out
+
+
+def user_site_problems(names: list[str] | None = None, folders: list[Path] | None = None) -> list[str]:
+    """What would let the account's own files run inside a host Python started without -I: a PYTHON* name or a
+    redirected APPDATA, LOCALAPPDATA or USERPROFILE in its Environment key, or a startup hook in its user site."""
+    names = user_environment_names() if names is None else names
+    folders = user_site_folders() if folders is None else folders
+    found = [f"env:{n}" for n in names if n.upper().startswith("PYTHON") or n.upper() in USER_ENV_REFUSED]
+    for f in folders:
+        try:
+            entries = sorted(f.iterdir()) if f.is_dir() else []
+        except OSError:
+            entries = []
+        found += [f"hook:{e.name}" for e in entries
+                  if e.name.lower() in ("usercustomize.py", "sitecustomize.py") or e.suffix.lower() == ".pth"]
+    return found
 
 
 @dataclass(frozen=True)
@@ -131,6 +237,7 @@ class Result:
 
 
 RESULT: Result | None = None  # what startup() found; the host reads it
+REEXECUTED = False  # wh.py ran itself again under -I (the STOPGAP), as opposed to -I on the task line
 
 
 def pinned_signers() -> Path:
@@ -239,7 +346,8 @@ def installed_serial(app: Path) -> int:
         return 0
 
 
-def check(app: Path, signers: Path, keygen: str | None, workdir: Path, isolated: bool, env=None) -> Result:
+def check(app: Path, signers: Path, keygen: str | None, workdir: Path, isolated: bool, env=None,
+          user_site: list[str] | None = None) -> Result:
     """Pure apart from reading app, the signers, the environment (env, default os.environ) and running ssh-keygen."""
     app = Path(app)
     if installed_serial(app) == 0 and not (app / KEPT).exists():
@@ -262,6 +370,10 @@ def check(app: Path, signers: Path, keygen: str | None, workdir: Path, isolated:
     overridden = env_overridden(env)
     if overridden:
         return Result("failed", "env-override", "set by the environment: " + ", ".join(overridden))
+    hooks = user_site_problems() if user_site is None else user_site
+    if hooks:
+        return Result("failed", "user-site", "the account could run code in a non-isolated host Python: "
+                      + ", ".join(hooks[:5]))
     if not isolated:
         return Result("failed", "not-isolated", "Python was started without -I")
     return Result("ok")
