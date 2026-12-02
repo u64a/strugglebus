@@ -600,3 +600,37 @@ def test_the_host_logs_how_it_is_isolated(host, monkeypatch):
     monkeypatch.setattr(selfcheck, "REEXECUTED", True)
     host.self_check_at_start()
     assert "self-check state=ok isolation=reexec" in log_of(host)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Job Objects are Windows'")
+def test_the_re_run_never_outlives_the_process_that_started_it(tmp_path):
+    """u64-security 32920: Task Scheduler stopping the task ends only the task's own (non-isolated) process. The
+    isolated re-run is in a kill-on-close Job that process holds, so it ends too: no second, unseen host."""
+    import time
+    from workerhost import winapi
+
+    pid_file = tmp_path / "child.pid"
+    child = f"import os, time; open({str(pid_file)!r}, 'w').write(str(os.getpid())); time.sleep(120)"
+    helper = ("import sys, types\n"
+              "m = types.ModuleType('selfcheck'); sys.modules['selfcheck'] = m\n"  # its dataclass needs this
+              f"exec(compile(open({str(ROOT / 'workerhost' / 'selfcheck.py')!r}, 'rb').read(), 'selfcheck', 'exec'),"
+              " m.__dict__)\n"
+              f"m.run_in_kill_job([sys.executable, '-I', '-c', {child!r}])\n")
+    parent = subprocess.Popen([sys.executable, "-I", "-c", helper], stdin=subprocess.DEVNULL)
+    try:
+        for _ in range(100):
+            if pid_file.exists() and pid_file.read_text().strip():
+                break
+            time.sleep(0.1)
+        pid = int(pid_file.read_text())
+        assert winapi.pid_alive(pid)            # the re-run is running under the parent
+        parent.kill()                           # what Stop-ScheduledTask does to the task's process
+        parent.wait(timeout=30)
+        for _ in range(50):
+            if not winapi.pid_alive(pid):
+                break
+            time.sleep(0.1)
+        assert not winapi.pid_alive(pid)        # and it ended with it
+    finally:
+        if parent.poll() is None:
+            parent.kill()

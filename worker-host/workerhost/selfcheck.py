@@ -164,8 +164,64 @@ def reexec_isolated(wh: str, argv: list[str], isolated: bool | None = None, exe:
     exe = sys.executable if exe is None else exe
     if isolated or REEXEC_FLAG in argv or not admin_python(exe):
         return None
-    run = run or subprocess.run
+    run = run or run_in_kill_job
     return run([exe, "-I", wh, REEXEC_FLAG, *argv]).returncode
+
+
+def run_in_kill_job(cmd: list[str]):
+    """Run cmd as a child that can never outlive this process (u64-security 32920): it starts suspended, goes into a
+    kill-on-close Job Object, then runs, and this process holds the Job's only handle until the child ends. If Task
+    Scheduler stops the task (this process), Windows closes that handle and ends the child and everything under it, as
+    the supervisor already does for its own child (winapi.start_in_job). Without it the isolated host would run on,
+    unseen by the task, and the next start would make a second host on the same home. Standard library only (ctypes):
+    nothing of the host's is trusted yet. Returns the finished Popen (its returncode)."""
+    import ctypes
+    from ctypes import wintypes
+
+    class BASIC(ctypes.Structure):
+        _fields_ = [("PerProcessUserTimeLimit", ctypes.c_longlong), ("PerJobUserTimeLimit", ctypes.c_longlong),
+                    ("LimitFlags", wintypes.DWORD), ("MinimumWorkingSetSize", ctypes.c_size_t),
+                    ("MaximumWorkingSetSize", ctypes.c_size_t), ("ActiveProcessLimit", wintypes.DWORD),
+                    ("Affinity", ctypes.c_size_t), ("PriorityClass", wintypes.DWORD),
+                    ("SchedulingClass", wintypes.DWORD)]
+
+    class IO(ctypes.Structure):
+        _fields_ = [(n, ctypes.c_ulonglong) for n in ("Reads", "Writes", "Others", "ReadBytes", "WriteBytes",
+                                                       "OtherBytes")]
+
+    class EXTENDED(ctypes.Structure):
+        _fields_ = [("Basic", BASIC), ("Io", IO), ("ProcessMemoryLimit", ctypes.c_size_t),
+                    ("JobMemoryLimit", ctypes.c_size_t), ("PeakProcessMemoryUsed", ctypes.c_size_t),
+                    ("PeakJobMemoryUsed", ctypes.c_size_t)]
+
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    ntdll = ctypes.WinDLL("ntdll")
+    k32.CreateJobObjectW.restype = wintypes.HANDLE
+    k32.CreateJobObjectW.argtypes = (ctypes.c_void_p, ctypes.c_wchar_p)
+    k32.SetInformationJobObject.argtypes = (wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD)
+    k32.AssignProcessToJobObject.argtypes = (wintypes.HANDLE, wintypes.HANDLE)
+    k32.TerminateJobObject.argtypes = (wintypes.HANDLE, wintypes.UINT)
+    k32.CloseHandle.argtypes = (wintypes.HANDLE,)
+    ntdll.NtResumeProcess.argtypes = (wintypes.HANDLE,)
+    job = k32.CreateJobObjectW(None, None)
+    if not job:
+        raise OSError(ctypes.get_last_error(), "CreateJobObject failed")
+    try:
+        info = EXTENDED()
+        info.Basic.LimitFlags = 0x00002000  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        if not k32.SetInformationJobObject(job, 9, ctypes.byref(info), ctypes.sizeof(info)):  # ExtendedLimitInformation
+            raise OSError(ctypes.get_last_error(), "SetInformationJobObject failed")
+        proc = subprocess.Popen(cmd, creationflags=0x00000004)  # CREATE_SUSPENDED; the console and stdio are shared
+        if not k32.AssignProcessToJobObject(job, int(proc._handle)):  # noqa: SLF001
+            proc.kill()
+            raise OSError(ctypes.get_last_error(), "AssignProcessToJobObject failed")
+        if ntdll.NtResumeProcess(int(proc._handle)) != 0:  # noqa: SLF001
+            k32.TerminateJobObject(job, 1)
+            raise OSError("NtResumeProcess failed")
+        proc.wait()
+        return proc
+    finally:
+        k32.CloseHandle(job)  # the child has ended (or never ran): closing kills nothing that should live
 
 
 def strip_reexec_flag(argv: list[str]) -> tuple[list[str], bool]:
