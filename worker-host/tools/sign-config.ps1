@@ -136,7 +136,8 @@ function Get-HighestSerial([string]$ref, [string]$name) {
     # signed and installed somewhere; "exactly one more" than the current one would sign that number a second time,
     # and a host already on it refuses it as not newer. $null when the file has never been on $ref. Run in the
     # repository (the -Pr flow's working folder).
-    $commits = @(& git log --format=%H $ref -- ":(top)$name" 2>$null)
+    # --full-history: history simplification must never drop a commit that set the file (u64-security 32929).
+    $commits = @(& git log --full-history --format=%H $ref -- ":(top)$name" 2>$null)
     if ($LASTEXITCODE -ne 0) { throw "git log of $name on $ref failed" }
     $serials = foreach ($c in @($commits | Where-Object { $_ -match '^[0-9a-f]{40}$' }) + @($ref)) {
         $text = (& git cat-file blob "${c}:$name" 2>$null) -join "`n"
@@ -333,6 +334,8 @@ try {
 
     $branch = $info.headRefName
     Invoke-Git @('fetch', '-q', 'origin', "+refs/heads/main:refs/remotes/origin/main", "+refs/pull/$Pr/head:refs/remotes/origin/pr/$Pr") | Out-Null
+    # The serial check reads main's whole history; a shallow clone would under-count it (u64-security 32929).
+    if ((Invoke-Git @('rev-parse', '--is-shallow-repository')) -eq 'true') { throw 'this clone is shallow: run git fetch --unshallow' }
     $head = Invoke-Git @('rev-parse', "refs/remotes/origin/pr/$Pr")
     $signersFile = Join-Path $work 'allowed_signers'
     if ($Signers) {

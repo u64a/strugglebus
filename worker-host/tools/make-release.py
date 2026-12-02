@@ -139,8 +139,10 @@ def release_history(main_head: str, path: str = "") -> list[dict]:
     file is an older signed release, and the next serial and version must be above everything ever on main, or the
     release would reuse a number that is already signed (and installed somewhere)."""
     name = at(path, "release.toml")
+    if git("rev-parse", "--is-shallow-repository") == "true":  # a shallow clone would under-count (u64-security 32929)
+        raise SystemExit("this clone is shallow: run git fetch --unshallow")
     out = []
-    for c in git("log", "--format=%H", main_head, "--", f":(top){name}").split():
+    for c in git("log", "--full-history", "--format=%H", main_head, "--", f":(top){name}").split():
         r = subprocess.run(["git", "show", f"{c}:{name}"], cwd=ROOT, capture_output=True)
         if r.returncode == 0:
             try:

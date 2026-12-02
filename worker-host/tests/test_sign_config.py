@@ -250,3 +250,12 @@ def test_the_serial_step_is_measured_from_the_highest_serial_ever_on_main(tmp_pa
                  "ConvertTo-Json @($h, (Test-SerialStep $h 28), (Test-SerialStep $h 27), "
                  "(Get-HighestSerial 'HEAD' 'worker-host/none.toml'), (Get-MaxSerial @($null, 3, 9, $null)))")
     assert got == [27, True, False, None, 9]
+
+
+def test_a_shallow_clone_is_refused_before_the_serial_is_read():
+    """u64-security 32929: a shallow clone would under-count main's history and let a used serial through."""
+    text = SCRIPT.read_text(encoding="utf-8")
+    shallow = text.index("'--is-shallow-repository'")
+    assert text.index("+refs/heads/main:refs/remotes/origin/main\", \"+refs/pull/$Pr") < shallow
+    assert shallow < text.index("$mainSerial = Get-HighestSerial 'refs/remotes/origin/main' $name")
+    assert "git log --full-history --format=%H" in text

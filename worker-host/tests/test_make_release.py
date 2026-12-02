@@ -332,3 +332,18 @@ def test_after_a_step_back_the_next_release_is_above_every_serial_ever_on_main(r
 def test_highest_serial_ignores_a_file_that_does_not_parse():
     assert make_release.highest_serial([{"serial": 26}, {"serial": 27}, {}, {"serial": "x"}]) == 27
     assert make_release.highest_serial([]) == 0
+
+
+def test_a_shallow_clone_is_refused(repo, tmp_path):
+    """u64-security 32929: the history is only as complete as the clone."""
+    shallow = tmp_path / "shallow"
+    run(tmp_path, "clone", "-q", "--depth", "1", f"file://{(tmp_path / 'origin.git').as_posix()}", str(shallow))
+    head = run(shallow, "rev-parse", "HEAD")
+    import pytest as _pytest
+    old = make_release.ROOT
+    make_release.ROOT = shallow
+    try:
+        with _pytest.raises(SystemExit, match="shallow"):
+            make_release.release_history(head)
+    finally:
+        make_release.ROOT = old
