@@ -278,9 +278,11 @@ def test_publish_makes_the_signed_tag_then_the_release_and_checks_it(commands, t
     }
     assert ref == {"ref": f"refs/tags/{TAG}", "sha": "c" * 40}
     assert release == {
-        "body": body, "draft": True, "name": TAG, "prerelease": False, "tag_name": TAG, "target_commitish": COMMIT,
+        "body": body, "draft": True, "make_latest": "false", "name": TAG, "prerelease": False, "tag_name": TAG,
+        "target_commitish": COMMIT,
     }
-    assert published == {"draft": False}
+    # A bus release never takes the repository's "Latest release": that is the Windows app's.
+    assert published == {"draft": False, "make_latest": "false"}
     uploads = [call for call in commands.calls if "uploads.github.com" in " ".join(call)]
     assert [(call[5], call[6].rsplit("?name=", 1)[1], Path(call[8]).name) for call in uploads] == [
         (f"Content-Type: {TYPES[name]}", name, name) for name in sorted(NAMES)
@@ -389,7 +391,7 @@ def test_files_an_updater_would_refuse_are_caught_before_the_release_is_publishe
     with pytest.raises(here.ReleaseError, match="not as an updater requires"):
         here.publish(commands, COMMIT, work, signature, here.REPOSITORY, NOW)
 
-    assert {"draft": False} not in commands.sent
+    assert {"draft": False, "make_latest": "false"} not in commands.sent
 
 
 @pytest.mark.parametrize("assets", [[], [served(100, NAMES[0])]])
@@ -467,7 +469,7 @@ def test_a_run_that_stopped_after_the_tag_is_finished_by_running_it_again(comman
 
     assert said.startswith(f"Published bus {VERSION} as {TAG}")
     # Nothing is made twice: only the release is published.
-    assert commands.sent == [{"draft": False}]
+    assert commands.sent == [{"draft": False, "make_latest": "false"}]
     # Four uploads were never tried by the run that stopped at its first; the rerun does all five.
     assert sum("uploads.github.com" in " ".join(call) for call in commands.calls) == 1 + 5
 
