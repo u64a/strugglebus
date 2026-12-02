@@ -2116,7 +2116,10 @@ class Host:
             if self.push_refused is not None:
                 self.log("status-push-ok", after=self.push_refused)
                 self.push_refused = None
-        elif code == 429:
+        elif code == 429 or 500 <= code <= 599:
+            # Busy or briefly unavailable (a 503 while the bus restarts): a minute's pause, never the hourly backoff.
+            # A 503 at 15:40 on the test VM (2 Dec) froze its status for an hour, and the App offered a stop for a task
+            # that had already ended (refused not-running, as it should be).
             self.push_after = now + 60
         elif code == 400 and not newer_off and hoststatus.has_newer(snap):
             # Not a refusal of the host: the next push (after the bus's 10 s gap) goes without the newer fields.

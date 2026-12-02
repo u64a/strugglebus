@@ -367,6 +367,20 @@ def test_a_busy_bus_and_an_unreachable_one_are_not_refusals(pushing):
     assert logged == [("status-push-failed", {"error": "OSError"})] and h.push_after < clock["t"]
 
 
+@pytest.mark.parametrize("code", [500, 502, 503, 504])
+def test_a_bus_briefly_unavailable_is_retried_in_a_minute_not_an_hour(pushing, code):
+    """The test VM, 2 Dec 2026: one 503 froze its status on the bus for an hour, so the App showed a task that had
+    already ended. A 5xx is the bus's trouble, not a refusal of this host."""
+    h, pushes, logged, answer, clock = pushing
+    answer["code"] = code
+    h.push_status_if_due()
+    assert h.push_after <= clock["t"] + 60 and not logged
+    answer["code"] = 200
+    clock["t"] += 61
+    h.push_status_if_due()
+    assert len(pushes) == 2
+
+
 def test_task_totals_count_only_this_host_processes_tasks(pushing):
     h, pushes, logged, answer, clock = pushing
     h.st.data["tasks"] = {
