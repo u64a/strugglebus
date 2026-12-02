@@ -60,7 +60,7 @@ ADMIN_ONLY = (("account",), ("dedicated",), ("warnings",), ("bus", "channel"), (
               ("github_token_since",), ("github_token_expires",),  # the sealed GitHub token (B-01 piece 2)
               ("copilot_auth",),  # which sign-in Copilot uses here (B-93): device, token or none
               ("signers",), ("signers_total",),
-              ("limits",), ("problem_detail",))  # operator-only (prox-manager #humans-work 30397/30405)  # the keys this host pins, so the App can warn on a difference
+              ("limits",), ("problem_detail",), ("tools",))  # operator-only (prox-manager #humans-work 30397/30405)  # the keys this host pins, so the App can warn on a difference
 
 
 @dataclass
@@ -93,6 +93,7 @@ class Facts:
     resource_problem: str | None = None  # "disk-low", "memory-high", or None
     resource_detail: dict | None = None  # the figures behind memory-high (memory_text), from this host's own sample
     limits: dict | None = None           # the limits in use, for the App (capacity; bus first, NEWER_FIELDS)
+    tools: dict | None = None            # B-106: what the machine's updater installed from the signed tool list
     limits_cannot_admit: dict | None = None  # these limits could never admit a first worker here (capacity)
     isolation_weak: bool = False
     engine_update_interrupted: bool = False  # the machine's engine updater died part-way (engineupdate)
@@ -306,6 +307,11 @@ def build_v2(f: Facts) -> dict:
     lim = limits_field(f.limits)
     if lim:
         s["limits"] = lim
+    # tools (B-106, bus 0.2.83): what the machine's updater installed from the site's signed tool list, and what it
+    # couldn't. Operator-only, in NEWER_FIELDS like limits.
+    tl = tools_field(f.tools)
+    if tl is not None:
+        s["tools"] = tl
     # problem_detail: the problem in a person's words WITH this host's figures (its memory and settings). Operator-only,
     # so the figures never reach a non-admin reader through problem.text, which stays the fixed sentence (prox-manager
     # 30405). Present only when there is something more to say than the fixed sentence.
@@ -318,6 +324,37 @@ def build_v2(f: Facts) -> dict:
 
 LIMIT_PROFILES = ("under-12gb", "12-24gb", "24-60gb", "60-96gb", "96gb-up")
 LIMIT_KEYS = ("max_workers", "worker_commit_gb", "min_free_ram_gb", "guard_free_gb")
+
+
+TOOL_KINDS = ("psgallery", "wheel")
+MAX_TOOL_ROWS = 200
+_TOOL_NAME_RE = re.compile(r"[A-Za-z0-9._-]{1,100}")
+_TOOL_VERSION_RE = re.compile(r"[A-Za-z0-9.+_-]{1,64}")
+_TOOL_SHA_RE = re.compile(r"[0-9a-f]{16}")
+_TOOL_REASON_RE = re.compile(r"(?=.{1,64}\Z)[a-z0-9]+(?:-[a-z0-9]+)*")
+
+
+def tools_field(raw: dict | None) -> dict | None:
+    """Pure: the status's tools (B-106) in the bus's exact forms (bus host_status.py "tools"): serial, installed rows
+    of kind, name, version and the artifact hash's first 16 hex, failed rows of name and a reason code. A row that
+    doesn't fit is left out rather than sent, so one odd name never costs the whole snapshot (a version with "!" is
+    allowed on the list but not in the status). None when the updater reported no tools section."""
+    if not isinstance(raw, dict):
+        return None
+    serial = raw.get("serial")
+    installed, failed = [], []
+    for r in raw.get("installed") or []:
+        if (isinstance(r, dict) and r.get("kind") in TOOL_KINDS and isinstance(r.get("name"), str)
+                and _TOOL_NAME_RE.fullmatch(r["name"]) and isinstance(r.get("version"), str)
+                and _TOOL_VERSION_RE.fullmatch(r["version"]) and isinstance(r.get("sha256"), str)
+                and _TOOL_SHA_RE.fullmatch(r["sha256"][:16])):
+            installed.append({"kind": r["kind"], "name": r["name"], "version": r["version"], "sha256": r["sha256"][:16]})
+    for r in raw.get("failed") or []:
+        if (isinstance(r, dict) and isinstance(r.get("name"), str) and _TOOL_NAME_RE.fullmatch(r["name"])
+                and isinstance(r.get("reason"), str) and _TOOL_REASON_RE.fullmatch(r["reason"])):
+            failed.append({"name": r["name"], "reason": r["reason"]})
+    return {"serial": serial if type(serial) is int and 0 <= serial < 2 ** 53 else 0,
+            "installed": installed[:MAX_TOOL_ROWS], "failed": failed[:MAX_TOOL_ROWS]}
 
 
 def limits_field(lim: dict | None) -> dict | None:
@@ -421,7 +458,7 @@ def sign_in_field(raw: dict) -> dict:
 # Admin-only fields added after the v2 schema the bus first shipped (section 4a, and the pinned signers). A bus that
 # doesn't know one refuses the whole snapshot (400), so the host leaves them out for an hour and offers them again.
 NEWER_FIELDS = ("sign_in", "sign_in_key", "claude_token_since", "signers", "signers_total", "limits",
-                "problem_detail", "copilot_auth")
+                "problem_detail", "copilot_auth", "tools")
 
 
 def has_newer(snapshot: dict) -> bool:

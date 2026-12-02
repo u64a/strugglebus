@@ -29,6 +29,7 @@ from . import selfcheck
 NS_FLEET = "strugglebus-fleet"
 NS_BASELINE = "strugglebus-baseline"
 NS_RELEASE = "strugglebus-release"
+NS_TOOLS = "strugglebus-tools"  # the site's tool list (B-106, docs/host-tools.md)
 MAX_SIG_BYTES = 16 * 1024
 SIG_HEADER = b"-----BEGIN SSH SIGNATURE-----"
 

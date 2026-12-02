@@ -26,6 +26,7 @@ from . import cleanup, creds, fleet as fleet_mod, ghcp, launcher, prompt, resour
 from . import capacity as capacity_mod
 from . import hoststatus
 from . import engineupdate
+from . import tools as tools_mod
 from . import selfcheck
 from . import commands as commands_mod
 from . import signin as signin_mod
@@ -283,6 +284,10 @@ class Host:
         self.fleet_sync = fleet_mod.FleetSync(cfg.fleet_mirror_dir, cfg.fleet_store_dir, cfg.fleet_remote(),
                                               cfg.git_exe, self.ssh_keygen, self.signers)
         self.fleet: fleet_mod.Fleet | None = self.fleet_sync.load_last_good()
+        # B-106: the site's signed tool list, carried for the machine's updater (workerhost/tools.py).
+        self.tools_sync = tools_mod.ToolsSync(cfg.state_dir / "tools", self.ssh_keygen, self.signers)
+        self.next_tools = 0.0
+        self.tools_logged: str | None = None
         # Once any signed fleet was accepted, config.toml's [coordinator]/[[hosts]] are never used again: if the
         # kept copy cannot be checked, the host trusts nobody until a refresh succeeds (fail closed).
         self.fleet_required = bool(self.fleet_sync.accepted())
@@ -403,6 +408,24 @@ class Host:
                 self.post("status", f"host={self.cfg.host_name} {out.status} commit={out.commit[:7]} "
                                     f"detail={out.detail or '-'} keeping="
                                     f"{self.fleet.label if self.fleet else self.fleet_status}", queue=False)
+        return out
+
+    # --- tools.toml (B-106) ------------------------------------------------------------------------
+    def refresh_tools(self, force: bool = False) -> tools_mod.Outcome | None:
+        """Fetch the site's signed tool list from the bus as often as the fleet, check it, and keep the last good copy
+        for the machine's updater (which checks it again itself). Each new outcome is logged once."""
+        now = time.time()
+        if not force and now < self.next_tools:
+            return None
+        self.next_tools = now + 60 * self.cfg.fleet_refresh_minutes
+        out = self.tools_sync.refresh(self.bus)
+        if out.detail == "no bus connection":
+            self.next_tools = now + 60
+            return out
+        key = f"{out.status}:{tools_mod.summary(out.tools)}:{out.detail}"
+        if out.status != "unchanged" and key != self.tools_logged:
+            self.tools_logged = key
+            self.log(out.status, tools=tools_mod.summary(out.tools), detail=out.detail or "-")
         return out
 
     def connect(self) -> None:
@@ -2024,6 +2047,7 @@ class Host:
                 verdict[0] if verdict else ""),
             resource_detail=self.memory_detail(verdict, s),
             limits=self.limits_in_use(),
+            tools=engineupdate.read_tools() if self.dedicated() else None,
             limits_cannot_admit=self.cannot_admit_detail(),
             isolation_weak=bool((read_json_file(self.cfg.state_dir / "isolation.json") or {}).get("exec_hits")),
             engine_update_interrupted=self.dedicated() and engineupdate.marker_interrupted(),
@@ -2603,6 +2627,7 @@ class Host:
         self.openbao_tick()
         self.refresh_fleet()
         self.offer_fleet_if_due()
+        self.refresh_tools()
         try:
             self.update_tick()
         except Exception as e:  # noqa: BLE001 - a failed update step never stops the host

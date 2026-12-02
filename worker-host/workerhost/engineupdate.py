@@ -54,6 +54,19 @@ def _version(value) -> str | None:
     return value if isinstance(value, str) and len(value) <= 32 and TOOL_VERSION_RE.fullmatch(value) else None
 
 
+def read_tools(path: Path | None = None) -> dict | None:
+    """The `tools` section of the updater's last run (B-106): {"serial": int, "installed": [...], "failed": [...]} as
+    the updater wrote it, or None. hoststatus.tools_field keeps only what fits the bus's forms. result.json is
+    admin-only, written by the SYSTEM task; nothing here trusts it further than a status report."""
+    p = path or folder() / "result.json"
+    try:
+        raw = json.loads(p.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return None
+    tools = raw.get("tools") if isinstance(raw, dict) else None
+    return tools if isinstance(tools, dict) else None
+
+
 def read_result(path: Path | None = None) -> dict | None:
     """The last run, as {"written_at": int, "results": [{tool, outcome, before, after, reason}]}, keeping only what
     fits the contract; None when there is no finished run to read."""
