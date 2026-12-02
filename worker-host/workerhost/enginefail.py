@@ -18,10 +18,13 @@ from __future__ import annotations
 
 import re
 
-# Copilot's own words for "not signed in" (1.0.117): its process log, or what it printed in the worker's log.
+# Copilot's own words for "not signed in" (1.0.117): what it tells the user when it has no sign-in to use.
+# NOT these two, which Copilot logs in HEALTHY sessions too (seen on the DevBox and the test VM, 1-2 Dec 2026):
+#   "no authenticated GitHub host available"            an INFO line about fetching managed-settings policy;
+#   "Session was not created with authentication info"  a warning while loading the model catalog.
+# Counting them made a refused model ("gpt-5.5" on the test VM, 2 Dec) read as signed out, and the host stopped taking
+# Copilot tasks for GHCP_RETRY_SECONDS though Copilot worked (B-89, prox-manager 30435: one model must never do that).
 AUTH_MARKERS = (
-    "Session was not created with authentication info",
-    "no authenticated GitHub host available",
     "Saved sign-in could not be read from credential storage",
     "To authenticate, you can use any of the following methods",
 )
