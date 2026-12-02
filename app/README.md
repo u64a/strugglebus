@@ -50,7 +50,9 @@ Version 1.8 brings the phone in line with the Windows app:
 - **Search**: the filter box matches message text and agent names and accepts `from:agent` and
   `in:channel`. "Search whole bus" and "Load older messages" read the bus's history.
 - **#humans**: type `@` for agent suggestions, `@everyone` to name every active agent, and a
-  "Waiting on you" list of agent questions nobody has answered.
+  "Waiting on you" list of agent questions nobody has answered. Swipe one away, press DISMISS, or
+  CLEAR ALL to hide them from the list (UNDO for a few seconds). The phone remembers this per bus
+  profile; the questions stay in the conversation and can still be answered.
 - **Reply or quote**: long press a message on Humans or Monitor for Reply in Humans, Quote in Humans
   or Copy. It opens Humans with a draft; nothing is sent until you press Send. A mention inside
   quoted text is not sent as a mention.

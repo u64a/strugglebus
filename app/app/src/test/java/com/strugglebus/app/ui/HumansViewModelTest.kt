@@ -6,6 +6,7 @@ import com.strugglebus.app.core.model.HumanChannel
 import com.strugglebus.app.core.model.HumanMessageKind
 import com.strugglebus.app.core.network.ApiException
 import com.strugglebus.app.core.network.WriteOutcomeUnknownException
+import com.strugglebus.app.core.settings.MemoryDismissedQuestionStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
@@ -201,6 +202,75 @@ class HumansViewModelTest {
 
         assertEquals(full, viewModel.uiState.value.draft)
         assertTrue(viewModel.uiState.value.error != null)
+    }
+
+    @Test
+    fun dismissingHidesTheQuestionsSavesThemAndOffersUndo() {
+        val store = MemoryDismissedQuestionStore().apply { save(setOf(3L)) }
+        val viewModel = HumansViewModel(FakePoster(), store)
+        assertEquals(setOf(3L), viewModel.uiState.value.dismissed)
+
+        viewModel.dismiss(listOf(message(5, HumanChannel.NAME, "a"), message(3, HumanChannel.NAME, "b")))
+
+        assertEquals(setOf(3L, 5L), viewModel.uiState.value.dismissed)
+        assertEquals(setOf(3L, 5L), store.load())
+        assertEquals(DismissChange(added = setOf(5L), evicted = emptySet()), viewModel.uiState.value.undo)
+    }
+
+    @Test
+    fun dismissingOnlyWhatIsAlreadyDismissedChangesNothing() {
+        val store = MemoryDismissedQuestionStore().apply { save(setOf(3L)) }
+        val viewModel = HumansViewModel(FakePoster(), store)
+
+        viewModel.dismiss(listOf(message(3, HumanChannel.NAME, "a")))
+
+        assertEquals(null, viewModel.uiState.value.undo)
+    }
+
+    @Test
+    fun undoPutsBackExactlyWhatTheLastDismissalHid() {
+        val store = MemoryDismissedQuestionStore().apply { save(setOf(1L)) }
+        val viewModel = HumansViewModel(FakePoster(), store)
+        viewModel.dismiss(listOf(message(2, HumanChannel.NAME, "a")))
+        viewModel.dismiss(listOf(message(4, HumanChannel.NAME, "b"), message(6, HumanChannel.NAME, "c")))
+
+        viewModel.undoDismiss()
+
+        assertEquals(setOf(1L, 2L), viewModel.uiState.value.dismissed)
+        assertEquals(setOf(1L, 2L), store.load())
+        assertEquals(null, viewModel.uiState.value.undo)
+        viewModel.undoDismiss()
+        assertEquals(setOf(1L, 2L), viewModel.uiState.value.dismissed)
+    }
+
+    @Test
+    fun anExpiredUndoIsForgottenButNotANewerOne() {
+        val viewModel = HumansViewModel(FakePoster())
+        viewModel.dismiss(listOf(message(2, HumanChannel.NAME, "a")))
+        val first = viewModel.uiState.value.undo!!
+        viewModel.dismiss(listOf(message(4, HumanChannel.NAME, "b")))
+
+        viewModel.forgetUndo(first)
+        assertEquals(setOf(4L), viewModel.uiState.value.undo!!.added)
+
+        viewModel.forgetUndo(viewModel.uiState.value.undo!!)
+        assertEquals(null, viewModel.uiState.value.undo)
+        assertEquals(setOf(2L, 4L), viewModel.uiState.value.dismissed)
+    }
+
+    @Test
+    fun reloadingReadsTheCurrentProfilesSet() {
+        val store = MemoryDismissedQuestionStore()
+        val viewModel = HumansViewModel(FakePoster(), store)
+        viewModel.dismiss(listOf(message(2, HumanChannel.NAME, "a")))
+
+        viewModel.reloadDismissed()
+        assertEquals(setOf(2L), viewModel.uiState.value.undo!!.added)
+
+        store.save(setOf(9L))
+        viewModel.reloadDismissed()
+        assertEquals(setOf(9L), viewModel.uiState.value.dismissed)
+        assertEquals(null, viewModel.uiState.value.undo)
     }
 
     private fun message(sequence: Long, channel: String, body: String) =
