@@ -60,7 +60,9 @@ sha256 = "<sha256 of that exact wheel>"
 | `psgallery` | `https://www.powershellgallery.com/api/v2/package/<name>/<version>` |
 | `wheel` | `https://files.pythonhosted.org/…`: the URL PyPI's JSON API (`https://pypi.org/pypi/<name>/<version>/json`) gives for that exact `file` |
 
-The list can't name a URL, a path or a command. A redirect to any other host is refused.
+The list can't name a URL, a path or a command.
+
+**Redirects (u64-security 32432):** the PowerShell Gallery answers its package URL with a `302` to its CDN. The updater follows **exactly one** redirect, and only from `https://www.powershellgallery.com/api/v2/package/<name>/<version>` to `https://cdn.powershellgallery.com/packages/<name>.<version>.nupkg` (the same name and version, lower-cased as the Gallery serves them). Any other redirect, a second one, or one for `wheel` is refused `source-refused`. Integrity still rests on the pinned sha256, checked after the download.
 
 ## 4. Where they land (31891.3)
 
