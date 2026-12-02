@@ -634,3 +634,19 @@ def test_the_re_run_never_outlives_the_process_that_started_it(tmp_path):
     finally:
         if parent.poll() is None:
             parent.kill()
+
+
+def test_a_re_run_that_cannot_be_isolated_leaves_the_host_running(monkeypatch, host):
+    """u64-security 32929: if the Job can't be made (or the child can't be assigned or resumed), wh.py carries on in
+    this process as the host, the check says not-isolated, and the host logs why. A stopgap never takes a host down."""
+    monkeypatch.setattr(selfcheck, "admin_python", lambda exe: True)
+    monkeypatch.setattr(selfcheck, "REEXEC_ERROR", "")
+
+    def failing(cmd):
+        raise OSError(5, "AssignProcessToJobObject failed")
+
+    assert selfcheck.reexec_isolated("C:/app/wh.py", ["supervise"], False, "C:/PF/Python313/python.exe", failing) is None
+    assert "AssignProcessToJobObject failed" in selfcheck.REEXEC_ERROR
+    monkeypatch.setattr(selfcheck, "RESULT", selfcheck.Result("failed", "not-isolated"))
+    host.self_check_at_start()
+    assert "self-check-reexec-failed" in log_of(host) and "reason=not-isolated" in log_of(host)

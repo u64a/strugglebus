@@ -160,12 +160,20 @@ def reexec_isolated(wh: str, argv: list[str], isolated: bool | None = None, exe:
     the loop guard), wait, and return its exit code. None means carry on in this process: already isolated, or this
     IS a re-run that still isn't isolated (never loop), or the Python isn't the machine's own (then the check says
     not-isolated)."""
+    global REEXEC_ERROR
     isolated = bool(sys.flags.isolated) if isolated is None else isolated
     exe = sys.executable if exe is None else exe
     if isolated or REEXEC_FLAG in argv or not admin_python(exe):
         return None
     run = run or run_in_kill_job
-    return run([exe, "-I", wh, REEXEC_FLAG, *argv]).returncode
+    try:
+        return run([exe, "-I", wh, REEXEC_FLAG, *argv]).returncode
+    except OSError as e:
+        # A stopgap that can't isolate must not take the host down (u64-security 32929): run_in_kill_job has already
+        # ended a child that never ran, so this process carries on as the host, the check says not-isolated, and the
+        # host logs why.
+        REEXEC_ERROR = f"{type(e).__name__}: {e}"[:200]
+        return None
 
 
 def run_in_kill_job(cmd: list[str]):
@@ -294,6 +302,7 @@ class Result:
 
 RESULT: Result | None = None  # what startup() found; the host reads it
 REEXECUTED = False  # wh.py ran itself again under -I (the STOPGAP), as opposed to -I on the task line
+REEXEC_ERROR = ""  # why the STOPGAP could not run wh.py again (the host logs it), or ""
 
 
 def pinned_signers() -> Path:

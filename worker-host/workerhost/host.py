@@ -3057,6 +3057,8 @@ class Host:
         self.self_check = r
         # how this host is isolated: "task" (-I on its task line, the real fix), "reexec" (the STOPGAP) or "none"
         isolation = "reexec" if selfcheck.REEXECUTED else "task" if sys.flags.isolated else "none"
+        if selfcheck.REEXEC_ERROR:  # the STOPGAP tried and couldn't: the host runs on, not isolated, and says why
+            self.log("self-check-reexec-failed", error=selfcheck.REEXEC_ERROR)
         if r.failed:
             self.log("self-check-failed", reason=r.reason, detail=r.detail, enforced=selfcheck.ENFORCE,
                      isolation=isolation)
