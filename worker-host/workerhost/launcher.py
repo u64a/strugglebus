@@ -3,7 +3,7 @@
 clone (gh repo clone) or refresh (git fetch), check out the branch, onboard + bootstrap <agent_prefix>-<worker>
 (config.agent_name; the prefix is the SPN's name) on first use, then
 `copilot -p <fixed preamble + brief> --allow-all-tools --no-auto-update [--no-custom-instructions] --add-dir <home>\\app
-[--add-dir <home>\\vault-export\\<commit>] --model <model>` in the clone (prompt.command; the second --add-dir only when the brief names other vault files and
+[--add-dir <workers_root>\\bin\\<worker>-<seq>\\vault\\<commit>] --model <model>` in the clone (prompt.command; the second --add-dir only when the brief names other vault files and
 the pinned commit was exported), output logged to <workers_root>\\<worker>.log, exit code captured.
 
 Differences from worker.py: the process runs in a kill-on-close Job Object, gets its own TEMP, its
@@ -179,15 +179,11 @@ def client_copy(source: Path, temp: Path) -> Path:
 
 
 def remove_client_copy(temp: Path) -> bool:
-    """Remove the task's copy when it ends. True when nothing is left."""
+    """Remove the task's own folder when it ends: its bus-client copy and its vault export (B-110). vault.remove_tree
+    clears the read-only bit and handles paths past 260 characters (an export's can be). True when nothing is left."""
+    from .vault import remove_tree
     folder = client_dir_for(temp)
-    for f in folder.rglob("*") if folder.is_dir() else []:
-        try:
-            os.chmod(f, stat.S_IREAD | stat.S_IWRITE)
-        except OSError:
-            pass
-    shutil.rmtree(folder, ignore_errors=True)
-    return not folder.exists()
+    return remove_tree(folder) if folder.exists() else True
 
 
 IDENTITY_PROJECT_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,30}")  # fleet.PROJECT_RE

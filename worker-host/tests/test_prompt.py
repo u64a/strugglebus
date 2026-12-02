@@ -255,7 +255,7 @@ def test_host_start_adds_the_export_only_when_the_task_has_one(tmp_path, monkeyp
     h.start(SimpleNamespace(task=task, session=session, resume=False, brief=_Brief(), msg_seq=1))
     vault_export = calls["build"][6]
     if referenced:
-        assert calls["export"] == ("d" * 40, tmp_path / "vault-export")
+        assert calls["export"] == ("d" * 40, tmp_path / "bin" / "w1-1" / "vault")  # B-110: the task's own
         assert vault_export == str(export) == calls["meta"]["vault_export"]
     else:
         assert "export" not in calls and vault_export is None and "vault_export" not in calls["meta"]

@@ -158,7 +158,7 @@ cannot reach it; it says `vault unreachable, no new tasks` and takes tasks again
 `vault reachable, taking tasks`: another host may take it), `engine` (this host does not have the engine the task
 asked for, or its default: not configured, not installed, or Claude Code not signed in; another host may take it).
 Launch failures come as `failed` with a `reason`: `clone`, `clone-mismatch`, `clone-dirty`, `fetch`, `checkout`,
-`branch`, `identity`, `identity-config` (the host couldn't set your project's git identity in the clone), `client-copy` (the host couldn't give the worker its own copy of the bus client), `vault-export`, `claude-missing` (Claude Code's executable vanished after the task was
+`branch`, `identity`, `identity-config` (the host couldn't set your project's git identity in the clone), `client-copy` (the host couldn't give the worker its own copy of the bus client), `vault-export` (the host couldn't export the pinned vault commit into the task's own folder), `claude-missing` (Claude Code's executable vanished after the task was
 accepted), `no-session` (the task asked to `resume`, and this worker has no session of yours, of that engine, run in its own
 clone, to continue; nothing was started and the clone is untouched).
 
