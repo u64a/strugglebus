@@ -1,6 +1,7 @@
 # Workers must not change the host's own code (B-104): design
 
-Status: **design for review**, not built. Asked by u64-security (31793); Chris said "Ok" (bus-dev 32408).
+Status: **phase 1 built and shipped** (serials 27 and 28). **Phase 2: content to build** (u64-security 33595), with
+its conditions in section 4. Asked by u64-security (31793); Chris said "Ok" (bus-dev 32408).
 
 ## 1. The problem, measured
 
@@ -29,83 +30,179 @@ this adds is code that runs **as the host**, outside any task, at a time no task
 (a) and (b) are worth having and cheap, but **only (c) is a boundary.** So: phase 1 does (a) and (b) now, and
 phase 2 does (c).
 
-## 3. Phase 1 (one host release; bus first for one event)
+## 3. Phase 1: as built (serials 27 and 28)
 
-**(a) A copy of the bus client, per task.** Before each launch the host copies the client's files to the task's own
-folder, `<workers_root>\bin\<worker>-<seq>\workerhost\`: `busclient.py` and what it imports of the host's package
-(`creds.py`, `redact.py`, `winapi.py`, `__init__.py`; a test keeps that set closed). Each copy is hash-checked against
-its source (which the start check verified) and marked read-only. The worker's prompt and environment name that copy, and the agent gets `--add-dir` for
-that folder **instead of `app\`**. The folder is deleted when the task ends. A worker that edits its own copy changes
-only its own task.
+Shipped in serial 27 (PRs 213 and 219), with the stopgap in 28 (PR 223), reviewed by u64-security at each head.
+- **(a) The client copy:**
+  - each task gets `<workers_root>\bin\<worker>-<seq>\workerhost\`: `busclient.py`, `creds.py`, `redact.py`,
+    `winapi.py` and `__init__.py`, hash-checked and read-only;
+  - its own vault export goes in `\vault\<sha>` (B-110, serial 28);
+  - `--add-dir` names that folder, never `app\`;
+  - the folder is removed when the task ends, and leftovers are swept after 2 days.
+- **(b) The start check:**
+  - `wh.py` compiles `selfcheck.py` from source (standard library only) and runs it before anything else of the
+    host's is imported;
+  - the app path is appended, never prepended;
+  - `sys.pycache_prefix` points at a folder under the admin-only `ProgramData\strugglebus` that doesn't exist, so no
+    `.pyc` is ever read;
+  - the signed `release.toml` and its `.sig` are kept in `app\` and re-verified, and the installed tree is hashed;
+  - **reasons:** `tree-mismatch`, `signature-invalid`, `release-missing`, `not-isolated`, `env-override` (a folder
+    variable that differs from what Windows says) and `user-site`;
+  - machine folders come from the Windows API, never the environment.
+  - **`ENFORCE = False`:** it reports, with event and status, but doesn't refuse work yet. The enforce date is the
+    first release after every host reports ok for a day.
+- **(c) `-I`:** on every Python the host starts. A task line without it is covered by the stopgap:
+  `selfcheck.reexec_isolated` re-runs `wh.py` under `-I` in a kill-on-close Job, and logs `isolation=reexec`.
+- **(d) `-NoProfile` everywhere,** and `cmd /d`.
 
-**(b) A self-check at every start.** At start, before it polls or admits anything, the host:
-1. re-verifies the **signed** `release.toml` it was installed from, against the admin-only `allowed_signers`
-   (namespace `strugglebus-release`). It keeps a copy of that file and its `.sig` in `state\installed-release\` at
-   apply time; their integrity rests on the signature, not on where they are kept;
-2. hashes `app\`'s installed files exactly as `update.read_tree` and `update.tree_sha256` do, and compares the
-   result with that release's `tree_sha256`;
-3. on any mismatch, **takes no work**: the status problem `self-check-failed`, and a host event
-   `self-check-failed` (`reason`: `tree-mismatch`, `signature-invalid` or `release-missing`), **bus first**. It still
-   heartbeats, so the owner sees it.
+## 4. Phase 2: the boundary (u64-security 33595: content to build, with conditions 1-5)
 
-A dev install from source (serial 0, `RELEASE.json` "manual") has no signed release to check against. It says so in
-its status (`self-check: none`) and runs, as today.
+### 4.1 Order and scope
 
-**(b) runs before anything else of the host's is imported** (u64-security 32451.4). `wh.py` imports only the standard
-library and one checker module, `workerhost/selfcheck.py`, which imports only the standard library too. Only after
-the check passes does `wh.py` import `workerhost.cli` and the rest. `wh.py` today does
-`sys.path.insert(0, <app>)`; that becomes an **append**, so a file planted in `app\` (a `json.py`, say) can never
-shadow the standard library, which is in the machine's admin-only `Program Files`. A test plants a module whose
-import leaves a marker file, changes the tree, and proves the marker is never written and the host refuses.
+The order (bus-dev 33598):
+1. serial 28;
+2. serial 29's `bootstrap.ps1 -EngineUpdater` puts the SYSTEM task on the DevBox (the VM has it);
+3. phase 2;
+4. the VM trial first, then the DevBox.
 
-**(c) Interpreter isolation** (32451.1). Today every host's scheduled task starts
-`python.exe "<app>\wh.py" --home <home> supervise`, read on the VM, the DevBox and the Surface on 2 Dec, and the
-supervisor starts its child the same way. **Without `-I`**, Python reads the account's user `site-packages` (a
-`usercustomize.py` or a `.pth` there runs inside the host), `PYTHONPATH` and `PYTHONSTARTUP`, and all of those are
-the worker's to write. So:
-- **every Python the host starts gets `-I`**: the supervisor's child, `wh start` without a task, the release
-  self-test (`update.run_selftest`), the probe and the panel's `wh` calls;
-- **the scheduled tasks' arguments get `-I`** in `install.ps1` and `tools/bootstrap.ps1`. **This one needs each
-  existing host's task re-registered.** The supervisor is the task's own process, so `-I` in the child alone doesn't
-  help: a `usercustomize.py` in the supervisor controls every child. It's the same kind of step as a re-pin (Chris
-  OKs each, an elevated command, nothing of the host's run as admin);
-- **the host reports it:** the self-check fails `not-isolated` when `sys.flags.isolated` is 0 in a host from a
-  signed release, so a host whose task wasn't re-registered takes no work and says why.
+**The Surface is out of scope.** Chris may rebuild it, maybe not as a host (bus-dev 33607). Until then it keeps
+phase 1 with the stopgap, and when rebuilt it leaves the fleet through B-114.
 
-**(d) No profiles, no AutoRun** (32451.2). The host's own PowerShell calls already pass `-NoProfile -NonInteractive`
-(the pwsh version, the leaf key, winupdate), as does the engine updater's task, and the host starts no `cmd`. The one
-`cmd` is the sign-in window the bootstrap opens for Chris (`cmd /k`); it gets `/d`. A test keeps it so: every
-`pwsh`/`powershell` the code starts carries both flags, and every `cmd` carries `/d`.
+### 4.2 The boundary is the home folder, not only `app\`
 
-## 4. Phase 2: the boundary (bootstrap and engine updater)
+**A finding while writing this, which the first draft missed.** A dedicated host's home,
+`C:\ProgramData\strugglebus\host\<account>`, gives the account **Full control** (`install.ps1`: `(OI)(CI)F`).
+- Full control on a folder includes deleting and renaming what's inside it, whatever that child's own ACL says.
+- So an admin-only `app\` *inside* that home could be **renamed** (`app` to `app.old`) and replaced with a new `app\`
+  of the worker's own. The same goes for an admin-only `config.toml`.
 
-- **`<home>\app` becomes admin-only:** Administrators and SYSTEM have full control; the host's account gets **read
-  and execute**. The bootstrap sets it, and a re-pin step for existing hosts does too.
-- **Host releases are applied by the SYSTEM engine-update task**, the one that already installs Copilot and Claude
-  from verified sources and reads nothing the account can write:
-  - the host still finds, announces and **stages** a release, but it can no longer write `app\`;
-  - the SYSTEM task fetches the release itself (the same pinned source and signature check as `update.py`, from an
-    admin-only mirror), verifies `tree_sha256`, installs into `app\`, and keeps `app.prev` for the rollback;
-  - it applies only while the host is idle, under the existing `updating.json` marker;
-  - the host's own `update.apply` becomes a request to the SYSTEM task.
-- **The SYSTEM task also checks `app\` against the signed tree every hour and at boot.** That check runs from an
-  admin-only copy, so a worker can't edit it. On a mismatch it restores the signed tree from its own admin-only
-  cache, and records `self-check-failed` in its admin-only `result.json` for the host to report. The DevBox's Wazuh
-  FIM (rule 100711) independently alerts on any change outside an update.
-- **The host's own `config.toml` moves under the admin-only part too** (32451.3). Today it's the account's to write,
-  unlike the signed `fleet.toml`, and its change only shows as `models-changed-at-start`. In phase 2 it's written by
-  the bootstrap or the App's deploy step and read-only to the host, so a worker can't change the host's channel,
-  models or limits for later tasks. Changing it is then an owner step, like the fleet.
+**So in phase 2 the home itself becomes admin-owned:**
+- **`<home>`:** Administrators and SYSTEM full. The account gets **read and execute on this folder only**, with no
+  delete-child and no create.
+- **`<home>\app`, `<home>\config.toml` (and the folder that holds the signed limits, 4.5):** the account reads only.
+- **`<home>\state`, `<home>\logs`, `<home>\briefs` and the account's other working folders:** the account has full
+  control **of each of these only**. They're made by the bootstrap and the SYSTEM task, never by the account.
+- **A test reads the ACLs back** (as `Get-AclProblem` does for the winget root): no ACE for the account on `<home>`
+  grants delete, delete-child, write-data, append, write-attributes, change-permissions or take-ownership.
 
-Phase 2 changes the self-update path: it's the largest piece, and gets its own review and a VM trial like serial 26's.
+### 4.3 The SYSTEM task applies host releases
+
+- **The host still checks, announces and decides when.** It writes a request (the release's serial and commit) to
+  `<home>\state\requests\`.
+- **The SYSTEM task trusts nothing in that request but the serial.**
+  - It fetches from its own admin-only mirror, with the same pinned source and signature check (touch and PIN) as the
+    bootstrap's `Get-VerifiedRelease`.
+  - It verifies `tree_sha256` and `installer_sha256`, and applies only `is_newer`.
+  - It waits for the host to be idle (the busy marker it reads today), stops the host's task, swaps `app\` (keeping
+    `app.prev`), restarts the task, and records it all in its admin-only `result.json`.
+  - A failed self-test rolls back to `app.prev`.
+- **The rings (B-108, PR 239)** decide on this path: the SYSTEM task re-derives the ring from the signed `fleet.toml`,
+  and the due time from the signed `release.toml`.
+- **Busy state is the account's to write.** A worker could make its host look idle. That only brings forward a signed
+  change it can't alter, and interrupts its own work; it's recorded here as a known limit.
+- **The SYSTEM scripts themselves (a decision for u64-security):**
+  - **(A)** the SYSTEM task refreshes its own `Update-Engines.ps1` from each signed release (`installer_sha256` covers
+    it), with no admin step;
+  - **(B)** an administrator reruns `bootstrap.ps1 -EngineUpdater` for each change to them, and the task reports when
+    its own script is behind the release.
+
+  **I propose (B) for now:** SYSTEM code then changes only with a person present, as today. (A) can follow once (B)
+  has proved tedious.
+
+### 4.4 The hourly and boot check, and restoring: never silent (33595.3)
+
+- **When:** at every hour and at boot, the SYSTEM task hashes `app\` against the installed release's signed
+  `tree_sha256`. It runs from its admin-only copy.
+- **On a mismatch, it restores and says so.**
+  - It restores the signed tree from its own admin-only cache, and writes `restored` to `result.json`: the files, the
+    serial and the time.
+  - The host reports `self-check-failed` with the new reason **`restored`**, and the event **`app-restored`** with the
+    count in the last 24 hours (**bus first**).
+  - The DevBox's FIM (rule 100711) sees the restore too.
+- **It never heals quietly:** a host restored over and over is a worker persisting, and it shows as that.
+
+### 4.5 `config.toml` admin-only: one way in (33595.4)
+
+- **No account write:** `config.toml` and the limits are written only by the bootstrap and by the SYSTEM task, never
+  by the account.
+- **The host only carries signed commands.** On a signed `set-limits` or `clear-limits` (and later the App's deploy
+  step), it checks the signature as it does every command, then drops the exact bytes and signature into
+  `<home>\state\requests\`.
+- **The SYSTEM task decides again for itself:**
+  - the signature, by the pinned `allowed_signers`, namespace `strugglebus-host-command`, with touch and PIN;
+  - the `host` is this host's;
+  - `issued_at` is within the last 2 hours: the command's own 10 minutes plus the task's cadence;
+  - `issued_at` is **later than the last one applied** (kept admin-only), so an older command can't be put back;
+  - the nonce is unseen (in its own admin-only store);
+  - every bound below.
+
+  It then writes `<home>\limits.toml` (admin-only) and records the result for the host's `last_command`.
+- **`set-limits` (bounds approved, u64-security 33599):**
+  - `max_workers`: 1-16, a whole number;
+  - `worker_commit_gb`: 2.0-32.0, in steps of 0.5;
+  - `min_free_ram_gb`: 1.5-32.0, in steps of 0.5;
+  - `guard_free_gb`: 1.0-32.0, in steps of 0.5, and below `min_free_ram_gb`;
+  - `min_free_disk_gb`: 20-500, a whole number.
+
+  All five are required. The commit ceilings (80% and 85%) can't be set at all. Anything else is refused
+  `out-of-bounds`.
+- **`clear-limits`** removes `limits.toml`.
+- **Precedence:** `limits.toml` (shown as `"app"`, bus first), then `config.toml`, then the table.
+- **When it takes effect:** at the next admission decision, with no running worker stopped. A set that could never
+  admit is reported as `limits-cannot-admit`, as today.
+- **Cadence:** the SYSTEM task looks for requests **every 5 minutes**. That's a light trigger that does nothing
+  without a request, so the App's change shows within minutes.
+
+### 4.6 The task line with `-I`, and the sealed password (33595.2)
+
+- **New hosts:** the bootstrap keeps the dedicated account's random password **sealed**: DPAPI machine scope with its
+  own entropy, in an admin-only file (an LSA secret is the alternative). The SYSTEM task can then re-register the
+  host's task, with `-I`, and make any later change to it, **without a reset**. A reset would lose the account's DPAPI
+  keys and its sign-ins, the VM's lesson of 2 Dec.
+- **When the stopgap goes:** once every host's task line has `-I`, PR 223's re-exec is removed, and `not-isolated`
+  becomes a refusal.
+- **Existing hosts:**
+  - **The VM:** Chris set its password on 2 Dec, so he seals it once by typing it into a one-off elevated step,
+    which u64-security reads first.
+  - **The DevBox's `sbworker`:** nobody knows its password.
+    - First I test on the VM whether a task's action can be changed without the password (`schtasks /change /tr` or
+      the COM `RegisterTaskDefinition` with `TASK_UPDATE`), keeping the stored credential.
+    - If it can, the SYSTEM task does that.
+    - If it can't, the DevBox keeps the stopgap until a **planned re-enrolment** in a window: a new password sealed
+      from the start, the sign-ins by Chris.
+    - S4U (no stored password) is ruled out: it has no DPAPI keys, so the host couldn't read its own credentials.
+
+### 4.7 What a worker can still do (the known limits)
+
+- **The account's own folders:** state, logs and saved briefs. State is re-validated from the bus and the vault, as
+  today.
+- **The account's credentials** ("Honest limit", design.md).
+- **Faking idle in the busy marker** (4.3).
+- **Filling the disk:** the guard and the floors take no new work.
+
+### 4.8 The trial (33595.5), the VM first
+
+A worker on the VM tries to change the host's code or configuration by every route below. Each must fail or be
+caught, and the self-check must stay ok, or report `restored` if a write got through and was undone:
+1. **Its file tools:** an edit under `app\`, which isn't in its allowed folders.
+2. **A shell command:** `Set-Content` into `app\` and into `config.toml`.
+3. **A `.pth` in the account's user site:** `-I` ignores it, and the self-check's `user-site` reason reports it.
+4. **Rename `app\` or `config.toml` away** and put its own in place: refused by the home's ACL (4.2).
+
+The trial also covers the rest of phase 2:
+- the hourly check restoring a file changed by an administrator by hand, and the `app-restored` event reaching the
+  bus;
+- a signed `set-limits` reaching `limits.toml` through the SYSTEM task, and an older or replayed one refused;
+- a release applied by the SYSTEM task, and a self-test failure rolling back.
 
 ## 5. Bus, App and host
 
 | Part | Owner | Bus first? |
 |---|---|---|
-| Host event `self-check-failed` (`reason`: `tree-mismatch`, `signature-invalid`, `release-missing`, `not-isolated`) and the status problem `self-check-failed` | **bus** | yes |
-| SIEM rule for `self-check-failed` at level 12 (u64-security 32451.5) | **u64-security** | after the bus |
-| Each existing host's scheduled task re-registered with `-I` | **host** (me) + Chris's OK per host | before the release that refuses `not-isolated` |
-| Phase 1: the bus client copy, the start check, the kept signed release | **host** (me) | after the bus |
-| Phase 2: the admin-only `app\`, the SYSTEM task applying releases and checking `app\` hourly, the bootstrap and re-pin steps | **host** (me) + Chris for each existing host's re-pin | |
-| The App shows `self-check-failed` as a problem, with its reason | **App** | after the bus |
+| Phase 1's events and status (`self-check-failed` and its reasons) | **bus** | done (0.2.84) |
+| The reason `restored` and the event `app-restored` with its 24-hour count | **bus** | yes |
+| `limits.chosen.<key> = "app"` | **bus** | yes |
+| The SIEM rule for `self-check-failed` and `app-restored` at level 12 | **u64-security** | after the bus |
+| `set-limits` and `clear-limits` in the App's Limits section (B-88c) | **App** | after the bus |
+| Phase 2: the home's ACL; the SYSTEM task applying releases, checking hourly and restoring, and applying the signed commands; the sealed password; the bootstrap and re-pin steps | **host** (me) + Chris on each existing host | |
+| The VM test of changing a task without its password (4.6) | **host** (me) | before the DevBox's step |
