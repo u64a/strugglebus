@@ -121,6 +121,14 @@ public sealed class FleetJoinLogicTests
         Assert.Equal("adds worker host host-office3-host", FleetJoinLogic.Change(joining, []));
         Assert.Contains("The next fleet will be serial 6. It is that document with one change besides the serial, these lines added at the end:",
             FleetJoinLogic.SignText(joining, 5, FleetPublishLogic.Signers(SshSignatureMaker.SignerLine(SshSignatureMaker.Key()))[0], []));
+
+        // Several retired hosts on the same PC: every one is removed, and every one is shown.
+        var both = FleetJoinLogic.RetiredOnSameMachine(joining, fleet,
+            [Agent(office1, "host-office1-host", "OFFICE2", "retired"), Agent("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", "host-office2-host", "office2", "retired")]);
+        Assert.Equal(["host-office1-host", "host-office2-host"], both);
+        Assert.Equal("adds worker host host-office3-host and removes retired worker hosts host-office1-host, host-office2-host from the same PC", FleetJoinLogic.Change(joining, both));
+        var sign = FleetJoinLogic.SignText(joining, 7, FleetPublishLogic.Signers(SshSignatureMaker.SignerLine(SshSignatureMaker.Key()))[0], ["[[host]] one", "[[host]] two"]);
+        Assert.Contains("Removed, the retired hosts on the same PC:\n\n[[host]] one\n\n[[host]] two\n\n" + FleetJoinLogic.RetiredMatchNote, sign);
     }
 
     [Fact]

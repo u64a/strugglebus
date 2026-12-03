@@ -243,7 +243,8 @@ signing on the PC that has one, and the fleet card publishes a `fleet.toml` with
   fleet. Retiring it also takes it out of the fleet, in one signed change.") and offers **Yes**
   (the default: retire, then review and sign that removal) or **No** (retire only). If the fleet
   change is not signed or fails, the retire still stands and the app says the host stays listed
-  until you remove it here.
+  until you remove it here. Taking a host out of the fleet never frees its identity: it stays retired
+  on the bus and its name stays reserved.
 
 ![Admin, Who may task the hosts](../../docs/images/app-admin-fleet.png)
 
@@ -258,8 +259,8 @@ signing on the PC that has one, and the fleet card publishes a `fleet.toml` with
    printed.
 4. **Yes** composes the next fleet (serial plus one, one host added, every other byte kept), shows
    exactly what will be signed, and signs and publishes it as above. If the fleet lists a host on
-   the same PC (by the PC name the hosts report) whose identity is retired, the same change also
-   removes it, and the review lists both: the host added and the one removed. **No** offers to
+   the same PC (by the PC name the hosts reported: a label, not proof) whose identity is retired,
+   the same change also removes it, and the review lists both: the host added and every one removed. **No** offers to
    shut out whoever redeemed the code.
 
 ![Admin, Add a host](../../docs/images/app-admin-add-host.png)

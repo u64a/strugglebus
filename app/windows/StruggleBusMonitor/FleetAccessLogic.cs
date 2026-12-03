@@ -169,7 +169,7 @@ internal static class FleetAccessLogic
     [
         $"Take the retired worker host {agentName} out of the fleet?",
         "",
-        "The bus says its identity is retired, so it can never take work again. Only its entry in the signed fleet is left.",
+        "The bus says its identity is retired, so it can never take work again. Only its entry in the signed fleet is left. Taking it out of the fleet does not free its identity: it stays retired on the bus and its name stays reserved.",
         "",
         "The next fleet is the one the bus holds with the serial raised by one and these lines removed:",
         table,

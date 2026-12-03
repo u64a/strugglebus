@@ -158,7 +158,9 @@ internal static class FleetJoinLogic
             added.TrimStart('\n'),
             "",
             $"Removed, the retired host{(removedTables.Count == 1 ? "" : "s")} on the same PC:",
-            .. removedTables.SelectMany(table => new[] { "", table })
+            .. removedTables.SelectMany(table => new[] { "", table }),
+            "",
+            RetiredMatchNote
         ];
     }
 
@@ -175,6 +177,9 @@ internal static class FleetJoinLogic
         return FleetAccessLogic.RetiredHosts(fleet, sameMachine);
     }
 
+    /// <summary>Why a removal is matched: the PC name each host reported, which is a label and not proof.</summary>
+    public const string RetiredMatchNote = "They are matched on the PC name each host reported when it enrolled. That name is a label, not proof, so check it is the PC you rebuilt. Taking a host out of the fleet does not free its identity: it stays retired on the bus and its name stays reserved.";
+
     private static string Adding(HostJoin join, IReadOnlyList<string> removed) =>
         removed.Count == 0 ? $"adding {join.AgentName}" : $"adding {join.AgentName} and removing {string.Join(", ", removed)}";
 
@@ -182,7 +187,7 @@ internal static class FleetJoinLogic
     public static string Change(HostJoin join, IReadOnlyList<string> removed) =>
         removed.Count == 0
             ? FleetSignLogic.AddsHost(join.AgentName)
-            : $"{FleetSignLogic.AddsHost(join.AgentName)} and removes retired worker host {string.Join(", ", removed)} from the same PC";
+            : $"{FleetSignLogic.AddsHost(join.AgentName)} and removes retired worker host{(removed.Count == 1 ? "" : "s")} {string.Join(", ", removed)} from the same PC";
 
     /// <summary>What to do next, once the file is saved.</summary>
     public static string SavedText(string path, long serial, HostJoin join, IReadOnlyList<string>? removed = null) => string.Join("\n",
