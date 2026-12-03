@@ -1068,6 +1068,11 @@ $AppCheckEverySeconds = 3000    # about hourly: the window's 15-minute runs don'
 $AppRootFiles = @('wh.py', 'config.template.toml', 'README.md')     # update.ROOT_FILES (a test keeps them equal)
 $AppRootOther = @('wh.cmd', 'RELEASE.json', 'RELEASE.toml', 'RELEASE.toml.sig', 'workerhost', '__pycache__')   # selfcheck.ROOT_OTHER
 $AppFileMax, $ReleaseMax = 4MB, 16KB
+# A second path that doesn't go through the host (u64-security 34167.2): each change of a host's state to failed, and
+# each recovery, is a fixed line in the Windows Application log, written by SYSTEM, which the account can neither
+# forge nor suppress. The SIEM collects this source on its own.
+$AppCheckSource = 'StrugglebusEngineUpdate'
+$AppCheckFailedId, $AppCheckOkId = 4610, 4611
 
 function Get-TreeSha256($files) {
     # Pure: the host's tree_sha256 (workerhost/update.py), as tools\bootstrap.ps1 computes it (a test keeps them
@@ -1145,15 +1150,42 @@ function Test-HostApp([string]$homeDir, [int]$highest, [string]$work) {
 }
 
 function Read-AppCheck {
-    # The last check (admin-only): when it ran, and the highest serial verified per host.
+    # The last check (admin-only): when it ran, and per host the highest serial verified and the last state and reason.
     try { $s = Get-Content -LiteralPath $AppCheckFile -Raw -Encoding UTF8 | ConvertFrom-Json } catch { $s = $null }
-    $highest = @{}
+    $highest, $last = @{}, @{}
     $at = 0
     if ($s) {
         $at = [long]$s.written_at
-        foreach ($p in @($s.hosts.PSObject.Properties)) { $highest[$p.Name] = [int]$p.Value.highest }
+        foreach ($p in @($s.hosts.PSObject.Properties)) {
+            $highest[$p.Name] = [int]$p.Value.highest
+            $last[$p.Name] = "$($p.Value.state)/$($p.Value.reason)"
+        }
     }
-    return @{ written_at = $at; highest = $highest }
+    return @{ written_at = $at; highest = $highest; last = $last }
+}
+
+function Get-AppCheckEvents($last, $hosts) {
+    # Pure: the event-log entries for this run. A host whose state became failed (or failed for a new reason) is one
+    # error entry; one that was failed and is ok again is one information entry; anything unchanged writes nothing.
+    $out = @()
+    foreach ($name in @($hosts.Keys)) {
+        $h = $hosts[$name]
+        $now = "$($h.state)/$($h.reason)"
+        $was = if ($last.ContainsKey($name)) { $last[$name] } else { '' }
+        if ($now -eq $was) { continue }
+        if ($h.state -eq 'failed') {
+            $out += @{ id = $AppCheckFailedId; type = 'Error'; message = "APP-CHECK-FAILED host=$name reason=$($h.reason) serial=$($h.serial)" }
+        } elseif ($h.state -eq 'ok' -and $was -like 'failed/*') {
+            $out += @{ id = $AppCheckOkId; type = 'Information'; message = "APP-CHECK-OK host=$name serial=$($h.serial)" }
+        }
+    }
+    return , $out
+}
+
+function Write-AppCheckEvent($entry) {
+    # One fixed line in the Application log under this task's own source (registered on first use; SYSTEM may).
+    if (-not [Diagnostics.EventLog]::SourceExists($AppCheckSource)) { [Diagnostics.EventLog]::CreateEventSource($AppCheckSource, 'Application') }
+    [Diagnostics.EventLog]::WriteEntry($AppCheckSource, $entry.message, [Diagnostics.EventLogEntryType]$entry.type, [int]$entry.id)
 }
 
 function Invoke-AppCheck([string]$hostRoot, [long]$now) {
@@ -1166,14 +1198,20 @@ function Invoke-AppCheck([string]$hostRoot, [long]$now) {
         $hosts = [ordered]@{}
         foreach ($d in @(Get-ChildItem -LiteralPath $hostRoot -Directory -ErrorAction SilentlyContinue | Sort-Object Name)) {
             $hi = if ($prev.highest.ContainsKey($d.Name)) { $prev.highest[$d.Name] } else { 0 }
-            $r = if ($d.Attributes -band [IO.FileAttributes]::ReparsePoint) { @{ state = 'failed'; reason = 'reparse-point'; serial = 0 } }
-                 else { Test-HostApp $d.FullName $hi $work }
+            # A check that throws is a failure of that host, never a silent gap (u64-security 34167.1).
+            try {
+                $r = if ($d.Attributes -band [IO.FileAttributes]::ReparsePoint) { @{ state = 'failed'; reason = 'reparse-point'; serial = 0 } }
+                     else { Test-HostApp $d.FullName $hi $work }
+            } catch { $r = @{ state = 'failed'; reason = 'check-error'; serial = 0 } }
             $hosts[$d.Name] = @{ state = $r.state; reason = $r.reason; serial = $r.serial
                                  highest = [Math]::Max($hi, $(if ($r.state -eq 'ok') { $r.serial } else { 0 })) }
         }
         $tmp = Join-Path $Here ('app-check-' + [guid]::NewGuid().ToString('n') + '.tmp')
         [IO.File]::WriteAllText($tmp, (@{ v = 1; written_at = $now; hosts = $hosts } | ConvertTo-Json -Depth 4), [Text.UTF8Encoding]::new($false))
         Move-Item -LiteralPath $tmp -Destination $AppCheckFile -Force
+        foreach ($entry in (Get-AppCheckEvents $prev.last $hosts)) {
+            try { Write-AppCheckEvent $entry } catch { }   # the file above stands; the log is the second path
+        }
         return $hosts
     } finally {
         Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
@@ -1203,7 +1241,10 @@ if (Test-Path -LiteralPath $Marker) {
 
 # --- 1b. B-104 part 2 (P1): check every dedicated host's code against its signed release, about hourly. Report only:
 #        it changes nothing and never closes admission, and a failure of the check itself never stops the update.
-try { [void](Invoke-AppCheck (Join-Path $SbRoot 'host') ([DateTimeOffset]::UtcNow.ToUnixTimeSeconds())) } catch { }
+# A failure of the whole check (before any host is reached) is still a line in the Application log, never silent.
+try { [void](Invoke-AppCheck (Join-Path $SbRoot 'host') ([DateTimeOffset]::UtcNow.ToUnixTimeSeconds())) } catch {
+    try { Write-AppCheckEvent @{ id = $AppCheckFailedId; type = 'Error'; message = 'APP-CHECK-FAILED host=* reason=check-error serial=0' } } catch { }
+}
 
 # --- 2. The nightly update: the engines inside the window, once a night; the tool list (B-106) inside the window, or
 #        at the hourly trigger when a served host carries a newer signed list. Only when no host on this PC is busy.

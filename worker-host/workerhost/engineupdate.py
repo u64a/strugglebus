@@ -56,7 +56,7 @@ def _version(value) -> str | None:
 
 APP_CHECK_STATES = ("ok", "failed", "none")
 APP_CHECK_REASONS = ("release-missing", "signature-invalid", "rolled-back", "reparse-point", "unreadable",
-                     "tree-mismatch")
+                     "tree-mismatch", "check-error")
 APP_CHECK_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 
 

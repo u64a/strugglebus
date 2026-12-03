@@ -872,3 +872,49 @@ def test_the_app_check_runs_every_time_reads_only_through_the_checked_reader_and
     step = main[main.index("# --- 1b."):main.index("# --- 2.")]
     assert "Invoke-AppCheck" in step and "Set-Marker" not in step and "exit" not in step and "try {" in step
     assert main.index("# --- 1.") < main.index("# --- 1b.") < main.index("if (-not $inWindow -and -not $toolsDue) { exit 0 }")
+
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_a_change_to_failed_or_back_is_one_fixed_event_log_line(shell):
+    """u64-security 34167.2: a path the host can't suppress. Unchanged states write nothing."""
+    body = ("$last = @{ a = 'ok/'; b = 'failed/tree-mismatch'; c = 'failed/tree-mismatch'; d = 'ok/' }; "
+            "$hosts = [ordered]@{ a = @{ state = 'failed'; reason = 'tree-mismatch'; serial = 29 }; "
+            "b = @{ state = 'ok'; reason = $null; serial = 29 }; c = @{ state = 'failed'; reason = 'rolled-back'; serial = 27 }; "
+            "d = @{ state = 'ok'; reason = $null; serial = 29 }; e = @{ state = 'failed'; reason = 'check-error'; serial = 0 } }; "
+            "ConvertTo-Json -Compress @(foreach ($e in (Get-AppCheckEvents $last $hosts)) { \"$($e.id) $($e.type) $($e.message)\" })")
+    assert run(body, shell) == [
+        "4610 Error APP-CHECK-FAILED host=a reason=tree-mismatch serial=29",
+        "4611 Information APP-CHECK-OK host=b serial=29",
+        "4610 Error APP-CHECK-FAILED host=c reason=rolled-back serial=27",
+        "4610 Error APP-CHECK-FAILED host=e reason=check-error serial=0"]
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_a_host_whose_check_throws_is_failed_and_the_run_still_records(shell, tmp_path):
+    """u64-security 34167.1: no silent gap. A check that throws is check-error for that host; the others are checked,
+    written_at advances, and each change is handed to the event log."""
+    root = tmp_path / "host"
+    (root / "broken").mkdir(parents=True)
+    (root / "fine").mkdir()
+    here = tmp_path / "engine-update"
+    here.mkdir()
+    body = (f"$Here = '{here}'; $AppCheckFile = Join-Path $Here 'app-check.json'; $script:logged = @(); "
+            "function Write-AppCheckEvent($entry) { $script:logged += $entry.message }; "
+            "function Test-HostApp($homeDir, $hi, $work) { if ($homeDir -like '*broken') { throw 'odd' }; "
+            "@{ state = 'ok'; reason = $null; serial = 29 } }; "
+            f"$h = Invoke-AppCheck '{root}' 5000; $f = Get-Content -LiteralPath $AppCheckFile -Raw | ConvertFrom-Json; "
+            "ConvertTo-Json -Compress @($h.broken.state, $h.broken.reason, $h.fine.state, $f.written_at, @($script:logged))")
+    assert run(body, shell) == ["failed", "check-error", "ok", 5000,
+                                ["APP-CHECK-FAILED host=broken reason=check-error serial=0"]]
+
+
+def test_the_check_is_never_silenced():
+    """u64-security 34167: a failure of the whole check still writes a fixed event-log line; a host's own failure is
+    recorded as check-error and logged."""
+    main = TEXT[TEXT.index("if ($MyInvocation.InvocationName -eq '.') { return }"):]
+    step = main[main.index("# --- 1b."):main.index("# --- 2.")]
+    handler = step[step.index("} catch {"):]
+    assert "Write-AppCheckEvent" in handler and "APP-CHECK-FAILED host=* reason=check-error" in handler
+    fn = _function(TEXT, "Invoke-AppCheck")
+    assert "reason = 'check-error'" in fn and "Write-AppCheckEvent" in fn
