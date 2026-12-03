@@ -50,10 +50,12 @@ the operator password and confirm.
   clocks go back, a window in the repeated hour runs once, the first time.
   Either way it lasts its full 30 minutes.
 - The control is greyed out, with the reason, when the bus cannot change
-  zone safely: usually "a rollback could not read the new zone", which means
-  the bus has not yet installed an update by itself since its install, or the
-  version it would go back to is older than 0.2.79. It clears after the next
-  update. **Go back to Brisbane time** is always allowed.
+  zone safely: usually "Available after the next bus update". The bus only
+  trusts its own record of what it could go back to, and only an update
+  installed by this version or later writes it. So straight after updating to
+  this version, it needs one more update (by hand or in the nightly window)
+  before you can choose another zone. **Go back to Brisbane time** is always
+  allowed.
 - Each change, and each refused one, is written to the maintenance log
   (`journalctl -u strugglebus-maintenance`).
 

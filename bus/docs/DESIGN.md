@@ -2783,8 +2783,9 @@ the one it replaced, each read from the root-owned `current` links before and
 after the switch. The record counts only while the links still name exactly the
 application and updater it records, and is removed when an installation starts
 or an activation fails. No version reported by the application or a request
-counts. So a bus installed by hand has no record and refuses a change until its
-first update by the supervisor. The capabilities probe reports
+counts. So a bus installed by hand, or one that reached this release from an older
+one (whose supervisor writes no record), has none and refuses a change until it
+has been updated by a supervisor at this release or later. The capabilities probe reports
 `accepts_timezone: true` exactly when this check passes and the system zone
 database is present; every other V1 frame is unchanged. Going back to Brisbane
 is always accepted, because every release reads it.

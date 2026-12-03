@@ -2039,9 +2039,10 @@ and in UTC before asking for the password. The supervisor accepts a zone other
 than Brisbane only when `/usr/share/zoneinfo` is present and its own
 `/var/lib/strugglebus-maintenance/rollback.json` shows that the application and
 the updater a rollback would return to are both 0.2.79 or later. That record is
-written by the supervisor's own updates, so a bus deployed this way refuses a
-change, with the reason on the page, until its first update through the
-supervisor. Going back to Brisbane is always allowed. Changes and refusals are
+written by the supervisor's own updates, and only by a supervisor at this
+release or later. So a bus deployed this way, or one that reached this release
+from an older one, refuses a change, with the reason on the page, until it has
+been updated once more by a supervisor at this release or later. Going back to Brisbane is always allowed. Changes and refusals are
 logged by `strugglebus-maintenance` as `maintenance-timezone-changed ...` and
 `maintenance-timezone-refused reason=...`.
 
