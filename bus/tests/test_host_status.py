@@ -296,9 +296,15 @@ def test_a_status_without_limits_is_accepted_as_before() -> None:
     assert host_status.refusal(snapshot(), HOST) is None
 
 
-def test_chosen_takes_exactly_three_words_and_the_shared_case_uses_each() -> None:
-    assert host_status.SOURCES == ("table", "config", "migrated")
-    assert set(LIMITS["chosen"].values()) == set(host_status.SOURCES)
+def test_chosen_takes_exactly_four_words_and_the_shared_case_uses_the_first_three() -> None:
+    assert host_status.SOURCES == ("table", "config", "migrated", "app")
+    assert set(LIMITS["chosen"].values()) == set(host_status.SOURCES) - {"app"}
+
+
+def test_a_limit_set_from_the_app_is_accepted() -> None:
+    # B-88: set-limits. The shared contract gains "app" when the host sends it; the bus is first.
+    assert limits_refusal(**{**LIMITS, "chosen": {**LIMITS["chosen"], "max_workers": "app"}}) is None
+    assert limits_refusal(**{**LIMITS, "chosen": {**LIMITS["chosen"], "max_workers": "owner"}}) == "bad-value:limits.chosen.max_workers"
 
 
 def test_empty_limits_are_accepted() -> None:

@@ -3193,7 +3193,8 @@ stored status, so it stops appearing as a host.
   `60-96gb`, `96gb-up`. `chosen` says where each of `max_workers`,
   `worker_commit_gb`, `min_free_ram_gb` and `guard_free_gb` came from: `table`,
   the host's table for the machine's size; `config`, the owner's own setting; or
-  `migrated`, a table value the owner accepted from the App. An unknown key in `limits` or `chosen` is refused. Only an
+  `migrated`, a table value the owner accepted from the App; or `app`, a value the
+  owner set from the App with a signed `set-limits` command. An unknown key in `limits` or `chosen` is refused. Only an
   operator gets `limits`, on the read with the grant; a device without it
   never does, and the history sample leaves it out.
 - **`problem_detail`** (optional): text of up to 256 characters, beside

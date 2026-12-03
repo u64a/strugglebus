@@ -94,8 +94,9 @@ PROFILES = ("under-12gb", "12-24gb", "24-60gb", "60-96gb", "96gb-up")
 #: The limits a host says where it took from.
 CHOSEN = ("max_workers", "worker_commit_gb", "min_free_ram_gb", "guard_free_gb")
 #: Where: `table`, the host's table for the machine's size; `config`, the owner's own setting;
-#: `migrated`, a table value the owner accepted from the App.
-SOURCES = ("table", "config", "migrated")
+#: `migrated`, a table value the owner accepted from the App; `app`, a value the owner set from the
+#: App with a signed `set-limits` command (B-88; the host sends it once that verb exists).
+SOURCES = ("table", "config", "migrated", "app")
 #: How the host's Copilot is signed in: `device`, its own device sign-in (which wins when both
 #: are there); `token`, the GitHub token sealed to the host; `none`, neither.
 COPILOT_AUTH = ("device", "token", "none")
