@@ -278,7 +278,9 @@ def test_a_start_outside_the_window_with_no_interrupted_marker_does_nothing(shel
     r = subprocess.run([shell, "-NoProfile", "-NonInteractive", "-File", str(script)], capture_output=True, text=True,
                        timeout=120)
     assert r.returncode == 0, r.stderr
-    assert list(here.iterdir()) == []  # wrote nothing
+    # No update, no marker, no result: only the about-hourly check of each host's code (B-104 part 2, P1), which
+    # changes nothing and closes no admission.
+    assert [f.name for f in here.iterdir()] == ["app-check.json"]
 
 
 @pytest.mark.parametrize("shell", SHELLS)
@@ -722,3 +724,151 @@ def test_every_read_from_a_hosts_home_goes_through_the_checked_reader():
         assert "Read-HomeFile" in fn, name
         for raw in ("ReadAllBytes", "ReadAllText", "Get-Content"):
             assert raw not in fn, (name, raw)
+
+
+
+# --- B-104 part 2, P1: the SYSTEM check of each dedicated host's code (report only) -------------------------------
+
+def test_the_app_check_mirrors_the_hosts_own_rules():
+    """The same files, the same allowed extras, the same tree hash as the host's start check and the bootstrap."""
+    from workerhost import selfcheck, update
+    assert f"$AppRootFiles = @({', '.join(repr(n) for n in update.ROOT_FILES)})" in TEXT
+    other = re.search(r"\$AppRootOther = @\(([^)]*)\)", TEXT).group(1)
+    assert {x.strip().strip("'") for x in other.split(",")} == set(selfcheck.ROOT_OTHER)
+    boot = (ROOT / "tools" / "bootstrap.ps1").read_text(encoding="ascii")
+    body = lambda text: _function(text, "Get-TreeSha256").split("\n", 3)[3]   # noqa: E731 - past the comment lines
+    assert body(TEXT) == body(boot)
+
+
+def _release_home(tmp_path, files=None, serial=5, key=None, flags=0x05):
+    """A dedicated host's home as a release leaves it, signed by a security key made in software."""
+    from sksigner import SkKey
+    from workerhost import update
+    files = files or {"wh.py": b"print('wh')\n", "README.md": b"# r\n", "config.template.toml": b"x = 1\n",
+                      "workerhost/__init__.py": b"", "workerhost/host.py": b"HOST = 1\n"}
+    home = tmp_path / "host" / "sbworker"
+    update.write_files(files, home / "app")
+    (home / "app" / "wh.cmd").write_text("@echo off\n", encoding="ascii")
+    (home / "app" / "workerhost" / "__pycache__").mkdir()
+    rel = (f'serial = {serial}\nversion = "2026.12.04"\ncommit = "{"a" * 40}"\n'
+           f'tree_sha256 = "{update.tree_sha256(files)}"\n').encode()
+    k = key or SkKey(b"release-a")
+    (home / "app" / "RELEASE.toml").write_bytes(rel)
+    (home / "app" / "RELEASE.toml.sig").write_bytes(k.sign(rel, "strugglebus-release", flags))
+    signers = tmp_path / "allowed_signers"
+    signers.write_text(SkKey(b"release-a").signer_line("release", "strugglebus-release") + "\n", encoding="ascii")
+    return home, signers
+
+
+def _check(shell, tmp_path, signers, home, highest=0):
+    keygen = next((k for k in (r"C:\Windows\System32\OpenSSH\ssh-keygen.exe",) if Path(k).is_file()), None)
+    if keygen is None:
+        pytest.skip("no Windows OpenSSH ssh-keygen")
+    work = tmp_path / "work"
+    work.mkdir(exist_ok=True)
+    body = (f"$Keygen = '{keygen}'; $PinnedSigners = '{signers}'; "
+            f"$r = Test-HostApp '{home}' {highest} '{work}'; ConvertTo-Json -Compress @($r.state, $r.reason, $r.serial)")
+    return run(body, shell)
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_the_app_check_passes_a_host_exactly_as_released(shell, tmp_path):
+    home, signers = _release_home(tmp_path)
+    assert _check(shell, tmp_path, signers, home) == ["ok", None, 5]
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_the_app_check_fails_every_change_a_worker_could_make(shell, tmp_path):
+    def fresh(name):
+        d = tmp_path / name
+        d.mkdir()
+        return _release_home(d)
+
+    out = {}
+    home, signers = fresh("byte")
+    (home / "app" / "workerhost" / "host.py").write_bytes(b"HOST = 2\n")
+    out["byte"] = _check(shell, tmp_path, signers, home)
+    home, signers = fresh("planted")
+    (home / "app" / "json.py").write_bytes(b"import os\n")
+    out["planted"] = _check(shell, tmp_path, signers, home)
+    home, signers = fresh("pyd")
+    (home / "app" / "workerhost" / "busclient.pyd").write_bytes(b"MZ")
+    out["pyd"] = _check(shell, tmp_path, signers, home)
+    home, signers = fresh("rollback")
+    out["rollback"] = _check(shell, tmp_path, signers, home, highest=6)
+    home, signers = fresh("gone")
+    (home / "app" / "RELEASE.toml").unlink()
+    out["gone"] = _check(shell, tmp_path, signers, home)
+    assert out == {"byte": ["failed", "tree-mismatch", 5], "planted": ["failed", "tree-mismatch", 5],
+                   "pyd": ["failed", "tree-mismatch", 5], "rollback": ["failed", "rolled-back", 5],
+                   "gone": ["failed", "release-missing", 0]}
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+@pytest.mark.parametrize("flags", [0x01, 0x04, 0x00])
+def test_the_app_check_takes_only_a_release_signed_with_touch_and_pin(shell, tmp_path, flags):
+    home, signers = _release_home(tmp_path, flags=flags)
+    assert _check(shell, tmp_path, signers, home) == ["failed", "signature-invalid", 0]
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_the_app_check_refuses_a_key_it_does_not_pin_and_follows_no_junction(shell, tmp_path):
+    from sksigner import SkKey
+    a = tmp_path / "a"
+    a.mkdir()
+    home, signers = _release_home(a, key=SkKey(b"stranger"))
+    assert _check(shell, tmp_path, signers, home) == ["failed", "signature-invalid", 0]
+    b = tmp_path / "b"
+    b.mkdir()
+    home, signers = _release_home(b)
+    elsewhere = tmp_path / "elsewhere"
+    (home / "app" / "workerhost").rename(elsewhere)
+    r = subprocess.run(["cmd", "/d", "/c", "mklink", "/J", str(home / "app" / "workerhost"), str(elsewhere)],
+                       capture_output=True, text=True)
+    if r.returncode:
+        pytest.skip("can't make a junction here")
+    assert _check(shell, tmp_path, signers, home) == ["failed", "reparse-point", 5]
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_a_dev_install_is_none_until_a_signed_release_was_seen(shell, tmp_path):
+    home, signers = _release_home(tmp_path)
+    for f in ("RELEASE.toml", "RELEASE.toml.sig"):
+        (home / "app" / f).unlink()
+    assert _check(shell, tmp_path, signers, home) == ["none", None, 0]
+    assert _check(shell, tmp_path, signers, home, highest=5) == ["failed", "release-missing", 0]
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_the_app_check_records_the_highest_serial_and_runs_about_hourly(shell, tmp_path):
+    """A host verified at serial 5, then put back to an older SIGNED release (4): rolled-back, and the highest stays 5."""
+    keygen = r"C:\Windows\System32\OpenSSH\ssh-keygen.exe"
+    if not Path(keygen).is_file():
+        pytest.skip("no Windows OpenSSH ssh-keygen")
+    home, signers = _release_home(tmp_path, serial=5)
+    here = tmp_path / "engine-update"
+    here.mkdir()
+    older = tmp_path / "older"
+    older.mkdir()
+    old_home, _ = _release_home(older, serial=4)
+    swap = (f"Copy-Item -LiteralPath '{old_home / 'app' / 'RELEASE.toml'}' -Destination '{home / 'app' / 'RELEASE.toml'}' -Force; "
+            f"Copy-Item -LiteralPath '{old_home / 'app' / 'RELEASE.toml.sig'}' -Destination '{home / 'app' / 'RELEASE.toml.sig'}' -Force; ")
+    body = (f"$Keygen = '{keygen}'; $PinnedSigners = '{signers}'; $Here = '{here}'; "
+            f"$AppCheckFile = Join-Path $Here 'app-check.json'; $root = '{home.parent}'; "
+            "$a = Invoke-AppCheck $root 1000000; $b = Invoke-AppCheck $root 1001000; " + swap +
+            "$c = Invoke-AppCheck $root 1004000; $f = Get-Content -LiteralPath $AppCheckFile -Raw | ConvertFrom-Json; "
+            "ConvertTo-Json -Compress @($a.sbworker.state, ($null -eq $b), $c.sbworker.state, $c.sbworker.reason, "
+            "$f.hosts.sbworker.highest, $f.written_at, @(Get-ChildItem -LiteralPath $Here -Directory).Count)")
+    assert run(body, shell) == ["ok", True, "failed", "rolled-back", 5, 1004000, 0]   # its work folder is gone
+
+
+def test_the_app_check_runs_every_time_reads_only_through_the_checked_reader_and_never_closes_admission():
+    for name in ("Get-AppTree", "Test-HostApp"):
+        fn = _function(TEXT, name)
+        for raw in ("ReadAllBytes", "ReadAllText", "Get-Content"):
+            assert raw not in fn, (name, raw)
+    assert "Read-HomeFile" in _function(TEXT, "Get-AppTree") and "Read-HomeFile" in _function(TEXT, "Test-HostApp")
+    main = TEXT[TEXT.index("if ($MyInvocation.InvocationName -eq '.') { return }"):]
+    step = main[main.index("# --- 1b."):main.index("# --- 2.")]
+    assert "Invoke-AppCheck" in step and "Set-Marker" not in step and "exit" not in step and "try {" in step
+    assert main.index("# --- 1.") < main.index("# --- 1b.") < main.index("if (-not $inWindow -and -not $toolsDue) { exit 0 }")
