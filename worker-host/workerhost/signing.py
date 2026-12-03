@@ -164,50 +164,25 @@ def verify(data: bytes, sig: bytes, namespace: str, allowed_signers: Path, ssh_k
     return Verified(False, "bad-signature")
 
 
-# A security key's signature carries the authenticator's flags, and they are inside what it signs:
-# 0x01 the user touched it, 0x04 the user was verified (the PIN). ssh-keygen -Y verify requires the touch but has no
-# way to require the PIN: OpenSSH's allowed_signers takes no verify-required option ("unknown key option", Windows'
-# OpenSSH 10.0, tested 27 Nov 2026). So the host checks the flags itself, after ssh-keygen has verified the
-# signature (which is what makes the flags genuine). Every release and fleet signature made so far carries 0x05.
-SK_TOUCH, SK_PIN = 0x01, 0x04
-
-
-def sk_flags(sig: bytes) -> int | None:
-    """The flags byte of a security-key SSHSIG signature, None for any other key type. Raises ValueError on a
-    signature it can't take apart."""
-    lines = sig.decode("ascii").strip().splitlines()
-    blob = base64.b64decode("".join(line for line in lines if not line.startswith("-----")), validate=True)
-
-    def field(buf: bytes, i: int) -> tuple[bytes, int]:
-        if i + 4 > len(buf):
-            raise ValueError("short")
-        n = int.from_bytes(buf[i:i + 4], "big")
-        if i + 4 + n > len(buf):
-            raise ValueError("short")
-        return buf[i + 4:i + 4 + n], i + 4 + n
-
-    if blob[:6] != b"SSHSIG":
-        raise ValueError("not SSHSIG")
-    i = 10  # magic and version
-    for _ in range(4):  # public key, namespace, reserved, hash algorithm
-        _, i = field(blob, i)
-    inner, _ = field(blob, i)
-    sig_type, j = field(inner, 0)
-    if not sig_type.startswith(b"sk-"):
-        return None
-    _, j = field(inner, j)  # the signature itself
-    if j >= len(inner):
-        raise ValueError("no flags")
-    return inner[j]
+# A security key's flags (0x01 touch, 0x04 PIN) are checked here, not by ssh-keygen: `ssh-keygen -Y verify` accepts
+# a security key's signature whatever its flags, even 0x00 (twb-dev 33889). The rule lives in selfcheck.py, which
+# must stay standard-library only (u64-security 33891). Every release and fleet signature made so far carries 0x05.
+SK_TOUCH, SK_PIN = selfcheck.SK_TOUCH, selfcheck.SK_PIN
+sk_flags = selfcheck.sk_flags
 
 
 def touch_and_pin(sig: bytes) -> bool:
-    """True unless a security key signed without both the touch and the PIN."""
+    """A security key's signature needs both the touch and the PIN (selfcheck.touch_and_pin). KNOWN GAP, for now: a
+    plain key's signature (no flags at all) still passes HERE, because the shared contract vectors (contracts/fleet,
+    contracts/host-commands) are signed by a plain test key that the bus and the App test against too. It goes once
+    those are re-signed by a security key (sbworkerhost-project 33892). selfcheck, the bootstrap and the tools updater
+    already refuse it, and every key pinned on today's hosts is a security key (checked 3 Dec)."""
     try:
-        flags = sk_flags(sig)
+        if selfcheck.sk_flags(sig) is None:
+            return True
     except (ValueError, UnicodeDecodeError):
         return False
-    return flags is None or flags & (SK_TOUCH | SK_PIN) == SK_TOUCH | SK_PIN
+    return selfcheck.touch_and_pin(sig)
 
 
 def _verify_as(ssh_keygen: str, allowed_signers: Path, principal: str, namespace: str, sig_file: Path,
