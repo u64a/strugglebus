@@ -656,3 +656,69 @@ def test_every_file_that_can_run_code_is_publisher_checked():
     fn = _function(TEXT, "Install-GalleryTool")
     assert "-Include ($CodeFileTypes | ForEach-Object { '*.' + $_ })" in fn
     assert "$CodeFileTypes = @('psd1', 'psm1', 'ps1', 'dll', 'ps1xml', 'cdxml', 'exe')" in TEXT
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_the_publisher_is_compared_exactly_after_nfc(shell):
+    """u64-security 33599: ordinal on NFC. Pester's signer has a non-ASCII letter. A decomposed pin still matches (NFC
+    joins the accent); a pin with an ignorable character, which a culture-aware compare would let through, doesn't."""
+    subject = "CN=Jakub Jare$([char]0x0161), O=Jakub Jare$([char]0x0161), L=Praha, C=CZ"
+    body = (f"$s = \"{subject}\"; $nfc = \"Jakub Jare$([char]0x0161)\"; $nfd = \"Jakub Jares$([char]0x030C)\"; "
+            "$soft = \"Jakub$([char]0x00AD) Jare$([char]0x0161)\"; $zw = \"Jakub Jare$([char]0x0161)$([char]0x200B)\"; "
+            "ConvertTo-Json @((Get-PublisherProblem 'Valid' $s $nfc), (Get-PublisherProblem 'Valid' $s $nfd), "
+            "(Get-PublisherProblem 'Valid' $s $soft), (Get-PublisherProblem 'Valid' $s $zw), "
+            "(Get-PublisherProblem 'Valid' $s 'Jakub Jares'), (Get-PublisherProblem 'Valid' $s ''))")
+    assert run(body, shell) == [None, None, "publisher-mismatch", "publisher-mismatch", "publisher-mismatch",
+                                "publisher-mismatch"]
+
+
+
+def _junction(link: Path, target: Path) -> bool:
+    """A directory junction (no administrator needed), or False where it can't be made."""
+    r = subprocess.run(["cmd", "/d", "/c", "mklink", "/J", str(link), str(target)], capture_output=True, text=True)
+    return r.returncode == 0
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_a_file_in_a_hosts_home_is_read_only_when_plain_and_small(shell, tmp_path):
+    """u64-security 33617: SYSTEM reads files the host's account can write. A junction anywhere from the home down, a
+    file over the cap, or more bytes than the cap: refused ($null). Otherwise exactly its bytes."""
+    home = tmp_path / "home"
+    (home / "state" / "tools").mkdir(parents=True)
+    (home / "state" / "tools" / "tools.toml").write_bytes(b"serial = 3\n")
+    (home / "state" / "big").write_bytes(b"x" * 101)
+    (home / "state" / "edge").write_bytes(b"y" * 100)
+    (home / "state" / "empty").write_bytes(b"")
+    elsewhere = tmp_path / "elsewhere"
+    (elsewhere / "tools").mkdir(parents=True)
+    (elsewhere / "tools" / "tools.toml").write_bytes(b"serial = 9\n")
+    home2 = tmp_path / "home2"
+    home2.mkdir()
+    if not _junction(home2 / "state", elsewhere):
+        pytest.skip("can't make a junction here")
+    linked_home = tmp_path / "linked-home"
+    assert _junction(linked_home, home)
+
+    def read(h, rel, cap):
+        return (f"$(if ($null -eq ($b = Read-HomeFile '{h}' '{rel}' {cap})) {{ 'refused' }} "
+                f"else {{ [Text.Encoding]::ASCII.GetString($b) + '|' + $b.GetType().Name }})")
+
+    body = "ConvertTo-Json @(" + ", ".join([
+        read(home, r"state\tools\tools.toml", 100),
+        read(home, r"state\edge", 100),
+        read(home, r"state\big", 100),
+        read(home, r"state\empty", 100),
+        read(home, r"state\missing", 100),
+        read(home2, r"state\tools\tools.toml", 100),         # the state folder is a junction elsewhere
+        read(linked_home, r"state\tools\tools.toml", 100),   # the home itself is a junction
+    ]) + ")"
+    assert run(body, shell) == ["serial = 3\n|Byte[]", "y" * 100 + "|Byte[]", "refused", "|Byte[]", "refused",
+                                "refused", "refused"]
+
+
+def test_every_read_from_a_hosts_home_goes_through_the_checked_reader():
+    for name in ("Get-BusyHosts", "Get-VerifiedToolsList", "Test-ToolsDue"):
+        fn = _function(TEXT, name)
+        assert "Read-HomeFile" in fn, name
+        for raw in ("ReadAllBytes", "ReadAllText", "Get-Content"):
+            assert raw not in fn, (name, raw)

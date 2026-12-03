@@ -219,13 +219,14 @@ def test_the_whole_fetch_against_this_repositorys_signed_release(tmp_path):
     git = shutil.which("git")
     body = (f"function Say([string]$t) {{ }}; $Keygen = '{KEYGEN}'; $GitTestAllow = @('-c', 'protocol.file.allow=always'); "
             f"try {{ $r = Get-VerifiedRelease '{git}' '{tmp_path}' '{top.as_posix()}' '{folder}'; "
-            "ConvertTo-Json @(\"serial $($r.release.serial)\") } catch { ConvertTo-Json @($_.Exception.Message) }")
+            "ConvertTo-Json @(\"serial $($r.release.serial)\", (Test-SameBytes (Join-Path $r.stage 'setup\\Update-Engines.ps1') "
+            "([byte[]]$r.installer['setup/Update-Engines.ps1']))) } catch { ConvertTo-Json @($_.Exception.Message) }")
     out = run(body, PWSH or SHELLS[0])
     if b"installer_sha256" not in main_toml:
         assert "no installer_sha256" in out[0] and not (tmp_path / "stage").exists()
         return
     rel = update.parse_release(main_toml)
-    assert out == [f"serial {rel.serial}"], out
+    assert out == [f"serial {rel.serial}", True], out   # the updater's script staged as the signed bytes (33599)
     staged = sorted(p.relative_to(tmp_path / "stage").as_posix() for p in (tmp_path / "stage").rglob("*") if p.is_file())
     assert "wh.py" in staged and "install.ps1" in staged and any(p.startswith("setup/") for p in staged)
     assert all(update.wanted(p) or load_make_release().INSTALLER_RE.fullmatch(p) for p in staged)
@@ -615,3 +616,140 @@ def test_each_hosts_offboarding_record_is_its_own_file(shell):
 def test_still_ascii_and_lf_only():
     raw = SCRIPT.read_bytes()
     assert max(raw) < 128 and b"\r" not in raw
+
+
+# --- -EngineUpdater (B-106; sbworkerhost-project 33596, u64-security 33595.1) ------------------------------------
+
+
+
+def _blob(kind: str, fill: int) -> str:
+    """A well-formed public key blob of this type, built at run time: a literal one reads as a secret to the
+    repository's scan (bus-dev 33632)."""
+    t = kind.encode("ascii")
+    body = len(t).to_bytes(4, "big") + t + (32).to_bytes(4, "big") + bytes([fill]) * 32
+    if kind.startswith("sk-"):
+        body += (4).to_bytes(4, "big") + b"ssh:"
+    return base64.b64encode(body).decode("ascii")
+
+
+SK_A = _blob("sk-ssh-ed25519@openssh.com", 1)
+ED_B = _blob("ssh-ed25519", 2)
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_a_data_file_signer_may_carry_the_tools_namespace(shell):
+    """The App puts strugglebus-tools in the data file's signer lines (bus-dev 33598), so a new host pins it."""
+    ok = ["strugglebus-fleet,strugglebus-host-command,strugglebus-tools", "strugglebus-tools",
+          "strugglebus-tools,strugglebus-fleet", "strugglebus-fleet,strugglebus-host-command"]
+    bad = ["strugglebus-release", "strugglebus-fleet,strugglebus-release", "strugglebus-tool", "strugglebus-tools,",
+           "a,b,c,d", "strugglebus-fleet,strugglebus-host-command,strugglebus-tools,strugglebus-fleet"]
+    lines = [f'owner namespaces="{n}" ssh-ed25519 {ED_B} key-a' for n in ok + bad]
+    body = "ConvertTo-Json @(" + ", ".join(f"('{ln}' -match $Patterns.signer)" for ln in lines) + ")"
+    assert run(body, shell) == [True] * len(ok) + [False] * len(bad)
+
+
+PINNED = (f'owner namespaces="strugglebus-fleet,strugglebus-host-command" sk-ssh-ed25519@openssh.com {SK_A} key-a\n'
+          f'coord namespaces="strugglebus-host-command" ssh-ed25519 {ED_B} c\n'
+          f'done namespaces="strugglebus-fleet,strugglebus-tools" sk-ssh-ed25519@openssh.com {SK_A}\n'
+          f'release namespaces="strugglebus-release" sk-ssh-ed25519@openssh.com {SK_A}\n'
+          f'chris namespaces="strugglebus-fleet,strugglebus-release" sk-ssh-ed25519@openssh.com {SK_A} yk\n'
+          '# a comment namespaces="strugglebus-fleet" x y\n'
+          '\n')
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+@pytest.mark.parametrize("nl", ["\n", "\r\n"])
+def test_the_tools_namespace_goes_only_to_keys_that_sign_the_fleet(shell, nl, tmp_path):
+    src = tmp_path / "allowed_signers"
+    src.write_bytes(PINNED.replace("\n", nl).encode("ascii"))
+    out = run(f"$r = Add-ToolsNamespace ([IO.File]::ReadAllText('{src}')); ConvertTo-Json @($r.text, @($r.added).Count)",
+              shell)
+    want = PINNED.replace('owner namespaces="strugglebus-fleet,strugglebus-host-command"',
+                          'owner namespaces="strugglebus-fleet,strugglebus-host-command,strugglebus-tools"')
+    want = want.replace('chris namespaces="strugglebus-fleet,strugglebus-release"',
+                        'chris namespaces="strugglebus-fleet,strugglebus-release,strugglebus-tools"')
+    assert out == [want.replace("\n", nl), 2]   # the same keys, the same order, the endings kept; nothing else changed
+    again = run(f"$r = Add-ToolsNamespace ([IO.File]::ReadAllText('{src}')); "
+                f"$s = Add-ToolsNamespace $r.text; ConvertTo-Json @(($s.text -ceq $r.text), @($s.added).Count)", shell)
+    assert again == [True, 0]   # a second run changes nothing
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_the_updater_then_finds_the_site_keys_for_the_tool_list(shell, tmp_path):
+    """The re-pinned file, read by Update-Engines.ps1's own Get-SignersFor: exactly the keys that sign the fleet."""
+    src = tmp_path / "allowed_signers"
+    src.write_bytes(PINNED.encode("ascii"))
+    fixed = run(f"ConvertTo-Json @((Add-ToolsNamespace ([IO.File]::ReadAllText('{src}'))).text)", shell)[0]
+    src.write_bytes(fixed.encode("ascii"))
+    driver = (f"$ErrorActionPreference = 'Stop'\n. '{ROOT / 'setup' / 'Update-Engines.ps1'}'\n"
+              f"ConvertTo-Json @(Get-SignersFor ([IO.File]::ReadAllText('{src}')) 'strugglebus-tools' | ForEach-Object {{ $_ }})")
+    r = subprocess.run([shell, "-NoProfile", "-NonInteractive", "-Command", driver], capture_output=True, text=True,
+                       timeout=120, stdin=subprocess.DEVNULL, env=clean_env(shell))
+    assert r.returncode == 0, r.stderr
+    assert sorted(json.loads(r.stdout)) == ["chris", "done", "owner"]
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_the_updater_settings_gain_the_home_and_keep_the_rest(shell):
+    home = r"C:\Users\devtest\AppData\Local\strugglebus-worker-host"
+    body = (f"$a = Get-UpdaterSettingsText '' '{home}'; "
+            f"$b = Get-UpdaterSettingsText '{{\"tools_dry_run\": false, \"host_homes\": [\"D:\\\\h\"]}}' '{home}'; "
+            f"$c = Get-UpdaterSettingsText $b '{home}'; "
+            "ConvertTo-Json @($a, $b, $c)")
+    a, b, c = (json.loads(x) for x in run(body, shell))
+    assert a == {"host_homes": [home]}   # never tools_dry_run: dry runs until an administrator says otherwise
+    assert b == {"tools_dry_run": False, "host_homes": ["D:\\h", home]}
+    assert c == b                        # once only
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_an_owner_host_home_is_a_full_path_to_a_hosts_folder(shell, tmp_path):
+    good = tmp_path / "strugglebus-worker-host"
+    good.mkdir()
+    (good / "config.toml").write_text("", encoding="ascii")
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    cases = [str(good), str(empty), "strugglebus-worker-host", rf"{tmp_path}\x\..\strugglebus-worker-host",
+             rf"{tmp_path}\.\strugglebus-worker-host", r"\\server\share\h", ""]
+    body = "ConvertTo-Json @(" + ", ".join(f"(Test-OwnerHostHome '{c}')" for c in cases) + ")"
+    assert run(body, shell) == [True, False, False, False, False, False, False]
+
+
+def _function(text: str, name: str) -> str:
+    start = text.index(f"function {name}(")
+    end = text.find("\nfunction ", start + 1)
+    return text[start:end if end > 0 else len(text)]
+
+
+def test_the_engine_updater_mode_touches_only_the_updater_and_the_tools_key():
+    text = SCRIPT.read_text(encoding="ascii")
+    fn = _function(text, "Invoke-EngineUpdaterMode")
+    for never in ("New-HostAccount", "Invoke-Enrol", "Invoke-SignIn", "Invoke-Install", "Write-PinnedFiles",
+                  "Start-Host", "Set-HostLogonRights", "Grant-BatchLogon", "Install-Prereqs", "Protect-SbRoot",
+                  "tools_dry_run =", "Remove-Item"):
+        assert never not in fn, never
+    # every check and the operator's Enter come before the first change
+    first_change = min(fn.index(s) for s in ("Install-EngineUpdateTask", "Write-PinnedSignersText", "WriteAllText"))
+    for before in ("Test-UserWritable", "Test-OwnerHostHome", "Get-VerifiedRelease", "Get-SignerFingerprint",
+                   "Read-Host"):
+        assert fn.index(before) < first_change, before
+    assert "Remove-WorkFolder $work" in fn.split("finally")[-1]
+    # the script is the signed release's bytes in the stage before the Enter, and again once copied (33599); the task
+    # is shown first: program, arguments, account
+    assert fn.index("Test-SameBytes $staged $signed") < fn.index("Read-Host")
+    assert fn.index("Install-EngineUpdateTask") < fn.index("Test-SameBytes $installed $signed")
+    for shown in ("S-1-5-18", "program:", "arguments:", "sha256 $digest"):
+        assert fn.index(shown) < fn.index("Read-Host"), shown
+    # the mode needs no data file and is taken before one is read
+    main = text[text.index("if ($MyInvocation.InvocationName -eq '.') { return }"):]
+    assert main.index("Invoke-EngineUpdaterMode") < main.index("ReadAllBytes((Resolve-Path -LiteralPath $DataFile)")
+    assert main.index("Test-Elevated") < main.index("Invoke-EngineUpdaterMode")
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_same_bytes_means_exactly_the_same(shell, tmp_path):
+    f = tmp_path / "f"
+    f.write_bytes(b"abc\r\n")
+    body = (f"ConvertTo-Json @((Test-SameBytes '{f}' ([byte[]](97, 98, 99, 13, 10))), "
+            f"(Test-SameBytes '{f}' ([byte[]](97, 98, 99, 10))), (Test-SameBytes '{tmp_path / 'none'}' ([byte[]](97))))")
+    assert run(body, shell) == [True, False, False]
