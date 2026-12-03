@@ -367,6 +367,15 @@ def active_application_version(config: RuntimeConfig) -> str:
         raise MaintenanceError("installation_failed") from None
 
 
+def _is_direct_updater(target: Path, resolved: Path, release_root: Path, config: RuntimeConfig) -> bool:
+    return (
+        target.is_absolute()
+        and target.parent == release_root
+        and release_root == config.updater_release_root
+        and resolved == target
+    )
+
+
 def active_updater_version(config: RuntimeConfig) -> str:
     """The updater release root's own link names, read like the application's."""
     try:
@@ -381,10 +390,7 @@ def active_updater_version(config: RuntimeConfig) -> str:
         raise MaintenanceError("installation_failed") from None
     if (
         not _is_stable_root_link(before, after)
-        or not target.is_absolute()
-        or target.parent != release_root
-        or release_root != config.updater_release_root
-        or resolved != target
+        or not _is_direct_updater(target, resolved, release_root, config)
         or not _are_protected_directories(metadata)
     ):
         raise MaintenanceError("installation_failed")
