@@ -1,16 +1,16 @@
-serial = 28
+serial = 29
 
 # release.toml: the worker-host code hosts install, signed by a pinned key (release.toml.sig, namespace
 # strugglebus-release). Made by tools/make-release.py; signed and merged with tools/sign-config.ps1 -Pr <n>.
 # Hosts announce it at check_at (01:00) and apply it in their maintenance window (03:00): docs/design.md 10a.
 
-version = "2026.12.03"
-commit = "9f6eb9accf767c206a99edc700c0a1294036af69"
-tree_sha256 = "6a5a267c789e66d74f0da369ac0fb798f8a83c379c7c457823c1ce92b098d361"
+version = "2026.12.04"
+commit = "48e6645adb44e12633c8edba8cacfd1af99f057e"
+tree_sha256 = "9b1a8a7a5a22ef91635678a22a75202dcb2280ccb72ed48770b883bd3d3ead9e"
 needs_install = false
-notes = "Workers get their own vault snapshot per task. The host carries the signed tool list and its machine's updater installs from it (dry run until switched on). Isolated Python without changing the task. Safer release numbering."
-installer_sha256 = "c751230b167917313e9169fb6abd8b08bf456fc9601e508dad5bd92dc99a1786"
-bootstrap_sha256 = "f560b219a6fffbf70115f4cdd34e47fba87171ac0cabdf3abe096cdcb9b97f65"
+notes = "Existing hosts get the machine's tool updater with one checked admin command. Release and command signatures must come from a security key with touch and PIN. Safer reads of host folders by the machine's updater."
+installer_sha256 = "87d1161246c3c3033a6fff925291fe2d603c51e7938b8a547f2164761050dbd2"
+bootstrap_sha256 = "596f3956b05a19e9be97a518a634d41a7adb033e2510bc8f2a1043339679f512"
 authenticode_thumbprints = ["3FF059FA28ED74ACB229CBA2E670CEA565015238"]
 
 [moved_to]
