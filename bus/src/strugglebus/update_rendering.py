@@ -226,9 +226,9 @@ def _timezone_refusal(zone: MaintenanceCapabilities | None) -> str | None:
         )
     if not zone.accepts_timezone:
         return (
-            "A rollback could not read the new zone. If an update failed, the bus would go "
-            "back to a version older than 0.2.79, or it cannot show which version that is. "
-            "This clears after the bus installs its next update by itself."
+            "Available after the next bus update. A rollback could not read the new zone yet: "
+            "if an update failed, the bus would go back to a version older than 0.2.79, or it "
+            "cannot show which version that is."
         )
     return None
 
