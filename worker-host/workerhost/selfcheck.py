@@ -128,7 +128,8 @@ def env_overridden(env=None) -> list[str]:
 PRINCIPAL_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._@-]{0,63}")  # signing.PRINCIPAL_RE
 SIG_HEADER = b"-----BEGIN SSH SIGNATURE-----"
 MAX_BYTES = 16 * 1024
-REASONS = ("tree-mismatch", "signature-invalid", "release-missing", "not-isolated", "env-override", "user-site")
+REASONS = ("tree-mismatch", "signature-invalid", "release-missing", "not-isolated", "env-override", "user-site",
+           "signer-not-sk")
 
 
 # --- STOPGAP: isolated mode without changing the scheduled task (u64-security 32911.2, bus-dev 32908) ---------------
@@ -356,6 +357,37 @@ def installed_files(app: Path) -> tuple[dict[str, bytes], list[str]]:
     return files, extra
 
 
+# The namespaces whose signatures the host or its machine trust for something that runs or decides (a release, the
+# fleet, a host command, the tool list). Every key pinned for one of them must be a security key (u64-security 33902).
+TRUSTED_NAMESPACES = ("strugglebus-release", "strugglebus-fleet", "strugglebus-host-command", "strugglebus-tools")
+
+
+def plain_signers(signers: Path) -> list[str]:
+    """Pure but for the read: `principal (key type)` for each pinned line that may sign in a TRUSTED_NAMESPACE with a key
+    that isn't a security key. A line without namespaces="..." may sign in every namespace, so it counts too. No key
+    material is returned. Empty when the file can't be read (the signature check then fails on its own)."""
+    out: list[str] = []
+    try:
+        lines = signers.read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeDecodeError):
+        return out
+    for line in lines:
+        tokens = line.split()
+        if len(tokens) < 3 or tokens[0].startswith("#"):
+            continue
+        found = re.search(r'(?:^|,)namespaces="([^"]*)"', tokens[1])
+        if found:
+            if not set(found.group(1).split(",")) & set(TRUSTED_NAMESPACES):
+                continue
+            kind = tokens[2]
+        else:
+            # no options, or options without namespaces: the key type follows them
+            kind = tokens[1] if not ("=" in tokens[1] or "," in tokens[1]) else tokens[2]
+        if not kind.startswith("sk-"):
+            out.append(f"{tokens[0]} ({kind})")
+    return out
+
+
 def principals(signers: Path) -> list[str]:
     """The principals in the pinned list that may sign releases (signing.principals_for, for this one namespace)."""
     out: list[str] = []
@@ -481,6 +513,9 @@ def check(app: Path, signers: Path, keygen: str | None, workdir: Path, isolated:
     app = Path(app)
     if installed_serial(app) == 0 and not (app / KEPT).exists():
         return Result("none", detail="a dev install: no signed release to check against")
+    plain = plain_signers(signers)
+    if plain:  # the trust root itself: a key that could sign without touch or PIN (u64-security 33902)
+        return Result("failed", "signer-not-sk", "pinned without a security key: " + ", ".join(plain[:5]))
     try:
         data, sig = (app / KEPT).read_bytes(), (app / KEPT_SIG).read_bytes()
     except OSError:

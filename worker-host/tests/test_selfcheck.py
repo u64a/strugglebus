@@ -646,3 +646,36 @@ def test_a_re_run_that_cannot_be_isolated_leaves_the_host_running(monkeypatch, h
     monkeypatch.setattr(selfcheck, "RESULT", selfcheck.Result("failed", "not-isolated"))
     host.self_check_at_start()
     assert "self-check-reexec-failed" in log_of(host) and "reason=not-isolated" in log_of(host)
+
+
+
+SK_LINE = SkKey(b"a").signer_line("x", "x").split(" ", 2)[2]   # "sk-ssh-ed25519@openssh.com <blob>"
+PLAIN = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGtleQ"
+
+
+@pytest.mark.parametrize("lines, want", [
+    ([f'release namespaces="strugglebus-release" {SK_LINE}'], []),
+    ([f'chris namespaces="strugglebus-fleet,strugglebus-host-command,strugglebus-tools" {SK_LINE} yk'], []),
+    ([f'old namespaces="strugglebus-release" {PLAIN}'], ["old (ssh-ed25519)"]),
+    ([f'app namespaces="strugglebus-host-command" {PLAIN} c'], ["app (ssh-ed25519)"]),
+    ([f'tools namespaces="strugglebus-baseline,strugglebus-tools" {PLAIN}'], ["tools (ssh-ed25519)"]),
+    ([f"any {PLAIN}"], ["any (ssh-ed25519)"]),                         # no namespaces: valid for every one
+    ([f'opt valid-after="20260101" {PLAIN}'], ["opt (ssh-ed25519)"]),  # options, but no namespaces
+    ([f'base namespaces="strugglebus-baseline" {PLAIN}'], []),         # trusted for nothing that runs or decides
+    (["# a comment ssh-rsa AAAA", "", f'release namespaces="strugglebus-release" {SK_LINE}'], []),
+])
+def test_a_plain_key_pinned_for_anything_trusted_is_named(tmp_path, lines, want):
+    f = tmp_path / "allowed_signers"
+    f.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    assert selfcheck.plain_signers(f) == want
+
+
+def test_a_plain_key_in_the_pinned_list_fails_the_check_first(tmp_path):
+    """u64-security 33902: until signing.verify refuses plain keys itself, one can never be pinned silently."""
+    app, signers, _, _ = install(tmp_path)
+    assert check(app, signers, tmp_path) == selfcheck.Result("ok")
+    with open(signers, "a", encoding="utf-8") as f:
+        f.write(f'app namespaces="strugglebus-host-command" {PLAIN} c\n')
+    r = check(app, signers, tmp_path)
+    assert (r.state, r.reason) == ("failed", "signer-not-sk") and "app (ssh-ed25519)" in r.detail
+    assert "signer-not-sk" in selfcheck.REASONS
