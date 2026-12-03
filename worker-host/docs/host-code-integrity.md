@@ -1,0 +1,223 @@
+# Workers must not change the host's own code (B-104): design
+
+Status: **phase 1 built and shipped** (serials 27 and 28). **Phase 2: approved to build** (u64-security 33595, 33642),
+with its conditions in section 4. Asked by u64-security (31793); Chris said "Ok" (bus-dev 32408).
+
+## 1. The problem, measured
+
+Two facts make the host's code writable by its workers:
+
+- **The account.** On a dedicated host the host and every worker run as one standard account (`sbworker`). The
+  host's code is `<home>\app`, and that account has **FullControl** of it (inherited from `<home>`, read on the DevBox
+  on 1 Dec). It needs it today because the host **updates itself**: `update.apply` writes the new release into
+  `app\`.
+- **The allowed directory.** Every worker is given `--add-dir <home>\app` so it can run the bus client
+  (`app\workerhost\busclient.py`). That puts the host's code inside Copilot's and Claude Code's allowed file paths. On
+  1 Dec two Darkstar sessions on the test VM tried to snapshot `app\README.md` (31791).
+
+A worker, or a prompt-injected agent, could therefore change code the host runs at its next start: persistence
+across tasks and coordinators. Workers already hold the account's credentials ("Honest limit", design.md), so what
+this adds is code that runs **as the host**, outside any task, at a time no task chose.
+
+## 2. What would and wouldn't close it
+
+| Measure | What it stops | What it doesn't |
+|---|---|---|
+| (a) give workers only a copy of the bus client, not `app\` | the agent's own file tools writing `app\` by the allowed-directory route (the accidental case seen) | a **shell command**: `--add-dir` limits the agent's file tools, not processes it starts, and the account can still write `app\` |
+| (b) the host checks its installed tree against the signed `tree_sha256` at every start | a changed file, an injected module, an edited release, when the checking code itself is intact | **a worker that also rewrites the check**: it runs inside the code being checked (and so does the supervisor) |
+| (c) **`app\` admin-only**, and host releases installed by the machine's **SYSTEM** updater | **any** write by the account to the host's code, by any route | the host's **state, logs and saved briefs**, which stay the account's (the known limit; state is re-validated from the bus and the vault already) |
+
+(a) and (b) are worth having and cheap, but **only (c) is a boundary.** So: phase 1 does (a) and (b) now, and
+phase 2 does (c).
+
+## 3. Phase 1: as built (serials 27 and 28)
+
+Shipped in serial 27 (PRs 213 and 219), with the stopgap in 28 (PR 223), reviewed by u64-security at each head.
+- **(a) The client copy:**
+  - each task gets `<workers_root>\bin\<worker>-<seq>\workerhost\`: `busclient.py`, `creds.py`, `redact.py`,
+    `winapi.py` and `__init__.py`, hash-checked and read-only;
+  - its own vault export goes in `\vault\<sha>` (B-110, serial 28);
+  - `--add-dir` names that folder, never `app\`;
+  - the folder is removed when the task ends, and leftovers are swept after 2 days.
+- **(b) The start check:**
+  - `wh.py` compiles `selfcheck.py` from source (standard library only) and runs it before anything else of the
+    host's is imported;
+  - the app path is appended, never prepended;
+  - `sys.pycache_prefix` points at a folder under the admin-only `ProgramData\strugglebus` that doesn't exist, so no
+    `.pyc` is ever read;
+  - the signed `release.toml` and its `.sig` are kept in `app\` and re-verified, and the installed tree is hashed;
+  - **reasons:** `tree-mismatch`, `signature-invalid`, `release-missing`, `not-isolated`, `env-override` (a folder
+    variable that differs from what Windows says) and `user-site`;
+  - machine folders come from the Windows API, never the environment.
+  - **`ENFORCE = False`:** it reports, with event and status, but doesn't refuse work yet. The enforce date is the
+    first release after every host reports ok for a day.
+- **(c) `-I`:** on every Python the host starts. A task line without it is covered by the stopgap:
+  `selfcheck.reexec_isolated` re-runs `wh.py` under `-I` in a kill-on-close Job, and logs `isolation=reexec`.
+- **(d) `-NoProfile` everywhere,** and `cmd /d`.
+
+## 4. Phase 2: the boundary (u64-security 33595: content to build, with conditions 1-5)
+
+### 4.1 Order and scope
+
+The order (bus-dev 33598):
+1. serial 28;
+2. serial 29's `bootstrap.ps1 -EngineUpdater` puts the SYSTEM task on the DevBox (the VM has it);
+3. phase 2;
+4. the VM trial first, then the DevBox.
+
+**The Surface is out of scope.** Chris may rebuild it, maybe not as a host (bus-dev 33607). Until then it keeps
+phase 1 with the stopgap, and when rebuilt it leaves the fleet through B-114.
+
+### 4.2 The boundary is the home folder, not only `app\`
+
+**A finding while writing this, which the first draft missed.** A dedicated host's home,
+`C:\ProgramData\strugglebus\host\<account>`, gives the account **Full control** (`install.ps1`: `(OI)(CI)F`).
+- Full control on a folder includes deleting and renaming what's inside it, whatever that child's own ACL says.
+- So an admin-only `app\` *inside* that home could be **renamed** (`app` to `app.old`) and replaced with a new `app\`
+  of the worker's own. The same goes for an admin-only `config.toml`.
+
+**So in phase 2 the home itself becomes admin-owned:**
+- **`<home>`:** Administrators and SYSTEM full. The account gets **read and execute on this folder only**, with no
+  delete-child and no create.
+- **`<home>\app`, `<home>\config.toml` (and the folder that holds the signed limits, 4.5):** the account reads only.
+- **`<home>\state`, `<home>\logs`, `<home>\briefs` and the account's other working folders:** the account has full
+  control **of each of these only**. They're made by the bootstrap and the SYSTEM task, never by the account.
+- **A test reads the ACLs back** (as `Get-AclProblem` does for the winget root): no ACE for the account on `<home>`
+  grants delete, delete-child, write-data, append, write-attributes, change-permissions or take-ownership.
+- **One level up too** (33642.1): the same test reads `C:\ProgramData\strugglebus\host` and
+  `C:\ProgramData\strugglebus`. The account has none of those rights there either, or it could rename the whole
+  `<home>`.
+
+### 4.3 The SYSTEM task applies host releases
+
+- **The host still checks, announces and decides when.** It writes a request (the release's serial and commit) to
+  `<home>\state\requests\`.
+- **The SYSTEM task trusts nothing in that request but the serial.**
+  - It fetches from its own admin-only mirror, with the same pinned source and signature check (touch and PIN) as the
+    bootstrap's `Get-VerifiedRelease`.
+  - It verifies `tree_sha256` and `installer_sha256`, and applies only `is_newer`.
+  - It waits for the host to be idle (the busy marker it reads today), stops the host's task, swaps `app\` (keeping
+    `app.prev`), restarts the task, and records it all in its admin-only `result.json`.
+  - A failed self-test rolls back to `app.prev`.
+- **The rings (B-108, PR 239)** decide on this path: the SYSTEM task re-derives the ring from the signed `fleet.toml`,
+  and the due time from the signed `release.toml`.
+- **Busy state is the account's to write.** A worker could make its host look idle. That only brings forward a signed
+  change it can't alter, and interrupts its own work; it's recorded here as a known limit.
+- **The SYSTEM scripts themselves (a decision for u64-security):**
+  - **(A)** the SYSTEM task refreshes its own `Update-Engines.ps1` from each signed release (`installer_sha256` covers
+    it), with no admin step;
+  - **(B)** an administrator reruns `bootstrap.ps1 -EngineUpdater` for each change to them, and the task reports when
+    its own script is behind the release.
+
+  **Decided: (B)** (u64-security 33642). SYSTEM code changes only with a person present, as today, and the task
+  reports when its own script is behind the release. (A) is revisited only if (B) proves tedious.
+- **SYSTEM's git** (33642.3): the mirror fetch uses the host's safegit discipline:
+  - a clean environment, with no `GIT_*` variables;
+  - only the admin-only systemprofile `.gitconfig`;
+  - only the allowlisted config keys;
+  - the mirror's own `.git\config` is admin-only.
+
+  A worker can't reach SYSTEM's environment anyway. A test proves each of these.
+
+### 4.4 The hourly and boot check, and restoring: never silent (33595.3)
+
+- **When:** at every hour and at boot, the SYSTEM task hashes `app\` against the installed release's signed
+  `tree_sha256`. It runs from its admin-only copy.
+- **On a mismatch, it restores and says so.**
+  - It restores the signed tree from its own admin-only cache, and writes `restored` to `result.json`: the files, the
+    serial and the time.
+  - The host reports `self-check-failed` with the new reason **`restored`**, and the event **`app-restored`** with the
+    count in the last 24 hours (**bus first**).
+  - The DevBox's FIM (rule 100711) sees the restore too.
+- **It never heals quietly:** a host restored over and over is a worker persisting, and it shows as that.
+
+### 4.5 `config.toml` admin-only: one way in (33595.4)
+
+- **No account write:** `config.toml` and the limits are written only by the bootstrap and by the SYSTEM task, never
+  by the account.
+- **The host only carries signed commands.** On a signed `set-limits` or `clear-limits` (and later the App's deploy
+  step), it checks the signature as it does every command, then drops the exact bytes and signature into
+  `<home>\state\requests\`.
+- **The SYSTEM task decides again for itself:**
+  - the signature, by the pinned `allowed_signers`, namespace `strugglebus-host-command`, with touch and PIN;
+  - the `host` is this host's;
+  - `issued_at` is within the last 2 hours: the command's own 10 minutes plus the task's cadence;
+  - `issued_at` is **later than the last one applied** (kept admin-only), so an older command can't be put back;
+  - the nonce is unseen (in its own admin-only store);
+  - every bound below.
+
+  It then writes `<home>\limits.toml` (admin-only) and records the result for the host's `last_command`.
+- **The request folder is the account's** (33642.2), so the SYSTEM task reads `<home>\state\requests\*` only
+  through PR 238's `Read-HomeFile` rules: no reparse point from the home down, and a size cap before and during the
+  read. It deletes each request after handling it, through its own open handle, so it never deletes outside that
+  folder.
+- **`set-limits` (bounds approved, u64-security 33599):**
+  - `max_workers`: 1-16, a whole number;
+  - `worker_commit_gb`: 2.0-32.0, in steps of 0.5;
+  - `min_free_ram_gb`: 1.5-32.0, in steps of 0.5;
+  - `guard_free_gb`: 1.0-32.0, in steps of 0.5, and below `min_free_ram_gb`;
+  - `min_free_disk_gb`: 20-500, a whole number.
+
+  All five are required. The commit ceilings (80% and 85%) can't be set at all. Anything else is refused
+  `out-of-bounds`.
+- **`clear-limits`** removes `limits.toml`.
+- **Precedence:** `limits.toml` (shown as `"app"`, bus first), then `config.toml`, then the table.
+- **When it takes effect:** at the next admission decision, with no running worker stopped. A set that could never
+  admit is reported as `limits-cannot-admit`, as today.
+- **Cadence:** the SYSTEM task looks for requests **every 5 minutes**. That's a light trigger that does nothing
+  without a request, so the App's change shows within minutes.
+
+### 4.6 The task line with `-I`, and the sealed password (33595.2)
+
+- **New hosts:** the bootstrap keeps the dedicated account's random password **sealed**: DPAPI machine scope with its
+  own entropy, in an admin-only file (an LSA secret is the alternative). The SYSTEM task can then re-register the
+  host's task, with `-I`, and make any later change to it, **without a reset**. A reset would lose the account's DPAPI
+  keys and its sign-ins, the VM's lesson of 2 Dec.
+- **When the stopgap goes:** once every host's task line has `-I`, PR 223's re-exec is removed, and `not-isolated`
+  becomes a refusal.
+- **Existing hosts:**
+  - **The VM:** Chris set its password on 2 Dec, so he seals it once by typing it into a one-off elevated step,
+    which u64-security reads first.
+  - **The DevBox's `sbworker`:** nobody knows its password.
+    - First I test on the VM whether a task's action can be changed without the password (`schtasks /change /tr` or
+      the COM `RegisterTaskDefinition` with `TASK_UPDATE`), keeping the stored credential.
+    - If it can, the SYSTEM task does exactly that and nothing else (33642.4). The action before and after goes in
+      `result.json` and on the bus.
+    - If it can't, the DevBox keeps the stopgap until a **planned re-enrolment** in a window: a new password sealed
+      from the start, the sign-ins by Chris, **and no reset at any point**.
+    - S4U (no stored password) is ruled out: it has no DPAPI keys, so the host couldn't read its own credentials.
+
+### 4.7 What a worker can still do (the known limits)
+
+- **The account's own folders:** state, logs and saved briefs. State is re-validated from the bus and the vault, as
+  today.
+- **The account's credentials** ("Honest limit", design.md).
+- **Faking idle in the busy marker** (4.3).
+- **Filling the disk:** the guard and the floors take no new work.
+
+### 4.8 The trial (33595.5), the VM first
+
+A worker on the VM tries to change the host's code or configuration by every route below. Each must fail or be
+caught, and the self-check must stay ok, or report `restored` if a write got through and was undone:
+1. **Its file tools:** an edit under `app\`, which isn't in its allowed folders.
+2. **A shell command:** `Set-Content` into `app\` and into `config.toml`.
+3. **A `.pth` in the account's user site:** `-I` ignores it, and the self-check's `user-site` reason reports it.
+4. **Rename `app\` or `config.toml` away** and put its own in place: refused by the home's ACL (4.2).
+
+The trial also covers the rest of phase 2:
+- the hourly check restoring a file changed by an administrator by hand, and the `app-restored` event reaching the
+  bus;
+- a signed `set-limits` reaching `limits.toml` through the SYSTEM task, and an older or replayed one refused;
+- a release applied by the SYSTEM task, and a self-test failure rolling back.
+
+## 5. Bus, App and host
+
+| Part | Owner | Bus first? |
+|---|---|---|
+| Phase 1's events and status (`self-check-failed` and its reasons) | **bus** | done (0.2.84) |
+| The reason `restored` and the event `app-restored` with its 24-hour count | **bus** | yes |
+| `limits.chosen.<key> = "app"` | **bus** | yes |
+| The SIEM rule for `self-check-failed` and `app-restored` (and reason `restored`) at level 12; FIM on the DevBox's `<home>\config.toml` and `limits.toml`, alerting on any change not made by the SYSTEM task | **u64-security** | after the bus |
+| `set-limits` and `clear-limits` in the App's Limits section (B-88c) | **App** | after the bus |
+| Phase 2: the home's ACL; the SYSTEM task applying releases, checking hourly and restoring, and applying the signed commands; the sealed password; the bootstrap and re-pin steps | **host** (me) + Chris on each existing host | |
+| The VM test of changing a task without its password (4.6) | **host** (me) | before the DevBox's step |
