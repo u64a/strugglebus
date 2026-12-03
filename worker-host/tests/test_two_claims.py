@@ -61,6 +61,7 @@ def host(tmp_path, shared_bus, monkeypatch):
         return launcher.WorkerRun(worker, task_id, FakeProc(4000 + len(launched)), FakeJob(), log, temp)
 
     monkeypatch.setattr(launcher, "prepare_clone", prepare_clone)
+    monkeypatch.setattr(launcher, "set_commit_identity", lambda *a, **k: None)  # a stub clone has no .git
     monkeypatch.setattr(launcher, "launch", launch)
     monkeypatch.setattr(launcher, "build", lambda *a, **k: ["copilot"])
     cfg = Config(host_name="alpha", agent_prefix="host-alpha", poll_seconds=10, settle_seconds=20,

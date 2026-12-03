@@ -432,3 +432,23 @@ def test_no_rollback_when_no_update_was_applied(tmp_path):
                                     clock=lambda: 0.0, app_dir=installed_app(tmp_path))
     for _ in range(5):
         assert sup.rollback_if_needed() is False
+
+
+# --- wh.cmd gets -I at update (u64-security 33274): install.ps1 wrote it once, before serial 27 ---------------------
+
+def test_an_update_puts_dash_i_into_an_old_wh_cmd_and_keeps_everything_else(tmp_path):
+    old = ('@echo off\r\n"C:\\Program Files\\Python313\\python.exe" "C:\\h\\app\\wh.py" --home "C:\\h" %*\r\n'
+           'exit /b %ERRORLEVEL%\r\n')
+    (tmp_path / "wh.cmd").write_bytes(old.encode("ascii"))
+    assert update.isolate_wh_cmd(tmp_path)
+    assert (tmp_path / "wh.cmd").read_bytes().decode("ascii") == old.replace('python.exe" "', 'python.exe" -I "')
+    assert not update.isolate_wh_cmd(tmp_path)                     # already isolated: left as it is
+    assert not update.isolate_wh_cmd(tmp_path / "missing")         # no wh.cmd: nothing to do
+
+
+def test_apply_files_isolates_wh_cmd(tmp_path):
+    app = tmp_path / "app"
+    app.mkdir()
+    (app / "wh.cmd").write_bytes(b'@echo off\r\n"C:\\Python313\\python.exe" "C:\\h\\app\\wh.py" %*\r\n')
+    update.apply_files(FILES, app, tmp_path / "prev", update.Release(1, "2026.12.04", "a" * 40, "0" * 64))
+    assert b'python.exe" -I "' in (app / "wh.cmd").read_bytes()

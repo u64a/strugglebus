@@ -37,6 +37,7 @@ if IS_WINDOWS:
     kernel32.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
     kernel32.LocalFree.argtypes = [wintypes.HLOCAL]
     ntdll.NtResumeProcess.argtypes = [wintypes.HANDLE]
+    kernel32.GetComputerNameExW.argtypes = [ctypes.c_int, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)]
 
 INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
 STILL_ACTIVE = 259
@@ -56,6 +57,27 @@ CRYPTPROTECT_UI_FORBIDDEN = 0x1
 def _require_windows() -> None:
     if not IS_WINDOWS:
         raise NotImplementedError("Windows only")
+
+
+# --- this PC's name ----------------------------------------------------------------------------
+
+ComputerNameNetBIOS = 0
+
+
+def computer_name() -> str:
+    """This PC's name (NetBIOS, what COMPUTERNAME normally holds) from Windows itself. The environment's COMPUTERNAME
+    is the caller's to set, and the bus records this name on every identity the host onboards, where the App matches a
+    re-enrolled machine to its retired host by it (B-114; sbworkerhost-project 33596). "" off Windows or on failure."""
+    if not IS_WINDOWS:
+        return ""
+    size = wintypes.DWORD(0)
+    kernel32.GetComputerNameExW(ComputerNameNetBIOS, None, ctypes.byref(size))   # fails, giving the size needed
+    if not 0 < size.value <= 256:
+        return ""
+    buf = ctypes.create_unicode_buffer(size.value + 1)
+    if not kernel32.GetComputerNameExW(ComputerNameNetBIOS, buf, ctypes.byref(size)):
+        return ""
+    return buf.value
 
 
 # --- DPAPI (current user) -----------------------------------------------------------------------

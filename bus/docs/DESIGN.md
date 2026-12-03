@@ -2157,6 +2157,16 @@ The correct responses are opposite — reconnect shortly versus stop and wait fo
 a human — and a single ambiguous terminal event would invite agents to retry
 around a safety control.
 
+`agent_access_unavailable` is the one other stream control event a client
+should reconnect after. It means the bus could not check access just then,
+not that access was refused: the stream's periodic re-check tries three times
+(waiting 0.5 s, then 2 s) on a storage error such as a busy database, logs a
+warning for each failed attempt, and sends the event only when all three fail.
+A client reconnects with backoff from its last message. The other control
+events (`agent_access_frozen`, `credential_inactive`,
+`roe_acknowledgement_required`, `satellite_site_revoked`) are final and are
+never retried.
+
 ### The failure was also hard to read
 
 The maintenance task runs under `no_log: true`, so the actual error was hidden
@@ -2749,12 +2759,54 @@ root-owned Unix socket after normal operator authentication; agent, admin bearer
 message and board paths have no maintenance authority.
 
 Automatic updates default to enabled at 01:00 `Australia/Brisbane`. The owner may
-change the hour/minute or pause/resume automatic attempts in the portal. The
-window is fixed at 30 minutes. Exactly one automatic attempt is admitted per
-local calendar window; failure waits until the next daily window unless the
-owner manually starts an update. Pausing automatic updates never disables manual
-updates. Every portal mutation requires the current operator password, CSRF,
-Origin, bounded-form and final active-session checks.
+change the hour/minute, the time zone or pause/resume automatic attempts in the
+portal. The window is fixed at 30 minutes. Exactly one automatic attempt is
+admitted per local calendar window; failure waits until the next daily window
+unless the owner manually starts an update. Pausing automatic updates never
+disables manual updates. Every portal mutation requires the current operator
+password, CSRF, Origin, bounded-form and final active-session checks.
+
+The window's time zone is an IANA key, never a path: it must be a name in the
+system zone database (`/usr/share/zoneinfo`, root-owned; the supervisor resets
+its search path to that one directory, so a `tzdata` package in the bus's own
+environment is never used), at most 64 characters, with no leading `/`, `..`,
+backslash or NUL. The page and the supervisor each check it, and it is resolved
+with `ZoneInfo(key)` only, never `TZ` or the machine's local zone. A bus keeps
+Brisbane until its operator changes it; nothing migrates a zone.
+
+Bus 0.2.79 taught every part to read a stored zone. The supervisor accepts a
+zone other than Brisbane only when it can show, from its own root-owned record,
+that both things a rollback could return to are 0.2.79 or later. It writes
+`rollback.json` (mode 0600) beside its state when it activates an updater: the
+application it installed and the one it replaced, the updater it activated and
+the one it replaced, each read from the root-owned `current` links before and
+after the switch. The record counts only while the links still name exactly the
+application and updater it records, and is removed when an installation starts
+or an activation fails. No version reported by the application or a request
+counts. So a bus installed by hand, or one that reached this release from an older
+one (whose supervisor writes no record), has none and refuses a change until it
+has been updated by a supervisor at this release or later. The capabilities probe reports
+`accepts_timezone: true` exactly when this check passes and the system zone
+database is present; every other V1 frame is unchanged. Going back to Brisbane
+is always accepted, because every release reads it.
+
+A change never starts an update by itself. When the change puts "now" inside
+the new zone's window, or the new zone's next window would fall on the same
+local day, in either zone, as the last automatic attempt, that window is marked
+used. Separately, no automatic attempt starts within 20 hours of the last
+automatic attempt's UTC instant. A window's wall time is resolved to a UTC
+instant before any comparison and lasts 30 minutes of elapsed time. A wall time
+in the spring-forward gap opens at the first valid instant after it (02:30 on
+4 October 2026 in `Australia/Sydney` opens at 03:00 AEDT, 16:00 UTC, and runs
+until 16:30 UTC); a wall time in the autumn fold opens at its first occurrence
+only (02:30 on 5 April 2026 opens at 15:30 UTC, AEDT, until 16:00 UTC; the
+repeated 02:30 AEST is not a second window).
+
+The supervisor writes one journal line for each change and refusal:
+`maintenance-timezone-changed old=<key> new=<key> operator=<name> source=<ip>`,
+and `maintenance-timezone-refused reason=<code>` with `bad-key`,
+`rollback-unreadable`, `password` or `csrf`. The page reports its own password
+and CSRF refusals to the supervisor so that it writes their line.
 
 Before any outage, the supervisor attempts one idempotent fixed-format message to
 `#announce` five minutes in advance; a failed notice is logged and does not block
@@ -3032,19 +3084,23 @@ id.
 
 ### The site document store
 
-A site's fleet document is opaque signed bytes. The bus stores and returns the
+A site's signed documents are opaque bytes. There are two: `fleet`, and
+`tools`, the hash-pinned tools each host's updater installs
+(`worker-host/docs/host-tools.md`). Both are handled the same way, under their
+own name and serial; any other name is refused. The bus stores and returns the
 bytes and their detached signature, and refuses a serial that does not rise. It
 never verifies or interprets a document: hosts do, against keys an
 administrator pinned on each host. A compromised bus can withhold a document;
-it cannot forge one.
+it cannot forge one. Only the fleet is read by the bus itself (the fleet offer
+and the bulk retire's protections), and those read `fleet` by name alone.
 
-- `POST /api/mobile/site-documents/fleet`: an operator device with its write
+- `POST /api/mobile/site-documents/{fleet,tools}`: an operator device with its write
   grant publishes. The body is base64 of exactly the signed bytes, so nothing
   can reformat them, with the armored SSH signature beside it. The limits are
   64 KB for the document and 4096 characters for the signature.
-- `GET /api/site-documents/fleet`: any proved agent reads, which is how a
+- `GET /api/site-documents/{fleet,tools}`: any proved agent reads, which is how a
   worker host fetches it with its own agent credential.
-- `GET /api/mobile/site-documents/fleet`: an operator device reads the same.
+- `GET /api/mobile/site-documents/{fleet,tools}`: an operator device reads the same.
 
 Publishing is allowed while agent access is frozen. Removing a coordinator from
 the fleet is something an operator may need to do during the very incident the
@@ -3137,7 +3193,8 @@ stored status, so it stops appearing as a host.
   `60-96gb`, `96gb-up`. `chosen` says where each of `max_workers`,
   `worker_commit_gb`, `min_free_ram_gb` and `guard_free_gb` came from: `table`,
   the host's table for the machine's size; `config`, the owner's own setting; or
-  `migrated`, a table value the owner accepted from the App. An unknown key in `limits` or `chosen` is refused. Only an
+  `migrated`, a table value the owner accepted from the App; or `app`, a value the
+  owner set from the App with a signed `set-limits` command. An unknown key in `limits` or `chosen` is refused. Only an
   operator gets `limits`, on the read with the grant; a device without it
   never does, and the history sample leaves it out.
 - **`problem_detail`** (optional): text of up to 256 characters, beside
@@ -3161,6 +3218,16 @@ stored status, so it stops appearing as a host.
   Any other key in a row is still refused. They go to an operator only: they
   are taken out of every row for any other device, and the history sample
   carries no rows at all.
+- **`tools`** (optional): what the host's updater installed from the site's
+  signed `tools` document, as `{"serial", "installed", "failed"}`, all three
+  required. `serial` is the list it applied, an integer from 0 (none yet) to
+  2^53 − 1. `installed` is up to 200 rows of exactly `kind` (`psgallery` or
+  `wheel`), `name` (1 to 100 letters, digits, `.`, `-`, `_`), `version` (1 to
+  64 letters, digits, `.`, `-`, `+`, `_`) and `sha256` (the first 16 lower-case
+  hex characters of the artifact's hash). `failed` is up to 200 rows of exactly
+  `name` and `reason` (lower-case words joined by hyphens, up to 64). Any other
+  key is refused. It goes to an operator only and is left out of the history
+  sample.
 
 Reporting works during an access freeze. A report gives a host no authority,
 and what the hosts are doing is something an operator wants to see then.
@@ -3172,7 +3239,7 @@ and what the hosts are doing is something an operator wants to see then.
   The account a host runs as, whether that account is its own, its warnings
   and its channel are left out, and so are the keys it trusts, anything
   about signing it in (`copilot_auth` included), its `limits`, its
-  `problem_detail`, and `task_id`, `worker` and `launched_at` from every row
+  `problem_detail`, its `tools`, and `task_id`, `worker` and `launched_at` from every row
   of `workers.running` (`ADMIN_ONLY_IN_EACH_ROW`). The history is samples,
   which never hold any of these.
 - `POST /api/mobile/admin/hosts/status`: the whole snapshot, with the device's
@@ -3250,6 +3317,22 @@ morning. `bus_events` keeps an event for thirty days.
   as for `command-refused`; `reason` is a short code saying who stopped it
   (the host sends `operator` or `coordinator`; the bus does not list them). No
   other field and no free text. Like every event field, any may be left out.
+- **`self-check-failed`** (level `error`) is a host whose check of its own
+  installed code against the signed release failed at start, before it took
+  any work, so it refuses work (`worker-host/docs/host-code-integrity.md` 3).
+  The security reviewer alerts on it. `reason` is the host's own short code
+  (`tree-mismatch`, `signature-invalid`, `release-missing` or
+  `not-isolated`, and from B-104 part 2 `restored`); the bus does not list
+  them, and checks it as any short code. No other field. Like every event
+  field, it may be left out. The matching status problem rides in the status's
+  existing `problem` object.
+- **`app-restored`** (level `error`) is a host whose SYSTEM task found its
+  installed code changed and put back the signed release's files
+  (`worker-host/docs/host-code-integrity.md` 4.4). `count` is a whole number:
+  how many times it has done so in the last 24 hours. It comes beside a
+  `self-check-failed` with the reason `restored`, so a restore is never silent,
+  and a host restored again and again shows as a worker persisting. No other
+  field.
 - **Limits:** thirty days, and a most each source may hold (host 5000, update
   2000, security 5000, bus 1000), with 500 per host inside the host source's
   share. One noisy host cannot push out another's events, and hosts together

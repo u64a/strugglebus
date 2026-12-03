@@ -469,7 +469,7 @@ interrupt work without saving it. Code: `workerhost/update.py`; also the host
 the namespace may sign):
 
 ```toml
-serial = 3                  # one more than main's, every time (sign-config.ps1 refuses anything else)
+serial = 3                  # one more than the highest ever on main (sign-config.ps1 refuses anything else)
 version = "2026.11.06"
 commit = "<40 hex>"         # the code hosts install: a commit on main
 tree_sha256 = "<64 hex>"    # sha256 over "<sha256 of file>  <path>" for each installed file at that commit

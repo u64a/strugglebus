@@ -396,3 +396,329 @@ def test_the_bootstrap_registers_one_fixed_action_from_the_admin_only_copy():
     assert "Test-UserWritable $dir" in install and "'S-1-5-18'" in install
     main = boot[boot.index("if ($MyInvocation.InvocationName -eq '.') { return }"):]
     assert main.index("Install-EngineUpdateTask") < main.index("Invoke-IsolationCheck")
+
+
+# --- B-106 stage 2: the tool list (docs/host-tools.md; u64-security 31891, 33207) ------------------------------------
+
+TOOLS_BLOCK = TEXT[TEXT.index("# --- B-106: the site's signed tool list"):TEXT.index("if ($MyInvocation.InvocationName -eq '.') { return }")]
+APP_TEXT = ("serial = 3\n\n"
+            "[[tool]]\nkind = \"psgallery\"\nname = \"Pester\"\nversion = \"5.7.1\"\nsha256 = \"" + "a" * 64 + "\"\n"
+            "publisher = \"Pester Team\"\nhosts = [\"surface\", \"desktop-5nevpi5\"]\n\n"
+            "[[tool]]\nkind = \"wheel\"\npython = \"3.12\"\nname = \"PyYAML\"\nversion = \"6.0.2\"\n"
+            "file = \"PyYAML-6.0.2-cp312-cp312-win_amd64.whl\"\nsha256 = \"" + "b" * 64 + "\"\n")
+
+
+def _ps_str(s: str) -> str:
+    """A PowerShell single-quoted string holding s exactly (newlines included)."""
+    return "'" + s.replace("'", "''") + "'"
+
+
+def test_the_signature_reading_is_the_bootstraps_own():
+    boot = BOOTSTRAP.read_text(encoding="ascii")
+    for name in ("Read-SshField", "Get-SkFlags"):
+        assert _function(TEXT, name) == _function(boot, name), name
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_the_updater_reads_what_the_app_composes(shell):
+    got = run(f"$l = Read-ToolsText {_ps_str(APP_TEXT)}; ConvertTo-Json -Depth 4 @($l.serial, "
+              "@($l.tools | ForEach-Object { $_['key'] }), $l.tools[0]['publisher'], @($l.tools[0]['hosts']), "
+              "$l.tools[1]['file'], (Test-ToolForHost $l.tools[0] 'surface'), (Test-ToolForHost $l.tools[0] 'u64-5213'), "
+              "(Test-ToolForHost $l.tools[1] 'u64-5213'))", shell)
+    assert got == [3, ["psgallery:pester", "wheel:pyyaml"], "Pester Team", ["surface", "desktop-5nevpi5"],
+                   "PyYAML-6.0.2-cp312-cp312-win_amd64.whl", True, False, True]
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_the_updater_refuses_anything_outside_the_forms(shell):
+    cases = {
+        "crlf": APP_TEXT.replace("\n", "\r\n"),
+        "python": APP_TEXT.replace('python = "3.12"', 'python = "3.13"'),
+        "file": APP_TEXT.replace('name = "PyYAML"', 'name = "other"'),
+        "url": APP_TEXT.replace('publisher = "Pester Team"', 'url = "https://evil.example/x"'),
+        "version": APP_TEXT.replace('version = "5.7.1"', 'version = "https://x"'),
+        "twice": APP_TEXT + "\n[[tool]]\nkind = \"psgallery\"\nname = \"PESTER\"\nversion = \"1.0.0\"\nsha256 = \"" + "c" * 64 + "\"\n",
+        "hosts": APP_TEXT.replace('hosts = ["surface", "desktop-5nevpi5"]', 'hosts = ["Surface"]'),
+        "serial": APP_TEXT.replace("serial = 3", "serial = 0"),
+        "kind": APP_TEXT.replace('kind = "wheel"', 'kind = "msi"'),
+    }
+    body = "; ".join(f"$r.{k} = $(try {{ [void](Read-ToolsText {_ps_str(v)}); 'read' }} catch {{ 'refused' }})" for k, v in cases.items())
+    got = run(f"$r = [ordered]@{{}}; {body}; ConvertTo-Json $r", shell)
+    assert set(got.values()) == {"refused"}, got
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_only_the_one_gallery_redirect_is_followed(shell):
+    got = run("ConvertTo-Json @((Get-GalleryUrl 'Pester' '5.7.1'), "
+              "(Test-GalleryRedirect 'https://cdn.powershellgallery.com/packages/pester.5.7.1.nupkg' 'Pester' '5.7.1'), "
+              "(Test-GalleryRedirect 'HTTPS://CDN.POWERSHELLGALLERY.COM/packages/PESTER.5.7.1.NUPKG' 'Pester' '5.7.1'), "
+              "(Test-GalleryRedirect 'https://evil.example/packages/pester.5.7.1.nupkg' 'Pester' '5.7.1'), "
+              "(Test-GalleryRedirect 'https://cdn.powershellgallery.com/packages/pester.5.7.2.nupkg' 'Pester' '5.7.1'), "
+              "(Test-GalleryRedirect 'http://cdn.powershellgallery.com/packages/pester.5.7.1.nupkg' 'Pester' '5.7.1'))", shell)
+    assert got == ["https://www.powershellgallery.com/api/v2/package/Pester/5.7.1", True, True, False, False, False]
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_a_wheel_comes_only_from_pypis_file_host_with_pypis_own_digest(shell):
+    good = "b" * 64
+    pypi = ('{"urls": [{"filename": "PyYAML-6.0.2.tar.gz", "packagetype": "sdist", "url": "https://files.pythonhosted.org/s", '
+            '"digests": {"sha256": "' + good + '"}}, {"filename": "PyYAML-6.0.2-cp312-cp312-win_amd64.whl", '
+            '"packagetype": "bdist_wheel", "url": "https://files.pythonhosted.org/w.whl", "digests": {"sha256": "' + good + '"}}]}')
+    elsewhere = pypi.replace("https://files.pythonhosted.org/w.whl", "https://evil.example/w.whl")
+    f = "PyYAML-6.0.2-cp312-cp312-win_amd64.whl"
+    got = run(f"$p = {_ps_str(pypi)} | ConvertFrom-Json; $e = {_ps_str(elsewhere)} | ConvertFrom-Json; ConvertTo-Json @("
+              f"(Select-WheelUrl $p '{f}' '{good}'), "
+              f"$(try {{ Select-WheelUrl $p '{f}' '{'c' * 64}' }} catch {{ $_.Exception.Message }}), "
+              f"$(try {{ Select-WheelUrl $e '{f}' '{good}' }} catch {{ $_.Exception.Message }}), "
+              f"$(try {{ Select-WheelUrl $p 'PyYAML-6.0.2.tar.gz' '{good}' }} catch {{ $_.Exception.Message }}), "
+              "(Get-PyPiJsonUrl 'Py_YAML' '6.0.2'))", shell)
+    assert got == ["https://files.pythonhosted.org/w.whl", "hash-mismatch", "source-refused", "source-refused",
+                   "https://pypi.org/pypi/py-yaml/6.0.2/json"]
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_only_a_wheel_for_this_pythons_312_and_platform(shell):
+    files = ["PyYAML-6.0.2-cp312-cp312-win_amd64.whl", "x-1.0-py3-none-any.whl", "x-1.0-cp312-abi3-win_amd64.whl",
+             "x-1.0-cp313-cp313-win_amd64.whl", "x-1.0-cp312-cp312-manylinux_2_17_x86_64.whl", "x-1.0-py2-none-any.whl"]
+    got = run("ConvertTo-Json @(" + ", ".join(f"[string](Test-WheelTags '{f}')" for f in files) + ")", shell)
+    assert got == ["", "", "", "source-refused", "source-refused", "source-refused"]
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_an_archive_entry_outside_its_folder_or_too_big_is_refused(shell):
+    entries = {
+        "ok": "@(@{ name = 'Pester/Pester.psd1'; length = 100; compressed = 50 })",
+        "dotdot": "@(@{ name = 'Pester/../../x.ps1'; length = 1; compressed = 1 })",
+        "absolute": "@(@{ name = '/Windows/x.dll'; length = 1; compressed = 1 })",
+        "drive": "@(@{ name = 'C:/x.dll'; length = 1; compressed = 1 })",
+        "bomb": "@(@{ name = 'a.bin'; length = 10000000; compressed = 1000 })",
+        "huge": "@(@{ name = 'a.bin'; length = 300MB; compressed = 299MB })",
+    }
+    got = run("ConvertTo-Json ([ordered]@{" + "; ".join(f"{k} = [string](Test-ZipEntries {v})" for k, v in entries.items())
+              + "})", shell)
+    assert got == {"ok": "", "dotdot": "unsafe-content", "absolute": "unsafe-content", "drive": "unsafe-content",
+                   "bomb": "unsafe-content", "huge": "unsafe-content"}
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_a_wheel_is_read_before_pip_and_refused_for_anything_that_runs_by_itself(shell):
+    di = "PyYAML-6.0.2.dist-info"
+    base = ["yaml/__init__.py", "_yaml/__init__.py", f"{di}/RECORD", f"{di}/top_level.txt", f"{di}/METADATA"]
+    cases = {
+        "ok": (base, "yaml\n_yaml\n", ""),
+        "pth": (base + ["evil.pth"], "yaml\n_yaml\n", ""),
+        "sitecustomize": (base + ["yaml/sitecustomize.py"], "yaml\n_yaml\n", ""),
+        "scripts": (base + ["PyYAML-6.0.2.data/scripts/run.exe"], "yaml\n_yaml\n", ""),
+        "console": (base, "yaml\n_yaml\n", "[console_scripts]\nyamlx = yaml:main\n"),
+        "outside": (base + ["requests/__init__.py"], "yaml\n_yaml\n", ""),
+        "empty_section": (base, "yaml\n_yaml\n", "[console_scripts]\n\n[other]\nx = y\n"),
+        "no_top_level": (["pyyaml/__init__.py", f"{di}/RECORD"], "", ""),
+        # the .data folders (u64-security 33284.2): data/ and headers/ install outside the package; purelib/ and
+        # platlib/ only under its own names
+        "data_scripts": (base + ["PyYAML-6.0.2.data/data/Scripts/x.exe"], "yaml\n_yaml\n", ""),
+        "headers": (base + ["PyYAML-6.0.2.data/headers/x.h"], "yaml\n_yaml\n", ""),
+        "purelib_shadow": (base + ["PyYAML-6.0.2.data/purelib/requests/__init__.py"], "yaml\n_yaml\n", ""),
+        "platlib_own": (base + ["PyYAML-6.0.2.data/platlib/_yaml/x.pyd"], "yaml\n_yaml\n", ""),
+    }
+    lines = []
+    for k, (names, top, ep) in cases.items():
+        arr = "@(" + ", ".join(_ps_str(n) for n in names) + ")"
+        lines.append(f"{k} = [string](Test-WheelContent {arr} {_ps_str(top)} {_ps_str(ep)} 'PyYAML')")
+    got = run("ConvertTo-Json ([ordered]@{" + "; ".join(lines) + "})", shell)
+    assert got == {"ok": "", "pth": "unsafe-content", "sitecustomize": "unsafe-content", "scripts": "unsafe-content",
+                   "console": "unsafe-content", "outside": "unsafe-content", "empty_section": "", "no_top_level": "",
+                   "data_scripts": "unsafe-content", "headers": "unsafe-content", "purelib_shadow": "unsafe-content",
+                   "platlib_own": ""}
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_the_signers_for_tools_are_read_as_the_host_reads_them(shell):
+    text = ("# pinned\n"
+            'alice namespaces="strugglebus-fleet,strugglebus-tools" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIA== a\n'
+            'bob namespaces="strugglebus-release" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIA== b\n'
+            "carol,alice ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIA== c\n")
+    got = run(f"$p = Get-SignersFor {_ps_str(text)} 'strugglebus-tools'; ConvertTo-Json @($p)", shell)
+    assert got == ["alice", "carol"]
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_a_missing_settings_file_means_a_dry_run(shell, tmp_path):
+    s = tmp_path / "settings.json"
+    probe = (f"$ToolsSettingsFile = '{s}'; $a = (Read-ToolsSettings).dry_run; "
+             f"[IO.File]::WriteAllText('{s}', '{{\"tools_dry_run\": false, \"host_homes\": [\"C:\\\\x\"]}}'); "
+             "$b = Read-ToolsSettings; "
+             f"[IO.File]::WriteAllText('{s}', '{{\"tools_dry_run\": \"no\"}}'); $c = (Read-ToolsSettings).dry_run; "
+             "ConvertTo-Json @($a, $b.dry_run, @($b.homes), $c)")
+    assert run(probe, shell) == [True, False, ["C:\\x"], True]
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_a_newer_serial_on_a_served_host_makes_the_tools_due(shell, tmp_path):
+    root = tmp_path / "host"
+    (root / "sbworker" / "state" / "tools").mkdir(parents=True)
+    (root / "sbworker" / "state" / "tools" / "tools.toml").write_bytes(b"serial = 5\n")
+    probe = (f"$ToolsStateFile = '{tmp_path / 'tools-installed.json'}'; $ToolsSettingsFile = '{tmp_path / 'none.json'}'; "
+             f"$a = Test-ToolsDue '{root}'; "
+             f"[IO.File]::WriteAllText($ToolsStateFile, '{{\"serial\": 5, \"installed\": []}}'); $b = Test-ToolsDue '{root}'; "
+             "ConvertTo-Json @($a, $b)")
+    assert run(probe, shell) == [True, False]
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_the_section_is_in_the_status_forms(shell):
+    got = run("$i = @{ 'psgallery:pester' = [pscustomobject]@{ kind = 'psgallery'; name = 'Pester'; version = '5.7.1'; "
+              "sha256 = ('a' * 64) } }; ConvertTo-Json -Depth 4 (Get-ToolsSection 3 $i @(@{ name = 'PyYAML'; "
+              "reason = 'hash-mismatch' }))", shell)
+    assert got == {"serial": 3, "installed": [{"kind": "psgallery", "name": "Pester", "version": "5.7.1",
+                                                "sha256": "a" * 16}],
+                   "failed": [{"name": "PyYAML", "reason": "hash-mismatch"}]}
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_the_tools_signature_is_checked_here_against_the_pinned_signers(shell, tmp_path):
+    keygen = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "OpenSSH", "ssh-keygen.exe")
+    if not os.path.isfile(keygen):
+        pytest.skip("no Windows OpenSSH")
+    key = tmp_path / "site"
+    subprocess.run([keygen, "-q", "-t", "ed25519", "-N", "", "-C", "site", "-f", str(key)], check=True, capture_output=True)
+    pub = " ".join((tmp_path / "site.pub").read_text().split()[:2])
+    signers = tmp_path / "allowed_signers"
+    signers.write_text(f'chris namespaces="strugglebus-tools" {pub}\n', encoding="ascii")
+    data = tmp_path / "t.toml"
+    data.write_bytes(APP_TEXT.encode())
+    for ns, name in (("strugglebus-tools", "t.toml.sig"), ("strugglebus-fleet", "f.sig")):
+        subprocess.run([keygen, "-Y", "sign", "-f", str(key), "-n", ns, str(data)], check=True, capture_output=True)
+        (tmp_path / "t.toml.sig").rename(tmp_path / ("good.sig" if ns == "strugglebus-tools" else "fleet.sig"))
+    work = tmp_path / "work"
+    work.mkdir()
+    probe = (f"$d = [IO.File]::ReadAllBytes('{data}'); "
+             f"$g = Test-ToolsSignature $d ([IO.File]::ReadAllText('{tmp_path / 'good.sig'}')) '{work}' '{signers}'; "
+             f"$f = Test-ToolsSignature $d ([IO.File]::ReadAllText('{tmp_path / 'fleet.sig'}')) '{work}' '{signers}'; "
+             f"$x = Test-ToolsSignature ([Text.Encoding]::UTF8.GetBytes('serial = 9')) ([IO.File]::ReadAllText('{tmp_path / 'good.sig'}')) '{work}' '{signers}'; "
+             "ConvertTo-Json @(@($g), @($f), @($x))")
+    # The tools namespace verifies, but a plain ed25519 key carries no touch or PIN: refused (u64-security 33284.1).
+    # A fleet-namespace signature and changed bytes don't verify at all.
+    assert run(probe, shell) == [[False, "no-pin"], [False, "bad-signature"], [False, "bad-signature"]]
+
+
+def test_the_tools_never_touch_an_accounts_profile_or_environment():
+    """u64-security 33185 (the Surface, an owner-account host): machine-wide only. Nothing in the tool list's code reads
+    or writes a profile, HKCU or a per-user Python, module path or npm; the host name comes from Windows."""
+    code = "\n".join(ln.split(" # ")[0] for ln in TOOLS_BLOCK.splitlines() if not ln.strip().startswith("#"))
+    for word in ("$env:", "HKCU", "USERPROFILE", "LOCALAPPDATA", "APPDATA", "npm", "AppData", "COMPUTERNAME", "TEMP"):
+        assert word not in code, word  # comments may name what the code avoids; the code may not use it
+    assert "[Environment]::MachineName" in TOOLS_BLOCK
+    assert "GetFolderPath('ProgramFiles')) 'Python312\\python.exe'" in TOOLS_BLOCK
+    assert "GetFolderPath('ProgramFiles')) 'PowerShell\\Modules'" in TOOLS_BLOCK
+
+
+def test_downloads_never_follow_a_redirect_and_are_capped():
+    fn = _function(TEXT, "Invoke-ToolsDownload")
+    assert "$req.AllowAutoRedirect = $false" in fn and "$DownloadTimeoutSeconds" in fn and "$MaxDownloadBytes" in fn
+    assert "ServerCertificateValidationCallback" not in TEXT  # Windows' own certificate store, never bypassed
+
+
+def test_pip_installs_only_the_checked_wheel_isolated_into_the_machines_312():
+    fn = _function(TEXT, "Install-WheelTool")
+    for flag in ("-I -s -m pip --isolated", "--no-deps", "--no-index", "--only-binary=:all:", "--require-hashes",
+                 "--find-links $staging"):
+        assert flag in fn, flag
+    assert fn.index("Test-WheelContent") < fn.index("install --no-deps")       # read BEFORE pip runs
+    assert fn.index("Get-FileSha256 $whl") < fn.index("Test-WheelContent")
+    assert "if ($dryRun)" in fn and fn.index("if ($dryRun)") < fn.index("install --no-deps")
+
+
+def test_a_module_folder_this_task_didnt_make_is_never_overwritten_or_removed():
+    fn = _function(TEXT, "Install-GalleryTool")
+    assert fn.index("exists-not-ours") < fn.index("Invoke-ToolsDownload")
+    assert fn.index("hash-mismatch") < fn.index("Expand-SafeZip") < fn.index("publisher-mismatch") < fn.index("Move-Item")
+    upd = _function(TEXT, "Update-Tools")
+    assert "Remove-Tool $have" in upd and "$installed" in upd  # only from this task's own record
+    rm = _function(TEXT, "Remove-Tool")
+    assert "-cne $record.version" in rm and "not-ours" in rm
+
+
+def test_staging_is_this_runs_own_admin_only_folder():
+    fn = _function(TEXT, "New-Staging")
+    assert "SetAccessRuleProtection($true, $false)" in fn and "'S-1-5-18', 'S-1-5-32-544'" in fn
+    assert "$StagingRoot = Join-Path $Here 'staging'" in TEXT
+
+
+def test_a_package_this_task_didnt_install_is_never_replaced():
+    """u64-security 33284.3: the machine's Python 3.12 is shared (on the DevBox, the agents' own interpreter)."""
+    fn = _function(TEXT, "Install-WheelTool")
+    assert "[bool]$ours = $false" in fn and "exists-not-ours" in fn
+    assert fn.index("Get-InstalledWheelVersion") < fn.index("Invoke-ToolsDownload")   # refused before any download
+    assert "Install-WheelTool $t $staging $settings.dry_run ([bool]$have)" in _function(TEXT, "Update-Tools")
+
+
+def test_every_file_that_can_run_code_is_publisher_checked():
+    fn = _function(TEXT, "Install-GalleryTool")
+    assert "-Include ($CodeFileTypes | ForEach-Object { '*.' + $_ })" in fn
+    assert "$CodeFileTypes = @('psd1', 'psm1', 'ps1', 'dll', 'ps1xml', 'cdxml', 'exe')" in TEXT
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_the_publisher_is_compared_exactly_after_nfc(shell):
+    """u64-security 33599: ordinal on NFC. Pester's signer has a non-ASCII letter. A decomposed pin still matches (NFC
+    joins the accent); a pin with an ignorable character, which a culture-aware compare would let through, doesn't."""
+    subject = "CN=Jakub Jare$([char]0x0161), O=Jakub Jare$([char]0x0161), L=Praha, C=CZ"
+    body = (f"$s = \"{subject}\"; $nfc = \"Jakub Jare$([char]0x0161)\"; $nfd = \"Jakub Jares$([char]0x030C)\"; "
+            "$soft = \"Jakub$([char]0x00AD) Jare$([char]0x0161)\"; $zw = \"Jakub Jare$([char]0x0161)$([char]0x200B)\"; "
+            "ConvertTo-Json @((Get-PublisherProblem 'Valid' $s $nfc), (Get-PublisherProblem 'Valid' $s $nfd), "
+            "(Get-PublisherProblem 'Valid' $s $soft), (Get-PublisherProblem 'Valid' $s $zw), "
+            "(Get-PublisherProblem 'Valid' $s 'Jakub Jares'), (Get-PublisherProblem 'Valid' $s ''))")
+    assert run(body, shell) == [None, None, "publisher-mismatch", "publisher-mismatch", "publisher-mismatch",
+                                "publisher-mismatch"]
+
+
+
+def _junction(link: Path, target: Path) -> bool:
+    """A directory junction (no administrator needed), or False where it can't be made."""
+    r = subprocess.run(["cmd", "/d", "/c", "mklink", "/J", str(link), str(target)], capture_output=True, text=True)
+    return r.returncode == 0
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_a_file_in_a_hosts_home_is_read_only_when_plain_and_small(shell, tmp_path):
+    """u64-security 33617: SYSTEM reads files the host's account can write. A junction anywhere from the home down, a
+    file over the cap, or more bytes than the cap: refused ($null). Otherwise exactly its bytes."""
+    home = tmp_path / "home"
+    (home / "state" / "tools").mkdir(parents=True)
+    (home / "state" / "tools" / "tools.toml").write_bytes(b"serial = 3\n")
+    (home / "state" / "big").write_bytes(b"x" * 101)
+    (home / "state" / "edge").write_bytes(b"y" * 100)
+    (home / "state" / "empty").write_bytes(b"")
+    elsewhere = tmp_path / "elsewhere"
+    (elsewhere / "tools").mkdir(parents=True)
+    (elsewhere / "tools" / "tools.toml").write_bytes(b"serial = 9\n")
+    home2 = tmp_path / "home2"
+    home2.mkdir()
+    if not _junction(home2 / "state", elsewhere):
+        pytest.skip("can't make a junction here")
+    linked_home = tmp_path / "linked-home"
+    assert _junction(linked_home, home)
+
+    def read(h, rel, cap):
+        return (f"$(if ($null -eq ($b = Read-HomeFile '{h}' '{rel}' {cap})) {{ 'refused' }} "
+                f"else {{ [Text.Encoding]::ASCII.GetString($b) + '|' + $b.GetType().Name }})")
+
+    body = "ConvertTo-Json @(" + ", ".join([
+        read(home, r"state\tools\tools.toml", 100),
+        read(home, r"state\edge", 100),
+        read(home, r"state\big", 100),
+        read(home, r"state\empty", 100),
+        read(home, r"state\missing", 100),
+        read(home2, r"state\tools\tools.toml", 100),         # the state folder is a junction elsewhere
+        read(linked_home, r"state\tools\tools.toml", 100),   # the home itself is a junction
+    ]) + ")"
+    assert run(body, shell) == ["serial = 3\n|Byte[]", "y" * 100 + "|Byte[]", "refused", "|Byte[]", "refused",
+                                "refused", "refused"]
+
+
+def test_every_read_from_a_hosts_home_goes_through_the_checked_reader():
+    for name in ("Get-BusyHosts", "Get-VerifiedToolsList", "Test-ToolsDue"):
+        fn = _function(TEXT, name)
+        assert "Read-HomeFile" in fn, name
+        for raw in ("ReadAllBytes", "ReadAllText", "Get-Content"):
+            assert raw not in fn, (name, raw)

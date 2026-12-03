@@ -31,7 +31,8 @@ class MainActivity : FragmentActivity() {
                 AdminViewModel((application as StruggleBusApplication).adminRepository)
             }
             val humansViewModel = viewModel {
-                HumansViewModel((application as StruggleBusApplication).humansRepository)
+                val app = application as StruggleBusApplication
+                HumansViewModel(app.humansRepository, app.dismissedQuestions)
             }
             val hostsViewModel = viewModel { HostsViewModel(repository::hosts) }
             LifecycleStartEffect(monitorViewModel) {

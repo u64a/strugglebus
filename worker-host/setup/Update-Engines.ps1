@@ -22,14 +22,17 @@
 #   6. The task: SYSTEM, one fixed action, no arguments.
 $ErrorActionPreference = 'Stop'
 
-$SbRoot = Join-Path $env:ProgramData 'strugglebus'
+$SbRoot = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'strugglebus'
 $Here = Join-Path $SbRoot 'engine-update'
 $ResultFile = Join-Path $Here 'result.json'
-$WingetPackages = Join-Path $env:ProgramFiles 'WinGet\Packages'
-$WingetLinks = Join-Path $env:ProgramFiles 'WinGet\Links'
+$WingetPackages = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'WinGet\Packages'
+$WingetLinks = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'WinGet\Links'
 $WindowStart, $WindowEnd = '04:00', '06:00'   # the hosts' [ghcp] window; fixed here, never read from a host's config
 $Marker = Join-Path $Here 'updating.json'
 $BusyFreshSeconds = 900                       # a host's status.json older than this has no live workers
+# The most this task reads of a file in a host's home (Read-HomeFile): the tool list, its signature (the host's own
+# cap, signing.MAX_SIG_BYTES) and status.json (1.6 KB on the VM, 3 Dec).
+$ToolsListMax, $ToolsSigMax, $StatusMax = 64KB, 16KB, 1MB
 $SettleSeconds = 30                           # longer than a host's loop (poll_seconds 10) plus a claim in flight
 $WaitIdleSeconds = 600                        # how long the marker is held waiting for hosts to empty
 $BeatSeconds = 30                             # the marker's heartbeat while a run is alive
@@ -64,9 +67,14 @@ function Get-OrgFromSubject($subject) {
 }
 
 function Get-PublisherProblem($status, $subject, [string]$org) {
-    # Pure: why a signature isn't the pinned publisher's, as a host event reason, or $null.
+    # Pure: why a signature isn't the pinned publisher's, as a host event reason, or $null. The O= value and the pin
+    # are compared ORDINALLY, both normalized to NFC (u64-security 33599): PowerShell's -ceq is culture-aware, which
+    # also equates strings that differ by an ignorable character. NFC only joins a letter and its accent (a decomposed
+    # name, as some tools write it), never two different names.
     if ("$status" -ne 'Valid') { return 'signature-invalid' }
-    if ((Get-OrgFromSubject $subject) -cne $org) { return 'publisher-mismatch' }
+    $got = Get-OrgFromSubject $subject
+    if (-not $got -or -not $org -or -not [string]::Equals($got.Normalize([Text.NormalizationForm]::FormC),
+            $org.Normalize([Text.NormalizationForm]::FormC), [StringComparison]::Ordinal)) { return 'publisher-mismatch' }
     return $null
 }
 
@@ -118,15 +126,62 @@ function Get-ToolVersion($engine) {
     return Get-FileToolVersion (Get-Item -LiteralPath $target).VersionInfo.ProductVersion
 }
 
-function Get-BusyHosts([string]$hostRoot, [double]$nowEpoch, [int]$freshSeconds = $BusyFreshSeconds) {
+function Test-ReparseFree([string]$root, [string]$path) {
+    # Is every component from $root down to $path, both included, an ordinary folder or file: none a junction, a
+    # symbolic link or any other reparse point? $false too when one is missing or $path isn't under $root.
+    $p, $top = $path.TrimEnd('\'), $root.TrimEnd('\')
+    while ($true) {
+        try { $item = Get-Item -LiteralPath $p -Force -ErrorAction Stop } catch { return $false }
+        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { return $false }
+        if ($p -ieq $top) { return $true }
+        $parent = Split-Path -Path $p -Parent
+        if (-not $parent -or $parent -eq $p -or $parent.Length -lt $top.Length) { return $false }
+        $p = $parent
+    }
+}
+
+function Read-HomeFile([string]$homeDir, [string]$rel, [int]$max) {
+    # A file in a host's home, read by SYSTEM. The home is its account's to write (and an owner-account host's is in
+    # that person's profile), so the account could point the path at any file on the machine, or make it huge
+    # (u64-security 33617). Its bytes, or $null: refused when any component from the home down is a reparse point,
+    # when the file is over $max, or when more than $max bytes come out of it. Opened to read, sharing reads only.
+    $path = Join-Path $homeDir $rel
+    if (-not (Test-ReparseFree $homeDir $path)) { return $null }
+    try {
+        $info = New-Object IO.FileInfo($path)
+        if (-not $info.Exists -or $info.Length -gt $max) { return $null }
+        $fs = New-Object IO.FileStream($path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+        try {
+            $buf = New-Object byte[] ($max + 1)
+            $n = 0
+            while ($n -le $max) {
+                $got = $fs.Read($buf, $n, $max + 1 - $n)
+                if ($got -le 0) { break }
+                $n += $got
+            }
+        } finally { $fs.Dispose() }
+        if ($n -gt $max) { return $null }
+        $out = New-Object byte[] $n
+        [Array]::Copy($buf, $out, $n)
+        return , $out
+    } catch { return $null }
+}
+
+function Get-BusyHosts([string]$hostRoot, [double]$nowEpoch, [int]$freshSeconds = $BusyFreshSeconds, [string[]]$extraHomes = @()) {
     # The hosts on this PC with a running worker, by folder name. Each host's status.json is READ only: it is the
     # account's file, so a host can lie, but only about itself. Unreadable and fresh means busy: never guess idle.
+    # $extraHomes: owner-account hosts' homes from the admin-only settings (B-106), checked the same way.
     $busy = @()
-    foreach ($dir in @(Get-ChildItem -LiteralPath $hostRoot -Directory -ErrorAction SilentlyContinue)) {
+    $dirs = @(Get-ChildItem -LiteralPath $hostRoot -Directory -ErrorAction SilentlyContinue) +
+            @($extraHomes | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Container) } | ForEach-Object { Get-Item -LiteralPath $_ })
+    foreach ($dir in $dirs) {
         $file = Join-Path $dir.FullName 'state\status.json'
         if (-not (Test-Path -LiteralPath $file)) { continue }
         try {
-            $s = Get-Content -LiteralPath $file -Raw -Encoding UTF8 | ConvertFrom-Json
+            # A refused read (a reparse point, too large) is an unreadable one: busy while fresh.
+            $bytes = Read-HomeFile $dir.FullName 'state\status.json' $StatusMax
+            if ($null -eq $bytes) { throw 'refused' }
+            $s = [Text.Encoding]::UTF8.GetString($bytes) | ConvertFrom-Json
         } catch {
             $age = $nowEpoch - ([DateTimeOffset](Get-Item -LiteralPath $file).LastWriteTimeUtc).ToUnixTimeSeconds()
             if ($age -lt $freshSeconds) { $busy += $dir.Name }
@@ -185,7 +240,7 @@ function Get-SystemWinget {
         Sort-Object { [version]$_.Version } -Descending | Select-Object -First 1
     if (-not $pkg) { throw 'winget-missing' }
     $exe = Join-Path $pkg.InstallLocation 'winget.exe'
-    $apps = Join-Path $env:ProgramFiles 'WindowsApps'
+    $apps = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'WindowsApps'
     if (-not $exe.StartsWith($apps + '\', [StringComparison]::OrdinalIgnoreCase) -or -not (Test-Path -LiteralPath $exe)) { throw 'winget-missing' }
     $s = Get-AuthenticodeSignature -LiteralPath $exe
     if ($s.Status -ne 'Valid' -or (Get-OrgFromSubject $s.SignerCertificate.SubjectName) -cne 'Microsoft Corporation') { throw 'winget-untrusted' }
@@ -205,7 +260,7 @@ function Get-SystemWinget {
 
 function Get-SystemPath([string]$vcLibs) {
     # Pure: the only folders a SYSTEM run searches. All admin-protected.
-    $w = $env:SystemRoot
+    $w = ([Environment]::GetFolderPath('Windows'))
     return (@($vcLibs, "$w\System32", $w, "$w\System32\Wbem", "$w\System32\WindowsPowerShell\v1.0") -join ';')
 }
 
@@ -225,7 +280,7 @@ function Get-ArchiveSettingsText([string]$current) {
 function Set-WingetArchiveTar([string]$winget) {
     # The file is SYSTEM's own (its profile, SYSTEM-only), never anything the host account can reach (u64-security,
     # #humans 29447): where `winget settings export` says it reads it, and refused anywhere outside that profile.
-    $profileDir = Join-Path $env:SystemRoot 'System32\config\systemprofile'
+    $profileDir = Join-Path ([Environment]::GetFolderPath('Windows')) 'System32\config\systemprofile'
     $export = (& $winget settings export 2>&1) -join ''
     $file = $null
     try { $file = [IO.Path]::GetFullPath(($export | ConvertFrom-Json).userSettingsFile) } catch { throw 'winget-settings-unreadable' }
@@ -255,7 +310,7 @@ function Get-PackageDir([string]$target, [string]$root = $WingetPackages) {
 }
 
 function Invoke-Robocopy([string]$from, [string]$to) {
-    $rc = Join-Path $env:SystemRoot 'System32\robocopy.exe'
+    $rc = Join-Path ([Environment]::GetFolderPath('Windows')) 'System32\robocopy.exe'
     & $rc $from $to /MIR /R:1 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
     return ($LASTEXITCODE -lt 8)
 }
@@ -283,7 +338,7 @@ function Reset-PackageAcl($engine, [string]$dir) {
     # read and run), the root checked first (u64-security, #humans 29070); then the program checked runnable by a
     # standard user. $null, or why not, as a host event reason.
     Assert-WingetRootSafe
-    & (Join-Path $env:SystemRoot 'System32\icacls.exe') $dir /reset /T /C /Q | Out-Null
+    & (Join-Path ([Environment]::GetFolderPath('Windows')) 'System32\icacls.exe') $dir /reset /T /C /Q | Out-Null
     if ($LASTEXITCODE -ne 0) { return 'acl-reset-failed' }
     if (-not (Test-UsersCanRun (Get-LinkTarget (Join-Path $WingetLinks $engine.exe)))) { return 'not-runnable-by-users' }
     return $null
@@ -314,7 +369,7 @@ function Invoke-Winget([string]$winget, [string[]]$wingetArgs, [int]$timeoutSeco
     while (-not $p.WaitForExit($BeatSeconds * 1000)) {
         Set-Marker 'updating'
         if ((Get-Date) -gt $end) {
-            & (Join-Path $env:SystemRoot 'System32\taskkill.exe') /PID $p.Id /T /F 2>&1 | Out-Null
+            & (Join-Path ([Environment]::GetFolderPath('Windows')) 'System32\taskkill.exe') /PID $p.Id /T /F 2>&1 | Out-Null
             [void]$p.WaitForExit(30000)
             return @{ code = $null; timedOut = $true; out = '' }
         }
@@ -440,10 +495,556 @@ function Read-LastResult {
     try { return Get-Content -LiteralPath $ResultFile -Raw -Encoding UTF8 | ConvertFrom-Json } catch { return $null }
 }
 
-function New-Result([string]$state, $results, $busy = @(), [string]$mode = 'update') {
-    return @{ v = 1; day = (Get-Date).ToString('yyyy-MM-dd'); state = $state; mode = $mode; busy = @($busy)
-              written_at = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
-              results = @($results | ForEach-Object { @{ tool = $_.tool; outcome = $_.outcome; before = $_.before; after = $_.after; reason = $_.reason; registry = $_.registry } }) }
+function New-Result([string]$state, $results, $busy = @(), [string]$mode = 'update', $tools = $null) {
+    $r = @{ v = 1; day = (Get-Date).ToString('yyyy-MM-dd'); state = $state; mode = $mode; busy = @($busy)
+            written_at = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+            results = @($results | ForEach-Object { @{ tool = $_.tool; outcome = $_.outcome; before = $_.before; after = $_.after; reason = $_.reason; registry = $_.registry } }) }
+    # B-106: what the tool list's run did (the host reports `tools` and logs each outcome once).
+    if ($tools -and $tools.section) { $r.tools = $tools.section }
+    if ($tools) { $r.tool_events = @($tools.events); $r.tools_dry_run = [bool]$tools.dry_run }
+    return $r
+}
+
+# --- B-106: the site's signed tool list (docs/host-tools.md; u64-security 31891 and 33207) ---------------------------
+# The owner signs tools.toml in the App; each host only carries it (<home>\state\tools\). This task verifies it ITSELF
+# against the admin-only allowed_signers, keeps its own record of what it installed (admin-only), and installs only:
+# PowerShell Gallery modules into <Program Files>\PowerShell\Modules, and Python 3.12 wheels into that machine Python.
+# Every download address is built here from a fixed list of sources; the list itself names no address, path or command.
+# Machine-wide only: nothing here reads or writes any account's profile, HKCU, its Python, modules or npm.
+$ToolsNs = 'strugglebus-tools'
+$PinnedSigners = Join-Path $SbRoot 'allowed_signers'
+$ToolsStateFile = Join-Path $Here 'tools-installed.json'      # what THIS task installed, and the last serial it applied
+$ToolsSettingsFile = Join-Path $Here 'settings.json'      # admin-only: tools_dry_run, host_homes (owner-account hosts)
+$StagingRoot = Join-Path $Here 'staging'
+$ToolsPython = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Python312\python.exe'
+$ToolsModules = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'PowerShell\Modules'
+$Keygen = Join-Path ([Environment]::GetFolderPath('Windows')) 'System32\OpenSSH\ssh-keygen.exe'
+$DownloadTimeoutSeconds = 300
+$MaxDownloadBytes = 200MB
+$ZipMaxEntries, $ZipMaxTotal, $ZipMaxFile, $ZipMaxRatio = 20000, 1GB, 200MB, 100
+# The file types in an installed module that can run code, each Authenticode-checked when the list names a publisher
+# (u64-security 33284.4). Written without the dot: this script loads no module, and the bootstrap's guard on what an
+# elevated script loads reads a dotted module extension as a load (test_bootstrap_verify).
+$CodeFileTypes = @('psd1', 'psm1', 'ps1', 'dll', 'ps1xml', 'cdxml', 'exe')
+$ToolsForms = @{
+    name      = '^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,98}[A-Za-z0-9])?$'
+    version   = '^[A-Za-z0-9](?:[A-Za-z0-9.+!_-]{0,62}[A-Za-z0-9])?$'
+    sha256    = '^[0-9a-f]{64}$'
+    file      = '^[A-Za-z0-9][A-Za-z0-9._+!-]{0,194}\.whl$'
+    publisher = "^[\p{L}\p{N}](?:[\p{L}\p{N} .,&()'_-]{0,198}[\p{L}\p{N}.)])?$"
+    host      = '^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$'
+}
+$ToolsKeys = @{ psgallery = @('kind', 'name', 'version', 'sha256', 'publisher', 'hosts')
+                wheel = @('kind', 'python', 'name', 'version', 'file', 'sha256', 'hosts') }
+$ToolsRequired = @{ psgallery = @('kind', 'name', 'version', 'sha256')
+                    wheel = @('kind', 'python', 'name', 'version', 'file', 'sha256') }
+
+function Read-SshField([byte[]]$buf, [int]$at) {
+    # Pure: one SSH wire string at $at: @(bytes, the next offset). Throws past the end.
+    if ($at + 4 -gt $buf.Length) { throw 'signature too short' }
+    $n = ([int]$buf[$at] -shl 24) -bor ([int]$buf[$at + 1] -shl 16) -bor ([int]$buf[$at + 2] -shl 8) -bor [int]$buf[$at + 3]
+    if ($n -lt 0 -or $at + 4 + $n -gt $buf.Length) { throw 'signature too short' }
+    $out = New-Object byte[] $n
+    [Array]::Copy($buf, $at + 4, $out, 0, $n)
+    return @(, $out), ($at + 4 + $n)
+}
+
+function Get-SkFlags([string]$armoured) {
+    # Pure: a security-key SSHSIG signature's flags byte (0x01 touch, 0x04 PIN), or -1 for any other key type. The
+    # flags are part of what the key signs, so they are genuine once ssh-keygen has verified the signature.
+    $b64 = (($armoured -split "`n") | Where-Object { $_ -and $_ -notmatch '^-----' } | ForEach-Object { $_.Trim() }) -join ''
+    $blob = [Convert]::FromBase64String($b64)
+    if ($blob.Length -lt 10 -or [Text.Encoding]::ASCII.GetString($blob, 0, 6) -cne 'SSHSIG') { throw 'not an SSH signature' }
+    $at = 10
+    foreach ($skip in 1..4) { $f, $at = Read-SshField $blob $at }  # public key, namespace, reserved, hash
+    $inner, $at = Read-SshField $blob $at
+    $type, $j = Read-SshField $inner[0] 0
+    if (-not [Text.Encoding]::ASCII.GetString($type[0]).StartsWith('sk-')) { return -1 }
+    $sig, $j = Read-SshField $inner[0] $j
+    if ($j -ge $inner[0].Length) { throw 'no flags in the signature' }
+    return [int]$inner[0][$j]
+}
+
+function Get-ToolsMachineName {
+    # The machine's name from Windows itself ([Environment]::MachineName: GetComputerNameW), never %COMPUTERNAME%,
+    # which an account can set (u64-security 33207.1). Lower case, as the list's `hosts` are.
+    return [Environment]::MachineName.ToLowerInvariant()
+}
+
+function Get-SignersFor([string]$text, [string]$namespace) {
+    # Pure: the principals the pinned allowed_signers lets sign in $namespace (a line without namespaces= may sign
+    # in any), in file order, each once (workerhost/signing.principals_for).
+    $out = New-Object System.Collections.Generic.List[string]
+    foreach ($line in ($text -split "`r?`n")) {
+        $tokens = @($line.Trim() -split '\s+' | Where-Object { $_ })
+        if ($tokens.Count -lt 3 -or $tokens[0].StartsWith('#')) { continue }
+        $m = [regex]::Match(($tokens[1..($tokens.Count - 1)] -join ' '), '(?:^|,)namespaces="([^"]*)"')
+        if ($m.Success -and (@($m.Groups[1].Value -split ',') -notcontains $namespace)) { continue }
+        foreach ($p in ($tokens[0] -split ',')) {
+            if ($p -cmatch '^[A-Za-z0-9][A-Za-z0-9._@-]{0,63}$' -and -not $out.Contains($p)) { $out.Add($p) }
+        }
+    }
+    return , $out.ToArray()
+}
+
+function Test-ToolsSignature([byte[]]$data, [string]$sig, [string]$work, [string]$signers = $PinnedSigners) {
+    # The list's signature by a security key the machine's pinned allowed_signers lets sign tools, with the touch and
+    # the PIN (0x05): @(ok, why). Any other key is refused. Windows' own ssh-keygen, the signed bytes as a FILE on stdin (a pipe changes them).
+    if (-not (Test-Path -LiteralPath $signers)) { return $false, 'no-signers' }
+    if (-not (Test-Path -LiteralPath $Keygen)) { return $false, 'no-ssh-keygen' }
+    $principals = Get-SignersFor ([IO.File]::ReadAllText($signers)) $ToolsNs
+    if ($principals.Count -eq 0) { return $false, 'no-signers' }
+    $dataFile, $sigFile = (Join-Path $work 'tools.toml'), (Join-Path $work 'tools.toml.sig')
+    [IO.File]::WriteAllBytes($dataFile, $data)
+    [IO.File]::WriteAllText($sigFile, $sig, [Text.Encoding]::ASCII)
+    foreach ($p in $principals) {
+        $out = & cmd.exe /d /c "`"$Keygen`" -Y verify -f `"$signers`" -I $p -n $ToolsNs -s `"$sigFile`" < `"$dataFile`" 2>&1"
+        if ($LASTEXITCODE -eq 0 -and "$($out | Select-Object -First 1)" -like "Good `"$ToolsNs`" signature for $p with *") {
+            try { $flags = Get-SkFlags $sig } catch { return $false, 'sig-shape' }
+            # Touch AND PIN, whatever allowed_signers holds (u64-security 33284.1): a key that isn't a security key
+            # (Get-SkFlags -1) carries no flags and is refused too.
+            if ($flags -eq -1 -or ($flags -band 5) -ne 5) { return $false, 'no-pin' }
+            return $true, 'good'
+        }
+    }
+    return $false, 'bad-signature'
+}
+
+function ConvertTo-PepName([string]$name) {
+    # Pure: a package's name as PyPI compares names (PEP 503).
+    return ([regex]::Replace($name, '[-_.]+', '-')).ToLowerInvariant()
+}
+
+function Read-ToolsText([string]$text) {
+    # Pure: the list, read as strictly as the App writes it (app/windows ToolsDocument): `serial = N`, then [[tool]]
+    # blocks of `key = "value"` lines and an optional `hosts = ["a", "b"]`; LF line endings; every value in its form.
+    # @{serial; tools}, or a throw naming the problem (the reason is tools-invalid).
+    if ($text.Contains("`r")) { throw 'line endings' }
+    $serial, $tools, $cur = $null, (New-Object System.Collections.Generic.List[object]), $null
+    foreach ($line in ($text -split "`n")) {
+        if ($line -eq '') { continue }
+        if ($line -ceq '[[tool]]') { $cur = @{}; $tools.Add($cur); continue }
+        $m = [regex]::Match($line, '^([a-z0-9_]+) = (?:"([^"\\\x00-\x1f\x7f]*)"|\[((?:"[^"\\\x00-\x1f\x7f]*"(?:, "[^"\\\x00-\x1f\x7f]*")*)?)\]|([0-9]{1,15}))$')
+        if (-not $m.Success) { throw "a line" }
+        $key = $m.Groups[1].Value
+        if ($null -eq $cur) {
+            if ($key -cne 'serial' -or -not $m.Groups[4].Success -or $null -ne $serial) { throw 'serial' }
+            $serial = [long]$m.Groups[4].Value
+            continue
+        }
+        if ($cur.ContainsKey($key)) { throw "$key twice" }
+        if ($m.Groups[2].Success) { $cur[$key] = $m.Groups[2].Value }
+        elseif ($m.Groups[3].Success -and $key -ceq 'hosts') {
+            $cur[$key] = @([regex]::Matches($m.Groups[3].Value, '"([^"]*)"') | ForEach-Object { $_.Groups[1].Value })
+        }
+        else { throw $key }
+    }
+    if ($null -eq $serial -or $serial -lt 1) { throw 'serial' }
+    $seen = @{}
+    foreach ($t in $tools) {
+        $kind = $t['kind']
+        if (-not $ToolsKeys.ContainsKey("$kind")) { throw 'kind' }
+        foreach ($k in $t.Keys) { if ($ToolsKeys[$kind] -notcontains $k) { throw "unknown $k" } }
+        foreach ($k in $ToolsRequired[$kind]) { if (-not $t.ContainsKey($k)) { throw "missing $k" } }
+        foreach ($k in 'name', 'version', 'sha256', 'publisher', 'file') {
+            if ($t.ContainsKey($k) -and $t[$k] -cnotmatch $ToolsForms[$k]) { throw $k }
+        }
+        if ($kind -eq 'wheel') {
+            if ($t['python'] -cne '3.12') { throw 'python' }
+            $stem = ((ConvertTo-PepName $t['name']) -replace '-', '_') + '-' + $t['version'] + '-'
+            if (-not $t['file'].ToLowerInvariant().StartsWith($stem.ToLowerInvariant())) { throw 'file' }
+        }
+        if ($t.ContainsKey('hosts')) {
+            $h = @($t['hosts'])
+            if ($h.Count -eq 0 -or $h.Count -gt 64 -or @($h | Where-Object { $_ -cnotmatch $ToolsForms.host }).Count -or
+                @($h | Select-Object -Unique).Count -ne $h.Count) { throw 'hosts' }
+        }
+        $key = "$kind`:" + (ConvertTo-PepName $t['name'])
+        if ($seen.ContainsKey($key)) { throw 'a tool twice' }
+        $seen[$key] = $true
+        $t['key'] = $key
+    }
+    return @{ serial = $serial; tools = $tools.ToArray() }
+}
+
+function Test-ToolForHost($tool, [string]$machine) {
+    # Pure: does this tool apply to this machine? No `hosts`: every host.
+    return (-not $tool.ContainsKey('hosts')) -or (@($tool['hosts']) -ccontains $machine)
+}
+
+function Get-GalleryUrl([string]$name, [string]$version) {
+    # Pure: the only address a module is asked for.
+    return "https://www.powershellgallery.com/api/v2/package/$name/$version"
+}
+
+function Test-GalleryRedirect([string]$location, [string]$name, [string]$version) {
+    # Pure: the ONE redirect followed (u64-security 32432): to the Gallery's CDN, for exactly this name and version.
+    return $location -ieq "https://cdn.powershellgallery.com/packages/$($name.ToLowerInvariant()).$($version.ToLowerInvariant()).nupkg"
+}
+
+function Get-PyPiJsonUrl([string]$name, [string]$version) {
+    # Pure: the only address a wheel's details are asked for.
+    return "https://pypi.org/pypi/$(ConvertTo-PepName $name)/$version/json"
+}
+
+function Select-WheelUrl($pypi, [string]$file, [string]$sha) {
+    # Pure: the download address PyPI gives for exactly this file, a wheel, on its file host, whose own digest is the
+    # list's. Throws source-refused otherwise.
+    foreach ($u in @($pypi.urls)) {
+        if ($u.filename -ceq $file -and $u.packagetype -ceq 'bdist_wheel' -and "$($u.url)".StartsWith('https://files.pythonhosted.org/')) {
+            if ($u.digests.sha256 -cne $sha) { throw 'hash-mismatch' }
+            return [string]$u.url
+        }
+    }
+    throw 'source-refused'
+}
+
+function Test-WheelTags([string]$file) {
+    # Pure: a wheel this machine's Python 3.12 can use: python tag cp312 or py3, ABI cp312, abi3 or none, platform
+    # win_amd64 or any (u64-security 33207.5). $null, or the reason.
+    $parts = $file.Substring(0, $file.Length - 4).Split('-')
+    if ($parts.Count -lt 5 -or $parts.Count -gt 6) { return 'source-refused' }
+    $py, $abi, $plat = $parts[-3], $parts[-2], $parts[-1]
+    if (-not (@($py.Split('.')) | Where-Object { $_ -in 'cp312', 'py3', 'py312' })) { return 'source-refused' }
+    if (-not (@($abi.Split('.')) | Where-Object { $_ -in 'cp312', 'abi3', 'none' })) { return 'source-refused' }
+    if (-not (@($plat.Split('.')) | Where-Object { $_ -in 'win_amd64', 'any' })) { return 'source-refused' }
+    return $null
+}
+
+function Test-ZipEntries($entries) {
+    # Pure: an archive is unpacked only if every entry stays inside its folder and the sizes are sane (u64-security
+    # 33207.3): no absolute or drive path, no `..`, caps on entries, each file, the total and the compression ratio.
+    # Entries are @{ name; length; compressed }. $null, or the reason.
+    $list = @($entries)
+    if ($list.Count -gt $ZipMaxEntries) { return 'unsafe-content' }
+    $total = 0L
+    foreach ($e in $list) {
+        $n = [string]$e.name
+        if ($n -match '^[\\/]' -or $n -match '^[A-Za-z]:' -or $n.Contains(':') -or (@($n -split '[\\/]') -contains '..')) { return 'unsafe-content' }
+        if ($e.length -gt $ZipMaxFile) { return 'unsafe-content' }
+        if ($e.compressed -gt 0 -and $e.length / $e.compressed -gt $ZipMaxRatio) { return 'unsafe-content' }
+        $total += $e.length
+    }
+    if ($total -gt $ZipMaxTotal) { return 'unsafe-content' }
+    return $null
+}
+
+function Test-WheelContent([string[]]$names, [string]$topLevel, [string]$entryPoints, [string]$dist) {
+    # Pure: what a wheel may hold BEFORE pip runs (u64-security 31891, 33207.5): no .pth file, no sitecustomize.py or
+    # usercustomize.py anywhere, no scripts (*.data/scripts/, console_scripts or gui_scripts entry points: nothing new
+    # on PATH), and nothing outside the package's own top-level names and its .dist-info. $null, or unsafe-content.
+    $distInfo = $null
+    foreach ($n in $names) {
+        $leaf = ($n -split '/')[-1].ToLowerInvariant()
+        if ($leaf.EndsWith('.pth') -or $leaf -in 'sitecustomize.py', 'usercustomize.py') { return 'unsafe-content' }
+        # A wheel's .data folders install outside its package (u64-security 33284.2): data/ into Python's prefix
+        # (data/Scripts/x.exe would land on PATH), headers/ and scripts/ likewise. Only purelib/ and platlib/ pass,
+        # held to its own top-level names below.
+        if ($n -match '^[^/]+\.data/([^/]+)/' -and $Matches[1] -notin 'purelib', 'platlib') { return 'unsafe-content' }
+        if ($n -match '^([^/]+\.dist-info)/') { $distInfo = $Matches[1] }
+    }
+    if ($entryPoints -match '(?m)^\s*\[(console_scripts|gui_scripts)\]\s*$') {
+        $section = ($entryPoints -split '(?m)^\s*\[(?:console_scripts|gui_scripts)\]\s*$', 2)[1]
+        if ((($section -split '(?m)^\s*\[', 2)[0]) -match '(?m)^\s*[^#\s]') { return 'unsafe-content' }
+    }
+    $own = @($topLevel -split "`r?`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+    if ($own.Count -eq 0) { $own = @(((ConvertTo-PepName $dist) -replace '-', '_')) }
+    foreach ($n in $names) {
+        $parts = @($n -split '/')
+        $first = $parts[0]
+        if ($first -ceq $distInfo) { continue }
+        if ($first -match '\.data$') {
+            if ($parts.Count -lt 3) { continue }   # the .data/<kind>/ folders themselves
+            $first = $parts[2]                    # purelib/<name>... and platlib/<name>...: the name they install
+        }
+        $base = $first -replace '\.(py|pyd)$', '' -replace '\.cp312-win_amd64$', ''
+        if ($own -notcontains $base) { return 'unsafe-content' }
+    }
+    return $null
+}
+
+function New-Staging {
+    # This run's own folder, admin-only (SYSTEM and Administrators), never a temp folder (u64-security 33207.2).
+    if (Test-Path -LiteralPath $StagingRoot) { Remove-Item -LiteralPath $StagingRoot -Recurse -Force }
+    New-Item -ItemType Directory -Path $StagingRoot | Out-Null
+    $acl = New-Object Security.AccessControl.DirectorySecurity
+    $acl.SetAccessRuleProtection($true, $false)
+    foreach ($sid in 'S-1-5-18', 'S-1-5-32-544') {
+        $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule(
+            (New-Object Security.Principal.SecurityIdentifier $sid), 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')))
+    }
+    Set-Acl -LiteralPath $StagingRoot -AclObject $acl
+    return $StagingRoot
+}
+
+function Invoke-ToolsDownload([string]$url, [string]$dest) {
+    # One HTTPS GET, never following a redirect, with a timeout and a size cap; TLS checked against Windows' own
+    # certificate store (u64-security 33207.7). @{ status; location }; the body only for a 200.
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    $req = [Net.HttpWebRequest]::Create($url)
+    $req.AllowAutoRedirect = $false
+    $req.Timeout = $req.ReadWriteTimeout = $DownloadTimeoutSeconds * 1000
+    $req.UserAgent = 'strugglebus-engine-update'
+    try { $resp = $req.GetResponse() } catch [Net.WebException] {
+        if ($_.Exception.Response) { $resp = $_.Exception.Response } else { throw 'source-refused' }
+    }
+    try {
+        $status = [int]$resp.StatusCode
+        if ($status -ne 200) { return @{ status = $status; location = $resp.Headers['Location'] } }
+        if ($resp.ContentLength -gt $MaxDownloadBytes) { throw 'source-refused' }
+        $in, $out = $resp.GetResponseStream(), [IO.File]::Create($dest)
+        try {
+            $buf, $got = (New-Object byte[] 65536), 0L
+            while (($n = $in.Read($buf, 0, $buf.Length)) -gt 0) {
+                $got += $n
+                if ($got -gt $MaxDownloadBytes) { throw 'source-refused' }
+                $out.Write($buf, 0, $n)
+            }
+        } finally { $out.Dispose(); $in.Dispose() }
+        return @{ status = 200; location = $null }
+    } finally { $resp.Close() }
+}
+
+function Get-FileSha256([string]$path) {
+    return (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
+}
+
+function Get-ZipListing([string]$zip) {
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $z = [IO.Compression.ZipFile]::OpenRead($zip)
+    try { return @($z.Entries | ForEach-Object { @{ name = $_.FullName; length = $_.Length; compressed = $_.CompressedLength } }) }
+    finally { $z.Dispose() }
+}
+
+function Expand-SafeZip([string]$zip, [string]$dest) {
+    # Every entry checked first (Test-ZipEntries), then written only where its resolved path is inside $dest; a
+    # reparse point is never followed (the folder is this run's own, admin-only). Throws the reason.
+    $reason = Test-ZipEntries (Get-ZipListing $zip)
+    if ($reason) { throw $reason }
+    New-Item -ItemType Directory -Force -Path $dest | Out-Null
+    $root = [IO.Path]::GetFullPath($dest).TrimEnd('\') + '\'
+    $z = [IO.Compression.ZipFile]::OpenRead($zip)
+    try {
+        foreach ($e in $z.Entries) {
+            $target = [IO.Path]::GetFullPath((Join-Path $dest $e.FullName))
+            if (-not $target.StartsWith($root, [StringComparison]::OrdinalIgnoreCase)) { throw 'unsafe-content' }
+            if ($e.FullName.EndsWith('/')) { New-Item -ItemType Directory -Force -Path $target | Out-Null; continue }
+            New-Item -ItemType Directory -Force -Path (Split-Path $target) | Out-Null
+            if ((Get-Item -LiteralPath (Split-Path $target)).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'unsafe-content' }
+            [IO.Compression.ZipFileExtensions]::ExtractToFile($e, $target, $false)
+        }
+    } finally { $z.Dispose() }
+}
+
+function Read-ToolsState {
+    try { $s = Get-Content -LiteralPath $ToolsStateFile -Raw -Encoding UTF8 | ConvertFrom-Json } catch { $s = $null }
+    $installed = @{}
+    if ($s -and $s.installed) { foreach ($r in @($s.installed)) { $installed[[string]$r.key] = $r } }
+    return @{ serial = $(if ($s -and $s.serial) { [long]$s.serial } else { 0L }); installed = $installed }
+}
+
+function Write-ToolsState([long]$serial, $installed) {
+    $tmp = Join-Path $Here ('tools-installed-' + [guid]::NewGuid().ToString('n') + '.tmp')
+    $body = @{ v = 1; serial = $serial; installed = @($installed.Values) }
+    [IO.File]::WriteAllText($tmp, ($body | ConvertTo-Json -Depth 4), [Text.UTF8Encoding]::new($false))
+    Move-Item -LiteralPath $tmp -Destination $ToolsStateFile -Force
+}
+
+function Read-ToolsSettings {
+    # Admin-only: tools_dry_run (verify, download and check, install nothing: u64-security 33207.10) and host_homes,
+    # an owner-account host's home whose list (and busy state) this task also serves. DRY RUN UNLESS the file says
+    # tools_dry_run = false: a machine's first runs install nothing until an administrator has seen what they would do.
+    try { $s = Get-Content -LiteralPath $ToolsSettingsFile -Raw -Encoding UTF8 | ConvertFrom-Json } catch { $s = $null }
+    return @{ dry_run = -not ($s -and $s.tools_dry_run -eq $false); homes = @($(if ($s -and $s.host_homes) { $s.host_homes } else { @() })) }
+}
+
+function Get-ServedHomes([string]$hostRoot, $settings) {
+    # The hosts this task serves: every dedicated host's home under ProgramData\strugglebus\host, and any owner-account
+    # host's home listed in the admin-only settings.
+    $homes = @(Get-ChildItem -LiteralPath $hostRoot -Directory -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
+    return @($homes + @($settings.homes | Where-Object { $_ -and (Test-Path -LiteralPath $_) }))
+}
+
+function Get-VerifiedToolsList($homes, [string]$work) {
+    # The highest-serial list any served host carries THAT VERIFIES here. @{ list; reason }: list $null when none does.
+    $best, $why = $null, 'tools-missing'
+    foreach ($h in $homes) {
+        $f, $s = (Join-Path $h 'state\tools\tools.toml'), (Join-Path $h 'state\tools\tools.toml.sig')
+        if (-not (Test-Path -LiteralPath $f) -or -not (Test-Path -LiteralPath $s)) { continue }
+        $data = Read-HomeFile $h 'state\tools\tools.toml' $ToolsListMax
+        $sig = Read-HomeFile $h 'state\tools\tools.toml.sig' $ToolsSigMax
+        if ($null -eq $data -or $null -eq $sig) { $why = 'tools-invalid'; continue }
+        $ok, $r = Test-ToolsSignature $data ([Text.Encoding]::ASCII.GetString($sig)) $work
+        if (-not $ok) { $why = 'signature-invalid'; continue }
+        try { $list = Read-ToolsText ([Text.Encoding]::UTF8.GetString($data)) } catch { $why = 'tools-invalid'; continue }
+        if (-not $best -or $list.serial -gt $best.serial) { $best = $list }
+    }
+    return @{ list = $best; reason = $why }
+}
+
+function Install-GalleryTool($tool, [string]$staging, [bool]$dryRun) {
+    # @{ outcome = installed | would-install | failed; reason }.
+    $name, $version = $tool['name'], $tool['version']
+    $target = Join-Path $ToolsModules "$name\$version"
+    if (Test-Path -LiteralPath $target) { return @{ outcome = 'failed'; reason = 'exists-not-ours' } }  # 33207.4
+    $pkg = Join-Path $staging "$name.$version.nupkg"
+    $first = Invoke-ToolsDownload (Get-GalleryUrl $name $version) $pkg
+    if ($first.status -eq 302) {
+        if (-not (Test-GalleryRedirect $first.location $name $version)) { return @{ outcome = 'failed'; reason = 'source-refused' } }
+        $second = Invoke-ToolsDownload $first.location $pkg
+        if ($second.status -ne 200) { return @{ outcome = 'failed'; reason = 'source-refused' } }
+    } elseif ($first.status -ne 200) { return @{ outcome = 'failed'; reason = 'source-refused' } }
+    if ((Get-FileSha256 $pkg) -cne $tool['sha256']) { return @{ outcome = 'failed'; reason = 'hash-mismatch' } }
+    $unpacked = Join-Path $staging "$name.$version"
+    try { Expand-SafeZip $pkg $unpacked } catch { return @{ outcome = 'failed'; reason = 'unsafe-content' } }
+    foreach ($meta in '_rels', 'package', '[Content_Types].xml') {
+        $p = Join-Path $unpacked $meta
+        if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Recurse -Force }
+    }
+    Get-ChildItem -LiteralPath $unpacked -Filter '*.nuspec' | Remove-Item -Force
+    if ($tool.ContainsKey('publisher')) {
+        # Every file that can run code (u64-security 33284.4): type and format files carry script blocks run on load.
+        foreach ($f in @(Get-ChildItem -LiteralPath $unpacked -Recurse -File -Include ($CodeFileTypes | ForEach-Object { '*.' + $_ }))) {
+            $sig = Get-AuthenticodeSignature -LiteralPath $f.FullName
+            if (Get-PublisherProblem $sig.Status $sig.SignerCertificate.SubjectName $tool['publisher']) {
+                return @{ outcome = 'failed'; reason = 'publisher-mismatch' }
+            }
+        }
+    }
+    if ($dryRun) { return @{ outcome = 'would-install'; reason = $null } }
+    New-Item -ItemType Directory -Force -Path (Split-Path $target) | Out-Null
+    Move-Item -LiteralPath $unpacked -Destination $target
+    # Inherit from Program Files (Users read and run), as everything installed there.
+    & (Join-Path ([Environment]::GetFolderPath('Windows')) 'System32\icacls.exe') $target /reset /T /C /Q | Out-Null
+    return @{ outcome = 'installed'; reason = $null; path = $target }
+}
+
+function Install-WheelTool($tool, [string]$staging, [bool]$dryRun, [bool]$ours = $false) {
+    if (-not (Test-Path -LiteralPath $ToolsPython)) { return @{ outcome = 'failed'; reason = 'python-missing' } }
+    # Never up- or downgrade a package someone else installed in this Python (u64-security 33284.3; on the DevBox it is
+    # also the agents' own): only one this task's record says it installed may be replaced.
+    if (-not $ours -and (Get-InstalledWheelVersion $tool['name'])) { return @{ outcome = 'failed'; reason = 'exists-not-ours' } }
+    if ($why = Test-WheelTags $tool['file']) { return @{ outcome = 'failed'; reason = $why } }
+    $json = Join-Path $staging "$($tool['file']).json"
+    $r = Invoke-ToolsDownload (Get-PyPiJsonUrl $tool['name'] $tool['version']) $json
+    if ($r.status -ne 200) { return @{ outcome = 'failed'; reason = 'source-refused' } }
+    try { $url = Select-WheelUrl (Get-Content -LiteralPath $json -Raw -Encoding UTF8 | ConvertFrom-Json) $tool['file'] $tool['sha256'] }
+    catch { return @{ outcome = 'failed'; reason = "$($_.Exception.Message)" } }
+    $whl = Join-Path $staging $tool['file']
+    if ((Invoke-ToolsDownload $url $whl).status -ne 200) { return @{ outcome = 'failed'; reason = 'source-refused' } }
+    if ((Get-FileSha256 $whl) -cne $tool['sha256']) { return @{ outcome = 'failed'; reason = 'hash-mismatch' } }
+    $listing = Get-ZipListing $whl
+    if ($why = Test-ZipEntries $listing) { return @{ outcome = 'failed'; reason = $why } }
+    $names = @($listing | ForEach-Object { $_.name })
+    $z = [IO.Compression.ZipFile]::OpenRead($whl)
+    try {
+        $read = { param($suffix) $e = @($z.Entries | Where-Object { $_.FullName -match "^[^/]+\.dist-info/$suffix$" })[0]
+                  if ($e) { $sr = New-Object IO.StreamReader($e.Open()); try { $sr.ReadToEnd() } finally { $sr.Dispose() } } else { '' } }
+        $why = Test-WheelContent $names (& $read 'top_level\.txt') (& $read 'entry_points\.txt') $tool['name']
+    } finally { $z.Dispose() }
+    if ($why) { return @{ outcome = 'failed'; reason = $why } }
+    if ($dryRun) { return @{ outcome = 'would-install'; reason = $null } }
+    $req = Join-Path $staging "$($tool['file']).req"
+    [IO.File]::WriteAllText($req, "$($tool['name'])==$($tool['version']) --hash=sha256:$($tool['sha256'])`n", [Text.Encoding]::ASCII)
+    & $ToolsPython -I -s -m pip --isolated --disable-pip-version-check install --no-deps --no-index --only-binary=:all: `
+        --require-hashes --no-warn-script-location --find-links $staging -r $req 2>&1 | Out-Null
+    if ($LASTEXITCODE -ne 0) { return @{ outcome = 'failed'; reason = 'install-failed' } }
+    return @{ outcome = 'installed'; reason = $null }
+}
+
+function Get-InstalledWheelVersion([string]$name) {
+    # The version of $name in the machine's Python 3.12 (pip show, isolated), or $null when it isn't installed.
+    $shown = & $ToolsPython -I -s -m pip --isolated --disable-pip-version-check show $name 2>$null
+    if ($LASTEXITCODE -ne 0) { return $null }
+    $ver = (@($shown) | Where-Object { $_ -like 'Version: *' } | Select-Object -First 1) -replace '^Version: ', ''
+    if ($ver) { return $ver }
+    return $null
+}
+
+function Remove-Tool($record, [bool]$dryRun) {
+    # Only what this task installed, exactly as it recorded it (u64-security 33207.9). $null, or the reason.
+    if ($dryRun) { return $null }
+    if ($record.kind -eq 'psgallery') {
+        $dir = Join-Path $ToolsModules "$($record.name)\$($record.version)"
+        if (Test-Path -LiteralPath $dir) { Remove-Item -LiteralPath $dir -Recurse -Force }
+        return $null
+    }
+    if ((Get-InstalledWheelVersion $record.name) -cne $record.version) { return 'not-ours' }   # another version is there now: never removed by this task
+    & $ToolsPython -I -s -m pip --isolated --disable-pip-version-check uninstall -y $record.name 2>&1 | Out-Null
+    if ($LASTEXITCODE -ne 0) { return 'install-failed' }
+    return $null
+}
+
+function Update-Tools([string]$hostRoot) {
+    # The tool list's run: @{ section = result.json's `tools`; events = per-tool outcomes }. Called with the marker
+    # held and every served host idle.
+    $settings = Read-ToolsSettings
+    $state = Read-ToolsState
+    $machine = Get-ToolsMachineName
+    $staging = New-Staging
+    $events = New-Object System.Collections.Generic.List[object]
+    $failed = New-Object System.Collections.Generic.List[object]
+    $got = Get-VerifiedToolsList (Get-ServedHomes $hostRoot $settings) $staging
+    $list = $got.list
+    if (-not $list) { return @{ section = $null; events = @(); reason = $got.reason } }
+    if ($list.serial -lt $state.serial) {
+        return @{ section = (Get-ToolsSection $state.serial $state.installed @(@{ name = 'tools'; reason = 'serial-old' })); events = @() }
+    }
+    $wanted = @{}
+    foreach ($t in @($list.tools | Where-Object { Test-ToolForHost $_ $machine })) { $wanted[$t['key']] = $t }
+    $installed = @{}
+    foreach ($k in $state.installed.Keys) { $installed[$k] = $state.installed[$k] }
+    # Gone from the list: removed, and only if this task installed it (Remove-Tool reads what it recorded).
+    foreach ($k in @($installed.Keys)) {
+        if ($wanted.ContainsKey($k)) { continue }
+        $have = $installed[$k]
+        $why = Remove-Tool $have $settings.dry_run
+        if ($why) { $failed.Add(@{ name = $have.name; reason = $why }) } elseif (-not $settings.dry_run) { $installed.Remove($k) }
+    }
+    # New or changed: installed first; a changed module's old version is removed only after the new one is in place
+    # (a wheel's is replaced by pip itself), so a failure never leaves the tool missing.
+    foreach ($k in $wanted.Keys) {
+        $t = $wanted[$k]
+        $have = $installed[$k]
+        if ($have -and $have.version -ceq $t['version'] -and $have.sha256 -ceq $t['sha256']) { continue }
+        Set-Marker 'updating'
+        try {
+            $r = if ($t['kind'] -eq 'psgallery') { Install-GalleryTool $t $staging $settings.dry_run } else { Install-WheelTool $t $staging $settings.dry_run ([bool]$have) }
+        } catch { $r = @{ outcome = 'failed'; reason = $(if ("$($_.Exception.Message)" -match '^[a-z]+(-[a-z]+)*$') { $_.Exception.Message } else { 'install-failed' }) } }
+        if ($r.outcome -eq 'installed') {
+            if ($have -and $have.kind -eq 'psgallery' -and $have.version -cne $t['version']) { [void](Remove-Tool $have $false) }
+            $installed[$k] = [pscustomobject]@{ key = $k; kind = $t['kind']; name = $t['name']; version = $t['version']; sha256 = $t['sha256'] }
+            $events.Add(@{ tool = (ConvertTo-PepName $t['name']); outcome = 'installed'; version = $t['version'] })
+        } elseif ($r.outcome -eq 'failed') {
+            $failed.Add(@{ name = $t['name']; reason = $r.reason })
+            $events.Add(@{ tool = (ConvertTo-PepName $t['name']); outcome = 'failed'; reason = $r.reason })
+        } else {
+            $events.Add(@{ tool = (ConvertTo-PepName $t['name']); outcome = 'would-install'; version = $t['version'] })
+        }
+    }
+    if (-not $settings.dry_run) { Write-ToolsState $list.serial $installed }
+    Remove-Item -LiteralPath $staging -Recurse -Force -ErrorAction SilentlyContinue
+    return @{ section = (Get-ToolsSection $list.serial $installed $failed.ToArray()); events = $events.ToArray(); dry_run = $settings.dry_run }
+}
+
+function Get-ToolsSection([long]$serial, $installed, $failed) {
+    # Pure: result.json's `tools`, in the bus's status forms (the host trims anything outside them).
+    return @{ serial = $serial
+              installed = @($installed.Values | ForEach-Object { @{ kind = $_.kind; name = $_.name; version = $_.version; sha256 = ([string]$_.sha256).Substring(0, 16) } })
+              failed = @($failed | ForEach-Object { @{ name = $_.name; reason = $_.reason } }) }
+}
+
+function Test-ToolsDue([string]$hostRoot) {
+    # Outside the window, the hourly trigger runs the tools only when a served host carries a higher serial than this
+    # task last applied (so a new list is in effect the same day). Cheap: reads serials, verifies nothing.
+    $state = Read-ToolsState
+    foreach ($h in (Get-ServedHomes $hostRoot (Read-ToolsSettings))) {
+        $bytes = Read-HomeFile $h 'state\tools\tools.toml' $ToolsListMax
+        if ($null -eq $bytes) { continue }
+        $m = [regex]::Match([Text.Encoding]::UTF8.GetString($bytes), '^serial = ([0-9]{1,15})\n')
+        if ($m.Success -and [long]$m.Groups[1].Value -gt $state.serial) { return $true }
+    }
+    return $false
 }
 
 if ($MyInvocation.InvocationName -eq '.') { return }
@@ -467,18 +1068,26 @@ if (Test-Path -LiteralPath $Marker) {
     exit 0
 }
 
-# --- 2. The nightly update: inside the window, once a night, only when no host on this PC is busy.
-if (-not (Test-InWindow (Get-Date))) { exit 0 }
-$last = Read-LastResult
-if ($last -and $last.day -eq (Get-Date).ToString('yyyy-MM-dd') -and $last.state -eq 'done' -and $last.mode -eq 'update') { exit 0 }
+# --- 2. The nightly update: the engines inside the window, once a night; the tool list (B-106) inside the window, or
+#        at the hourly trigger when a served host carries a newer signed list. Only when no host on this PC is busy.
 $hostRoot = Join-Path $SbRoot 'host'
+$inWindow = Test-InWindow (Get-Date)
+$toolsDue = $false
+try { $toolsDue = Test-ToolsDue $hostRoot } catch { $toolsDue = $false }
+if (-not $inWindow -and -not $toolsDue) { exit 0 }
+$last = Read-LastResult
+$enginesDone = $last -and $last.day -eq (Get-Date).ToString('yyyy-MM-dd') -and $last.state -eq 'done' -and $last.mode -eq 'update'
+$runEngines = $inWindow -and -not $enginesDone
+if (-not $runEngines -and -not $toolsDue -and -not $inWindow) { exit 0 }
+if (-not $runEngines -and -not $toolsDue -and $enginesDone) { exit 0 }
+$extraHomes = @((Read-ToolsSettings).homes)
 Set-Marker 'waiting'   # admission closed FIRST (condition 4): from here, no host takes a new task
 Wait-Beating $SettleSeconds 'waiting'   # every host's loop sees the marker; a claim already in flight lands
 $deadline = (Get-Date).AddSeconds($WaitIdleSeconds)
-$busy = Get-BusyHosts $hostRoot ([DateTimeOffset]::UtcNow.ToUnixTimeSeconds())
+$busy = Get-BusyHosts $hostRoot ([DateTimeOffset]::UtcNow.ToUnixTimeSeconds()) $BusyFreshSeconds $extraHomes
 while ($busy.Count -and (Get-Date) -lt $deadline) {
     Wait-Beating 20 'waiting'
-    $busy = Get-BusyHosts $hostRoot ([DateTimeOffset]::UtcNow.ToUnixTimeSeconds())
+    $busy = Get-BusyHosts $hostRoot ([DateTimeOffset]::UtcNow.ToUnixTimeSeconds()) $BusyFreshSeconds $extraHomes
 }
 if ($busy.Count) {
     # Nothing was touched: open again, and try on the next run inside the window.
@@ -488,21 +1097,29 @@ if ($busy.Count) {
 }
 $results = @()
 $script:Touching = $null
-try {
-    $winget = Get-SystemWinget
-    Set-WingetArchiveTar $winget
-    foreach ($e in $Engines) {
-        Set-Marker 'updating'
-        $results += Update-OneEngine $e $winget
+if ($runEngines) {
+    try {
+        $winget = Get-SystemWinget
+        Set-WingetArchiveTar $winget
+        foreach ($e in $Engines) {
+            Set-Marker 'updating'
+            $results += Update-OneEngine $e $winget
+        }
+    } catch {
+        # An unexpected error: what wasn't reached is reported as failed and untouched; anything mid-replacement is
+        # unsafe, so the marker stays and the next run recovers.
+        $reason = if ("$($_.Exception.Message)" -match '^[a-z]+(-[a-z]+)*$') { $_.Exception.Message } else { 'error' }
+        $done = @($results | ForEach-Object { $_.tool })
+        $results += @(foreach ($e in $Engines) { if ($done -notcontains $e.tool) { @{ tool = $e.tool; outcome = 'failed'; reason = $reason; safe = ($e.tool -ne $script:Touching) } } })
     }
-} catch {
-    # An unexpected error: what wasn't reached is reported as failed and untouched; anything mid-replacement is
-    # unsafe, so the marker stays and the next run recovers.
-    $reason = if ("$($_.Exception.Message)" -match '^[a-z]+(-[a-z]+)*$') { $_.Exception.Message } else { 'error' }
-    $done = @($results | ForEach-Object { $_.tool })
-    $results += @(foreach ($e in $Engines) { if ($done -notcontains $e.tool) { @{ tool = $e.tool; outcome = 'failed'; reason = $reason; safe = ($e.tool -ne $script:Touching) } } })
+}
+# The tool list: never the engines' programs, never a reason for the marker to stay (a tool is installed whole into a
+# new folder, or by pip, or not at all), so its failures are reported, never fail closed.
+$tools = $null
+try { $tools = Update-Tools $hostRoot } catch {
+    $tools = @{ section = $null; events = @(@{ tool = 'tools'; outcome = 'failed'; reason = 'install-failed' }); dry_run = $false }
 }
 $safe = -not ($results | Where-Object { -not $_.safe })
-Write-Result (New-Result $(if ($safe) { 'done' } else { 'interrupted' }) $results)
+Write-Result (New-Result $(if ($safe) { 'done' } else { 'interrupted' }) $results @() $(if ($runEngines) { 'update' } else { 'tools' }) $tools)
 if ($safe) { Remove-Item -LiteralPath $Marker -Force }   # admission open again only when every tool is checked
 exit 0

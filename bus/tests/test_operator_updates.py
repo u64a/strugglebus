@@ -790,10 +790,9 @@ def test_brisbane_words_are_true_because_the_schedule_zone_is_fixed():
         MaintenancePolicy(timezone="Not/AZone")
 
 
-def test_policy_accepts_a_real_zone_but_nothing_the_app_sends_can_set_one():
-    # MaintenancePolicy now accepts Europe/London (release A of the site time zone). In
-    # release A nothing on the page, and no request the app sends, can configure a zone,
-    # so the page's "Brisbane time" stays true.
+def test_policy_accepts_a_real_zone_and_only_a_zone_change_sends_one():
+    # Release B: the page may send a zone, but only on the time zone form. Every
+    # other request keeps its release A frame, with no zone in it.
     assert MaintenancePolicy(timezone="Europe/London").timezone == "Europe/London"
     for request in (
         MaintenanceRequest("configure", "a" * 32, "operator:test", True, 1, 0),
@@ -802,7 +801,7 @@ def test_policy_accepts_a_real_zone_but_nothing_the_app_sends_can_set_one():
     ):
         assert "timezone" not in request_to_json(request)
     signature = inspect.signature(MaintenanceClient.configure)
-    assert "timezone" not in signature.parameters
+    assert signature.parameters["timezone"].default is None
 
 
 def test_update_pages_do_not_repeat_their_heading_or_emit_an_empty_paragraph():

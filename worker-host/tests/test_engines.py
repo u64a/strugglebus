@@ -169,6 +169,8 @@ def start_host(tmp_path, monkeypatch, task_engine, default_engine="ghcp"):
     exe.write_bytes(b"")
     seen, posts, state = {}, [], {}
     monkeypatch.setattr(launcher, "prepare_clone", lambda root, worker, repo, *a, **k: tmp_path)
+    monkeypatch.setattr(launcher, "set_commit_identity", lambda *a, **k: None)  # a stub clone has no .git
+    monkeypatch.setattr(launcher, "client_copy", lambda source, temp: Path(source))  # the copy itself: test_selfcheck
     monkeypatch.setattr(launcher, "write_meta", lambda clone, meta: None)
     monkeypatch.setattr(launcher, "build", lambda *a: seen.setdefault("ghcp", ["copilot.exe", "-p", "PROMPT"]))
 

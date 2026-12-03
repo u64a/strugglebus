@@ -256,3 +256,132 @@ public class HostStatusTests
             HostsLogic.Summary([Row("Ok"), Row("Off"), Row("Warn"), Row("Ok", "Warning: x")]));
     }
 }
+
+/// <summary>The limits a host reports, and how its details word them (B-88c).</summary>
+public class HostLimitsTests
+{
+    private static HostStatus Snapshot(string limits, string problem = "") => HostStatusParser.FromSnapshot(JsonDocument.Parse(
+        "{\"agent\":\"host-box1-host\"" + (limits.Length > 0 ? ",\"limits\":" + limits : "")
+        + (problem.Length > 0 ? ",\"problem\":{\"code\":\"" + problem + "\",\"text\":\"x\"}" : "") + "}").RootElement.Clone());
+
+    private static HostLimits Limits(int most, double reserve, double floor, double installed, string profile = "", Dictionary<string, string>? chosen = null) =>
+        new(most, reserve, floor, null, null, null, installed, profile, chosen ?? []);
+
+    private const string Table16 = """
+        {"max_workers":2,"worker_commit_gb":4,"min_free_ram_gb":3,"guard_free_gb":2,"max_commit_pct":80,"guard_commit_pct":85,
+         "installed_gb":16,"profile":"12-24gb",
+         "chosen":{"max_workers":"table","worker_commit_gb":"table","min_free_ram_gb":"table","guard_free_gb":"table"}}
+        """;
+
+    [Fact]
+    public void AFullSetIsReadAndWorded()
+    {
+        var status = Snapshot(Table16);
+        var view = HostLimitsLogic.View(status, whole: true);
+
+        Assert.Equal(new HostLimits(2, 4, 3, 2, 80, 85, 16, "12-24gb", status.Limits!.Chosen), status.Limits);
+        Assert.Equal(4, status.Limits.Chosen.Count);
+        Assert.Equal(("", ""), (view.Warning, view.Note));
+        Assert.Equal(
+        [
+            new HostLimitLine("Workers", "Up to 2 at once", "default for a 12 to 24 GB machine"),
+            new HostLimitLine("Memory per worker", "4 GB set aside for each", "default for a 12 to 24 GB machine"),
+            new HostLimitLine("Kept free", "3 GB of memory always left free; stops taking work above 80% memory committed", "default for a 12 to 24 GB machine"),
+            new HostLimitLine("What that allows here", "This machine has 16 GB: room for 2 workers at these settings", "")
+        ], view.Lines);
+    }
+
+    [Fact]
+    public void AHostThatSendsNoLimitsIsSaidToNeedANewerRelease()
+    {
+        var status = Snapshot("");
+
+        Assert.Null(status.Limits);
+        Assert.Empty(HostLimitsLogic.View(status, whole: true).Lines);
+        Assert.Equal("This host doesn't report its limits yet (it needs a newer release).", HostLimitsLogic.View(status, whole: true).Note);
+        Assert.Equal(HostLimitsLogic.NeedsOperator, HostLimitsLogic.View(status, whole: false).Note);
+        Assert.Null(Snapshot("\"none\"").Limits);
+        Assert.Equal(HostLimitsLogic.NotReported, HostLimitsLogic.View(Snapshot("{}"), whole: true).Note);
+    }
+
+    [Fact]
+    public void MissingAndOutOfBoundsFiguresAreLeftOut()
+    {
+        var status = Snapshot("""
+            {"max_workers":0,"worker_commit_gb":"8","min_free_ram_gb":2000,"max_commit_pct":90,"installed_gb":16,
+             "profile":"huge","chosen":{"max_workers":"config","worker_commit_gb":"","other":"table","min_free_ram_gb":7}}
+            """);
+        var limits = status.Limits!;
+
+        Assert.Equal((null, null, null, null, 90.0, null, 16.0, ""),
+            (limits.MaxWorkers, limits.WorkerCommitGb, limits.MinFreeRamGb, limits.GuardFreeGb, limits.MaxCommitPct, limits.GuardCommitPct, limits.InstalledGb, limits.Profile));
+        Assert.Equal(new Dictionary<string, string> { ["max_workers"] = "config" }, limits.Chosen);
+        Assert.Equal("app", Snapshot("""{"chosen":{"max_workers":"app"}}""").Limits!.Chosen["max_workers"]);
+        Assert.Equal([new HostLimitLine("Kept free", "Stops taking work above 90% memory committed", "")], HostLimitsLogic.View(status, whole: true).Lines);
+        Assert.Null(Snapshot("""{"max_workers":2.5}""").Limits!.MaxWorkers);
+    }
+
+    [Fact]
+    public void OnlyTheFreeMemoryFloorStillReads()
+    {
+        var line = Assert.Single(HostLimitsLogic.Lines(new HostLimits(null, null, 2.5, null, null, null, null, "", new Dictionary<string, string>())));
+        Assert.Equal(new HostLimitLine("Kept free", "2.5 GB of memory always left free", ""), line);
+    }
+
+    [Theory]
+    [InlineData("table", "under-12gb", "default for a machine under 12 GB")]
+    [InlineData("table", "12-24gb", "default for a 12 to 24 GB machine")]
+    [InlineData("table", "24-60gb", "default for a 24 to 60 GB machine")]
+    [InlineData("table", "60-96gb", "default for a 60 to 96 GB machine")]
+    [InlineData("table", "96gb-up", "default for a machine of 96 GB or more")]
+    [InlineData("table", "", "default for this machine's size")]
+    [InlineData("config", "12-24gb", "set on the host")]
+    [InlineData("migrated", "12-24gb", "accepted from the App")]
+    [InlineData("app", "12-24gb", "set from the App")]
+    [InlineData("something-newer", "12-24gb", "set on the host")]
+    [InlineData(null, "12-24gb", "")]
+    public void EachSourceIsSaidInWords(string? source, string profile, string said)
+    {
+        var chosen = source is null ? new Dictionary<string, string>() : new Dictionary<string, string> { ["max_workers"] = source };
+        Assert.Equal(said, HostLimitsLogic.Source(Limits(2, 4, 3, 16, profile, chosen), "max_workers"));
+    }
+
+    /// <summary>
+    /// Each machine size with its table defaults (worker-host capacity.TABLE): workers are admitted
+    /// while installed less 3 GB at idle, less every reservation, stays at or above the floor.
+    /// </summary>
+    [Theory]
+    [InlineData(8, 1, 3.0, 2.0, 1)]      // under-12gb: (8 - 3 - 2) / 3 = 1
+    [InlineData(16, 2, 4.0, 3.0, 2)]     // 12-24gb: (16 - 3 - 3) / 4 = 2.5
+    [InlineData(32, 2, 8.0, 6.0, 2)]     // 24-60gb: (32 - 3 - 6) / 8 = 2.9
+    [InlineData(64, 6, 8.0, 6.0, 6)]     // 60-96gb: (64 - 3 - 6) / 8 = 6.9
+    [InlineData(128, 12, 8.0, 6.0, 12)]  // 96gb-up: (128 - 3 - 6) / 8 = 14.9, never more than 12
+    [InlineData(16, 2, 8.0, 6.0, 0)]     // the old settings on a 16 GB machine: no room at all
+    [InlineData(17, 4, 4.0, 2.0, 3)]     // exactly 3 fit: 17 - 3 - 2 = 12
+    public void RoomIsWorkedOutAsTheHostDoes(double installed, int most, double reserve, double floor, int room) =>
+        Assert.Equal(room, HostLimitsLogic.Room(Limits(most, reserve, floor, installed)));
+
+    [Fact]
+    public void RoomNeedsEveryFigureAndAZeroReservationAllowsTheMaximum()
+    {
+        Assert.Null(HostLimitsLogic.Room(Limits(2, 4, 3, 16) with { InstalledGb = null }));
+        Assert.Null(HostLimitsLogic.Room(Limits(2, 4, 3, 16) with { MaxWorkers = null }));
+        Assert.Equal(2, HostLimitsLogic.Room(Limits(2, 0, 3, 16)));
+        Assert.Equal("This machine has 15.8 GB: room for 1 worker at these settings",
+            HostLimitsLogic.Lines(Limits(1, 4.5, 3, 15.8)).Single(line => line.Label == "What that allows here").Value);
+        Assert.Equal("This machine has 16 GB: room for no workers at these settings",
+            HostLimitsLogic.Lines(Limits(2, 8, 6, 16)).Single(line => line.Label == "What that allows here").Value);
+    }
+
+    [Fact]
+    public void LimitsThatCannotAdmitAWorkerLeadWithTheHostsReason()
+    {
+        var view = HostLimitsLogic.View(Snapshot("""{"max_workers":2,"worker_commit_gb":8,"min_free_ram_gb":6,"installed_gb":16}""", "limits-cannot-admit"), whole: true);
+
+        Assert.Equal("By estimate, this machine cannot run a worker at its memory settings; they need changing. "
+            + "Until the App can change them, they're changed in the host's config.toml.", view.Warning);
+        Assert.Equal(4, view.Lines.Count);
+        Assert.Equal("", HostLimitsLogic.View(Snapshot(Table16, "memory-high"), whole: true).Warning);
+        Assert.Equal(HostLimitsLogic.NotReported, HostLimitsLogic.View(Snapshot("", "limits-cannot-admit"), whole: true).Note);
+    }
+}

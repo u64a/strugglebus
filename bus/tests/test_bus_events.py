@@ -32,13 +32,15 @@ PINNED = {
     "batch-copilot-signin.json": "7449977f5e5d85005849b23b174f8d72839b86cc4ea7906d2fb168ec53c3b3df",
     "batch-clone-unsafe-config.json": "0f4071ff35df47c70a8ffea09caffd0f9e8ee9785f73d141751835e9b660b64b",
     "batch-worker-stopped.json": "f16dad77406a9be120797ef5112174ec8b5e1664ee9cd47fcb40fae235cf7587",
+    "batch-self-check-failed.json": "b2d88c412d034841147f2fee40f898ab4df6b0e82dd5c6bcb9c6066d7e9a0112",
+    "batch-app-restored.json": "8d758daa0008a77f1c5854157e4e65e626a5c0a13370d221cdd1952f9de9822b",
 }
 #: Types and fields the bus accepts before the worker host sends them (B-82): the bus is released first.
 BUS_FIRST_TYPES = {
     "command-refused", "limits-cannot-admit", "github-token-stored", "copilot-auth", "clone-unsafe-config",
-    "worker-stopped",
+    "worker-stopped", "self-check-failed", "app-restored",
 }
-BUS_FIRST_FIELDS = {"command_seq", "worker"}
+BUS_FIRST_FIELDS = {"command_seq", "worker", "count"}
 EVENTS = "/api/hosts/events"
 LOG = "/api/mobile/admin/logs"
 FULL = "/api/mobile/admin/logs/full"
@@ -558,6 +560,105 @@ def test_the_same_stopped_worker_offered_again_is_stored_once(log) -> None:
     assert [row["event"] for row in host_rows(full(client, secret, grant))] == ["worker-stopped"]
 
 
+# ---- a host whose own code failed its check at start ------------------------------------------
+
+
+def self_check(**fields) -> dict:
+    return batch(event("self-check-failed", **fields))
+
+
+@pytest.mark.parametrize("fields", [
+    {"reason": "tree-mismatch"},
+    {"reason": "signature-invalid"},
+    {"reason": "release-missing"},
+    {"reason": "not-isolated"},
+    {"reason": "restored"},
+    {"reason": "r" * 64},
+    {},
+])
+def test_a_failed_self_check_is_accepted_with_or_without_a_reason(fields) -> None:
+    assert bus_events.host_batch_refusal(self_check(**fields), HOST) is None
+
+
+@pytest.mark.parametrize("value", [
+    *BAD_FORMS, "r" * 65, "tree.mismatch", "tree mismatch", "tree=mismatch", "Tree-Mismatch",
+    "bin/host.py", "bin\\host.py", 7,
+])
+def test_a_failed_self_check_whose_reason_does_not_fit_is_refused(value) -> None:
+    assert bus_events.host_batch_refusal(self_check(reason=value), HOST) == "bad-value"
+
+
+@pytest.mark.parametrize("fields", [
+    {"reason": "tree-mismatch", "path": "workerhost"},
+    {"reason": "tree-mismatch", "code": "tree-mismatch"},
+    {"reason": "signature-invalid", "version": "1.2.3"},
+    {"worker": "w01"},
+])
+def test_a_failed_self_check_with_another_field_is_refused(fields) -> None:
+    assert bus_events.host_batch_refusal(self_check(**fields), HOST) == "unknown-field"
+
+
+def test_a_failed_self_check_is_an_error() -> None:
+    assert bus_events.HOST_TYPES["self-check-failed"] == (("reason",), "error")
+
+
+# ---- a host that put its own code back after it was changed (B-104 part 2) ---------------------
+
+
+def restored(**fields) -> dict:
+    return batch(event("app-restored", **fields))
+
+
+def test_the_restored_contract_is_accepted() -> None:
+    assert bus_events.host_batch_refusal(contract("batch-app-restored.json"), HOST) is None
+
+
+@pytest.mark.parametrize("fields", [{"count": 1}, {"count": 24}, {"count": 1000}, {}])
+def test_a_restore_is_accepted_with_or_without_its_count(fields) -> None:
+    assert bus_events.host_batch_refusal(restored(**fields), HOST) is None
+
+
+@pytest.mark.parametrize("value", ["1", 1.5, True, None, [], 1_000_001])
+def test_a_restore_whose_count_is_not_a_whole_number_is_refused(value) -> None:
+    assert bus_events.host_batch_refusal(restored(count=value), HOST) == "bad-value"
+
+
+@pytest.mark.parametrize("fields", [
+    {"count": 1, "path": "workerhost\host.py"},
+    {"count": 1, "reason": "restored"},
+    {"count": 1, "worker": "w01"},
+])
+def test_a_restore_with_another_field_is_refused(fields) -> None:
+    assert bus_events.host_batch_refusal(restored(**fields), HOST) == "unknown-field"
+
+
+def test_a_restore_is_an_error() -> None:
+    assert bus_events.HOST_TYPES["app-restored"] == (("count",), "error")
+
+
+def test_two_failed_self_checks_in_one_batch_are_both_stored_in_order_as_errors(log) -> None:
+    client, secret, grant, key, *_ = log
+
+    assert send(client, key, contract_bytes("batch-self-check-failed.json")).json() == {"stored": 2}
+
+    rows = host_rows(full(client, secret, grant))
+    assert [(row["event"], row["level"], row["detail"]) for row in reversed(rows)] == [
+        ("self-check-failed", "error", "reason=tree-mismatch at=2026-12-01T04:01:00Z"),
+        ("self-check-failed", "error", "reason=signature-invalid at=2026-12-01T05:01:00Z"),
+    ]
+
+
+def test_the_same_failed_self_check_offered_again_is_stored_once(log) -> None:
+    client, secret, grant, key, _, clock, *_ = log
+    once = event("self-check-failed", reason="tree-mismatch")
+
+    assert send(client, key, batch(once)).json() == {"stored": 1}
+    clock.forward(3600)
+    assert send(client, key, batch(once)).json() == {"stored": 0}
+
+    assert [row["event"] for row in host_rows(full(client, secret, grant))] == ["self-check-failed"]
+
+
 def test_an_event_that_is_not_an_object_is_refused() -> None:
     assert bus_events._host_event_fault("started") == "bad-batch"
     assert bus_events._host_event_fault({"id": "x"}) == "unknown-type"
@@ -797,6 +898,10 @@ def offer_and_poll(client, key: str, body: bytes, feed: audit_feed.AuditFeed, li
 
 
 @pytest.mark.parametrize(("name", "stored"), [
+    ("batch-self-check-failed.json", [
+        ("self-check-failed", "error", {"reason": "tree-mismatch", "at": "2026-12-01T04:01:00Z"}),
+        ("self-check-failed", "error", {"reason": "signature-invalid", "at": "2026-12-01T05:01:00Z"}),
+    ]),
     ("batch-worker-stopped.json", [
         ("worker-stopped", "warning", {
             "worker": "w01", "command_seq": 31001, "reason": "operator", "at": "2026-12-01T04:01:00Z",

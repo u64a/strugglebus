@@ -71,6 +71,18 @@ internal sealed class StaWindowAdminPlatform : IWindowPlatform
         return ConfirmAnswers.Count > 0 ? ConfirmAnswers.Dequeue() : ConfirmAnswer;
     }
 
+    /// <summary>The Yes/No/Cancel questions asked.</summary>
+    public List<(string Message, string Caption)> Choices { get; } = [];
+
+    /// <summary>The answer to every Yes/No/Cancel question: true for Yes (the default), false for No, null for Cancel.</summary>
+    public bool? ChoiceAnswer { get; set; } = true;
+
+    public bool? Choose(Window owner, string message, string caption)
+    {
+        Choices.Add((message, caption));
+        return ChoiceAnswer;
+    }
+
     public string? PickExportPath(Window owner, string suggestedName)
     {
         SuggestedExportNames.Add(suggestedName);
@@ -136,6 +148,17 @@ internal sealed class StaWindowAdminPlatform : IWindowPlatform
     {
         RestoresAsked.Add(tool);
         return Restore is null ? Task.FromException<IReadOnlyList<RestoredKey>>(RestoreFailure) : Task.FromResult(Restore());
+    }
+
+    /// <summary>Whether the security key "already holds" one of the app's keys: by default, no. Null means asking it fails as <see cref="HoldsFailure"/>.</summary>
+    public Func<bool>? Holds { get; set; } = () => false;
+    public Exception HoldsFailure { get; set; } = new InvalidOperationException(NewKeyLogic.CheckRefused);
+    public List<string> ChecksAsked { get; } = [];
+
+    public Task<bool> SecurityKeyHoldsAppKeyAsync(string tool)
+    {
+        ChecksAsked.Add(tool);
+        return Holds is null ? Task.FromException<bool>(HoldsFailure) : Task.FromResult(Holds());
     }
 
     /// <summary>Key files "on this PC" beyond the real ones.</summary>

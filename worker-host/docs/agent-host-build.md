@@ -750,6 +750,15 @@ The host updates its own code from releases the owner signs, in the same nightly
 after startup, whether or not anyone is signed in. That is why a dedicated host uses a local account with a
 password. After changing that password, run `install.ps1 -UpdatePassword`.
 
+**Never reset a host account's password** (`net user`, Computer Management, `Set-LocalUser`, or anyone else's admin
+rights). Change it only as that account, knowing the current one. A reset drops the account's DPAPI master keys, so
+everything it saved with them becomes unreadable: the host's bus credential and SPN (`creds\*.bin`), its leaf key,
+and Copilot's and `gh`'s saved sign-ins. The host keeps running on what it loaded until its next start, then loses
+the bus (`no-credential` in its log). That's what happened to the test VM on 2 Dec 2026, when a reset was used to get
+a password for a task change (u64-security 32911.4). A task that stores the password (`-Logon Password`) needs the
+**current** one to be changed; if nobody knows it, don't change the task: the host's `-I` STOPGAP
+(`selfcheck.reexec_isolated`) covers isolation until the bootstrap keeps the password sealed machine-side.
+
 `managed`: `-Logon Interactive`, for machines with no password to give (Entra and Windows Hello): the host runs
 while the user is signed in, and keeps running if they disconnect without signing out.
 

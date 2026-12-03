@@ -18,6 +18,7 @@ from strugglebus.maintenance_runtime import (
     HostReleaseInstaller,
     PreparedReleaseGateway,
     active_application_version,
+    active_updater_version,
     config_from_json,
 )
 from strugglebus.maintenance_supervisor import PreparedRelease
@@ -301,6 +302,46 @@ def test_active_application_version_uses_protected_application_link(monkeypatch,
     directory.st_mode |= 0o020
     with pytest.raises(MaintenanceError, match="installation_failed"):
         active_application_version(config)
+
+
+def test_active_updater_version_uses_protected_updater_link(monkeypatch, tmp_path):
+    release_root = tmp_path / "updater" / "releases"
+    current = tmp_path / "updater" / "current"
+    target = release_root / "0.2.80"
+    config = replace(
+        config_from_json(configuration()),
+        updater_release_root=release_root,
+        updater_current_link=current,
+    )
+    link = SimpleNamespace(
+        st_mode=stat.S_IFLNK | 0o777, st_uid=0, st_nlink=1, st_dev=1, st_ino=2,
+    )
+    directory = SimpleNamespace(st_mode=stat.S_IFDIR | 0o755, st_uid=0)
+    monkeypatch.setattr(runtime_module.os, "readlink", lambda path: str(target))
+    monkeypatch.setattr(Path, "resolve", lambda path, *, strict=False: path)
+    monkeypatch.setattr(Path, "lstat", lambda path: link if path == current else directory)
+
+    assert active_updater_version(config) == "0.2.80"
+
+    link.st_uid = 1
+    with pytest.raises(MaintenanceError, match="installation_failed"):
+        active_updater_version(config)
+    link.st_uid = 0
+
+    monkeypatch.setattr(runtime_module.os, "readlink", lambda path: str(release_root / "not-a-version"))
+    with pytest.raises(MaintenanceError, match="installation_failed"):
+        active_updater_version(config)
+
+    monkeypatch.setattr(runtime_module.os, "readlink", lambda path: "0.2.80")
+    with pytest.raises(MaintenanceError, match="installation_failed"):
+        active_updater_version(config)
+
+    def missing(path):
+        raise FileNotFoundError(path)
+
+    monkeypatch.setattr(runtime_module.os, "readlink", missing)
+    with pytest.raises(MaintenanceError, match="installation_failed"):
+        active_updater_version(config)
 
 
 @pytest.mark.asyncio

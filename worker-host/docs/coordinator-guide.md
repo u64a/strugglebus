@@ -129,6 +129,8 @@ It posts this envelope, kind `question`, from your identity:
 
 Tasks older than 2 hours when a host first reads them are ignored, so post when you want the work to start.
 
+**Who the commits are from.** Before every launch the host sets the clone's git identity to your project's: `user.name` = `<project> worker`, `user.email` = `<project>@workers.invalid` (a reserved domain: never a mailbox, and no GitHub account can claim it). Every worker of a project commits as the same author, whatever model or engine runs it. A brief doesn't need to set an identity, and shouldn't: the next launch sets it back.
+
 ## 4. What comes back
 
 Every reply is kind `answer`, `reply_to` your task's seq, with `task_id` and the digest of the body the host checked.
@@ -149,13 +151,14 @@ Refusal reasons: `shape` (a field breaks its rule: `field` names it), `size`, `a
 repository could not be fetched), `vault_commit` (not on `main`), `brief` (missing, too big, not UTF-8 or too long
 for the command line), `workers` / `commit` / `ram` / `disk` (this host is full: another may take it), `busy` /
 `duplicate` (that worker name is in use), `needs-fleet` (the signed fleet in use does not list this host yet, so it
-takes no work: add it to the fleet), `paused`, `draining`, `game`, `maintenance`, `pressure`, `resources`
+takes no work: add it to the fleet), `self-check` (the host's installed code failed its check against its signed
+release at start: an operator must look at that host before it takes work again), `paused`, `draining`, `game`, `maintenance`, `pressure`, `resources`
 (the host could not measure its memory and disk just then), `openbao` (the host keeps its secrets in OpenBao and
 cannot reach it; it says `vault unreachable, no new tasks` and takes tasks again after
 `vault reachable, taking tasks`: another host may take it), `engine` (this host does not have the engine the task
 asked for, or its default: not configured, not installed, or Claude Code not signed in; another host may take it).
 Launch failures come as `failed` with a `reason`: `clone`, `clone-mismatch`, `clone-dirty`, `fetch`, `checkout`,
-`branch`, `identity`, `vault-export`, `claude-missing` (Claude Code's executable vanished after the task was
+`branch`, `identity`, `identity-config` (the host couldn't set your project's git identity in the clone), `client-copy` (the host couldn't give the worker its own copy of the bus client), `vault-export` (the host couldn't export the pinned vault commit into the task's own folder), `claude-missing` (Claude Code's executable vanished after the task was
 accepted), `no-session` (the task asked to `resume`, and this worker has no session of yours, of that engine, run in its own
 clone, to continue; nothing was started and the clone is untouched).
 

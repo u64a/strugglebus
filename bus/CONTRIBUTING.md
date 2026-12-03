@@ -24,11 +24,9 @@ focused, include tests for changed behavior, and update the reference design
 when changing an architectural decision. Never commit credentials, runtime
 databases, message data, or local environment files.
 
-Open pull requests against `develop`. They run the fast CI tier: tests, build
-and security. Promote `develop` to `main` with a pull request; pull requests
-into `main` and pushes to `main` also run deployment validation and the real
-LAN CA integration. Releases are cut only from exact `main` commits with a
-successful full push run. Explain the user-visible behavior, security
+Open pull requests against `main`. Every pull request runs every part's tests
+and a secrets scan. Releases are cut only from exact `main` commits whose checks
+passed, and are published only once the owner has signed them. Explain the user-visible behavior, security
 implications, and validation performed.
 
 Operational CLI changes must preserve the documented exit-code and stdout

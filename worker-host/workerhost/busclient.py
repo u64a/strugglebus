@@ -33,10 +33,10 @@ from pathlib import Path
 
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-    from workerhost import creds  # noqa: E402
+    from workerhost import creds, winapi  # noqa: E402
     from workerhost.redact import redact  # noqa: E402
 else:
-    from . import creds
+    from . import creds, winapi
     from .redact import redact
 
 KINDS = ("announce", "question", "answer", "status", "chat")
@@ -174,7 +174,7 @@ def onboard(bus: Bus, spn_secret: str, agent: str, description: str, identity_tt
         raise BusError(0, "unexpected redeem path")
     status, redeemed = bus.call("POST", redeem_path, token=token,
                                 body={"request_id": str(uuid.uuid4()), "name": agent,
-                                      "host": os.environ.get("COMPUTERNAME", ""), "description": description})
+                                      "host": winapi.computer_name(), "description": description})
     if status not in (200, 201) or not isinstance(redeemed, dict):
         raise BusError(status, "redeem refused")
     record = {

@@ -217,7 +217,7 @@ function Get-WorkerIsolationHits {
 
     # ---- Startup folders and shortcuts --------------------------------------------------------------------------------
     $shell = New-Object -ComObject WScript.Shell
-    $startups = @("$env:ProgramData\Microsoft\Windows\Start Menu\Programs\Startup")
+    $startups = @("$([Environment]::GetFolderPath('CommonApplicationData'))\Microsoft\Windows\Start Menu\Programs\Startup")
     foreach ($u in Get-CimInstance Win32_UserProfile -ErrorAction SilentlyContinue | Where-Object { -not $_.Special }) {
         if ($workerSid -and $u.SID -eq $workerSid) { continue }
         if (-not ($u.PSObject.Properties['LocalPath'] -and $u.LocalPath)) { continue }   # a profile with no folder
@@ -278,7 +278,7 @@ function Get-WorkerIsolationHits {
             Where-Object { $_.Name -notin 'Windows', '$Recycle.Bin', 'System Volume Information', 'Recovery', 'Config.Msi' } |
             ForEach-Object FullName
     }
-    $tops += Get-ChildItem -LiteralPath $env:ProgramData -Directory -Force -ErrorAction SilentlyContinue | ForEach-Object FullName
+    $tops += Get-ChildItem -LiteralPath ([Environment]::GetFolderPath('CommonApplicationData')) -Directory -Force -ErrorAction SilentlyContinue | ForEach-Object FullName
     foreach ($p in $tops) {
         $skip = $false
         foreach ($e in $excl) { if (($p.TrimEnd('\') + '\').StartsWith($e, [StringComparison]::OrdinalIgnoreCase)) { $skip = $true } }

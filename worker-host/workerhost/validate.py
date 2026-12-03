@@ -293,7 +293,9 @@ def _check_task_who(obj: dict) -> None:
     if obj.get("host") != "any":
         _str(obj, "host", HOST_RE)
     worker = _str(obj, "worker", WORKER_RE)
-    if worker in WINDOWS_RESERVED or worker == "host":  # "host" would be <agent_prefix>-host: the host's own identity
+    # "host" would be <agent_prefix>-host: the host's own identity. "tmp" and "bin" are folders of the host's own
+    # under the workers root (the tasks' TEMP and their bus-client and vault copies): a clone there would share them.
+    if worker in WINDOWS_RESERVED or worker in ("host", "tmp", "bin"):
         raise ShapeError("worker")
 
 

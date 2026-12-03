@@ -88,6 +88,9 @@ TYPES = {
     # This host's limits could never admit a first worker here (capacity.cannot_admit; bus-dev 30385): `ram` or
     # `commit` in `reason`. Reported, never fixed: the owner opts in. Bus first (0.2.78), like command-refused.
     "limits-cannot-admit": ("reason",),
+    # The host's installed code failed its check at start (B-104, selfcheck.py): reason tree-mismatch,
+    # signature-invalid, release-missing or not-isolated. Bus first (B-104a); u64-security alerts at level 12.
+    "self-check-failed": ("reason",),
     # A worker's clone whose git config the host refused to run git under (B-98, safegit): an attack indicator, or a
     # prompt-injected agent (u64-security alerts on it). `reason` is a fixed category the host chooses
     # (safegit.CATEGORIES), never a key, section, subsection, value or path: all of those are the worker's own text
@@ -261,7 +264,8 @@ PARK_RETRY = 86400             # offered again at least this often, and whenever
 # command-refused: a refused signed command is the clearest attack signal the host has (u64-security 30287).
 # clone-unsafe-config: a worker planted a command-bearing git setting in its clone (B-98, u64-security 31231).
 SECURITY = frozenset({"tool-update-failed", "update-failed", "update-rolled-back", "release-redirect-refused", "fatal",
-                      "sign-in-failed", "command-refused", "clone-unsafe-config", "worker-stopped"})
+                      "sign-in-failed", "command-refused", "clone-unsafe-config", "worker-stopped",
+                      "self-check-failed"})
 
 
 class Park:
@@ -409,6 +413,7 @@ SIMPLE = {
     "openbao-unreachable": ("openbao-lost", {}),
     "openbao-reachable": ("openbao-back", {}),
     "task-refused": ("task-refused", {"reason": "reason"}),
+    "self-check-failed": ("self-check-failed", {"reason": "reason"}),
     "wip-failed": ("wip-save-failed", {"step": "step"}),
     "wip-push-failed": ("wip-save-failed", {}),
     "pressure": ("pressure", {}),

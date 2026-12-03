@@ -51,9 +51,16 @@ internal static class SshKeygen
     /// in the file or through a Windows catalog. Never one found through PATH, and never one
     /// trusted for where it is. Null when there is none.
     /// </summary>
-    public static string? SigningTool() => SigningTool(
-        [Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "OpenSSH", "ssh-keygen.exe"), DefaultPath],
-        File.Exists, CatalogSignature.OfProgram);
+    public static string? SigningTool() => SigningTool(WindowsOwnTools, File.Exists, CatalogSignature.OfProgram);
+
+    /// <summary>
+    /// Windows' own ssh-keygen: OpenSSH's own folder under Program Files, then Windows' own. The
+    /// only ones that sign, and the only ones that make a key: they pad a key's user id with
+    /// random bytes, so a new key can never replace one already on the security key. Git for
+    /// Windows' ssh-keygen and any other found on PATH are never used.
+    /// </summary>
+    public static IReadOnlyList<string> WindowsOwnTools =>
+        [Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "OpenSSH", "ssh-keygen.exe"), DefaultPath];
 
     internal static string? SigningTool(IEnumerable<string> candidates, Func<string, bool> exists, Func<string, FileSignature> signatureOf) =>
         candidates.FirstOrDefault(path => exists(path) && UpdateTrust.IsMicrosoft(signatureOf(path)));
@@ -91,19 +98,29 @@ internal static class SshKeygen
     /// question the tool asks is answered there, by the owner. The app starts it through the
     /// shell, which gives it no way to write to the tool's input, and only waits for it to exit.
     /// Not elevated: making a key goes through Windows' own security-key service, which any user
-    /// may use, so the files are the owner's. A name already in the folder is refused before the
-    /// tool is started. See <see cref="NewKeyLogic.Arguments"/> and <see cref="NewKeyLogic.OutcomeOf"/>.
+    /// may use, so the files are the owner's. The key and its file are named after a user id of
+    /// its own (see <see cref="NewKeyLogic.UserId"/>), and a file of that name already in the
+    /// folder is refused before the tool is started. See <see cref="NewKeyLogic.Arguments"/> and
+    /// <see cref="NewKeyLogic.OutcomeOf"/>.
     /// </summary>
     public static Task<NewKeyResult> CreateKeyAsync(string tool, string folder, string name) =>
-        CreateKeyAsync(folder, name, arguments => RunInConsoleAsync(ConsoleStart(tool, arguments)));
+        CreateKeyAsync(tool, folder, name, WindowsOwnTools, RunInConsoleAsync);
 
-    internal static async Task<NewKeyResult> CreateKeyAsync(string folder, string name, Func<string[], Task<int?>> run)
+    /// <summary>Only a tool at one of <paramref name="allowed"/> is ever started; any other is refused, in words, before anything starts.</summary>
+    internal static Task<NewKeyResult> CreateKeyAsync(string tool, string folder, string name, IReadOnlyList<string> allowed, Func<ProcessStartInfo, Task<int?>> start)
+    {
+        if (!allowed.Contains(tool, StringComparer.OrdinalIgnoreCase)) throw new InvalidOperationException(NewKeyLogic.NotWindowsOwn);
+        return CreateKeyAsync(folder, name, arguments => start(ConsoleStart(tool, arguments)));
+    }
+
+    internal static async Task<NewKeyResult> CreateKeyAsync(string folder, string name, Func<string[], Task<int?>> run, Func<string, string>? userIdOf = null)
     {
         if (NewKeyLogic.NameProblem(name) is { } problem) throw new InvalidOperationException(problem);
-        var keyFile = Path.Combine(folder, NewKeyLogic.FileName(name));
+        var userId = (userIdOf ?? NewKeyLogic.UserId)(name);
+        var keyFile = Path.Combine(folder, NewKeyLogic.FileName(userId));
         if (BothOrEither(keyFile, both: false)) return new(NewKeyOutcome.NameTaken, null, keyFile);
         Directory.CreateDirectory(folder);
-        var exit = await run(NewKeyLogic.Arguments(name, keyFile));
+        var exit = await run(NewKeyLogic.Arguments(userId, keyFile));
         return new(NewKeyLogic.OutcomeOf(exit, BothOrEither(keyFile, both: true), IsThisAppsKey(keyFile + ".pub")), exit, keyFile);
     }
 
@@ -174,13 +191,40 @@ internal static class SshKeygen
         try
         {
             RequireUntouched(folder, empty: true);
-            var exit = await RunOrRefused(run, folder);
+            var exit = await RunOrRefused(run, folder, RestoreKeyLogic.Refused);
             if (exit != 0) throw new InvalidOperationException(RestoreKeyLogic.Failed(exit));
             // The folder is all the elevated tool may touch: it is checked again before anything in it is read.
             RequireUntouched(folder, empty: false);
             var others = DeleteOtherServices(folder);
             Directory.CreateDirectory(sshFolder);
             return [.. others, .. PublicFiles(folder).Select(publicFile => TakePair(publicFile, sshFolder))];
+        }
+        finally
+        {
+            DeleteTree(folder);
+        }
+    }
+
+    /// <summary>
+    /// Asks the security key that is plugged in whether it already holds a key this app made,
+    /// before a new one is made: the same elevated <c>ssh-keygen -K</c> as a restore, into a new
+    /// folder of the operator's own that is deleted with all in it, whatever happens. Nothing is
+    /// copied anywhere. Throws <see cref="InvalidOperationException"/>, in words, when the key
+    /// could not be asked.
+    /// </summary>
+    public static Task<bool> HoldsThisAppsKeyAsync(string tool, string workParent) =>
+        HoldsThisAppsKeyAsync(workParent, folder => RunToExitAsync(ElevatedStart(tool, folder)));
+
+    internal static async Task<bool> HoldsThisAppsKeyAsync(string workParent, Func<string, Task<int>> run)
+    {
+        var folder = NewOwnFolder(workParent);
+        try
+        {
+            RequireUntouched(folder, empty: true);
+            var exit = await RunOrRefused(run, folder, NewKeyLogic.CheckRefused);
+            if (exit != 0) throw new InvalidOperationException(NewKeyLogic.CheckFailed(exit));
+            RequireUntouched(folder, empty: false);
+            return PublicFiles(folder).Any(IsThisAppsKey);
         }
         finally
         {
@@ -311,16 +355,16 @@ internal static class SshKeygen
         }
     }
 
-    /// <summary>The tool's exit code; a "no" to the Windows permission prompt is said in words.</summary>
-    private static async Task<int> RunOrRefused(Func<string, Task<int>> run, string folder)
+    /// <summary>The tool's exit code; Windows giving it no administrator rights, refused or not allowed, is said in words.</summary>
+    private static async Task<int> RunOrRefused(Func<string, Task<int>> run, string folder, string refusedText)
     {
         try
         {
             return await run(folder);
         }
-        catch (Win32Exception refused) when (refused.NativeErrorCode == RestoreKeyLogic.PromptRefused)
+        catch (Win32Exception refused) when (RestoreKeyLogic.NotElevated(refused.NativeErrorCode))
         {
-            throw new InvalidOperationException(RestoreKeyLogic.Refused);
+            throw new InvalidOperationException(refusedText);
         }
     }
 

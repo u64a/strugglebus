@@ -6,7 +6,7 @@ git-excluded), so nothing a bus message chose is ever part of the prompt text.
 The substitutions come from the sending coordinator's policy (its signed fleet.toml entry and the fleet's owner, or,
 before the first signed fleet, config.toml's [coordinator]), the path of this repository's bus client, which comes from
 the install, and, when the host exported the pinned vault commit for the task, the export folder
-(<home>\\vault-export\\<commit>, where the commit is the validated 40-hex SHA).
+(<workers_root>\\bin\\<worker>-<seq>\\vault\\<commit>, where the commit is the validated 40-hex SHA).
 """
 from __future__ import annotations
 
@@ -93,8 +93,8 @@ def build_prompt(brief_text: str, busclient: str, vault_export: str | None = Non
 
 
 def command(copilot_exe: str, prompt: str, model: str, session_id: str, resume: bool,
-            vault_export: str | None = None, repo_instructions: bool = True) -> list[str]:
-    """`copilot -p <prompt> --allow-all-tools --no-auto-update [--no-custom-instructions] --add-dir <app> [--add-dir <export>]
+            vault_export: str | None = None, repo_instructions: bool = True, client_dir: str | None = None) -> list[str]:
+    """`copilot -p <prompt> --allow-all-tools --no-auto-update [--no-custom-instructions] --add-dir <client> [--add-dir <export>]
     --model <model>`, plus the session id.
 
     repo_instructions (the task's "repo_instructions", default true): whether the CLI loads the repository's
@@ -103,9 +103,10 @@ def command(copilot_exe: str, prompt: str, model: str, session_id: str, resume: 
     process that has grown past the product; false adds --no-custom-instructions and the preamble and brief are
     the worker's only instructions. Not a security boundary: the worker runs the repository's own code anyway.
 
-    The bus client lives under <home>\\app, outside the worker's clone; without --add-dir the CLI asks
-    for approval to run it, and a non-interactive worker is refused (design section 8). When the host
-    exported the pinned vault commit for this task (<home>\\vault-export\\<commit>), that folder is added
+    The bus client is the task's own copy (<workers_root>\\bin\\<worker>-<seq>, launcher.client_copy), outside the
+    worker's clone; without --add-dir the CLI asks for approval to run it, and a non-interactive worker is refused
+    (design section 8). Never <home>\\app: the host's own code stays out of the agent's file tools (B-104). When the host
+    exported the pinned vault commit for this task (<workers_root>\\bin\\<worker>-<seq>\\vault\\<commit>), that folder is added
     too, and only then. Nothing wider: never --allow-all-paths or --allow-all.
     """
     # --no-auto-update: the CLI never downloads a new version of itself mid-task. The host upgrades it with winget
@@ -113,7 +114,7 @@ def command(copilot_exe: str, prompt: str, model: str, session_id: str, resume: 
     cmd = [copilot_exe, "-p", prompt, "--allow-all-tools", "--no-auto-update"]
     if not repo_instructions:
         cmd.append("--no-custom-instructions")
-    cmd += ["--add-dir", str(INSTALL_DIR)]
+    cmd += ["--add-dir", str(client_dir or INSTALL_DIR)]
     if vault_export:
         cmd += ["--add-dir", str(vault_export)]
     cmd += ["--model", model]

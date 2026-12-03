@@ -112,18 +112,34 @@ prepares each change and asks the key to sign it; it holds no key and never sees
 
 ### Hardware keys (Admin, Signing keys)
 
+**One key, many PCs; restore on each.** A hardware key lives on the YubiKey. Only its small handle
+file in `%USERPROFILE%\.ssh` belongs to one PC. On a second PC, plug the same YubiKey in and press
+**Restore your signing key from your security key**: the same key then signs there too. Do not set
+up a new key for a new PC.
+
+When the site already has signers and this PC has none of their files, the Signing keys page, and
+every message that says the app has no key to sign with, offers **Restore your signing key from your
+security key** first: "Your key is on your security key; this PC just needs its file. Restore
+copies it here." **Set up a new hardware key** stays below it, labelled for a new security key only.
+
 - **Set up a new hardware key.** Plug the YubiKey in, give the key a short name (for example `A` or
   `spare`) and press the button. The page lists the steps before anything starts:
-  1. A console window opens: Windows' own `ssh-keygen`, started as you (not as an administrator),
+  1. **First the app asks the security key** whether it already holds a StruggleBus key: the same
+     `ssh-keygen -K` as Restore, elevated, into a new folder of your own under
+     `%LOCALAPPDATA%\StruggleBusMonitor` that is deleted straight after, so nothing is kept. If the
+     key holds one, the page leads with "This security key already has a StruggleBus key: restore
+     it", and a new key needs a second yes. If the key cannot be asked (Windows gave no
+     administrator rights, or the PIN was not entered), the page says so, and a new key needs the
+     same second yes.
+  2. A console window opens: Windows' own `ssh-keygen`, started as you (not as an administrator),
      so you can see and answer everything it asks. The app only waits for it to finish; it never
-     types into it.
-  2. Windows asks for the YubiKey's PIN. The app never sees it.
-  3. Touch the key when it flashes. Windows gives up after a short while if nothing happens.
-  4. **If the console asks "Overwrite key in token (y/n)?"**: some versions of Windows' OpenSSH
-     (seen on `OpenSSH_for_Windows_9.5p2`) ask this even when the key holds nothing by that name.
-     Answer `y` only if this security key has no signing key of that name that any site still
-     trusts: on a key where the clash is real, `y` destroys a key that hosts trust. If you are not
-     sure, answer `n` and choose another name.
+     types into it, and never redirects its input.
+  3. Windows asks for the YubiKey's PIN. The app never sees it.
+  4. Touch the key when it flashes. Windows gives up after a short while if nothing happens.
+  5. "Windows' own OpenSSH asks 'Overwrite key in token?' every time, even when there's nothing
+     to overwrite. This app gives every key its own id, so answering y here makes a new key and
+     cannot replace one. But if this security key already holds your StruggleBus key, don't make a
+     new one: use Restore."
 
   While it runs the page says it is waiting for the console window (look behind the app if you
   cannot see it). Afterwards it says, in one sentence, what happened, worked out from the tool's
@@ -138,21 +154,39 @@ prepares each change and asks the key to sign it; it holds no key and never sees
   Windows may still find one. Whether the key has a PIN cannot be checked without asking the key
   itself, which Windows allows only an administrator, so the app does not check it.
 
+  **Never overwritten, by construction.** A key on a YubiKey is found by its application
+  (`ssh:strugglebus-signing`, the same for every StruggleBus key, so Restore finds old and new keys
+  alike) and its user id. The app gives every new key a user id of its own: the chosen name, a
+  hyphen and six random hex characters, for example `spare-3f9a1c`. So `ssh-keygen` never finds an
+  earlier key to replace. Windows' own OpenSSH 9.5 still asks the overwrite question for every new
+  key (issue #188): its check for an existing key always says yes, so the unique id does not stop
+  the question. It does make `y` safe: Windows' own `ssh-keygen` also fills the rest of the 32-byte
+  id with random bytes. Keys are made only with Windows' own `ssh-keygen`
+  (`Program Files\OpenSSH` or `Windows\System32\OpenSSH`, signed by Microsoft), never one on
+  PATH or Git for Windows', which pads nothing; without it the app refuses and says why.
+
   The secret half is made on the YubiKey and never leaves it. The key is resident (its file can be
   recovered from the YubiKey), needs PIN and touch for every signature, and its file is named
-  `id_ed25519_sk_strugglebus_<name>` in your `.ssh` folder. A name whose file is already there is
+  `id_ed25519_sk_strugglebus_<user id>` in your `.ssh` folder, the same name Restore gives it on
+  any other PC. A name whose file is already there is
   refused before anything starts: the app never overwrites a key file. A new key is only listed
   and offered; it is added as a site signer only if you say so, with its fingerprint and Windows
   Hello.
 - **Keys you already have.** Hardware keys whose public files are in `.ssh` are listed with an
   **Add this key** button. **Choose a key file from somewhere else** takes any other `.pub` file.
-- **Restore a key's file from the key.** On a new PC, or when `.ssh` was lost, this reads the app's
-  keys back from the YubiKey (`ssh-keygen -K`) into `.ssh` as `id_ed25519_sk_strugglebus_<name>`,
+- **Restore your signing key from your security key.** On another PC, or when `.ssh` was lost,
+  this reads the app's keys back from the YubiKey (`ssh-keygen -K`) into `.ssh` as
+  `id_ed25519_sk_strugglebus_<user id>`,
   never overwriting a file. A key the YubiKey holds no name for (one made by hand without
   `-O user=`) is restored as `key-` and the first eight hex characters of its id, for example
   `key-bfc8a295`; its fingerprint in the list is how to tell which key it is. Windows first asks for permission, because reading keys back from a
   security key needs administrator rights on Windows; then a console asks for the PIN, which the app
-  never sees. A restored key is only listed: adding it is still **Add this key**.
+  never sees. If Windows refuses that permission, or you are not an administrator, the page says:
+  "Restoring needs administrator rights on this PC. Ask whoever manages it, or sign from a PC where
+  you have them." Afterwards the page checks each restored key against the site's signers and says
+  so plainly: "This is your key `<name>`, already trusted by this site.", or that it is not one of
+  them. Beside Restore the page also says: "Your key stays safe on the security key, but this PC
+  shows you what you're signing, so sign releases from a PC you trust." A restored key that is not a signer is only listed: adding it is still **Add this key**.
 - **Adding or removing a key** shows its fingerprint and needs Windows Hello. Only a hardware key
   (`sk-ssh-ed25519`) is accepted. One key is enough, and the app never
   removes the last one. With only one, it says what that costs: if the key is lost or broken, nothing
@@ -204,6 +238,14 @@ signing on the PC that has one, and the fleet card publishes a `fleet.toml` with
   question before signing says what changes, old then new.
 - **Remove** an agent or a host with the button on its row. The only authorised agent cannot be
   removed.
+- **Retired hosts.** A host whose identity the bus says is retired is marked **retired: remove
+  from the fleet**; its Remove button makes the one-host removal, listing exactly the lines taken
+  out. Retiring a host on **Admin, Agents** that the fleet lists says so ("This is a host in the
+  fleet. Retiring it also takes it out of the fleet, in one signed change.") and offers **Yes**
+  (the default: retire, then review and sign that removal) or **No** (retire only). If the fleet
+  change is not signed or fails, the retire still stands and the app says the host stays listed
+  until you remove it here. Taking a host out of the fleet never frees its identity: it stays retired
+  on the bus and its name stays reserved.
 
 ![Admin, Who may task the hosts](../../docs/images/app-admin-fleet.png)
 
@@ -263,8 +305,10 @@ yet."
    address) and what the host says of itself, and asks whether the code is the one the installer
    printed.
 4. **Yes** composes the next fleet (serial plus one, one host added, every other byte kept), shows
-   exactly what will be signed, and signs and publishes it as above. **No** offers to shut out
-   whoever redeemed the code.
+   exactly what will be signed, and signs and publishes it as above. If the fleet lists a host on
+   the same PC (by the PC name the hosts reported: a label, not proof) whose identity is retired,
+   the same change also removes it, and the review lists both: the host added and every one removed. **No** offers to
+   shut out whoever redeemed the code.
 
 ![Admin, Add a host](../../docs/images/app-admin-add-host.png)
 

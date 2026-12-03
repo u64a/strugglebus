@@ -22,6 +22,8 @@ import re
 import time
 from pathlib import Path
 
+from . import selfcheck
+
 STALE_SECONDS = 300  # the script beats every 30 s (setup\Update-Engines.ps1 $BeatSeconds); 10 missed beats = died
 TOOLS = ("ghcp", "claude")
 OUTCOMES = ("updated", "current", "failed", "not-installed")
@@ -30,7 +32,7 @@ REASON_RE = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 
 
 def folder() -> Path:
-    return Path(os.environ.get("ProgramData", r"C:\ProgramData")) / "strugglebus" / "engine-update"
+    return Path(selfcheck.program_data()) / "strugglebus" / "engine-update"  # never %ProgramData% (32593)
 
 
 def marker_present(path: Path | None = None) -> bool:
@@ -52,6 +54,19 @@ def _version(value) -> str | None:
     return value if isinstance(value, str) and len(value) <= 32 and TOOL_VERSION_RE.fullmatch(value) else None
 
 
+def read_tools(path: Path | None = None) -> dict | None:
+    """The `tools` section of the updater's last run (B-106): {"serial": int, "installed": [...], "failed": [...]} as
+    the updater wrote it, or None. hoststatus.tools_field keeps only what fits the bus's forms. result.json is
+    admin-only, written by the SYSTEM task; nothing here trusts it further than a status report."""
+    p = path or folder() / "result.json"
+    try:
+        raw = json.loads(p.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return None
+    tools = raw.get("tools") if isinstance(raw, dict) else None
+    return tools if isinstance(tools, dict) else None
+
+
 def read_result(path: Path | None = None) -> dict | None:
     """The last run, as {"written_at": int, "results": [{tool, outcome, before, after, reason}]}, keeping only what
     fits the contract; None when there is no finished run to read."""
@@ -71,4 +86,27 @@ def read_result(path: Path | None = None) -> dict | None:
                         "after": _version(r.get("after")),
                         "reason": reason if isinstance(reason, str) and len(reason) <= 64 and REASON_RE.fullmatch(reason)
                         else ("unknown" if r["outcome"] == "failed" else None)})
-    return {"written_at": raw["written_at"], "results": results}
+    return {"written_at": raw["written_at"], "results": results, "tool_events": tool_events(raw.get("tool_events")),
+            "tools_dry_run": raw.get("tools_dry_run") is True}
+
+
+TOOL_OUTCOMES = ("installed", "failed", "would-install")
+TOOL_NAME_RE = re.compile(r"(?=.{1,64}\Z)[a-z0-9]+(?:-[a-z0-9]+)*")  # a PEP 503 name: the bus's `code` kind
+
+
+def tool_events(raw) -> list[dict]:
+    """The tool list's per-tool outcomes from the updater's run (B-106), each kept only in the forms the host's events
+    carry: `tool` a normalised name, `outcome` installed | failed | would-install, `version` when it is an agent
+    tool-version form, `reason` a code (unknown otherwise)."""
+    out = []
+    for e in raw if isinstance(raw, list) else []:
+        if not isinstance(e, dict) or e.get("outcome") not in TOOL_OUTCOMES:
+            continue
+        tool = e.get("tool")
+        if not isinstance(tool, str) or not TOOL_NAME_RE.fullmatch(tool):
+            continue
+        reason = e.get("reason")
+        out.append({"tool": tool, "outcome": e["outcome"], "version": _version(e.get("version")),
+                    "reason": reason if isinstance(reason, str) and len(reason) <= 64 and REASON_RE.fullmatch(reason)
+                    else ("unknown" if e["outcome"] == "failed" else None)})
+    return out

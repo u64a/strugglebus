@@ -2,7 +2,9 @@ using System.IO;
 using System.Text;
 using System.Text.Json;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Media;
 
 namespace StruggleBusMonitor.Tests;
 
@@ -788,6 +790,74 @@ public sealed class StopWorkerWindowTests(StaWindowAdminFixture sta)
         scene.Window.WorkerTaskCopy_Click(new Button { Tag = Row(scene, 2) }, new RoutedEventArgs());
 
         Assert.Equal([TaskOne], scene.Platform.Clipboard);
+    });
+
+    /// <summary>The buttons each worker row shows, in the order they are drawn, keyed by the worker.</summary>
+    private static Dictionary<string, List<Button>> RowButtons(StaWindowAdminScene scene)
+    {
+        var detail = scene.Window.HostDetail;
+        // Layout needs a window on screen; the scene's own is never shown.
+        scene.Window.Show();
+        scene.Window.UpdateLayout();
+        var pending = new Stack<DependencyObject>([detail]);
+        var all = new List<Button>();
+        while (pending.Count > 0)
+        {
+            var node = pending.Pop();
+            if (node is Button { Tag: HostWorkerBlock, IsVisible: true } button) all.Add(button);
+            for (var index = VisualTreeHelper.GetChildrenCount(node) - 1; index >= 0; index--) pending.Push(VisualTreeHelper.GetChild(node, index));
+        }
+        return all.GroupBy(button => ((HostWorkerBlock)button.Tag).Name).ToDictionary(group => group.Key, group => group.ToList());
+    }
+
+    private static Point At(FrameworkElement element, StaWindowAdminScene scene) => element.TranslatePoint(new Point(0, 0), scene.Window.HostDetail);
+
+    [Fact]
+    public void EachTaskLineEndsWithCopyThenStopAsTwoNamedIconButtonsOfOneSizeLinedUp() => sta.Run(() =>
+    {
+        using var scene = Open();
+        var rows = RowButtons(scene);
+
+        // The row without a task shows neither.
+        Assert.Equal(["Worker_7", "w01"], rows.Keys.Order(StringComparer.Ordinal));
+        foreach (var (name, buttons) in rows)
+        {
+            Assert.Equal(2, buttons.Count);
+            var (copy, stop) = (buttons[0], buttons[1]);
+            Assert.Equal(("\uE8C8", "Copy the task id", "Copy the task id"), (copy.Content, copy.ToolTip, AutomationProperties.GetName(copy)));
+            Assert.Equal(("\uE71A", "Stop this worker (its folder is kept)", "Stop this worker (its folder is kept)"), (stop.Content, stop.ToolTip, AutomationProperties.GetName(stop)));
+            Assert.All(buttons, button => Assert.Equal(("Segoe Fluent Icons, Segoe MDL2 Assets", 14.0, 28.0, 28.0), (button.FontFamily.Source, button.FontSize, button.ActualWidth, button.ActualHeight)));
+            Assert.True(stop.IsEnabled, name);
+            Assert.Equal(scene.Window.FindResource("Bad"), stop.Foreground);
+
+            // Side by side on the right of the task line, Copy first, with the same top.
+            var (copyAt, stopAt) = (At(copy, scene), At(stop, scene));
+            Assert.Equal(copyAt.Y, stopAt.Y, 1);
+            Assert.Equal(copyAt.X + copy.ActualWidth + 4, stopAt.X, 1);
+            var line = (FrameworkElement)VisualTreeHelper.GetParent(VisualTreeHelper.GetParent(stop));
+            Assert.IsType<DockPanel>(line);
+            Assert.Equal(At(line, scene).X + line.ActualWidth, stopAt.X + stop.ActualWidth, 1);
+            var task = LogicalTreeHelper.GetChildren(line).OfType<TextBlock>().Single();
+            Assert.Equal(At(task, scene).Y + task.ActualHeight / 2, stopAt.Y + stop.ActualHeight / 2, 1);
+        }
+    });
+
+    [Fact]
+    public void TheStopIconOpensTheSameQuestionAndCannotBePressedWhileItsStopWaits() => sta.Run(() =>
+    {
+        using var scene = Open();
+        var stop = RowButtons(scene)["w01"][1];
+
+        stop.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent, stop));
+        StaWindowAdminScene.Until(() => Posts(scene) == 1 && Row(scene).StopState == StopWorkerLogic.Waiting, "the stop sent");
+
+        var (message, caption) = Assert.Single(scene.Platform.CancelDefaultConfirmations);
+        Assert.Equal("Stop a worker", caption);
+        Assert.StartsWith("Stop worker w01 on host host-box1-host?", message);
+        var rows = RowButtons(scene);
+        Assert.False(rows["w01"][1].IsEnabled);
+        Assert.True(rows["w01"][0].IsEnabled);
+        Assert.True(rows["Worker_7"][1].IsEnabled);
     });
 
     [Fact]

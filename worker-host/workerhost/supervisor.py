@@ -47,7 +47,7 @@ def backoff(failures: int) -> float:
 
 
 def host_command(cfg: Config) -> list[str]:
-    return [sys.executable, str(INSTALL_DIR / "wh.py"), "--home", str(cfg.home), "run"]
+    return [sys.executable, "-I", str(INSTALL_DIR / "wh.py"), "--home", str(cfg.home), "run"]  # -I: B-104
 
 
 class Child:

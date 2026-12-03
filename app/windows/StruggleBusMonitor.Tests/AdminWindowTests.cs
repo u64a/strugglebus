@@ -597,6 +597,25 @@ public class AdminWindowTests(StaWindowAdminFixture sta)
     });
 
     [Fact]
+    public void RetiringAnAgentThatIsNotAHostIsTheUsualReviewAndLeavesTheFleetAlone() => sta.Run(() =>
+    {
+        using var scene = OpenAdmin();
+        var window = scene.Window;
+        AnswerControl(scene.Bus, "POST /api/mobile/admin/agents/a1/control", "prox-manager");
+        window.ActionReason.Text = "decommissioned";
+
+        Press(window, ActionOn(window.AdminAgentList, "prox-manager", "retire"));
+
+        Assert.Empty(scene.Platform.Choices);
+        Assert.Equal("Review operator action", scene.Platform.Confirmations.Single().Caption);
+        Assert.DoesNotContain(AdminFlow.HostInFleet, scene.Platform.Confirmations.Single().Message);
+        Assert.Equal("retire", Text(Body(scene.Bus.RequestsTo("POST /api/mobile/admin/agents/a1/control").Single()), "action"));
+        Assert.Equal("prox-manager: Done.", window.AdminResult.Text);
+        Assert.Empty(scene.Bus.RequestsTo("POST /api/mobile/site-documents/fleet"));
+        Assert.Equal(2, AgentListRequests(scene).Count);
+    });
+
+    [Fact]
     public void RotatingAServicePrincipalShowsItsNewSecretOnce() => sta.Run(() =>
     {
         using var scene = OpenAdmin();

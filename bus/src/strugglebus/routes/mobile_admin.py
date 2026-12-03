@@ -327,9 +327,9 @@ def add_mobile_admin_routes(router: APIRouter) -> None:
 
         The account a host runs as, whether that account is its own, its
         warnings, its channel, its limits, the detail behind its problem,
-        which sign-in its Copilot uses, and each running worker's task id,
-        name and start time are left out: those are for an administrator, on
-        ``POST /api/mobile/admin/hosts/status``.
+        which sign-in its Copilot uses, the tools it installed, and each
+        running worker's task id, name and start time are left out: those
+        are for an administrator, on ``POST /api/mobile/admin/hosts/status``.
         """
 
         _identity(request)

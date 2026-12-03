@@ -57,7 +57,7 @@ function New-RemoteScript([string]$key, [bool]$keepPassword) {
 if (-not `$principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'this account is not an administrator on the host' }
 `$key = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('$b64'))
 `$blob = (`$key -split ' ')[1]
-`$file = Join-Path `$env:ProgramData 'ssh\administrators_authorized_keys'
+`$file = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'ssh\administrators_authorized_keys'
 `$lines = @(if (Test-Path `$file) { Get-Content `$file })
 if (`$lines | Where-Object { (`$_ -split ' ') -contains `$blob }) { 'key: already there' } else {
     [IO.File]::WriteAllLines(`$file, [string[]](@(`$lines | Where-Object { `$_ -match '\S' }) + `$key), (New-Object Text.ASCIIEncoding))
@@ -65,7 +65,7 @@ if (`$lines | Where-Object { (`$_ -split ' ') -contains `$blob }) { 'key: alread
 }
 & icacls `$file /inheritance:r /grant:r '*S-1-5-32-544:F' '*S-1-5-18:F' /Q | Out-Null
 if ($keep) { 'password sign-in: left as it is (-KeepPassword)' } else {
-    `$conf = Join-Path `$env:ProgramData 'ssh\sshd_config'
+    `$conf = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'ssh\sshd_config'
     `$text = [IO.File]::ReadAllText(`$conf)
     `$out = New-Object System.Collections.Generic.List[string]; `$inMatch = `$false; `$set = `$false
     foreach (`$l in (`$text -split "``r?``n")) {

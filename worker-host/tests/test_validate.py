@@ -284,3 +284,11 @@ def test_control_messages(ctx):
     assert classify(message({"v": 1, "type": "shell", "cmd": "calc"}), ctx)[0] == "ignore"
     assert classify(message({"v": 1, "type": "stop"}), ctx)[0] == "ignore"  # no remote stop
     assert classify(message({"v": 1, "type": "status"}, sender=STRANGER), ctx)[0] == "ignore"
+
+
+@pytest.mark.parametrize("worker", ["tmp", "bin", "host"])
+def test_a_worker_named_like_one_of_the_hosts_folders_is_refused(ctx, worker):
+    """tmp and bin sit under the workers root (the tasks' TEMP, and their bus-client and vault copies, B-104/B-110):
+    a clone with that name would be the same folder."""
+    d = validate_task(message(task_body(worker=worker)), ctx)
+    assert (d.action, d.reason, d.field) == ("refuse", "shape", "worker")

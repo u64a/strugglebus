@@ -22,6 +22,12 @@ internal interface IWindowPlatform
     /// <summary>An OK/Cancel warning dialog whose default button is Cancel. True only for OK.</summary>
     bool ConfirmOrCancel(Window owner, string message, string caption);
 
+    /// <summary>
+    /// A Yes/No/Cancel warning dialog whose default button is Yes: for two ways forward where Yes is
+    /// the recommended one. True for Yes, false for No, null for Cancel or closing it.
+    /// </summary>
+    bool? Choose(Window owner, string message, string caption);
+
     /// <summary>Asks where to save the CSV export. Null when the operator cancels.</summary>
     string? PickExportPath(Window owner, string suggestedName);
 
@@ -55,6 +61,14 @@ internal interface IWindowPlatform
     /// permission, then the tool's own console for the PIN. See <see cref="SshKeygen.RestoreKeysAsync(string, string, string)"/>.
     /// </summary>
     Task<IReadOnlyList<RestoredKey>> RestoreHardwareKeysAsync(string tool);
+
+    /// <summary>
+    /// Whether the plugged-in security key already holds a key this app made, asked before a new
+    /// one is made. Windows asks for permission, then the tool's own console for the PIN. Throws
+    /// <see cref="InvalidOperationException"/>, in words, when it could not be asked. See
+    /// <see cref="SshKeygen.HoldsThisAppsKeyAsync(string, string)"/>.
+    /// </summary>
+    Task<bool> SecurityKeyHoldsAppKeyAsync(string tool);
 
     /// <summary>Whether a file is on this PC.</summary>
     bool FileExists(string path);
@@ -132,6 +146,11 @@ internal sealed class WindowPlatform : IWindowPlatform
     public bool ConfirmOrCancel(Window owner, string message, string caption) =>
         MessageBox.Show(owner, message, caption, MessageBoxButton.OKCancel, MessageBoxImage.Warning, MessageBoxResult.Cancel) == MessageBoxResult.OK;
 
+    public bool? Choose(Window owner, string message, string caption) =>
+        ChoiceOf.GetValueOrDefault(MessageBox.Show(owner, message, caption, MessageBoxButton.YesNoCancel, MessageBoxImage.Warning, MessageBoxResult.Yes));
+
+    private static readonly Dictionary<MessageBoxResult, bool?> ChoiceOf = new() { [MessageBoxResult.Yes] = true, [MessageBoxResult.No] = false };
+
     public string? PickExportPath(Window owner, string suggestedName)
     {
         var dialog = ExportDialog(suggestedName);
@@ -167,7 +186,12 @@ internal sealed class WindowPlatform : IWindowPlatform
 
     /// <summary>The tool writes into a folder made inside the operator's own profile, never a shared temporary place.</summary>
     public Task<IReadOnlyList<RestoredKey>> RestoreHardwareKeysAsync(string tool) =>
-        SshKeygen.RestoreKeysAsync(tool, SshFolder, System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "StruggleBusMonitor"));
+        SshKeygen.RestoreKeysAsync(tool, SshFolder, KeyWorkParent);
+
+    public Task<bool> SecurityKeyHoldsAppKeyAsync(string tool) => SshKeygen.HoldsThisAppsKeyAsync(tool, KeyWorkParent);
+
+    /// <summary>Where the elevated tool's own new folders are made, each removed after use.</summary>
+    private static string KeyWorkParent => System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "StruggleBusMonitor");
 
     public IReadOnlyList<(string Path, string Text)> PublicKeyFiles() => PublicKeyFilesIn(SshFolder);
 

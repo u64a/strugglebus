@@ -11,14 +11,17 @@ import socket
 import stat
 import struct
 import sys
+import zoneinfo
 
 from strugglebus.maintenance_runtime import (
     active_application_version,
+    active_updater_version,
     BoardAnnouncer,
     HostReleaseInstaller,
     PreparedReleaseGateway,
     RuntimeConfig,
     load_config,
+    rollback_reads_timezone,
 )
 from strugglebus.maintenance_state import MaintenanceState
 from strugglebus.maintenance_supervisor import (
@@ -28,9 +31,11 @@ from strugglebus.maintenance_supervisor import (
 from strugglebus.maintenance_types import (
     MAINTENANCE_REQUEST_BYTES,
     MAINTENANCE_RESPONSE_BYTES,
+    SYSTEM_TZPATH,
     MaintenanceError,
     MaintenanceRequest,
     capabilities_to_json,
+    has_zone_data,
     request_from_json,
     response_to_json,
 )
@@ -144,15 +149,35 @@ async def _read_request(reader: asyncio.StreamReader) -> bytes:
     return bytes(data)
 
 
+def _accepts_timezone(config: RuntimeConfig) -> bool:
+    """Whether both releases a rollback could return to read a zone, from root's own records.
+
+    Never from a version the application or a request reports: the running releases
+    come from the root-owned links, and what they replaced from the supervisor's record.
+    """
+    if not has_zone_data():
+        return False
+    try:
+        return rollback_reads_timezone(
+            config, active_application_version(config), active_updater_version(config),
+        )
+    except MaintenanceError:
+        return False
+
+
 def _respond(request: MaintenanceRequest, config: RuntimeConfig) -> JsonObject:
     if request.action == "capabilities":
         # The probe reads no state and has its own answer; every other reply keeps its shape.
-        return capabilities_to_json()
+        return capabilities_to_json(_accepts_timezone(config))
+    if request.action == "refused":
+        # The page turned a change of zone away; only its audit line is written.
+        raise MaintenanceError("forbidden", refused=request.reason)
     with _state_lock(config, blocking=False):
         state = MaintenanceState(config.state_path, active_application_version(config))
         controller = MaintenanceController(
             state,
             trigger=lambda: _trigger(config),
+            rollback_reads_timezone=lambda: _accepts_timezone(config),
         )
         return response_to_json(controller.dispatch(request))
 
@@ -170,6 +195,8 @@ async def _handle(
         )
         response = _respond(request, config)
     except MaintenanceError as error:
+        if error.refused is not None:
+            print(f"maintenance-timezone-refused reason={error.refused}", file=sys.stderr, flush=True)
         response = response_to_json(None, error.code)
     except BaseException:
         response = response_to_json(None, "internal_error")
@@ -212,6 +239,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("action", choices=("serve", "run", "init", "status"))
     parser.add_argument("--config", required=True, type=Path)
     arguments = parser.parse_args(argv)
+    # Zone keys and data only from the system's root-owned database, never a tzdata package.
+    zoneinfo.reset_tzpath(to=[SYSTEM_TZPATH])
     try:
         config = load_config(arguments.config)
         if arguments.action == "serve":

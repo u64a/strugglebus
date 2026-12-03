@@ -26,6 +26,8 @@ from . import cleanup, creds, fleet as fleet_mod, ghcp, launcher, prompt, resour
 from . import capacity as capacity_mod
 from . import hoststatus
 from . import engineupdate
+from . import tools as tools_mod
+from . import selfcheck
 from . import commands as commands_mod
 from . import signin as signin_mod
 from . import claudesignin as claudesignin_mod
@@ -282,6 +284,10 @@ class Host:
         self.fleet_sync = fleet_mod.FleetSync(cfg.fleet_mirror_dir, cfg.fleet_store_dir, cfg.fleet_remote(),
                                               cfg.git_exe, self.ssh_keygen, self.signers)
         self.fleet: fleet_mod.Fleet | None = self.fleet_sync.load_last_good()
+        # B-106: the site's signed tool list, carried for the machine's updater (workerhost/tools.py).
+        self.tools_sync = tools_mod.ToolsSync(cfg.state_dir / "tools", self.ssh_keygen, self.signers)
+        self.next_tools = 0.0
+        self.tools_logged: str | None = None
         # Once any signed fleet was accepted, config.toml's [coordinator]/[[hosts]] are never used again: if the
         # kept copy cannot be checked, the host trusts nobody until a refresh succeeds (fail closed).
         self.fleet_required = bool(self.fleet_sync.accepted())
@@ -303,6 +309,7 @@ class Host:
             else update_mod.mirror_for(cfg.release_mirrors_dir, self.release_where.url),
             cfg.git_exe, self.ssh_keygen, self.signers, cfg.state_dir / "release-tmp", path=self.release_where.path)
         self.started_at = time.time()
+        self.self_check: selfcheck.Result | None = None  # B-104: set at start from wh.py's check
         self.metadata_refused = False  # set when the bus refuses message metadata (an older bus): see post()
         self.update_now = False
         self.models_sig = self._config_signature()  # [models] hot reload: the file as loaded at start
@@ -401,6 +408,24 @@ class Host:
                 self.post("status", f"host={self.cfg.host_name} {out.status} commit={out.commit[:7]} "
                                     f"detail={out.detail or '-'} keeping="
                                     f"{self.fleet.label if self.fleet else self.fleet_status}", queue=False)
+        return out
+
+    # --- tools.toml (B-106) ------------------------------------------------------------------------
+    def refresh_tools(self, force: bool = False) -> tools_mod.Outcome | None:
+        """Fetch the site's signed tool list from the bus as often as the fleet, check it, and keep the last good copy
+        for the machine's updater (which checks it again itself). Each new outcome is logged once."""
+        now = time.time()
+        if not force and now < self.next_tools:
+            return None
+        self.next_tools = now + 60 * self.cfg.fleet_refresh_minutes
+        out = self.tools_sync.refresh(self.bus)
+        if out.detail == "no bus connection":
+            self.next_tools = now + 60
+            return out
+        key = f"{out.status}:{tools_mod.summary(out.tools)}:{out.detail}"
+        if out.status != "unchanged" and key != self.tools_logged:
+            self.tools_logged = key
+            self.log(out.status, tools=tools_mod.summary(out.tools), detail=out.detail or "-")
         return out
 
     def connect(self) -> None:
@@ -724,6 +749,8 @@ class Host:
         d = self.st.data
         if not self.listed_in_fleet():
             return "needs-fleet", {}
+        if getattr(self, "self_check", None) is not None and self.self_check.refuses:
+            return "self-check", {}  # B-104: the installed code isn't the signed release's (only when enforced)
         if d["draining"]:
             return "draining", {}
         if self.maintenance or self.update_when_idle or self.ustate.get("phase") == "announced":
@@ -776,8 +803,15 @@ class Host:
             handled_seqs=self.st.handled_seqs(), terminal_task_ids=self.st.terminal_task_ids(),
             max_age=timedelta(hours=self.cfg.max_task_age_hours), resources=self.resource_verdict,
             uniqueness=self.uniqueness, git_exe=self.cfg.git_exe,
-            fits_command_line=lambda text, policy=None: prompt.fits(text, str(self.cfg.busclient_path), copilot,
-                                                                    str(self.cfg.export_dir), policy))
+            fits_command_line=lambda text, policy=None: prompt.fits(
+                text, self.longest_task_paths()[0], copilot, export_root=self.longest_task_paths()[1], project=policy))
+
+    def longest_task_paths(self) -> tuple[str, str]:
+        """(bus client, vault export root) as the longest task folder would have them: <workers_root>\\bin\\<a 31-letter
+        worker>-<a 16-digit seq>\\... (validate.WORKER_RE, the bus's seq bound). Both are the task's own now (B-104,
+        B-110), so whether a brief fits the command line is measured with the longest such folder."""
+        folder = launcher.client_dir_for(Path(self.cfg.workers_root) / "tmp" / ("w" * 31 + "-" + "9" * 16))
+        return str(folder / "workerhost" / "busclient.py"), str(folder / "vault")
 
     # --- bus polling --------------------------------------------------------------------------
     def poll(self) -> None:
@@ -1559,17 +1593,22 @@ class Host:
         token = self._worker_token(agent, plan.policy.notes_channel)
         clone = launcher.prepare_clone(self.cfg.workers_root, worker, plan.repo_url, task["branch"],
                                        self.cfg.gh_exe, self.cfg.git_exe, require_clean=not plan.resume)
+        launcher.set_commit_identity(clone, plan.project, self.cfg.git_exe)  # B-103: the project's, never the worker's
         meta = {"name": worker, "agent": agent, "project": plan.project, "repo": plan.repo_url, "clone": str(clone),
                 "branch": task["branch"]}
+        temp = Path(self.cfg.workers_root) / "tmp" / f"{worker}-{p.msg_seq}"
         vault = plan.policy.vault
         if vault.referenced_files(task["vault_commit"], p.brief.text, task["brief"]):
-            export = vault.export(task["vault_commit"], self.cfg.export_dir)
+            # B-110: this task's own export, beside its bus-client copy, removed with it when the task ends. A shared
+            # export reused by later tasks at the same commit let one worker change what the next one runs (u64-security
+            # 33008; the read-only attribute is the account's own to clear).
+            export = vault.export(task["vault_commit"], launcher.client_dir_for(temp) / "vault")
             if export is None:
                 raise launcher.LaunchError("vault-export")
             meta["vault_export"] = str(export)
         launcher.write_meta(clone, meta)
-        cmd, stdin_text = self._command(p, plan, meta.get("vault_export"))
-        temp = Path(self.cfg.workers_root) / "tmp" / f"{worker}-{p.msg_seq}"
+        client = launcher.client_copy(self.cfg.busclient_path, temp)  # B-104: never <home>\app in the agent's reach
+        cmd, stdin_text = self._command(p, plan, meta.get("vault_export"), str(client))
         own_name = self.cfg.worker_agent(worker)
         env = launcher.worker_env(dict(os.environ), bus_ca=self.cfg.bus_ca, bus_url=self.cfg.bus_url,
                                   store=None if token else self.cfg.creds_dir, token=token, temp=temp,
@@ -1592,13 +1631,15 @@ class Host:
         run = launcher.launch(cmd, clone, env, log, temp, worker, task["task_id"], head, stdin_text=stdin_text)
         return run, log
 
-    def _command(self, p: Pending, plan: SimpleNamespace, vault_export: str | None) -> tuple[list[str], str | None]:
-        """(command, stdin text) for the task's engine: Claude Code takes the prompt on stdin, Copilot CLI in -p."""
+    def _command(self, p: Pending, plan: SimpleNamespace, vault_export: str | None,
+                 client: str) -> tuple[list[str], str | None]:
+        """(command, stdin text) for the task's engine: Claude Code takes the prompt on stdin, Copilot CLI in -p.
+        `client` is the task's own copy of the bus client (launcher.client_copy)."""
         if plan.claude:
-            return launcher.build_claude(plan.claude_cfg.exe, p.brief.text, str(self.cfg.busclient_path), plan.model,
+            return launcher.build_claude(plan.claude_cfg.exe, p.brief.text, client, plan.model,
                                          plan.session_id, plan.resume, vault_export, plan.repo_instructions,
                                          plan.policy)
-        return launcher.build(self.cfg.copilot_exe, p.brief.text, str(self.cfg.busclient_path), plan.model,
+        return launcher.build(self.cfg.copilot_exe, p.brief.text, client, plan.model,
                               plan.session_id, plan.resume, vault_export, plan.repo_instructions, plan.policy), None
 
     def _launch_failed(self, task_id: str, s, worker: str, project: str, reason: str, log_reason: str) -> None:
@@ -1816,6 +1857,8 @@ class Host:
             pass
         if run.temp.exists() and not remove_tree(run.temp):
             self.log("temp-delete-failed", task_id=task_id, worker=run.worker)  # the sweep retries it
+        if not launcher.remove_client_copy(run.temp):
+            self.log("client-delete-failed", task_id=task_id, worker=run.worker)
         clone = Path(self.cfg.workers_root) / run.worker
         cleaned, reason, names = (cleanup.clean_after_finish(clone, code, self.cfg.salvage_dir,
                                                              f"{run.worker}-{task_id}", self.cfg.cleanup.salvage_cap_mb,
@@ -2004,9 +2047,12 @@ class Host:
                 verdict[0] if verdict else ""),
             resource_detail=self.memory_detail(verdict, s),
             limits=self.limits_in_use(),
+            tools=engineupdate.read_tools() if self.dedicated() else None,
             limits_cannot_admit=self.cannot_admit_detail(),
             isolation_weak=bool((read_json_file(self.cfg.state_dir / "isolation.json") or {}).get("exec_hits")),
             engine_update_interrupted=self.dedicated() and engineupdate.marker_interrupted(),
+            self_check_failed=self.self_check is not None and self.self_check.failed,
+            self_check_refuses=self.self_check is not None and self.self_check.refuses,
             identity_retire_failed=self.identity_retire_failing,
             identity_retire_unconfirmed=self.identity_retire_unconfirmed,
             last_command=self.st.data.get("last_command"),
@@ -2302,6 +2348,15 @@ class Host:
                 self.log("tool-update-failed", tool=r["tool"], reason=r["reason"])
             if r["tool"] == "ghcp" and r["outcome"] in ("updated", "current", "failed"):
                 self.ghcp_ok, self.ghcp_version = self.ghcp_after_machine_update(r)
+        # B-106: the tool list's installs, each once (tool-updated / tool-update-failed, as the engines'; a failed one's
+        # reason is its fixed code, which u64-security's 100869 matches). A dry run's would-install is the log's only.
+        for e in result.get("tool_events", []):
+            if e["outcome"] == "installed":
+                self.log("tool-updated", tool=e["tool"], version=e["version"] or "-", previous="-")
+            elif e["outcome"] == "failed":
+                self.log("tool-update-failed", tool=e["tool"], reason=e["reason"])
+            else:
+                self.log("tool-dry-run", tool=e["tool"], version=e["version"] or "-")
 
     def ghcp_after_machine_update(self, r: dict) -> tuple[bool, str | None]:
         """Copilot's state after one finished run of the machine's updater: (usable, version).
@@ -2581,6 +2636,7 @@ class Host:
         self.openbao_tick()
         self.refresh_fleet()
         self.offer_fleet_if_due()
+        self.refresh_tools()
         try:
             self.update_tick()
         except Exception as e:  # noqa: BLE001 - a failed update step never stops the host
@@ -2811,6 +2867,11 @@ class Host:
                                in_use, self.cfg.git_exe, self.cfg.gh_exe, dry_run=dry_run, disk_pressure=disk_pressure,
                                finished=self.finished_workers(), retry=retry,
                                budget_seconds=60 * self.cfg.cleanup.sweep_budget_minutes if budget else None)
+        legacy = Path(self.cfg.export_dir)
+        if not dry_run and legacy.exists():
+            # B-110: the old shared exports (<home>\vault-export), reused across tasks; each task has its own now.
+            gone = remove_tree(legacy)
+            self.log("cleanup", action="deleted" if gone else "delete-failed", item="vault-export")
         if report["deferred"] and not dry_run:
             # Out of time with candidates left (a backlog): the next sweep comes in 15 minutes, not sweep_hours.
             self.st.data["last_cleanup"] = time.time() - 3600 * self.cfg.cleanup.sweep_hours + 900
@@ -3009,6 +3070,7 @@ class Host:
         self.ghcp_version = ghcp.version(self.cfg.copilot_exe)
         self.ghcp_ok = None if self.ghcp_version else False
         self.log("host-start", host=self.cfg.host_name, channel=self.cfg.channel, ghcp=self.ghcp_version or "?")
+        self.self_check_at_start()
         if self.release_where.refused:
             self.log("release-redirect-refused", to=self.release_where.refused, using="fleet",
                      reason="outside-remotes-allowed")
@@ -3028,6 +3090,43 @@ class Host:
             time.sleep(1)
         self.write_status_safely()
         return self.exit_code or 0
+
+    def self_check_at_start(self) -> None:
+        """What wh.py's self-check found before the host was imported (selfcheck.py, B-104). A host installed by a
+        release before the check existed has no kept signed release.toml: it is adopted from the mirror when the
+        mirror's verified release is exactly the installed one, and the check is made again. Every failure is
+        logged (the event self-check-failed) and is the problem of that name; only selfcheck.ENFORCE closes
+        admission."""
+        r = selfcheck.RESULT
+        if r is None:  # not started through wh.py (tests, a library use): nothing was checked
+            return
+        if r.failed and r.reason == "release-missing" and self.adopt_kept_release():
+            r = selfcheck.check(self.app_dir, self.signers, self.ssh_keygen, self.cfg.state_dir / "selfcheck-tmp",
+                                bool(sys.flags.isolated))
+        self.self_check = r
+        # how this host is isolated: "task" (-I on its task line, the real fix), "reexec" (the STOPGAP) or "none"
+        isolation = "reexec" if selfcheck.REEXECUTED else "task" if sys.flags.isolated else "none"
+        if selfcheck.REEXEC_ERROR:  # the STOPGAP tried and couldn't: the host runs on, not isolated, and says why
+            self.log("self-check-reexec-failed", error=selfcheck.REEXEC_ERROR)
+        if r.failed:
+            self.log("self-check-failed", reason=r.reason, detail=r.detail, enforced=selfcheck.ENFORCE,
+                     isolation=isolation)
+        else:
+            self.log("self-check", state=r.state, isolation=isolation)
+
+    def adopt_kept_release(self) -> bool:
+        """Keep the mirror's signed release.toml in app when it is exactly what is installed (same serial and
+        commit). The tree is then checked against it like any other kept release."""
+        try:
+            rel, _ = self.release_source.read()
+        except Exception:  # noqa: BLE001 - a broken mirror leaves the check failed, as it was
+            return False
+        inst = update_mod.installed(self.app_dir)
+        if rel is None or rel.serial != inst["serial"] or rel.commit != inst["commit"] or not rel.signed:
+            return False
+        update_mod.keep_release(self.app_dir, rel)
+        self.log("self-check-adopted", serial=rel.serial)
+        return True
 
     def write_status_safely(self) -> None:
         """status.json is a convenience for `wh status`; failing to write it (the file held open by a

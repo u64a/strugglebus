@@ -549,15 +549,18 @@
                                                                     <TextBlock Text="{Binding Name}" Style="{StaticResource HostCell}" FontSize="12" FontWeight="SemiBold"/>
                                                                 </DockPanel>
                                                                 <TextBlock Text="{Binding Engine}" Style="{StaticResource MutedUnlessEmpty}" TextWrapping="Wrap" Margin="0,2,0,0"/>
-                                                                <!-- The task it runs, in short, for a host that says (B-101c): the whole id on hover and in Copy. -->
+                                                                <!-- The task it runs, in short, for a host that says (B-101c): the whole id on hover and in Copy.
+                                                                     On its right, Copy then Stop as icon buttons (B-115): Stop is a square, not a bin, as the folder is kept. -->
                                                                 <DockPanel Margin="0,2,0,0" Visibility="{Binding HasTask, Converter={StaticResource BoolToVisibility}}">
-                                                                    <Button DockPanel.Dock="Right" Content="Copy" Style="{StaticResource BtnGhost}" Tag="{Binding}" Click="WorkerTaskCopy_Click" Padding="8,1" VerticalAlignment="Center" ToolTip="Copy the whole task id" AutomationProperties.Name="Copy the whole task id"/>
+                                                                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,0,0">
+                                                                        <Button Content="&#xE8C8;" Style="{StaticResource BtnIcon}" Tag="{Binding}" Click="WorkerTaskCopy_Click" ToolTip="Copy the task id" AutomationProperties.Name="Copy the task id"/>
+                                                                        <!-- One Stop per worker whose row names its task; it always asks first (StopWorkerLogic). Never a "stop all". -->
+                                                                        <Button Content="&#xE71A;" Style="{StaticResource BtnIconDanger}" Tag="{Binding}" Click="StopWorker_Click" Margin="4,0,0,0" IsEnabled="{Binding CanStop}" Visibility="{Binding ShowStop, Converter={StaticResource BoolToVisibility}}" ToolTip="Stop this worker (its folder is kept)" AutomationProperties.Name="Stop this worker (its folder is kept)"/>
+                                                                    </StackPanel>
                                                                     <TextBlock Text="{Binding Task}" ToolTip="{Binding TaskId}" FontFamily="{StaticResource Mono}" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
                                                                 </DockPanel>
                                                                 <!-- What is happening to a stop of this task; the row waits on its own, others are not held up. -->
                                                                 <TextBlock Text="{Binding StopState}" FontSize="12" TextWrapping="Wrap" Margin="0,4,0,0" Visibility="{Binding HasStopState, Converter={StaticResource BoolToVisibility}}"/>
-                                                                <!-- One Stop per worker whose row names its task; it always asks first (StopWorkerLogic). Never a "stop all". -->
-                                                                <Button Content="Stop" Style="{StaticResource BtnDanger}" HorizontalAlignment="Left" Tag="{Binding}" Click="StopWorker_Click" Margin="0,6,0,0" IsEnabled="{Binding CanStop}" Visibility="{Binding ShowStop, Converter={StaticResource BoolToVisibility}}" AutomationProperties.Name="{Binding StopName}" ToolTip="Sign a command for the host to end this worker's process now. Its folder is kept. You are asked first."/>
                                                             </StackPanel>
                                                         </Border>
                                                     </DataTemplate>
@@ -571,6 +574,29 @@
                                                 </Grid>
                                             </Border>
                                             <TextBlock Text="{Binding HistoryLabel}" Style="{StaticResource MutedUnlessEmpty}" FontSize="11" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                                            <!-- The limits the host says it uses, in words, and where each came from (B-88c). Shown only: nothing here changes them. -->
+                                            <StackPanel Margin="0,14,0,0" Visibility="{Binding HasLimits, Converter={StaticResource BoolToVisibility}}">
+                                                <TextBlock Text="LIMITS" Style="{StaticResource Label}"/>
+                                                <TextBlock Text="{Binding Limits.Warning}" Style="{StaticResource TextUnlessEmpty}" Foreground="{DynamicResource Warn}" FontSize="12" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                                                <TextBlock Text="{Binding Limits.Note}" Style="{StaticResource MutedUnlessEmpty}" FontSize="12" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                                                <ItemsControl ItemsSource="{Binding Limits.Lines}" Focusable="False" Margin="0,4,0,0">
+                                                    <ItemsControl.ItemTemplate>
+                                                        <DataTemplate>
+                                                            <Grid Margin="0,2">
+                                                                <Grid.ColumnDefinitions>
+                                                                    <ColumnDefinition Width="104"/>
+                                                                    <ColumnDefinition Width="*"/>
+                                                                </Grid.ColumnDefinitions>
+                                                                <TextBlock Text="{Binding Label}" Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,0,8,0"/>
+                                                                <TextBlock Grid.Column="1" FontSize="12" TextWrapping="Wrap">
+                                                                    <Run Text="{Binding Value, Mode=OneWay}"/>
+                                                                    <Run Text="{Binding Source, Mode=OneWay}" FontSize="11" Foreground="{DynamicResource Muted}"/>
+                                                                </TextBlock>
+                                                            </Grid>
+                                                        </DataTemplate>
+                                                    </ItemsControl.ItemTemplate>
+                                                </ItemsControl>
+                                            </StackPanel>
                                             <ItemsControl ItemsSource="{Binding Facts}" Focusable="False" Margin="0,12,0,0">
                                                 <ItemsControl.ItemTemplate>
                                                     <DataTemplate>
@@ -908,6 +934,7 @@
                                                         <Run Text="{Binding Name, Mode=OneWay}" FontFamily="{StaticResource Mono}"/>
                                                         <Run Text="  "/>
                                                         <Run Text="{Binding KindLabel, Mode=OneWay}" Foreground="{DynamicResource Muted}" FontSize="11"/>
+                                                        <Run Text="{Binding RetiredLabel, Mode=OneWay}" Foreground="{DynamicResource Warn}" FontSize="11"/>
                                                     </TextBlock>
                                                 </DockPanel>
                                             </DataTemplate>
@@ -1058,7 +1085,14 @@
                                 <StackPanel>
                                     <TextBlock Text="SITE SIGNERS" Style="{StaticResource Label}"/>
                                     <TextBlock Text="The hardware keys (YubiKeys) that may sign this site's fleet: which agents may task the worker hosts, and which PCs are hosts. Register each key you own, spares included. One is enough; a second means that losing one does not lock the site out. Set up a new key here, or add ones you already have: the app looks in your .ssh folder and lists them below. Adding or removing a key shows its fingerprint, and needs Windows Hello." Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,8,0,12"/>
-                                    <TextBlock Text="A new key" Style="{StaticResource FieldLabel}"/>
+                                    <Border x:Name="RestoreFirstPanel" Visibility="Collapsed" Background="{DynamicResource S1}" BorderBrush="{DynamicResource Accent}" BorderThickness="1" CornerRadius="6" Padding="12" Margin="0,0,0,12">
+                                        <StackPanel>
+                                            <TextBlock x:Name="RestoreFirstText" TextWrapping="Wrap" Margin="0,0,0,4"/>
+                                            <TextBlock x:Name="RestoreFirstTrust" Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                                            <Button x:Name="RestoreFirstButton" Style="{StaticResource Btn}" Click="RestoreKey_Click" HorizontalAlignment="Left"/>
+                                        </StackPanel>
+                                    </Border>
+                                    <TextBlock x:Name="NewKeyHeading" Text="A new security key" Style="{StaticResource FieldLabel}"/>
                                     <TextBlock x:Name="NewKeySteps" Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,4,0,8"/>
                                     <DockPanel Margin="0,0,0,8">
                                         <Button x:Name="NewKeyButton" DockPanel.Dock="Right" Content="Set up a new hardware key" Style="{StaticResource Btn}" Click="NewKey_Click" Margin="12,0,0,0"/>
@@ -1082,9 +1116,10 @@
                                         </ItemsControl.ItemTemplate>
                                     </ItemsControl>
                                     <DockPanel Margin="0,0,0,8">
-                                        <Button x:Name="RestoreKeyButton" DockPanel.Dock="Left" Content="Restore a key's file from the key" Style="{StaticResource BtnOutline}" Click="RestoreKey_Click" VerticalAlignment="Top" Margin="0,0,12,0"/>
-                                        <TextBlock Text="On a new PC, or if the key file was lost: plug the security key in and press this. Windows first asks for permission, because reading keys back from a security key needs administrator rights; if you are not an administrator, it asks for an administrator's password. Then a black window asks for the key's PIN (typing shows nothing, which is normal). The app never sees the PIN." Style="{StaticResource MutedText}" TextWrapping="Wrap" VerticalAlignment="Center"/>
+                                        <Button x:Name="RestoreKeyButton" DockPanel.Dock="Left" Content="Restore your signing key from your security key" Style="{StaticResource BtnOutline}" Click="RestoreKey_Click" VerticalAlignment="Top" Margin="0,0,12,0"/>
+                                        <TextBlock Text="On another PC, or if the key file was lost: one key serves every PC, and each PC needs only its file. Plug the security key in and press this. Windows first asks for permission, because reading keys back from a security key needs administrator rights; if you are not an administrator, it asks for an administrator's password. Then a black window asks for the key's PIN (typing shows nothing, which is normal). The app never sees the PIN." Style="{StaticResource MutedText}" TextWrapping="Wrap" VerticalAlignment="Center"/>
                                     </DockPanel>
+                                    <TextBlock x:Name="RestoreTrust" Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,0,0,8"/>
                                     <TextBlock x:Name="RestoreKeyText" TextWrapping="Wrap" Margin="0,0,0,8"/>
                                     <Button x:Name="SignerAddButton" Content="Choose a key file from somewhere else" Style="{StaticResource BtnOutline}" Click="SignerAdd_Click" HorizontalAlignment="Left" Margin="0,0,0,8"/>
                                     <Button x:Name="SignersEarlierButton" Style="{StaticResource BtnOutline}" Click="SignersEarlier_Click" HorizontalAlignment="Left" Margin="0,0,0,8" Visibility="Collapsed"/>

@@ -219,3 +219,16 @@ def test_each_offer_stored_or_refused_writes_one_audit_line_with_who_and_how_lar
     assert all(line["request_bytes"] > 100 for line in lines)
     lines = [json.dumps(line) for line in lines]
     assert FLEET_BYTES.decode() not in "".join(lines)
+
+
+def test_a_tool_list_is_not_a_fleet_to_an_offer(offering) -> None:
+    """The offer is for the fleet alone: naming the tool list is refused, and a stored one does not stop offers."""
+    client, secret, grant, key, *_ = offering
+    tools_offer = {"serial": 4, "tools": base64.b64encode(FLEET_BYTES).decode("ascii"), "sig": SIG}
+    assert (send(client, key, tools_offer).json()["detail"]) == "missing-field:fleet"
+    assert send(client, key, offer_body(name="tools")).json()["detail"] == "unknown-field"
+    assert client.app.state.fleet_offer_service._offers == {}
+
+    assert _publish(client, secret, grant, path="/api/mobile/site-documents/tools").status_code == 201
+    assert send(client, key).status_code == 204
+    assert read(client, secret, grant).json()["held"] is False

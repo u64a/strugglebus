@@ -268,15 +268,17 @@ internal static partial class FleetCompose
     /// <summary>
     /// The next document's exact text. <paramref name="busSerial"/> is the serial the bus holds
     /// for <paramref name="current"/>; <paramref name="reported"/> are the fleet serials hosts
-    /// say they run.
+    /// say they run. <paramref name="removing"/> names hosts whose tables go in the same change:
+    /// retired hosts on the PC the new host joins from. Every other byte is kept.
     /// </summary>
-    public static string Next(string current, string agentName, string agentId, long busSerial, IEnumerable<long> reported)
+    public static string Next(string current, string agentName, string agentId, long busSerial, IEnumerable<long> reported, IReadOnlyList<string>? removing = null)
     {
         if (HostProblem(agentName, agentId) is { } problem) throw new InvalidOperationException(problem);
         var serial = SerialOf(current);
         CheckAgents(Agents(current), agentName, agentId);
         CheckSerials(serial, busSerial, reported);
-        return WithSerial(current, busSerial + 1) + HostBlock(agentName, agentId);
+        var kept = (removing ?? []).Aggregate(current, (text, host) => FleetAllowList.Without(text, "host", host));
+        return WithSerial(kept, busSerial + 1) + HostBlock(agentName, agentId);
     }
 
     /// <summary>The same text with its one serial line saying <paramref name="serial"/>.</summary>

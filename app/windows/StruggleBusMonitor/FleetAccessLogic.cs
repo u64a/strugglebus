@@ -8,6 +8,12 @@ public sealed class FleetEntryRow
     public string KindLabel => Kind == "coordinator" ? "MAY TASK THE HOSTS" : "WORKER HOST";
     public string RemoveLabel => Kind == "coordinator" ? "Take this away" : "Remove from the fleet";
 
+    /// <summary>A host whose identity the bus says is retired: it can never take work again, so it should leave the fleet.</summary>
+    public bool Retired { get; init; }
+
+    /// <summary>The mark beside a retired host, or empty.</summary>
+    public string RetiredLabel => Retired ? FleetAccessLogic.RetiredMark : string.Empty;
+
     /// <summary>Only a coordinator's entry can be changed here; a host's is its name and id, which never change.</summary>
     public bool CanChange => Kind == "coordinator";
 
@@ -130,17 +136,60 @@ internal static class FleetAccessLogic
         return claims.Length == 0 ? string.Empty : $"in its own words, not checked: {claims}";
     }
 
-    public static IReadOnlyList<FleetEntryRow> Rows(IEnumerable<FleetAgent> fleet) =>
-        fleet.Where(agent => agent.Name is not null).Select(Row).ToList();
+    public static IReadOnlyList<FleetEntryRow> Rows(IEnumerable<FleetAgent> fleet, IReadOnlyCollection<string>? retiredHosts = null) =>
+        fleet.Where(agent => agent.Name is not null).Select(agent => Row(agent, retiredHosts?.Contains(agent.Name!) == true)).ToList();
 
-    private static FleetEntryRow Row(FleetAgent agent)
+    private static FleetEntryRow Row(FleetAgent agent, bool retired)
     {
         var values = CoordinatorValues.Of(agent);
         return new FleetEntryRow
         {
-            Kind = agent.Kind, Name = agent.Name!, Project = values.Project, NotesRepo = values.NotesRepo, NotesChannel = values.NotesChannel, Repos = values.Repos
+            Kind = agent.Kind, Name = agent.Name!, Retired = retired,
+            Project = values.Project, NotesRepo = values.NotesRepo, NotesChannel = values.NotesChannel, Repos = values.Repos
         };
     }
+
+    public const string RetiredMark = "retired: remove from the fleet";
+
+    /// <summary>
+    /// The names of the fleet's hosts whose identity the bus says is retired, matched by agent id.
+    /// A retired identity can never take work again, so such a host is only a stale entry.
+    /// </summary>
+    public static IReadOnlyList<string> RetiredHosts(IEnumerable<FleetAgent> fleet, IEnumerable<ManagedAgent> agents)
+    {
+        var retired = agents.Where(agent => agent.State == "retired").Select(agent => agent.Id).ToHashSet(StringComparer.Ordinal);
+        return fleet
+            .Where(agent => agent is { Kind: "host", Name: not null, Id: not null } && retired.Contains(agent.Id))
+            .Select(agent => agent.Name!)
+            .ToList();
+    }
+
+    /// <summary>What the operator reads before a retired host is taken out of the fleet: exactly the lines removed.</summary>
+    public static string RetiredHostText(string agentName, string table) => string.Join("\n",
+    [
+        $"Take the retired worker host {agentName} out of the fleet?",
+        "",
+        "The bus says its identity is retired, so it can never take work again. Only its entry in the signed fleet is left. Taking it out of the fleet does not free its identity: it stays retired on the bus and its name stays reserved.",
+        "",
+        "The next fleet is the one the bus holds with the serial raised by one and these lines removed:",
+        table,
+        "",
+        "Every other byte is kept. You sign the change next, the usual way."
+    ]);
+
+    public static string RemovesRetired(string agentName) => $"removes retired worker host {agentName}";
+
+    /// <summary>Added to the fleet's summary when it lists retired hosts.</summary>
+    public static string RetiredSummary(int retired) => retired switch
+    {
+        0 => string.Empty,
+        1 => " One of them is retired on the bus: remove it from the fleet.",
+        _ => $" {retired} of them are retired on the bus: remove them from the fleet."
+    };
+
+    /// <summary>When the operator stops before a retired host's removal is signed.</summary>
+    public static string RetiredStays(string agentName) =>
+        $"Nothing was signed and the fleet was not changed. {agentName} stays listed, marked \"{RetiredMark}\", and can be taken out here at any time.";
 
     /// <summary>The fleet entry the form describes. Throws, in words, when no agent is chosen.</summary>
     public static CoordinatorEntry Entry(AccessForm form)

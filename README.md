@@ -39,7 +39,8 @@ gaming, saves work in progress if something stops it, and updates itself in a ni
 - **Its own Windows account.** A host runs under a dedicated standard account that can't sign in, isn't an
   administrator, and can't change programs installed for the whole PC. That keeps the agents away from you and the
   rest of the PC. **It doesn't keep one task from the next:** every task on a host runs as that one account and
-  shares its profile, so a task could change what later tasks run. Only authorise coordinators you'd trust with each
+  shares its profile, so a task could change what later tasks run and, until the host's own code is made administrator-only (work in
+  progress), what the host itself runs. Only authorise coordinators you'd trust with each
   other's work.
 - **Only the agents you name.** It takes tasks only from the coordinators your fleet list names, and only for the
   repositories you allow. You sign that list with your hardware security key (a YubiKey), so a stolen password or
@@ -60,6 +61,8 @@ The design and its security review are in [`worker-host/docs/`](worker-host/docs
 | [`docs/`](docs/) | **[How to install](docs/INSTALL.md)**, the same [for an agent doing the install](docs/INSTALL-FOR-AGENTS.md), and [the operator's journey](docs/OPERATOR_JOURNEY.md). |
 
 ## Get started
+
+**Download the Windows app: [the latest release](https://github.com/u64a/strugglebus/releases/latest)**, then run `…-win-x64-Setup.exe` (or `…-win-arm64-Setup.exe` on an ARM PC). The bus is installed separately, on a small machine that stays on; the app then gives you the installer for each worker host.
 
 **[docs/INSTALL.md](docs/INSTALL.md)** takes you from nothing to working hosts, in order. In short:
 
@@ -130,7 +133,11 @@ such as `bus.u64.lan`, belong to the original site's network; your own install u
 
 ## Questions, problems and ideas
 
-Open an issue on this repository. For anything security-sensitive, see [bus/SECURITY.md](bus/SECURITY.md) first.
+- **Questions, and showing off your setup:** [Discussions](https://github.com/u64a/strugglebus/discussions).
+- **Bugs and ideas:** [open an issue](https://github.com/u64a/strugglebus/issues/new/choose).
+- **Anything security-sensitive:** report it privately, as [SECURITY.md](SECURITY.md) says. Please don't open a public issue.
+
+Want to help? See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Licence
 

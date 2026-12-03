@@ -110,6 +110,42 @@ internal static class AdminFlow
     public static string ControlHelloPrompt(AdminRowAction action) =>
         $"{action.Label} {KindNoun(action.Row.Kind)} {action.Row.Name}";
 
+    // ---- Retiring a host that is in the fleet --------------------------------------------------
+
+    public const string HostInFleet = "This is a host in the fleet. Retiring it also takes it out of the fleet, in one signed change.";
+    public const string RetireHostCaption = "Retire a host in the fleet";
+
+    /// <summary>A retire of an agent on a bus that lists its actions, which is when the fleet is asked about.</summary>
+    public static bool IsRetire(AdminRowAction action) =>
+        action.Action == "retire" && action.Row.Kind == AdminRowKind.Agent && !action.Row.Legacy && FleetCompose.IsHostName(action.Row.Name);
+
+    /// <summary>True when the fleet lists the row's agent as a host, by name or id.</summary>
+    public static bool ListsHost(IEnumerable<FleetAgent> fleet, AdminRow row) =>
+        fleet.Any(agent => agent.Kind == "host" && (agent.Name == row.Name || agent.Id == row.Id));
+
+    /// <summary>
+    /// The review before retiring a host the fleet lists. Yes, the default, retires it and then
+    /// builds the one-host removal for the owner to review and sign; No retires it only.
+    /// </summary>
+    public static string RetireHostReview(AdminRowAction action) => string.Join("\n",
+    [
+        $"TARGET\n{KindNoun(action.Row.Kind)} {action.Row.Name}\n\nACTION\n{action.Label}\n\nEFFECT\n{action.Effect}",
+        "",
+        HostInFleet,
+        "",
+        "Yes: retire it and take it out of the fleet. You review the fleet change and sign it next.",
+        "No: retire it only. It stays listed in the fleet, marked retired, until you remove it.",
+        "Cancel: do nothing.",
+        "",
+        "Windows Hello confirms the retire."
+    ]);
+
+    /// <summary>After the retire, when the fleet was not changed: the retire stands, and the fleet can be edited later.</summary>
+    public static string RetiredStillListed(string agentName, string why) =>
+        $"{agentName} is retired, but the fleet was not changed: {why} It is still listed in the fleet. You can take it out later on Admin, Who may task the hosts, where it is marked \"{FleetAccessLogic.RetiredMark}\".";
+
+    public const string FleetNotSigned = "the fleet change was not signed.";
+
     public static string ControlConflict(AdminRow row) =>
         $"{row.Name} changed before this ran, so nothing was done. The list has been reloaded.";
 

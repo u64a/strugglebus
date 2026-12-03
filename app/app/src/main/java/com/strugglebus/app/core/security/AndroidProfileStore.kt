@@ -25,6 +25,9 @@ class AndroidProfileStore(
         return runCatching { credentialStore.load() != null }.getOrDefault(false)
     }
 
+    /** The enrolled bus's address, or null. Reads no secret. */
+    fun endpoint(): String? = preferences.getString(ENDPOINT, null)
+
     override fun deviceInstanceId(): String {
         preferences.getString(DEVICE_INSTANCE_ID, null)?.let { return it }
         val id = UUID.randomUUID().toString()

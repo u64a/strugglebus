@@ -7,6 +7,8 @@
          resources, and everything below reads them with DynamicResource so a theme change is live. -->
 
     <FontFamily x:Key="Mono">Cascadia Code, Cascadia Mono, Consolas</FontFamily>
+    <!-- Both ship with Windows: Fluent Icons on Windows 11, MDL2 Assets where it is missing. -->
+    <FontFamily x:Key="IconFont">Segoe Fluent Icons, Segoe MDL2 Assets</FontFamily>
     <BooleanToVisibilityConverter x:Key="BoolToVisibility"/>
 
     <!-- A right-click menu in the app's own colours. The system's would be light on a dark theme. -->
@@ -148,6 +150,20 @@
         <Setter Property="Foreground" Value="{DynamicResource Muted}"/>
         <Setter Property="Padding" Value="9,3"/>
         <Setter Property="FontWeight" Value="Normal"/>
+    </Style>
+    <!-- A square button showing one icon (Content is its glyph, e.g. &#xE8C8; for Copy). Where it is used,
+         give it a ToolTip and an AutomationProperties.Name saying what it does: the icon alone says nothing to a screen reader. -->
+    <Style x:Key="BtnIcon" TargetType="Button" BasedOn="{StaticResource BtnGhost}">
+        <Setter Property="Width" Value="28"/>
+        <Setter Property="Height" Value="28"/>
+        <Setter Property="Padding" Value="0"/>
+        <Setter Property="FontFamily" Value="{StaticResource IconFont}"/>
+        <Setter Property="FontSize" Value="14"/>
+        <Setter Property="VerticalAlignment" Value="Center"/>
+    </Style>
+    <!-- An icon button for an action that ends something: the icon in the theme's danger colour. -->
+    <Style x:Key="BtnIconDanger" TargetType="Button" BasedOn="{StaticResource BtnIcon}">
+        <Setter Property="Foreground" Value="{DynamicResource Bad}"/>
     </Style>
     <Style x:Key="ChipButton" TargetType="Button" BasedOn="{StaticResource BtnOutline}">
         <Setter Property="Background" Value="{DynamicResource AccentSoft}"/>

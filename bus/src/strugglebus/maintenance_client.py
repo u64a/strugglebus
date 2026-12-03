@@ -96,10 +96,24 @@ class MaintenanceClient:
     async def configure(
         self, operation_id: str, actor_id: str, *,
         enabled: bool, hour: int, minute: int,
+        timezone: str | None = None, source: str | None = None,
     ) -> MaintenanceStatus:
         return await self._exchange(MaintenanceRequest(
-            "configure", operation_id, actor_id, enabled, hour, minute,
+            "configure", operation_id, actor_id, enabled, hour, minute, timezone, source,
         ))
+
+    async def refused(self, operation_id: str, actor_id: str, reason: str) -> None:
+        """Tell the supervisor the page turned a change of zone away, for its audit line.
+
+        Best effort: the supervisor always answers no, and an older one does not know
+        the request at all.
+        """
+        try:
+            await self._exchange(MaintenanceRequest(
+                "refused", operation_id, actor_id, reason=reason,
+            ))
+        except (MaintenanceError, UpdateError):
+            pass
 
     async def install(self, operation_id: str, actor_id: str) -> MaintenanceStatus:
         return await self._exchange(MaintenanceRequest("install", operation_id, actor_id))
@@ -142,6 +156,9 @@ class MaintenanceClient:
                     decode_frame(await _read_response(reader), MAINTENANCE_RESPONSE_BYTES),
                 )
         except MaintenanceError as error:
+            # A refused change of zone is a definite answer: nothing was stored.
+            if error.code == "rollback_unreadable":
+                raise
             if dispatched and request.action in {"configure", "install"}:
                 raise MaintenanceError("unknown_outcome") from None
             raise

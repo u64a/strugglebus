@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import secrets
 import shutil
 import subprocess
@@ -73,7 +74,12 @@ def test_the_tag_that_matches_the_build_file_passes(tmp_path):
 
 
 def test_the_real_build_file_has_one_version_name():
-    assert ps(f"Get-BuildVersionName {quote(BUILD_FILE)} | ConvertTo-Json") == "1.9"
+    # The script reads the same one versionName the file holds: not pinned to a release, so
+    # bumping the version needs no change here.
+    text = Path(BUILD_FILE).read_text(encoding="utf-8")
+    names = re.findall(r'^\s*versionName\s*=\s*"([^"]+)"', text, re.M)
+    assert len(names) == 1
+    assert ps(f"Get-BuildVersionName {quote(BUILD_FILE)} | ConvertTo-Json") == names[0]
 
 
 @pytest.mark.parametrize("tag,words", [

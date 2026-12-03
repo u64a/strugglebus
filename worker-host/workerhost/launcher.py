@@ -3,7 +3,7 @@
 clone (gh repo clone) or refresh (git fetch), check out the branch, onboard + bootstrap <agent_prefix>-<worker>
 (config.agent_name; the prefix is the SPN's name) on first use, then
 `copilot -p <fixed preamble + brief> --allow-all-tools --no-auto-update [--no-custom-instructions] --add-dir <home>\\app
-[--add-dir <home>\\vault-export\\<commit>] --model <model>` in the clone (prompt.command; the second --add-dir only when the brief names other vault files and
+[--add-dir <workers_root>\\bin\\<worker>-<seq>\\vault\\<commit>] --model <model>` in the clone (prompt.command; the second --add-dir only when the brief names other vault files and
 the pinned commit was exported), output logged to <workers_root>\\<worker>.log, exit code captured.
 
 Differences from worker.py: the process runs in a kill-on-close Job Object, gets its own TEMP, its
@@ -12,8 +12,10 @@ output passes a redaction filter on the way to the log, the bus credential lives
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+import stat
 import re
 import shutil
 import subprocess
@@ -144,6 +146,65 @@ def prepare_clone(workers_root: Path, worker: str, repo: str, branch: str, gh_ex
             fh.write(("" if existing.endswith("\n") or not existing else "\n") + META + "\n")
     os.utime(clone)
     return clone
+
+
+def client_dir_for(temp: Path) -> Path:
+    """<workers_root>\\bin\\<worker>-<seq>: beside the task's own TEMP (<workers_root>\\tmp\\<worker>-<seq>), so
+    it is found from that alone, after a host restart too."""
+    return Path(temp).parent.parent / "bin" / Path(temp).name
+
+
+# What busclient.py needs of the host's package, and nothing else: its imports and theirs (a test keeps this closed).
+CLIENT_FILES = ("__init__.py", "busclient.py", "creds.py", "redact.py", "winapi.py")
+
+
+def client_copy(source: Path, temp: Path) -> Path:
+    """The task's own read-only copy of the bus client (B-104 phase 1, u64-security 31793), as a small package:
+    <bin>\\workerhost\\{CLIENT_FILES}. busclient.py, run as a script, imports workerhost.creds and .redact from its
+    folder's parent, so that is the copy. The worker's agent is given <bin>, never <home>\\app, so the host's code is
+    out of its file tools' reach. A worker that changes its copy changes only its own task. Returns busclient.py."""
+    package = Path(source).parent
+    dest_pkg = client_dir_for(temp) / package.name
+    dest_pkg.mkdir(parents=True, exist_ok=True)
+    for name in CLIENT_FILES:
+        data = (package / name).read_bytes()
+        dest = dest_pkg / name
+        if dest.exists():
+            os.chmod(dest, stat.S_IREAD | stat.S_IWRITE)  # a resumed task's earlier copy
+        dest.write_bytes(data)
+        if hashlib.sha256(dest.read_bytes()).hexdigest() != hashlib.sha256(data).hexdigest():
+            raise LaunchError("client-copy")
+        os.chmod(dest, stat.S_IREAD)
+    return dest_pkg / Path(source).name
+
+
+def remove_client_copy(temp: Path) -> bool:
+    """Remove the task's own folder when it ends: its bus-client copy and its vault export (B-110). vault.remove_tree
+    clears the read-only bit and handles paths past 260 characters (an export's can be). True when nothing is left."""
+    from .vault import remove_tree
+    folder = client_dir_for(temp)
+    return remove_tree(folder) if folder.exists() else True
+
+
+IDENTITY_PROJECT_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,30}")  # fleet.PROJECT_RE
+
+
+def commit_identity(project: str) -> tuple[str, str]:
+    """The git identity every worker of a project commits as (B-103; Chris, bus-dev 32408: one identity per project).
+    Chosen by the host from the project's name, never by the worker or the task. The address is in `.invalid`
+    (RFC 2606): never a mailbox, and no GitHub account can claim it, so it can't credit a stranger."""
+    p = project if IDENTITY_PROJECT_RE.fullmatch(project or "") else "worker-host"
+    return f"{p} worker", f"{p}@workers.invalid"
+
+
+def set_commit_identity(clone: Path, project: str, git_exe: str) -> None:
+    """Write the project's identity into the clone's own config before every launch (both keys are on safegit's
+    allowlist), so a worker never invents one: Darkstar's commits on 1 Dec ran under the owner's login, his first name
+    and three made-up shapes (31648). A worker could still change it; the next launch sets it back."""
+    name, email = commit_identity(project)
+    for key, value in (("user.name", name), ("user.email", email)):
+        if _git(git_exe, clone, "config", "--local", key, value).returncode != 0:
+            raise LaunchError("identity-config")
 
 
 def write_meta(clone: Path, meta: dict) -> None:
@@ -282,7 +343,7 @@ def build(copilot_exe: str, brief_text: str, busclient: str, model: str, session
           vault_export: str | None = None, repo_instructions: bool = True, project=None) -> list[str]:
     prompt = prompt_mod.build_prompt(brief_text, busclient, vault_export, project)
     return prompt_mod.command(resolve_exe(copilot_exe), prompt, model, session_id, resume, vault_export,
-                              repo_instructions)
+                              repo_instructions, client_dir=str(Path(busclient).parent))
 
 
 def build_claude(claude_exe: str, brief_text: str, busclient: str, model: str, session_id: str, resume: bool,
@@ -290,10 +351,9 @@ def build_claude(claude_exe: str, brief_text: str, busclient: str, model: str, s
                  project=None) -> tuple[list[str], str]:
     """Claude Code: (argument list, prompt for stdin). See workerhost/engines.py for the flags and why."""
     from . import engines
-    from .config import INSTALL_DIR
     exe = engines.resolve(claude_exe)
     if exe is None:
         raise LaunchError("claude-missing")
     prompt = prompt_mod.build_prompt(brief_text, busclient, vault_export, project,
                                      engines.CLAUDE_REPO_NOTE if repo_instructions else "")
-    return engines.claude_command(exe, model, session_id, resume, str(INSTALL_DIR), vault_export), prompt
+    return engines.claude_command(exe, model, session_id, resume, str(Path(busclient).parent), vault_export), prompt

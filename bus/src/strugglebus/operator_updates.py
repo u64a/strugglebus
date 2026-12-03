@@ -7,6 +7,7 @@ import re
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from uuid import uuid4
 
 from fastapi import APIRouter, Request
@@ -17,8 +18,12 @@ from strugglebus.config import AppConfig
 from strugglebus.dashboard import dashboard_headers
 from strugglebus.errors import DomainValidationError
 from strugglebus.maintenance_client import MaintenanceClient, capabilities
-from strugglebus.maintenance_types import MaintenanceError, MaintenanceStatus
-from strugglebus.operator_auth import OperatorCapacityError, OperatorContext, OperatorFormError
+from strugglebus.maintenance_types import (
+    MaintenanceError, MaintenanceStatus, log_token, require_timezone,
+)
+from strugglebus.operator_auth import (
+    OperatorAuthError, OperatorCapacityError, OperatorContext, OperatorFormError,
+)
 from strugglebus.operator_web import (
     _query, authority_for, context_for, operator_form, operator_page,
 )
@@ -166,7 +171,7 @@ def _failure(request: Request, error: UpdateError, operation_id: str | None = No
 def _maintenance_failure(request: Request, error: MaintenanceError) -> Response:
     code = {
         "busy": 409, "conflict": 409, "paused": 409, "outside_window": 409,
-        "no_candidate": 409, "invalid_request": 400, "forbidden": 403,
+        "no_candidate": 409, "rollback_unreadable": 409, "invalid_request": 400, "forbidden": 403,
     }.get(error.code, 503)
     return _page(
         request,
@@ -210,11 +215,10 @@ async def updates_view(request: Request) -> Response:
     maintenance, failed = await _maintenance_status(console)
     csrf = context_for(request).csrf_token
     body = ui.summary(status, maintenance, failed)
-    if maintenance is not None:
-        body += ui.maintenance_controls(maintenance, csrf)
-    # Release A only reports the answer; nothing acts on it yet.
     socket_path = console.config.maintenance_socket_path
     zone = None if socket_path is None else await capabilities(socket_path)
+    if maintenance is not None:
+        body += ui.maintenance_controls(maintenance, csrf, zone)
     body += ui.technical(status, maintenance, failed, csrf, zone=zone)
     return _page(request, "Updates", body)
 
@@ -331,6 +335,87 @@ async def maintenance_schedule_submit(request: Request) -> Response:
     except MaintenanceError as error:
         return _maintenance_failure(request, error)
     return RedirectResponse(ROOT, status_code=303, headers=dashboard_headers())
+
+
+async def maintenance_timezone_view(request: Request) -> Response:
+    """Show the window a new zone implies, before anything is saved."""
+    zone = _query(request, {"zone"}).get("zone", "")
+    context_for(request)
+    console = request.app.state.updater
+    if not isinstance(console, UpdateConsole):
+        raise OperatorFormError("The update console is unavailable.")
+    key = _zone_key(zone)
+    try:
+        status = await console.require_maintenance().status()
+    except MaintenanceError as error:
+        return _maintenance_failure(request, error)
+    return _page(request, "Change the time zone", ui.timezone_confirm(
+        status, key, context_for(request).csrf_token,
+        datetime.fromtimestamp(console._wall_clock(), UTC),
+    ))
+
+
+def _zone_key(value: str) -> str:
+    try:
+        return require_timezone(value)
+    except MaintenanceError:
+        raise OperatorFormError(
+            "That is not a time zone this bus knows. Pick one from the list, for example "
+            "Australia/Sydney.",
+        ) from None
+
+
+async def _audit_refusal(console: UpdateConsole, context: OperatorContext, reason: str) -> None:
+    """Have the supervisor write the refusal's audit line; best effort, never in the way."""
+    if console.maintenance is not None:
+        await console.maintenance.refused(uuid4().hex, context.actor_id, reason)
+
+
+async def maintenance_timezone_submit(request: Request) -> Response:
+    """Change the zone after the password re-check and CSRF, as every maintenance change."""
+    console = _console(request)
+    context = context_for(request)
+    authority = authority_for(request)
+    authority.require_active(context)
+    try:
+        fields = await operator_form(
+            request, fields={"zone", "password"}, required={"zone", "password"},
+        )
+    except (OperatorFormError, OperatorCapacityError):
+        raise
+    except OperatorAuthError:
+        await _audit_refusal(console, context, "csrf")
+        raise
+    key = _zone_key(fields["zone"])
+    try:
+        await authority.reauthenticate(
+            context, fields["password"], source=request.state.operator_source,
+            family="updater-confirm",
+        )
+    except (OperatorFormError, OperatorCapacityError):
+        raise
+    except OperatorAuthError:
+        await _audit_refusal(console, context, "password")
+        raise
+    client = console.require_maintenance()
+    operation_id = uuid4().hex
+    source = request.state.operator_source
+    try:
+        current = await client.status()
+        authority.require_active(context)
+        old = current.policy.timezone
+        await client.configure(
+            operation_id,
+            context.actor_id,
+            enabled=current.policy.enabled,
+            hour=current.policy.hour,
+            minute=current.policy.minute,
+            timezone=key,
+            source=source if log_token(source) else None,
+        )
+    except MaintenanceError as error:
+        return _maintenance_failure(request, error)
+    return _page(request, "Time zone changed", ui.timezone_changed(old, key))
 
 
 async def maintenance_install_submit(request: Request) -> Response:
@@ -450,6 +535,8 @@ def add_update_routes(router: APIRouter) -> None:
         ("/automatic", automatic_toggle_submit, ["POST"]),
         ("/maintenance/toggle", maintenance_toggle_submit, ["POST"]),
         ("/maintenance/schedule", maintenance_schedule_submit, ["POST"]),
+        ("/maintenance/timezone", maintenance_timezone_view, ["GET"]),
+        ("/maintenance/timezone", maintenance_timezone_submit, ["POST"]),
         ("/maintenance/install", maintenance_install_view, ["GET"]),
         ("/maintenance/install", maintenance_install_submit, ["POST"]),
         ("/maintenance/attempts/{operation_id}", maintenance_progress_view, ["GET"]),

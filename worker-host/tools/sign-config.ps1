@@ -123,8 +123,31 @@ function Test-SerialStep($mainSerial, $prSerial, [int]$first = 0) {
     return $prSerial -eq ($mainSerial + 1)
 }
 
+function Get-MaxSerial([object[]]$serials) {
+    # Pure: the highest of the serials that parsed, or $null when none did.
+    $nums = @($serials | Where-Object { $null -ne $_ } | ForEach-Object { [int]$_ })
+    if ($nums.Count -eq 0) { return $null }
+    return ($nums | Measure-Object -Maximum).Maximum
+}
+
+function Get-HighestSerial([string]$ref, [string]$name) {
+    # The highest serial the file has EVER had on $ref, from every commit that touched it (u64-security 32917.2).
+    # After a step-back (main restored to an older signed pair), main's current serial is lower than one already
+    # signed and installed somewhere; "exactly one more" than the current one would sign that number a second time,
+    # and a host already on it refuses it as not newer. $null when the file has never been on $ref. Run in the
+    # repository (the -Pr flow's working folder).
+    # --full-history: history simplification must never drop a commit that set the file (u64-security 32929).
+    $commits = @(& git log --full-history --format=%H $ref -- ":(top)$name" 2>$null)
+    if ($LASTEXITCODE -ne 0) { throw "git log of $name on $ref failed" }
+    $serials = foreach ($c in @($commits | Where-Object { $_ -match '^[0-9a-f]{40}$' }) + @($ref)) {
+        $text = (& git cat-file blob "${c}:$name" 2>$null) -join "`n"
+        if ($LASTEXITCODE -eq 0) { Get-Serial $text }
+    }
+    return Get-MaxSerial @($serials)
+}
+
 function Find-SshKeygen {
-    $candidates = @('C:\Program Files\OpenSSH\ssh-keygen.exe', (Join-Path $env:SystemRoot 'System32\OpenSSH\ssh-keygen.exe'))
+    $candidates = @('C:\Program Files\OpenSSH\ssh-keygen.exe', (Join-Path ([Environment]::GetFolderPath('Windows')) 'System32\OpenSSH\ssh-keygen.exe'))
     foreach ($c in $candidates) { if (Test-Path $c) { return $c } }
     throw 'ssh-keygen not found: install Win32-OpenSSH (signing-keys.md 4.1). Git''s ssh-keygen cannot use the YubiKey.'
 }
@@ -219,6 +242,7 @@ function Get-Blob([string]$ref, [string]$name) {
     return , $r.Out
 }
 
+
 function Resolve-KeyFile {
     if ($KeyFile) { if (Test-Path $KeyFile) { return (Resolve-Path $KeyFile).Path }; throw "no key file $KeyFile" }
     $ssh = Join-Path $HOME '.ssh'
@@ -310,6 +334,8 @@ try {
 
     $branch = $info.headRefName
     Invoke-Git @('fetch', '-q', 'origin', "+refs/heads/main:refs/remotes/origin/main", "+refs/pull/$Pr/head:refs/remotes/origin/pr/$Pr") | Out-Null
+    # The serial check reads main's whole history; a shallow clone would under-count it (u64-security 32929).
+    if ((Invoke-Git @('rev-parse', '--is-shallow-repository')) -eq 'true') { throw 'this clone is shallow: run git fetch --unshallow' }
     $head = Invoke-Git @('rev-parse', "refs/remotes/origin/pr/$Pr")
     $signersFile = Join-Path $work 'allowed_signers'
     if ($Signers) {
@@ -325,12 +351,13 @@ try {
     foreach ($name in $toSign) {
         $data = Get-Blob $head $name
         if ($null -eq $data) { throw "$name is deleted in PR #${Pr}: deleting a signed file is not done through this script" }
-        $mainData = Get-Blob 'refs/remotes/origin/main' $name
-        $mainSerial = if ($null -ne $mainData) { Get-Serial ([Text.Encoding]::UTF8.GetString($mainData)) } else { $null }
+        # The HIGHEST serial the file has ever had on main, not its current one: after a step-back main shows an older
+        # signed serial, and one more than that would sign an already-signed number again (u64-security 32917.2).
+        $mainSerial = Get-HighestSerial 'refs/remotes/origin/main' $name
         $prSerial = Get-Serial ([Text.Encoding]::UTF8.GetString($data))
         if (-not (Test-SerialStep $mainSerial $prSerial $FirstSerial)) {
             $start = if ($FirstSerial -gt 0) { $FirstSerial } else { 1 }
-            throw "$name serial is $prSerial; main has $(if ($null -eq $mainSerial) { "no file (so it must be $start)" } else { "$mainSerial. It must be exactly one more" })."
+            throw "$name serial is $prSerial; main has $(if ($null -eq $mainSerial) { "no file (so it must be $start)" } else { "had $mainSerial at most (its highest ever, step-backs included). It must be exactly one more" })."
         }
         Write-Host ''
         Write-Host "=== ${name}: serial $(if ($null -eq $mainSerial) { "(new here, starting at $prSerial)" } else { $mainSerial }) -> $prSerial ==="

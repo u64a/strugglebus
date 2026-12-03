@@ -37,6 +37,7 @@ import re
 import shutil
 import subprocess
 import time
+import dataclasses
 import tomllib
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -49,6 +50,7 @@ FILE, SIG = "release.toml", "release.toml.sig"
 EXIT_UPDATE = 75  # the host exits with this after applying an update: the supervisor restarts it at once
 ROOT_FILES = ("wh.py", "config.template.toml", "README.md")
 PACKAGE = "workerhost"
+KEPT, KEPT_SIG = "RELEASE.toml", "RELEASE.toml.sig"  # in <home>\app: the signed release it came from (selfcheck)
 INSTALLED = "RELEASE.json"  # in <home>\app: what is installed (install.ps1 writes "manual", serial 0)
 VERSION_RE = re.compile(r"[0-9][0-9A-Za-z.+-]{0,31}")
 COMMIT_RE = re.compile(r"[0-9a-f]{40}")
@@ -72,6 +74,8 @@ class Release:
     needs_install: bool = False
     notes: str = ""
     moved_to: tuple[str, str] | None = None  # (repository URL, folder): the signed redirect, see parse_moved_to
+    signed: bytes = b""  # the exact release.toml and .sig it was read from, kept in app for the self-check
+    sig: bytes = b""     # (B-104, selfcheck.py); never compared or hashed by anything here
 
 
 # The signed redirect (the security review's rules):
@@ -317,7 +321,7 @@ class ReleaseSource:
             return None, {"no-signers": "release-cannot-verify", "no-ssh-keygen": "release-cannot-verify",
                           "sig-shape": "release-unsigned"}.get(v.reason, "release-bad-signature")
         try:
-            return parse_release(data), "ok"
+            return dataclasses.replace(parse_release(data), signed=data, sig=sig), "ok"
         except ReleaseError as e:
             return None, e.reason
 
@@ -359,8 +363,9 @@ def apply_files(files: dict[str, bytes], app_dir: Path, backup_dir: Path, rel: R
         shutil.rmtree(backup_dir)
     old = current_files(app_dir)
     write_files(old, backup_dir)
-    if (app_dir / INSTALLED).exists():
-        shutil.copy2(app_dir / INSTALLED, backup_dir / INSTALLED)
+    for name in (INSTALLED, KEPT, KEPT_SIG):
+        if (app_dir / name).exists():
+            shutil.copy2(app_dir / name, backup_dir / name)
     write_files(files, app_dir)
     for path in old:
         if path.startswith(PACKAGE + "/") and path not in files:
@@ -369,6 +374,37 @@ def apply_files(files: dict[str, bytes], app_dir: Path, backup_dir: Path, rel: R
     if rel.moved_to:
         record["moved_to"] = {"repo": rel.moved_to[0], "path": rel.moved_to[1]}
     (app_dir / INSTALLED).write_text(json.dumps(record, indent=1) + "\n", encoding="utf-8")
+    keep_release(app_dir, rel)
+    isolate_wh_cmd(app_dir)
+
+
+WH_CMD_PYTHON_RE = re.compile(r'^("[^"\r\n]*\\python[w]?\.exe")( -I)? (")', re.IGNORECASE | re.MULTILINE)
+
+
+def isolate_wh_cmd(app_dir: Path) -> bool:
+    """install.ps1 writes app\\wh.cmd once, and an update never rewrote it: one written before serial 27 starts Python
+    without -I, so a manual `wh` command ran unisolated (u64-security 33274). Insert -I after the Python path if it is
+    missing; nothing else in the file changes. True when it was changed."""
+    path = Path(app_dir) / "wh.cmd"
+    try:
+        text = path.read_bytes().decode("ascii")  # bytes: its CRLF line endings stay as they are
+    except (OSError, UnicodeDecodeError):
+        return False
+    fixed = WH_CMD_PYTHON_RE.sub(lambda m: m.group(1) + " -I " + m.group(3), text, count=1)
+    if fixed == text:
+        return False
+    path.write_bytes(fixed.encode("ascii"))
+    return True
+
+
+def keep_release(app_dir: Path, rel: Release) -> None:
+    """Write the signed release.toml and .sig the installed code came from, for the self-check at every start. With
+    no signed bytes (a release built in a test), any older kept pair is removed: it describes other code."""
+    for name, data in ((KEPT, rel.signed), (KEPT_SIG, rel.sig)):
+        if rel.signed and rel.sig:
+            (Path(app_dir) / name).write_bytes(data)
+        else:
+            (Path(app_dir) / name).unlink(missing_ok=True)
 
 
 def restore(app_dir: Path, backup_dir: Path) -> bool:
@@ -381,10 +417,11 @@ def restore(app_dir: Path, backup_dir: Path) -> bool:
         if path.startswith(PACKAGE + "/") and path not in old:
             (app_dir / Path(*path.split("/"))).unlink(missing_ok=True)
     write_files(old, app_dir)
-    if (backup_dir / INSTALLED).exists():
-        shutil.copy2(backup_dir / INSTALLED, app_dir / INSTALLED)
-    else:
-        (app_dir / INSTALLED).unlink(missing_ok=True)
+    for name in (INSTALLED, KEPT, KEPT_SIG):
+        if (backup_dir / name).exists():
+            shutil.copy2(backup_dir / name, app_dir / name)
+        else:
+            (app_dir / name).unlink(missing_ok=True)
     return True
 
 
@@ -459,7 +496,7 @@ def announcement(host: str, rel: Release, current: str, window: str, grace_minut
 
 
 def selftest_command(python: str, staged_app: Path, home: Path) -> list[str]:
-    return [python, str(Path(staged_app) / "wh.py"), "--home", str(home), "selftest"]
+    return [python, "-I", str(Path(staged_app) / "wh.py"), "--home", str(home), "selftest"]
 
 
 def run_selftest(python: str, staged_app: Path, home: Path, timeout: float = 120) -> tuple[bool, str]:

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import inspect
 import re
+from pathlib import Path
 
 import pytest
 
@@ -113,8 +114,10 @@ def test_command_is_an_argument_list_without_a_shell_wrapper(monkeypatch, copilo
 
     cmd = launcher.build(copilot, "x", "b", "claude-opus-5.5", "0cb916db-26aa-40f2-86b5-1ba81b225fd2", True)
     assert cmd[1:3] == ["-p", prompt.build_prompt("x", "b")]
-    assert cmd[3:9] == ["--allow-all-tools", "--no-auto-update", "--add-dir", str(INSTALL_DIR), "--model",
+    # --add-dir is the folder of the task's own bus-client copy, never the host's code (B-104)
+    assert cmd[3:9] == ["--allow-all-tools", "--no-auto-update", "--add-dir", str(Path("b").parent), "--model",
                         "claude-opus-5.5"]
+    assert str(INSTALL_DIR) not in cmd
     assert cmd[9] == "--resume=0cb916db-26aa-40f2-86b5-1ba81b225fd2"
     monkeypatch.setattr(launcher.shutil, "which", lambda name: r"C:\tools\copilot.cmd")
     try:
@@ -196,7 +199,7 @@ def test_launcher_build_passes_the_export_to_command_and_prompt(copilot):
 
     cmd = launcher.build(copilot, "x", "b", "m", SID, False, EXPORT)
     assert cmd[1:3] == ["-p", prompt.build_prompt("x", "b", EXPORT)]
-    assert cmd[3:] == ["--allow-all-tools", "--no-auto-update", "--add-dir", str(INSTALL_DIR), "--add-dir",
+    assert cmd[3:] == ["--allow-all-tools", "--no-auto-update", "--add-dir", str(Path("b").parent), "--add-dir",
                        EXPORT, "--model", "m", f"--session-id={SID}"]
     off = launcher.build(copilot, "x", "b", "m", SID, False, EXPORT, False)
     assert off[3:6] == ["--allow-all-tools", "--no-auto-update", "--no-custom-instructions"]
@@ -233,6 +236,8 @@ def test_host_start_adds_the_export_only_when_the_task_has_one(tmp_path, monkeyp
         raise launcher.LaunchError("stop-here")
 
     monkeypatch.setattr(launcher, "prepare_clone", lambda *a, **k: tmp_path)
+    monkeypatch.setattr(launcher, "set_commit_identity", lambda *a, **k: None)  # a stub clone has no .git
+    monkeypatch.setattr(launcher, "client_copy", lambda source, temp: Path(source))  # the copy itself: test_selfcheck
     monkeypatch.setattr(launcher, "write_meta", lambda clone, meta: calls.setdefault("meta", meta))
     monkeypatch.setattr(launcher, "build", fake_build)
     h = object.__new__(host_mod.Host)
@@ -250,7 +255,7 @@ def test_host_start_adds_the_export_only_when_the_task_has_one(tmp_path, monkeyp
     h.start(SimpleNamespace(task=task, session=session, resume=False, brief=_Brief(), msg_seq=1))
     vault_export = calls["build"][6]
     if referenced:
-        assert calls["export"] == ("d" * 40, tmp_path / "vault-export")
+        assert calls["export"] == ("d" * 40, tmp_path / "bin" / "w1-1" / "vault")  # B-110: the task's own
         assert vault_export == str(export) == calls["meta"]["vault_export"]
     else:
         assert "export" not in calls and vault_export is None and "vault_export" not in calls["meta"]
@@ -269,6 +274,8 @@ def test_host_start_passes_the_tasks_repo_instructions_choice_and_reports_it(tmp
         raise launcher.LaunchError("stop-here")
 
     monkeypatch.setattr(launcher, "prepare_clone", lambda *a, **k: tmp_path)
+    monkeypatch.setattr(launcher, "set_commit_identity", lambda *a, **k: None)  # a stub clone has no .git
+    monkeypatch.setattr(launcher, "client_copy", lambda source, temp: Path(source))  # the copy itself: test_selfcheck
     monkeypatch.setattr(launcher, "write_meta", lambda clone, meta: None)
     monkeypatch.setattr(launcher, "build", fake_build)
     h = object.__new__(host_mod.Host)

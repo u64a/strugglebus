@@ -169,7 +169,7 @@ def wh_command(cfg: Config, *args: str) -> tuple[int, str]:
     if exe.name.lower() == "pythonw.exe" and (exe.parent / "python.exe").exists():
         exe = exe.parent / "python.exe"
     try:
-        r = subprocess.run([str(exe), str(INSTALL_DIR / "wh.py"), "--home", str(cfg.home), *args],
+        r = subprocess.run([str(exe), "-I", str(INSTALL_DIR / "wh.py"), "--home", str(cfg.home), *args],
                            capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL,
                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except (OSError, subprocess.TimeoutExpired) as e:

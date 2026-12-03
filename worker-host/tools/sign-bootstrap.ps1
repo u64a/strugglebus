@@ -155,7 +155,7 @@ function Test-ReleaseSignature([string]$keygen, [string]$signers, [byte[]]$data,
 }
 
 function Find-SshKeygen {
-    foreach ($c in @('C:\Program Files\OpenSSH\ssh-keygen.exe', (Join-Path $env:SystemRoot 'System32\OpenSSH\ssh-keygen.exe'))) {
+    foreach ($c in @('C:\Program Files\OpenSSH\ssh-keygen.exe', (Join-Path ([Environment]::GetFolderPath('Windows')) 'System32\OpenSSH\ssh-keygen.exe'))) {
         if (Test-Path $c) { return $c }
     }
     $found = Get-Command ssh-keygen -ErrorAction SilentlyContinue
