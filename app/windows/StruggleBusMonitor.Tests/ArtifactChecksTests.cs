@@ -28,7 +28,7 @@ internal static class ToolFiles
     {
         var info = $"{name}-{version}.dist-info";
         var metadata = $"Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n" + string.Concat((requires ?? []).Select(line => $"Requires-Dist: {line}\n")) + "\nA description.\n";
-        (string Path, string Text)[] files = [($"{name.ToLowerInvariant()}/__init__.py", "x = 1\n"), .. more, ($"{info}/METADATA", metadata)];
+        (string Path, string Text)[] files = [($"{name.ToLowerInvariant().Replace('-', '_')}/__init__.py", "x = 1\n"), .. more, ($"{info}/METADATA", metadata)];
         var record = string.Concat(files.Select(file => $"{file.Path},sha256=x,1\n")) + $"{info}/RECORD,,\n";
         return Zip([.. files, ($"{info}/RECORD", record)]);
     }
@@ -81,6 +81,19 @@ public sealed class ArtifactChecksTests
         Assert.Equal(["idna (<4,>=2.5)", "PySocks!=1.5.7,>=1.5.6; extra == \"socks\""], ArtifactChecks.RequireSafeWheel("requests.whl", wheel));
     }
 
+    [Fact]
+    public void AWheelsOwnModulesAndLibraryDataPassAsOnTheHosts()
+    {
+        var wheel = ToolFiles.Wheel("cffi", "1.17.1", null,
+            ("cffi-1.17.1.dist-info/top_level.txt", "_cffi_backend\ncffi\n"),
+            ("_cffi_backend.cp312-win_amd64.pyd", ""),
+            ("cffi-1.17.1.data/platlib/cffi/x.py", ""),
+            ("cffi-1.17.1.data/purelib/_cffi_backend.py", ""));
+
+        Assert.Empty(ArtifactChecks.RequireSafeWheel("cffi-1.17.1-cp312-cp312-win_amd64.whl", wheel));
+        Assert.Empty(ArtifactChecks.RequireSafeWheel("x.whl", ToolFiles.Wheel("charset-normalizer", "3.4.0"), "charset-normalizer"));
+    }
+
     public static TheoryData<string, byte[]> RefusedWheels => new()
     {
         { "holds \"../evil.py\": it climbs out of the folder with ..", ToolFiles.Wheel("a", "1", null, ("../evil.py", "")) },
@@ -91,6 +104,13 @@ public sealed class ArtifactChecksTests
         { "\"usercustomize/__init__.py\"", ToolFiles.Zip(("a-1.dist-info/RECORD", "usercustomize/__init__.py,,\n")) },
         { "lists \"x.pth\"", ToolFiles.Zip(("a-1.dist-info/RECORD", "\"x.pth\",,\n"), ("a-1.dist-info/METADATA", "Name: a\n")) },
         { "installs the script \"a-1.data/scripts/run.exe\"", ToolFiles.Wheel("a", "1", null, ("a-1.data/scripts/run.exe", "")) },
+        { "installs \"a-1.data/data/Scripts/x.exe\" outside its own package: a .data/data/ folder goes into Python's own folders. The hosts refuse it (unsafe-content).", ToolFiles.Wheel("a", "1", null, ("a-1.data/data/Scripts/x.exe", "")) },
+        { "installs \"a-1.data/headers/a.h\" outside its own package: a .data/headers/ folder", ToolFiles.Wheel("a", "1", null, ("a-1.data/headers/a.h", "")) },
+        { "installs \"a-1.data/Data/x\" outside", ToolFiles.Zip(("a-1.dist-info/RECORD", "a-1.data/Data/x,,\n"), ("a-1.dist-info/METADATA", "Name: a\n")) },
+        { "installs \"requests/__init__.py\", which is not under its own top-level names (a). The hosts refuse it (unsafe-content).", ToolFiles.Wheel("a", "1", null, ("requests/__init__.py", "")) },
+        { "installs \"a-1.data/purelib/other.py\", which is not under its own top-level names (a)", ToolFiles.Wheel("a", "1", null, ("a-1.data/purelib/other.py", "")) },
+        { "installs \"b/x.py\", which is not under its own top-level names (a, _a)", ToolFiles.Wheel("a", "1", null, ("a-1.dist-info/top_level.txt", "a\n_a\n"), ("b/x.py", "")) },
+        { "installs \"zz.py\", which is not under its own top-level names (a)", ToolFiles.Zip(("a/__init__.py", ""), ("a-1.dist-info/RECORD", "a/__init__.py,,\nzz.py,,\n"), ("a-1.dist-info/METADATA", "Name: a\n")) },
         { "installs a command (console_scripts: run = a:main)", ToolFiles.Wheel("a", "1", null, ("a-1.dist-info/entry_points.txt", "# note\n[console_scripts]\nrun = a:main\n")) },
         { "installs a command (gui_scripts: win = a:main)", ToolFiles.Wheel("a", "1", null, ("a-1.dist-info/entry_points.txt", "[gui_scripts]\r\nwin = a:main\r\n")) },
         { "has no RECORD", ToolFiles.Zip(("a/__init__.py", "")) },

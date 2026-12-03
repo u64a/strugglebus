@@ -38,6 +38,11 @@ public partial class MainWindow
     /// <summary>Reads a module file's Authenticode signature. Tests answer for it.</summary>
     internal Func<string, FileSignature> ReadToolSignature { get; set; } = Authenticode.Read;
 
+    /// <summary>Now, for how old a project is. Tests set it.</summary>
+    internal Func<DateTimeOffset> ToolsClock { get; set; } = () => DateTimeOffset.UtcNow;
+
+    private IReadOnlyList<GalleryModule> _galleryVersions = [];
+
     private void InitializeTools()
     {
         ToolsList.ItemsSource = _toolRows;
@@ -145,12 +150,14 @@ public partial class MainWindow
     {
         var all = Gallery.Modules(await ToolSources.GetAsync(Gallery.VersionsAddress(match.Module.Name), ToolSourceRules.MostJson, CancellationToken.None));
         var versions = Gallery.Versions(all);
+        _galleryVersions = all.Where(module => string.Equals(module.Name, match.Module.Name, StringComparison.OrdinalIgnoreCase)).ToList();
         ChooseGalleryModule(match, versions.Count > 0 ? versions : [match.Module.Version]);
     }
 
     private void ChooseGalleryModule(GalleryMatchRow? match, IReadOnlyList<string> versions)
     {
         _galleryChosen = match;
+        if (match is null) _galleryVersions = [];
         ToolsModuleVersion.ItemsSource = versions;
         ToolsModuleVersion.SelectedIndex = versions.Count > 0 ? 0 : -1;
         ToolsModuleChosen.Text = match is null ? string.Empty : $"{match.Label}, {match.Detail}. Newest stable version first.";
@@ -162,7 +169,7 @@ public partial class MainWindow
     private async Task AddModuleAsync()
     {
         if (_galleryChosen is not { } chosen || ToolsModuleVersion.SelectedItem is not string version) return;
-        var found = await GalleryAdder.AddAsync(ToolSources, ReadToolSignature, chosen.Module.Name, version, ToolsModuleName.Text.Trim(), CancellationToken.None);
+        var found = await GalleryAdder.AddAsync(ToolSources, ReadToolSignature, chosen.Module.Name, version, ToolsModuleName.Text.Trim(), CancellationToken.None, _galleryVersions, ToolsClock());
         AddToolRows([found]);
     }
 
@@ -199,7 +206,10 @@ public partial class MainWindow
         ToolsPackageVersion.ItemsSource = versions;
         ToolsPackageVersion.SelectedItem = package.Newest?.Text;
         var lookAlike = PyPi.IsLookAlike(searched, package.Name) ? $" This is not the name you typed: check it is the one you mean." : string.Empty;
-        ToolsPackageFound.Text = $"{package.Name} on PyPI, kept by {package.Maintainer}. Newest version chosen; the app adds the one wheel for Python {ToolsDocument.Python} on 64-bit Windows and every package it needs.{lookAlike}";
+        var nearMiss = WellKnown.NearMiss(ToolsDocument.Wheel, package.Name) is { } known ? $" Looks like \"{known}\": check the spelling." : string.Empty;
+        var history = package.History;
+        var young = history.IsNew(ToolsClock()) ? $" {PackageHistory.NewWarning}." : string.Empty;
+        ToolsPackageFound.Text = $"{package.Name} on PyPI, kept by {package.Maintainer}; {history.Text}. Newest version chosen; the app adds the one wheel for Python {ToolsDocument.Python} on 64-bit Windows and every package it needs.{lookAlike}{nearMiss}{young}";
         ToolsPackageAdd.IsEnabled = versions.Count > 0;
     }
 
@@ -208,7 +218,7 @@ public partial class MainWindow
     private async Task AddPackageAsync()
     {
         if (_pypiFound is null || ToolsPackageVersion.SelectedItem is not string version) return;
-        var resolver = new PyPiResolver(ToolSources, _toolRows.Select(row => row.Entry).ToList());
+        var resolver = new PyPiResolver(ToolSources, _toolRows.Select(row => row.Entry).ToList(), ToolsClock());
         AddToolRows(await resolver.AddAsync(_pypiSearched, version, CancellationToken.None));
     }
 
