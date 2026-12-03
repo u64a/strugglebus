@@ -549,15 +549,18 @@
                                                                     <TextBlock Text="{Binding Name}" Style="{StaticResource HostCell}" FontSize="12" FontWeight="SemiBold"/>
                                                                 </DockPanel>
                                                                 <TextBlock Text="{Binding Engine}" Style="{StaticResource MutedUnlessEmpty}" TextWrapping="Wrap" Margin="0,2,0,0"/>
-                                                                <!-- The task it runs, in short, for a host that says (B-101c): the whole id on hover and in Copy. -->
+                                                                <!-- The task it runs, in short, for a host that says (B-101c): the whole id on hover and in Copy.
+                                                                     On its right, Copy then Stop as icon buttons (B-115): Stop is a square, not a bin, as the folder is kept. -->
                                                                 <DockPanel Margin="0,2,0,0" Visibility="{Binding HasTask, Converter={StaticResource BoolToVisibility}}">
-                                                                    <Button DockPanel.Dock="Right" Content="Copy" Style="{StaticResource BtnGhost}" Tag="{Binding}" Click="WorkerTaskCopy_Click" Padding="8,1" VerticalAlignment="Center" ToolTip="Copy the whole task id" AutomationProperties.Name="Copy the whole task id"/>
+                                                                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,0,0">
+                                                                        <Button Content="&#xE8C8;" Style="{StaticResource BtnIcon}" Tag="{Binding}" Click="WorkerTaskCopy_Click" ToolTip="Copy the task id" AutomationProperties.Name="Copy the task id"/>
+                                                                        <!-- One Stop per worker whose row names its task; it always asks first (StopWorkerLogic). Never a "stop all". -->
+                                                                        <Button Content="&#xE71A;" Style="{StaticResource BtnIconDanger}" Tag="{Binding}" Click="StopWorker_Click" Margin="4,0,0,0" IsEnabled="{Binding CanStop}" Visibility="{Binding ShowStop, Converter={StaticResource BoolToVisibility}}" ToolTip="Stop this worker (its folder is kept)" AutomationProperties.Name="Stop this worker (its folder is kept)"/>
+                                                                    </StackPanel>
                                                                     <TextBlock Text="{Binding Task}" ToolTip="{Binding TaskId}" FontFamily="{StaticResource Mono}" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
                                                                 </DockPanel>
                                                                 <!-- What is happening to a stop of this task; the row waits on its own, others are not held up. -->
                                                                 <TextBlock Text="{Binding StopState}" FontSize="12" TextWrapping="Wrap" Margin="0,4,0,0" Visibility="{Binding HasStopState, Converter={StaticResource BoolToVisibility}}"/>
-                                                                <!-- One Stop per worker whose row names its task; it always asks first (StopWorkerLogic). Never a "stop all". -->
-                                                                <Button Content="Stop" Style="{StaticResource BtnDanger}" HorizontalAlignment="Left" Tag="{Binding}" Click="StopWorker_Click" Margin="0,6,0,0" IsEnabled="{Binding CanStop}" Visibility="{Binding ShowStop, Converter={StaticResource BoolToVisibility}}" AutomationProperties.Name="{Binding StopName}" ToolTip="Sign a command for the host to end this worker's process now. Its folder is kept. You are asked first."/>
                                                             </StackPanel>
                                                         </Border>
                                                     </DataTemplate>
