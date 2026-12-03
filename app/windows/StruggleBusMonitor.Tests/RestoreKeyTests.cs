@@ -301,8 +301,8 @@ public sealed class RestoreKeyTests : IDisposable
         Assert.Equal(4, Directory.EnumerateFiles(Ssh).Count());
         Assert.True(WorkIsEmpty());
         Assert.Equal(
-            "Restored 2 keys: YubiKey-Gold, key-bfc8a295." +
-            " A key that is not yet a site signer is listed under Keys you already have, and signs nothing until you add it with Add this key.\n" +
+            "Restored 2 keys: YubiKey-Gold," +
+            " key-bfc8a295. A key that is not yet a site signer is listed under Keys you already have, and signs nothing until you add it with Add this key.\n" +
             "Made without a name, so this app named the file after the start of the key's id: key-bfc8a295. To tell which key that is, use its fingerprint, shown in the list.",
             RestoreKeyLogic.Summary(restored));
     }
