@@ -654,5 +654,5 @@ def test_a_package_this_task_didnt_install_is_never_replaced():
 
 def test_every_file_that_can_run_code_is_publisher_checked():
     fn = _function(TEXT, "Install-GalleryTool")
-    for ext in ("'*.psd1'", "'*.psm1'", "'*.ps1'", "'*.dll'", "'*.ps1xml'", "'*.cdxml'", "'*.exe'"):
-        assert ext in fn, ext
+    assert "-Include ($CodeFileTypes | ForEach-Object { '*.' + $_ })" in fn
+    assert "$CodeFileTypes = @('psd1', 'psm1', 'ps1', 'dll', 'ps1xml', 'cdxml', 'exe')" in TEXT

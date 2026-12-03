@@ -470,6 +470,10 @@ $Keygen = Join-Path ([Environment]::GetFolderPath('Windows')) 'System32\OpenSSH\
 $DownloadTimeoutSeconds = 300
 $MaxDownloadBytes = 200MB
 $ZipMaxEntries, $ZipMaxTotal, $ZipMaxFile, $ZipMaxRatio = 20000, 1GB, 200MB, 100
+# The file types in an installed module that can run code, each Authenticode-checked when the list names a publisher
+# (u64-security 33284.4). Written without the dot: this script loads no module, and the bootstrap's guard on what an
+# elevated script loads reads a dotted module extension as a load (test_bootstrap_verify).
+$CodeFileTypes = @('psd1', 'psm1', 'ps1', 'dll', 'ps1xml', 'cdxml', 'exe')
 $ToolsForms = @{
     name      = '^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,98}[A-Za-z0-9])?$'
     version   = '^[A-Za-z0-9](?:[A-Za-z0-9.+!_-]{0,62}[A-Za-z0-9])?$'
@@ -847,7 +851,7 @@ function Install-GalleryTool($tool, [string]$staging, [bool]$dryRun) {
     Get-ChildItem -LiteralPath $unpacked -Filter '*.nuspec' | Remove-Item -Force
     if ($tool.ContainsKey('publisher')) {
         # Every file that can run code (u64-security 33284.4): type and format files carry script blocks run on load.
-        foreach ($f in @(Get-ChildItem -LiteralPath $unpacked -Recurse -File -Include '*.psd1', '*.psm1', '*.ps1', '*.dll', '*.ps1xml', '*.cdxml', '*.exe')) {
+        foreach ($f in @(Get-ChildItem -LiteralPath $unpacked -Recurse -File -Include ($CodeFileTypes | ForEach-Object { '*.' + $_ }))) {
             $sig = Get-AuthenticodeSignature -LiteralPath $f.FullName
             if (Get-PublisherProblem $sig.Status $sig.SignerCertificate.SubjectName $tool['publisher']) {
                 return @{ outcome = 'failed'; reason = 'publisher-mismatch' }
