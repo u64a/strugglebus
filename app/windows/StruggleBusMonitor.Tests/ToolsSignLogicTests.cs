@@ -53,8 +53,8 @@ public sealed class ToolsSignLogicTests
 
         Assert.StartsWith("Sign and publish tool list serial 2?\n\nThe new list (2):\n  psgallery Pester 5.7.1  aaaaaaaaaaaaaaaa…  surface\n  wheel PyYAML 6.0.2  bbbbbbbbbbbbbbbb…  every host\n", text);
         Assert.Contains("What changes from the list on the bus:\n  changes which hosts install psgallery Pester 5.7.1: surface\n  adds wheel PyYAML 6.0.2\n", text);
-        Assert.Contains($"SHA-256:  {FleetSignLogic.ShortHash(document)} ...", text);
-        Assert.Contains($"Key:      {signer.Fingerprint}", text);
+        var hash = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(document));
+        Assert.Contains($"\n\nCompare this with the one posted for you to sign:\nSHA-256:  {hash}\nSize:     {document.Length} bytes\n\nKey:      {signer.Fingerprint}\n\nWindows will ask for the key's PIN and a touch.", text);
         Assert.Contains("The new list is empty", ToolsSignLogic.ConfirmText(3, [], ["removes psgallery Pester 5.7.1"], ToolsDocument.Bytes(3, []), new SigningKey(signer, "key.pub")));
     }
 

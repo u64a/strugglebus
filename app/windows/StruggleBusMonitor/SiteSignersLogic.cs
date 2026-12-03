@@ -19,7 +19,8 @@ internal static partial class SiteSignersLogic
     /// <summary>The name a line the app writes is given. It is a label only; the key is what counts.</summary>
     public const string Principal = "owner";
 
-    public const string Namespaces = "strugglebus-fleet,strugglebus-host-command";
+    /// <summary>The namespaces a line the app writes carries, so a host joined from this app also verifies a tool list.</summary>
+    public const string Namespaces = "strugglebus-fleet,strugglebus-host-command,strugglebus-tools";
 
     public const string NotAPublicKey =
         "That is not a public key file. Choose the .pub file beside the hardware key's file, for example id_ed25519_sk_....pub. It is one line starting with the key's type.";

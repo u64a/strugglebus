@@ -26,6 +26,20 @@ public sealed class ToolsDocumentTests
         Assert.Equal("serial = 1\n", ToolsDocument.Compose(1, []));
     }
 
+    /// <summary>The owner's first real list (Pester 6.2.0 for the VM only): the exact bytes the host and the updater check.</summary>
+    [Fact]
+    public void TheFirstRealListIsTheseExactBytes()
+    {
+        var pester = new ToolEntry(
+            ToolsDocument.Gallery, "Pester", "6.2.0", "e6ac7418d4f12500269aaca58ae56cf1caafbbf1afa2cec334e289d1cf50a239",
+            Publisher: "Jakub Jare\u0161", Hosts: ["desktop-5nevpi5"]);
+
+        var bytes = ToolsDocument.Bytes(1, [pester]);
+
+        Assert.Equal(205, bytes.Length);
+        Assert.Equal("8aa8ba89cb46b28bc5db9c52237caa37c4bd19b2949ffa37b9ad40d074c65fe8", ToolsSignLogic.Sha256(bytes));
+    }
+
     [Fact]
     public void WhatIsComposedReadsBackTheSame()
     {

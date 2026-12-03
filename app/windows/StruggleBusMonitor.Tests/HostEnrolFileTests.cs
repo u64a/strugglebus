@@ -107,6 +107,16 @@ public class HostEnrolFileTests
         Assert.Null(HostEnrolFile.Problem(data with { Signers = [data.Signers[0]] }));
     }
 
+    /// <summary>The installer (serial 29 on) accepts the tool list's namespace beside the fleet's and host commands'.</summary>
+    [Fact]
+    public void ASignerLineMayCarryTheToolsNamespace()
+    {
+        Assert.True(HostEnrolFile.IsSignerLine($"owner namespaces=\"strugglebus-fleet,strugglebus-host-command,strugglebus-tools\" ssh-rsa {Key}"));
+        Assert.True(HostEnrolFile.IsSignerLine($"owner namespaces=\"strugglebus-tools\" ssh-rsa {Key}"));
+        Assert.False(HostEnrolFile.IsSignerLine($"owner namespaces=\"strugglebus-fleet,strugglebus-tools,strugglebus-release\" ssh-rsa {Key}"));
+        Assert.False(HostEnrolFile.IsSignerLine($"owner namespaces=\"strugglebus-fleet,strugglebus-host-command,strugglebus-tools,strugglebus-fleet\" ssh-rsa {Key}"));
+    }
+
     [Theory]
     [MemberData(nameof(BadValues))]
     public void AValueTheInstallerWouldRefuseIsNamed(string mentions, Func<HostEnrolData, HostEnrolData> change) =>

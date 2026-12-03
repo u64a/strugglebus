@@ -280,9 +280,14 @@ holds an address, a path or a command.
   for every host.
 - **Remove** asks first, says which entries still need it, and offers to remove what was pulled in
   only for it.
-- **Sign and publish the tool list** shows the whole new list and what changed, then the hardware key's PIN and
+- **Sign and publish the tool list** shows the whole new list and what changed, then, above the PIN and
+  touch, the exact document's whole SHA-256 (lower-case hex) and its size in bytes under "Compare this
+  with the one posted for you to sign", then the hardware key's PIN and
   touch (namespace `strugglebus-tools`), the same checks as a fleet signature, Windows Hello, and
   says "Published tool list serial N. Hosts install it within the hour while idle."
+- A signer line the app writes carries `strugglebus-tools` beside the fleet and host-command
+  namespaces, so a host joined from this app can check a tool list. Hosts installed before that
+  are re-pinned by `bootstrap.ps1 -EngineUpdater`, not by the app.
 
 The app refuses, in words naming the file, a wheel that holds a `.pth` file, `sitecustomize` or
 `usercustomize`, or installs scripts, and any `.nupkg` or wheel with an absolute path, a drive

@@ -47,7 +47,13 @@ internal static class ToolsSignLogic
             ? $"The tool list would be {body.Length:N0} bytes. A site document is at most {FleetPublishLogic.MaxBytes:N0}. Remove some tools."
             : null;
 
-    /// <summary>What the owner reads before the key is asked: the whole new list, what changed, and the exact bytes' short hash.</summary>
+    /// <summary>Above the exact document's hash in the review (SOP-0002 step 4: the signer sees what they sign).</summary>
+    public const string CompareLabel = "Compare this with the one posted for you to sign:";
+
+    /// <summary>The exact document's whole SHA-256, lower-case hex, as <c>sha256sum</c> prints it.</summary>
+    public static string Sha256(byte[] document) => Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(document));
+
+    /// <summary>What the owner reads before the key is asked: the whole new list, what changed, and the exact bytes' whole hash and size.</summary>
     public static string ConfirmText(long serial, IReadOnlyList<ToolEntry> tools, IReadOnlyList<string> changes, byte[] document, SigningKey key)
     {
         var text = new StringBuilder($"Sign and publish tool list serial {serial}?\n\n");
@@ -55,7 +61,9 @@ internal static class ToolsSignLogic
         foreach (var tool in tools) text.Append($"  {tool.Label}  {tool.Sha256[..16]}…  {ToolsDocument.HostsText(tool.Hosts)}\n");
         text.Append("\nWhat changes from the list on the bus:\n");
         foreach (var change in changes) text.Append($"  {change}\n");
-        text.Append($"\nSHA-256:  {FleetSignLogic.ShortHash(document)} ...  ({document.Length:N0} bytes)\n");
+        text.Append($"\n{CompareLabel}\n");
+        text.Append($"SHA-256:  {Sha256(document)}\n");
+        text.Append($"Size:     {document.Length.ToString(System.Globalization.CultureInfo.InvariantCulture)} bytes\n\n");
         text.Append($"Key:      {key.Signer.Fingerprint}\n\n");
         text.Append("Windows will ask for the key's PIN and a touch. The app then checks the signature, asks Windows Hello, and publishes the list to the bus. The app signs only a tool list here, never a software release.");
         return text.ToString();
