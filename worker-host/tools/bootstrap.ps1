@@ -252,7 +252,9 @@ function Test-ReleaseSignature([byte[]]$data, [string]$sig, [string]$keygen, [st
     $line = ($out | Select-Object -First 1)
     if ($LASTEXITCODE -ne 0 -or "$line" -notlike 'Good "strugglebus-release" signature for release with *') { return $false, 'bad-signature' }
     try { $flags = Get-SkFlags $sig } catch { return $false, 'sig-shape' }
-    if ($flags -ne -1 -and ($flags -band 5) -ne 5) { return $false, 'no-pin' }
+    # Touch AND PIN, read here: ssh-keygen accepts a security key's signature whatever its flags (twb-dev 33889).
+    # A key that isn't a security key (Get-SkFlags -1) carries no flags and is refused too (u64-security 33891.2).
+    if ($flags -eq -1 -or ($flags -band 5) -ne 5) { return $false, 'no-pin' }
     return $true, 'good'
 }
 

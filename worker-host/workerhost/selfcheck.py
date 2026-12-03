@@ -29,6 +29,8 @@ Standard library only, and nothing of the host's: keep it that way (a test reads
 """
 from __future__ import annotations
 
+import base64
+import binascii
 import hashlib
 import json
 import os
@@ -374,8 +376,70 @@ def principals(signers: Path) -> list[str]:
     return out
 
 
+# A security key's signature carries the authenticator's flags inside what it signs: 0x01 the user touched it, 0x04
+# the user was verified (the PIN). `ssh-keygen -Y verify` accepts a security key's signature WHATEVER its flags, even
+# 0x00 (twb-dev 33889, shown with genuine software-made signatures on Windows' OpenSSH 9.5 and Debian's 10.0), and
+# allowed_signers has no option to demand them. So every verifier here reads the flags itself, after ssh-keygen has
+# verified the signature (which is what makes them genuine), and refuses any key that isn't a security key: a plain
+# key's signature carries no flags at all (u64-security 33891). signing.py uses these same two functions.
+SK_TOUCH, SK_PIN = 0x01, 0x04
+SK_ED25519 = "sk-ssh-ed25519@openssh.com"
+
+
+def _sk_parts(sig: bytes) -> tuple[str, int | None]:
+    """The signature's key type and, for a security key, its flags byte (None for any other type). Raises ValueError
+    on a signature it can't take apart."""
+    lines = sig.decode("ascii").strip().splitlines()
+    try:
+        blob = base64.b64decode("".join(line for line in lines if not line.startswith("-----")), validate=True)
+    except binascii.Error:
+        raise ValueError("not base64") from None
+
+    def field(buf: bytes, i: int) -> tuple[bytes, int]:
+        if i + 4 > len(buf):
+            raise ValueError("short")
+        n = int.from_bytes(buf[i:i + 4], "big")
+        if i + 4 + n > len(buf):
+            raise ValueError("short")
+        return buf[i + 4:i + 4 + n], i + 4 + n
+
+    if blob[:6] != b"SSHSIG":
+        raise ValueError("not SSHSIG")
+    i = 10  # magic and version
+    for _ in range(4):  # public key, namespace, reserved, hash algorithm
+        _, i = field(blob, i)
+    inner, _ = field(blob, i)
+    sig_type, j = field(inner, 0)
+    kind = sig_type.decode("ascii", "replace")
+    if not kind.startswith("sk-"):
+        return kind, None
+    _, j = field(inner, j)  # the signature itself
+    if j >= len(inner):
+        raise ValueError("no flags")
+    return kind, inner[j]
+
+
+def sk_flags(sig: bytes) -> int | None:
+    """The flags byte of a security-key SSHSIG signature, None for any other key type. Raises ValueError on a
+    signature it can't take apart."""
+    return _sk_parts(sig)[1]
+
+
+def touch_and_pin(sig: bytes, kinds: tuple[str, ...] | None = None) -> bool:
+    """True only for a security key's signature made with both the touch and the PIN (0x05), and of one of `kinds`
+    when given. Anything else is False: a plain key's signature, other flags, a signature that can't be read."""
+    try:
+        kind, flags = _sk_parts(sig)
+    except (ValueError, UnicodeDecodeError):
+        return False
+    if flags is None or (kinds is not None and kind not in kinds):
+        return False
+    return flags & (SK_TOUCH | SK_PIN) == SK_TOUCH | SK_PIN
+
+
 def verify(data: bytes, sig: bytes, signers: Path, keygen: str | None, workdir: Path) -> bool:
-    """Is sig a good strugglebus-release signature over exactly data, by a key in the pinned list?"""
+    """Is sig a good strugglebus-release signature over exactly data, by a key in the pinned list, made by a security
+    key (sk-ssh-ed25519, as the release keys are) with the touch and the PIN (u64-security 33891.1)?"""
     if not keygen or not signers.is_file() or not sig.startswith(SIG_HEADER) or len(sig) > MAX_BYTES:
         return False
     workdir.mkdir(parents=True, exist_ok=True)
@@ -391,7 +455,7 @@ def verify(data: bytes, sig: bytes, signers: Path, keygen: str | None, workdir: 
                                     "-s", str(sig_file)], stdin=stdin, capture_output=True, timeout=60)
             good = f'Good "{NAMESPACE}" signature for {principal} with '
             if r.returncode == 0 and r.stdout.decode("utf-8", "replace").strip().startswith(good):
-                return True
+                return touch_and_pin(sig, (SK_ED25519,))
     except (OSError, subprocess.TimeoutExpired):
         return False
     finally:

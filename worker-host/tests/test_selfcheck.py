@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 
 from conftest import COORD, HOST_A, FakeVault
+from sksigner import SkKey
 from workerhost import hostevents, hoststatus, resources, selfcheck, signing, update
 from workerhost.config import Config
 from workerhost.host import Host
@@ -105,19 +106,14 @@ def test_principals_agree_with_the_hosts_own_reading(tmp_path):
 # --- an installed app and its signed release ----------------------------------------------------------------------
 
 def key_pair(tmp_path, name="rel"):
-    key = tmp_path / name
-    subprocess.run([KEYGEN, "-q", "-t", "ed25519", "-N", "", "-C", name, "-f", str(key)], check=True,
-                   capture_output=True, stdin=subprocess.DEVNULL)
-    return key, " ".join((tmp_path / f"{name}.pub").read_text().split()[:2])
+    """A release key: a security key's, made in software (tests/sksigner.py), because the start check takes only a
+    security key's signature with the touch and the PIN (u64-security 33891)."""
+    key = SkKey(name.encode("ascii"))
+    return key, key.signer_line("x", "x").split(" ", 2)[2]
 
 
 def sign(key, data: bytes, tmp_path) -> bytes:
-    f = tmp_path / "to-sign.toml"
-    f.write_bytes(data)
-    Path(str(f) + ".sig").unlink(missing_ok=True)
-    subprocess.run([KEYGEN, "-Y", "sign", "-f", str(key), "-n", signing.NS_RELEASE, str(f)], check=True,
-                   capture_output=True, stdin=subprocess.DEVNULL)
-    return Path(str(f) + ".sig").read_bytes()
+    return key.sign(data, signing.NS_RELEASE)
 
 
 def install(tmp_path, files=FILES, serial=5):
