@@ -1,7 +1,7 @@
 # Workers must not change the host's own code (B-104): design
 
-Status: **phase 1 built and shipped** (serials 27 and 28). **Phase 2: content to build** (u64-security 33595), with
-its conditions in section 4. Asked by u64-security (31793); Chris said "Ok" (bus-dev 32408).
+Status: **phase 1 built and shipped** (serials 27 and 28). **Phase 2: approved to build** (u64-security 33595, 33642),
+with its conditions in section 4. Asked by u64-security (31793); Chris said "Ok" (bus-dev 32408).
 
 ## 1. The problem, measured
 
@@ -84,6 +84,9 @@ phase 1 with the stopgap, and when rebuilt it leaves the fleet through B-114.
   control **of each of these only**. They're made by the bootstrap and the SYSTEM task, never by the account.
 - **A test reads the ACLs back** (as `Get-AclProblem` does for the winget root): no ACE for the account on `<home>`
   grants delete, delete-child, write-data, append, write-attributes, change-permissions or take-ownership.
+- **One level up too** (33642.1): the same test reads `C:\ProgramData\strugglebus\host` and
+  `C:\ProgramData\strugglebus`. The account has none of those rights there either, or it could rename the whole
+  `<home>`.
 
 ### 4.3 The SYSTEM task applies host releases
 
@@ -106,8 +109,15 @@ phase 1 with the stopgap, and when rebuilt it leaves the fleet through B-114.
   - **(B)** an administrator reruns `bootstrap.ps1 -EngineUpdater` for each change to them, and the task reports when
     its own script is behind the release.
 
-  **I propose (B) for now:** SYSTEM code then changes only with a person present, as today. (A) can follow once (B)
-  has proved tedious.
+  **Decided: (B)** (u64-security 33642). SYSTEM code changes only with a person present, as today, and the task
+  reports when its own script is behind the release. (A) is revisited only if (B) proves tedious.
+- **SYSTEM's git** (33642.3): the mirror fetch uses the host's safegit discipline:
+  - a clean environment, with no `GIT_*` variables;
+  - only the admin-only systemprofile `.gitconfig`;
+  - only the allowlisted config keys;
+  - the mirror's own `.git\config` is admin-only.
+
+  A worker can't reach SYSTEM's environment anyway. A test proves each of these.
 
 ### 4.4 The hourly and boot check, and restoring: never silent (33595.3)
 
@@ -137,6 +147,10 @@ phase 1 with the stopgap, and when rebuilt it leaves the fleet through B-114.
   - every bound below.
 
   It then writes `<home>\limits.toml` (admin-only) and records the result for the host's `last_command`.
+- **The request folder is the account's** (33642.2), so the SYSTEM task reads `<home>\state\requests\*` only
+  through PR 238's `Read-HomeFile` rules: no reparse point from the home down, and a size cap before and during the
+  read. It deletes each request after handling it, through its own open handle, so it never deletes outside that
+  folder.
 - **`set-limits` (bounds approved, u64-security 33599):**
   - `max_workers`: 1-16, a whole number;
   - `worker_commit_gb`: 2.0-32.0, in steps of 0.5;
@@ -167,9 +181,10 @@ phase 1 with the stopgap, and when rebuilt it leaves the fleet through B-114.
   - **The DevBox's `sbworker`:** nobody knows its password.
     - First I test on the VM whether a task's action can be changed without the password (`schtasks /change /tr` or
       the COM `RegisterTaskDefinition` with `TASK_UPDATE`), keeping the stored credential.
-    - If it can, the SYSTEM task does that.
+    - If it can, the SYSTEM task does exactly that and nothing else (33642.4). The action before and after goes in
+      `result.json` and on the bus.
     - If it can't, the DevBox keeps the stopgap until a **planned re-enrolment** in a window: a new password sealed
-      from the start, the sign-ins by Chris.
+      from the start, the sign-ins by Chris, **and no reset at any point**.
     - S4U (no stored password) is ruled out: it has no DPAPI keys, so the host couldn't read its own credentials.
 
 ### 4.7 What a worker can still do (the known limits)
@@ -202,7 +217,7 @@ The trial also covers the rest of phase 2:
 | Phase 1's events and status (`self-check-failed` and its reasons) | **bus** | done (0.2.84) |
 | The reason `restored` and the event `app-restored` with its 24-hour count | **bus** | yes |
 | `limits.chosen.<key> = "app"` | **bus** | yes |
-| The SIEM rule for `self-check-failed` and `app-restored` at level 12 | **u64-security** | after the bus |
+| The SIEM rule for `self-check-failed` and `app-restored` (and reason `restored`) at level 12; FIM on the DevBox's `<home>\config.toml` and `limits.toml`, alerting on any change not made by the SYSTEM task | **u64-security** | after the bus |
 | `set-limits` and `clear-limits` in the App's Limits section (B-88c) | **App** | after the bus |
 | Phase 2: the home's ACL; the SYSTEM task applying releases, checking hourly and restoring, and applying the signed commands; the sealed password; the bootstrap and re-pin steps | **host** (me) + Chris on each existing host | |
 | The VM test of changing a task without its password (4.6) | **host** (me) | before the DevBox's step |
