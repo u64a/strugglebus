@@ -1072,7 +1072,8 @@ def test_the_control_is_disabled_with_the_reason_when_the_probe_says_no(zone_pag
     _rollback(monkeypatch, supervisor.config, application_previous="0.2.78")
     page = client.get("/operator/updates")
     assert 'id="maintenance-zone" value="Australia/Brisbane" disabled' in page.text
-    assert "A rollback could not read the new zone." in page.text
+    assert "Available after the next bus update." in page.text
+    assert "A rollback could not read the new zone yet" in page.text
     assert "Go back to Brisbane time" not in page.text
 
 
