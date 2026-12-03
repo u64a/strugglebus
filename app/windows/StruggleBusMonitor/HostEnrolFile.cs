@@ -51,11 +51,28 @@ internal static partial class HostEnrolFile
     [GeneratedRegex(@"\Ahttps://[a-z0-9][a-z0-9.-]{0,252}/([A-Za-z0-9_.-]{1,100}/)?\z")]
     private static partial Regex Remote();
 
-    [GeneratedRegex(@"\A[A-Za-z0-9][A-Za-z0-9._@-]{0,63} namespaces=""(strugglebus-fleet|strugglebus-host-command|strugglebus-tools)(,(strugglebus-fleet|strugglebus-host-command|strugglebus-tools)){0,2}"" (ssh-ed25519|sk-ssh-ed25519@openssh\.com|ecdsa-sha2-nistp256|sk-ecdsa-sha2-nistp256@openssh\.com|ssh-rsa) [A-Za-z0-9+/]+={0,2}( [A-Za-z0-9._@-]{1,64})?\z")]
+    /// <summary>
+    /// A signer line a host can start with: a hardware security key only. Since worker host serial
+    /// 29 a host refuses to start (signer-not-sk) when any pinned signer is a plain key.
+    /// </summary>
+    [GeneratedRegex(@"\A[A-Za-z0-9][A-Za-z0-9._@-]{0,63} namespaces=""(strugglebus-fleet|strugglebus-host-command|strugglebus-tools)(,(strugglebus-fleet|strugglebus-host-command|strugglebus-tools)){0,2}"" (sk-ssh-ed25519@openssh\.com|sk-ecdsa-sha2-nistp256@openssh\.com) [A-Za-z0-9+/]+={0,2}( [A-Za-z0-9._@-]{1,64})?\z")]
     private static partial Regex Signer();
 
-    /// <summary>True for an allowed_signers line a host's installer would accept for the site's namespaces (fleet, host commands and tools).</summary>
+    /// <summary>The same line with any key type, so a plain key's line can be told apart from a line that is wrong in some other way.</summary>
+    [GeneratedRegex(@"\A[A-Za-z0-9][A-Za-z0-9._@-]{0,63} namespaces=""(strugglebus-fleet|strugglebus-host-command|strugglebus-tools)(,(strugglebus-fleet|strugglebus-host-command|strugglebus-tools)){0,2}"" [a-z0-9@.-]+ [A-Za-z0-9+/]+={0,2}( [A-Za-z0-9._@-]{1,64})?\z")]
+    private static partial Regex AnyKeySigner();
+
+    public const string PlainKey =
+        "Only hardware security keys can sign for a host. This line is a plain key: set up the signing key on a YubiKey (Admin, Signing keys).";
+
+    /// <summary>True for an allowed_signers line a host's installer would accept for the site's namespaces (fleet, host commands and tools), with a hardware security key.</summary>
     internal static bool IsSignerLine(string line) => Signer().IsMatch(line);
+
+    /// <summary>True for a signer line that is right in every way but its key, which is a plain key rather than a hardware security key.</summary>
+    internal static bool IsPlainKeyLine(string line) => AnyKeySigner().IsMatch(line) && !Signer().IsMatch(line);
+
+    /// <summary>True for a line the site's key list may hold: a signer line with any kind of key.</summary>
+    internal static bool IsSiteSignerLine(string line) => AnyKeySigner().IsMatch(line);
 
     private static readonly string[] FleetSources = ["bus", "git", "either"];
 
@@ -86,6 +103,7 @@ internal static partial class HostEnrolFile
 
     private static string? SignerProblem(IReadOnlyList<string> signers)
     {
+        if (signers.Any(IsPlainKeyLine)) return PlainKey;
         if (signers.Any(signer => !Signer().IsMatch(signer))) return "A signer line is not a valid allowed_signers line for the site's namespaces (fleet, host commands and tools).";
         return signers.Count >= MinSigners ? null : "A site needs a hardware key registered before a host can be added. Set one up on Admin, Signing keys.";
     }

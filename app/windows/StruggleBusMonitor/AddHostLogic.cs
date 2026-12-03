@@ -73,7 +73,7 @@ internal static class AddHostLogic
         EnrolCode: code,
         Engines: Engines(form.Claude, form.Copilot),
         Dedicated: form.Dedicated,
-        Signers: Lines(form.Signers),
+        Signers: SiteSignersLogic.HostLines(form.Signers),
         FleetSource: form.FleetSource,
         Remotes: Lines(form.Remotes));
 
@@ -128,8 +128,8 @@ internal static class AddHostLogic
             $"   It must print:   {HostEnrolFile.Sha256(installer.Bytes)}"
         ];
 
-    /// <summary>What the operator checks on the new PC, in the order they do it.</summary>
-    public static string ResultText(string fileName, HostEnrolData data, byte[] file, HostInstaller installer, DateTimeOffset expiresAt, DateTimeOffset now)
+    /// <summary>What the operator checks on the new PC, in the order they do it, and any plain key left out of the host's signers.</summary>
+    public static string ResultText(string fileName, HostEnrolData data, byte[] file, HostInstaller installer, DateTimeOffset expiresAt, DateTimeOffset now, string? leftOut = null)
     {
         var lines = new List<string>();
         if (installer.Warning is not null) lines.AddRange([installer.Warning, string.Empty]);
@@ -145,6 +145,7 @@ internal static class AddHostLogic
             $"   Data file digest:  {HostEnrolFile.Digest(file)}"
         ]);
         lines.AddRange(data.Signers.Select(signer => $"   Signer:            {HostEnrolFile.SignerFingerprint(signer)}"));
+        if (leftOut is not null) lines.AddRange([string.Empty, leftOut]);
         lines.Add(string.Empty);
         lines.Add($"The data file holds a one-time code that works once and expires {FeedLogic.TimeLabel(expiresAt, now)}. Move it privately. The installer blanks the code once it has been used.");
         return string.Join(Environment.NewLine, lines);

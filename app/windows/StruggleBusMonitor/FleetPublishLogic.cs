@@ -93,7 +93,7 @@ internal static partial class FleetPublishLogic
     /// <summary>The signer lines held on this PC, one per line of the saved text. A line that is not a valid signer line is left out.</summary>
     public static IReadOnlyList<SiteSigner> Signers(string held) =>
         held.Replace("\r\n", "\n").Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Where(HostEnrolFile.IsSignerLine)
+            .Where(HostEnrolFile.IsSiteSignerLine)
             .Select(line => (line, match: SignerLine().Match(line)))
             .Where(entry => entry.match.Success)
             .Select(entry => new SiteSigner(
