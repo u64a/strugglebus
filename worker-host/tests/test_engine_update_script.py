@@ -513,6 +513,12 @@ def test_a_wheel_is_read_before_pip_and_refused_for_anything_that_runs_by_itself
         "outside": (base + ["requests/__init__.py"], "yaml\n_yaml\n", ""),
         "empty_section": (base, "yaml\n_yaml\n", "[console_scripts]\n\n[other]\nx = y\n"),
         "no_top_level": (["pyyaml/__init__.py", f"{di}/RECORD"], "", ""),
+        # the .data folders (u64-security 33284.2): data/ and headers/ install outside the package; purelib/ and
+        # platlib/ only under its own names
+        "data_scripts": (base + ["PyYAML-6.0.2.data/data/Scripts/x.exe"], "yaml\n_yaml\n", ""),
+        "headers": (base + ["PyYAML-6.0.2.data/headers/x.h"], "yaml\n_yaml\n", ""),
+        "purelib_shadow": (base + ["PyYAML-6.0.2.data/purelib/requests/__init__.py"], "yaml\n_yaml\n", ""),
+        "platlib_own": (base + ["PyYAML-6.0.2.data/platlib/_yaml/x.pyd"], "yaml\n_yaml\n", ""),
     }
     lines = []
     for k, (names, top, ep) in cases.items():
@@ -520,7 +526,9 @@ def test_a_wheel_is_read_before_pip_and_refused_for_anything_that_runs_by_itself
         lines.append(f"{k} = [string](Test-WheelContent {arr} {_ps_str(top)} {_ps_str(ep)} 'PyYAML')")
     got = run("ConvertTo-Json ([ordered]@{" + "; ".join(lines) + "})", shell)
     assert got == {"ok": "", "pth": "unsafe-content", "sitecustomize": "unsafe-content", "scripts": "unsafe-content",
-                   "console": "unsafe-content", "outside": "unsafe-content", "empty_section": "", "no_top_level": ""}
+                   "console": "unsafe-content", "outside": "unsafe-content", "empty_section": "", "no_top_level": "",
+                   "data_scripts": "unsafe-content", "headers": "unsafe-content", "purelib_shadow": "unsafe-content",
+                   "platlib_own": ""}
 
 
 @pytest.mark.parametrize("shell", SHELLS)
@@ -588,7 +596,9 @@ def test_the_tools_signature_is_checked_here_against_the_pinned_signers(shell, t
              f"$f = Test-ToolsSignature $d ([IO.File]::ReadAllText('{tmp_path / 'fleet.sig'}')) '{work}' '{signers}'; "
              f"$x = Test-ToolsSignature ([Text.Encoding]::UTF8.GetBytes('serial = 9')) ([IO.File]::ReadAllText('{tmp_path / 'good.sig'}')) '{work}' '{signers}'; "
              "ConvertTo-Json @(@($g), @($f), @($x))")
-    assert run(probe, shell) == [[True, "good"], [False, "bad-signature"], [False, "bad-signature"]]
+    # The tools namespace verifies, but a plain ed25519 key carries no touch or PIN: refused (u64-security 33284.1).
+    # A fleet-namespace signature and changed bytes don't verify at all.
+    assert run(probe, shell) == [[False, "no-pin"], [False, "bad-signature"], [False, "bad-signature"]]
 
 
 def test_the_tools_never_touch_an_accounts_profile_or_environment():
@@ -632,3 +642,17 @@ def test_staging_is_this_runs_own_admin_only_folder():
     fn = _function(TEXT, "New-Staging")
     assert "SetAccessRuleProtection($true, $false)" in fn and "'S-1-5-18', 'S-1-5-32-544'" in fn
     assert "$StagingRoot = Join-Path $Here 'staging'" in TEXT
+
+
+def test_a_package_this_task_didnt_install_is_never_replaced():
+    """u64-security 33284.3: the machine's Python 3.12 is shared (on the DevBox, the agents' own interpreter)."""
+    fn = _function(TEXT, "Install-WheelTool")
+    assert "[bool]$ours = $false" in fn and "exists-not-ours" in fn
+    assert fn.index("Get-InstalledWheelVersion") < fn.index("Invoke-ToolsDownload")   # refused before any download
+    assert "Install-WheelTool $t $staging $settings.dry_run ([bool]$have)" in _function(TEXT, "Update-Tools")
+
+
+def test_every_file_that_can_run_code_is_publisher_checked():
+    fn = _function(TEXT, "Install-GalleryTool")
+    for ext in ("'*.psd1'", "'*.psm1'", "'*.ps1'", "'*.dll'", "'*.ps1xml'", "'*.cdxml'", "'*.exe'"):
+        assert ext in fn, ext

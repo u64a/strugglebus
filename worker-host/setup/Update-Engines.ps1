@@ -532,8 +532,8 @@ function Get-SignersFor([string]$text, [string]$namespace) {
 }
 
 function Test-ToolsSignature([byte[]]$data, [string]$sig, [string]$work, [string]$signers = $PinnedSigners) {
-    # The list's signature by a key the machine's pinned allowed_signers lets sign tools, with the touch and the PIN
-    # (0x05): @(ok, why). Windows' own ssh-keygen, the signed bytes as a FILE on stdin (a pipe changes them).
+    # The list's signature by a security key the machine's pinned allowed_signers lets sign tools, with the touch and
+    # the PIN (0x05): @(ok, why). Any other key is refused. Windows' own ssh-keygen, the signed bytes as a FILE on stdin (a pipe changes them).
     if (-not (Test-Path -LiteralPath $signers)) { return $false, 'no-signers' }
     if (-not (Test-Path -LiteralPath $Keygen)) { return $false, 'no-ssh-keygen' }
     $principals = Get-SignersFor ([IO.File]::ReadAllText($signers)) $ToolsNs
@@ -545,7 +545,9 @@ function Test-ToolsSignature([byte[]]$data, [string]$sig, [string]$work, [string
         $out = & cmd.exe /d /c "`"$Keygen`" -Y verify -f `"$signers`" -I $p -n $ToolsNs -s `"$sigFile`" < `"$dataFile`" 2>&1"
         if ($LASTEXITCODE -eq 0 -and "$($out | Select-Object -First 1)" -like "Good `"$ToolsNs`" signature for $p with *") {
             try { $flags = Get-SkFlags $sig } catch { return $false, 'sig-shape' }
-            if ($flags -ne -1 -and ($flags -band 5) -ne 5) { return $false, 'no-pin' }
+            # Touch AND PIN, whatever allowed_signers holds (u64-security 33284.1): a key that isn't a security key
+            # (Get-SkFlags -1) carries no flags and is refused too.
+            if ($flags -eq -1 -or ($flags -band 5) -ne 5) { return $false, 'no-pin' }
             return $true, 'good'
         }
     }
@@ -679,7 +681,10 @@ function Test-WheelContent([string[]]$names, [string]$topLevel, [string]$entryPo
     foreach ($n in $names) {
         $leaf = ($n -split '/')[-1].ToLowerInvariant()
         if ($leaf.EndsWith('.pth') -or $leaf -in 'sitecustomize.py', 'usercustomize.py') { return 'unsafe-content' }
-        if ($n -match '^[^/]+\.data/scripts/') { return 'unsafe-content' }
+        # A wheel's .data folders install outside its package (u64-security 33284.2): data/ into Python's prefix
+        # (data/Scripts/x.exe would land on PATH), headers/ and scripts/ likewise. Only purelib/ and platlib/ pass,
+        # held to its own top-level names below.
+        if ($n -match '^[^/]+\.data/([^/]+)/' -and $Matches[1] -notin 'purelib', 'platlib') { return 'unsafe-content' }
         if ($n -match '^([^/]+\.dist-info)/') { $distInfo = $Matches[1] }
     }
     if ($entryPoints -match '(?m)^\s*\[(console_scripts|gui_scripts)\]\s*$') {
@@ -689,8 +694,13 @@ function Test-WheelContent([string[]]$names, [string]$topLevel, [string]$entryPo
     $own = @($topLevel -split "`r?`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ })
     if ($own.Count -eq 0) { $own = @(((ConvertTo-PepName $dist) -replace '-', '_')) }
     foreach ($n in $names) {
-        $first = ($n -split '/')[0]
-        if ($first -ceq $distInfo -or $first -match '\.data$') { continue }
+        $parts = @($n -split '/')
+        $first = $parts[0]
+        if ($first -ceq $distInfo) { continue }
+        if ($first -match '\.data$') {
+            if ($parts.Count -lt 3) { continue }   # the .data/<kind>/ folders themselves
+            $first = $parts[2]                    # purelib/<name>... and platlib/<name>...: the name they install
+        }
         $base = $first -replace '\.(py|pyd)$', '' -replace '\.cp312-win_amd64$', ''
         if ($own -notcontains $base) { return 'unsafe-content' }
     }
@@ -836,7 +846,8 @@ function Install-GalleryTool($tool, [string]$staging, [bool]$dryRun) {
     }
     Get-ChildItem -LiteralPath $unpacked -Filter '*.nuspec' | Remove-Item -Force
     if ($tool.ContainsKey('publisher')) {
-        foreach ($f in @(Get-ChildItem -LiteralPath $unpacked -Recurse -File -Include '*.psd1', '*.psm1', '*.ps1', '*.dll')) {
+        # Every file that can run code (u64-security 33284.4): type and format files carry script blocks run on load.
+        foreach ($f in @(Get-ChildItem -LiteralPath $unpacked -Recurse -File -Include '*.psd1', '*.psm1', '*.ps1', '*.dll', '*.ps1xml', '*.cdxml', '*.exe')) {
             $sig = Get-AuthenticodeSignature -LiteralPath $f.FullName
             if (Get-PublisherProblem $sig.Status $sig.SignerCertificate.SubjectName $tool['publisher']) {
                 return @{ outcome = 'failed'; reason = 'publisher-mismatch' }
@@ -851,8 +862,11 @@ function Install-GalleryTool($tool, [string]$staging, [bool]$dryRun) {
     return @{ outcome = 'installed'; reason = $null; path = $target }
 }
 
-function Install-WheelTool($tool, [string]$staging, [bool]$dryRun) {
+function Install-WheelTool($tool, [string]$staging, [bool]$dryRun, [bool]$ours = $false) {
     if (-not (Test-Path -LiteralPath $ToolsPython)) { return @{ outcome = 'failed'; reason = 'python-missing' } }
+    # Never up- or downgrade a package someone else installed in this Python (u64-security 33284.3; on the DevBox it is
+    # also the agents' own): only one this task's record says it installed may be replaced.
+    if (-not $ours -and (Get-InstalledWheelVersion $tool['name'])) { return @{ outcome = 'failed'; reason = 'exists-not-ours' } }
     if ($why = Test-WheelTags $tool['file']) { return @{ outcome = 'failed'; reason = $why } }
     $json = Join-Path $staging "$($tool['file']).json"
     $r = Invoke-ToolsDownload (Get-PyPiJsonUrl $tool['name'] $tool['version']) $json
@@ -881,6 +895,15 @@ function Install-WheelTool($tool, [string]$staging, [bool]$dryRun) {
     return @{ outcome = 'installed'; reason = $null }
 }
 
+function Get-InstalledWheelVersion([string]$name) {
+    # The version of $name in the machine's Python 3.12 (pip show, isolated), or $null when it isn't installed.
+    $shown = & $ToolsPython -I -s -m pip --isolated --disable-pip-version-check show $name 2>$null
+    if ($LASTEXITCODE -ne 0) { return $null }
+    $ver = (@($shown) | Where-Object { $_ -like 'Version: *' } | Select-Object -First 1) -replace '^Version: ', ''
+    if ($ver) { return $ver }
+    return $null
+}
+
 function Remove-Tool($record, [bool]$dryRun) {
     # Only what this task installed, exactly as it recorded it (u64-security 33207.9). $null, or the reason.
     if ($dryRun) { return $null }
@@ -889,9 +912,7 @@ function Remove-Tool($record, [bool]$dryRun) {
         if (Test-Path -LiteralPath $dir) { Remove-Item -LiteralPath $dir -Recurse -Force }
         return $null
     }
-    $shown = & $ToolsPython -I -s -m pip --isolated --disable-pip-version-check show $record.name 2>$null
-    $ver = (@($shown) | Where-Object { $_ -like 'Version: *' } | Select-Object -First 1) -replace '^Version: ', ''
-    if ($ver -cne $record.version) { return 'not-ours' }   # another version is there now: never removed by this task
+    if ((Get-InstalledWheelVersion $record.name) -cne $record.version) { return 'not-ours' }   # another version is there now: never removed by this task
     & $ToolsPython -I -s -m pip --isolated --disable-pip-version-check uninstall -y $record.name 2>&1 | Out-Null
     if ($LASTEXITCODE -ne 0) { return 'install-failed' }
     return $null
@@ -931,7 +952,7 @@ function Update-Tools([string]$hostRoot) {
         if ($have -and $have.version -ceq $t['version'] -and $have.sha256 -ceq $t['sha256']) { continue }
         Set-Marker 'updating'
         try {
-            $r = if ($t['kind'] -eq 'psgallery') { Install-GalleryTool $t $staging $settings.dry_run } else { Install-WheelTool $t $staging $settings.dry_run }
+            $r = if ($t['kind'] -eq 'psgallery') { Install-GalleryTool $t $staging $settings.dry_run } else { Install-WheelTool $t $staging $settings.dry_run ([bool]$have) }
         } catch { $r = @{ outcome = 'failed'; reason = $(if ("$($_.Exception.Message)" -match '^[a-z]+(-[a-z]+)*$') { $_.Exception.Message } else { 'install-failed' }) } }
         if ($r.outcome -eq 'installed') {
             if ($have -and $have.kind -eq 'psgallery' -and $have.version -cne $t['version']) { [void](Remove-Tool $have $false) }
