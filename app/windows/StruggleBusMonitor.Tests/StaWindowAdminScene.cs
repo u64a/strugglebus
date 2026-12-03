@@ -138,6 +138,17 @@ internal sealed class StaWindowAdminPlatform : IWindowPlatform
         return Restore is null ? Task.FromException<IReadOnlyList<RestoredKey>>(RestoreFailure) : Task.FromResult(Restore());
     }
 
+    /// <summary>Whether the security key "already holds" one of the app's keys: by default, no. Null means asking it fails as <see cref="HoldsFailure"/>.</summary>
+    public Func<bool>? Holds { get; set; } = () => false;
+    public Exception HoldsFailure { get; set; } = new InvalidOperationException(NewKeyLogic.CheckRefused);
+    public List<string> ChecksAsked { get; } = [];
+
+    public Task<bool> SecurityKeyHoldsAppKeyAsync(string tool)
+    {
+        ChecksAsked.Add(tool);
+        return Holds is null ? Task.FromException<bool>(HoldsFailure) : Task.FromResult(Holds());
+    }
+
     /// <summary>Key files "on this PC" beyond the real ones.</summary>
     public HashSet<string> KeyFiles { get; } = new(StringComparer.OrdinalIgnoreCase);
 

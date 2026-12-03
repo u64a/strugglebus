@@ -49,7 +49,7 @@ internal static class SetupChecklistLogic
         Title = "Register a hardware key",
         Detail = signers switch
         {
-            0 => "On Signing keys. Set up a new key on a YubiKey, or add one you already have. One is enough; a second means losing one does not lock the site out.",
+            0 => "On Signing keys. If your YubiKey already holds this site's key, restore its file there; otherwise set up a new key on a YubiKey, or add one you already have. One is enough; a second means losing one does not lock the site out.",
             1 => "One is registered, which is enough. A second, on Signing keys, means losing one does not lock the site out.",
             _ => $"{signers} are registered."
         }

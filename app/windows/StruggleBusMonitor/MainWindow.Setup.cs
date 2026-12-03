@@ -61,8 +61,7 @@ public partial class MainWindow
         if (NewKeyLogic.NameProblem(name) is { } problem) throw new InvalidOperationException(problem);
         if (_platform.HardwareSigningTool is not { } tool) throw new InvalidOperationException(NewKeyLogic.NoTool);
 
-        NewKeyText.Text = string.Empty;
-        if (await _platform.SecurityKeyPluggedInAsync() == false && !_platform.Confirm(this, NewKeyLogic.NoKeyFound, NewKeyLogic.Caption)) return;
+        if (!await ReadyToMakeAsync(tool)) return;
 
         var publicFile = await MakeKeyAsync(tool, name);
         NewKeyName.Clear();
@@ -74,6 +73,35 @@ public partial class MainWindow
         {
             ShowFoundKeys();
         }
+    }
+
+    /// <summary>Whether to go on: a security key is plugged in, or the owner carries on anyway, and it holds no key of the app's, or the owner says yes twice.</summary>
+    private async Task<bool> ReadyToMakeAsync(string tool)
+    {
+        NewKeyText.Text = string.Empty;
+        if (await _platform.SecurityKeyPluggedInAsync() == false && !_platform.Confirm(this, NewKeyLogic.NoKeyFound, NewKeyLogic.Caption)) return false;
+        return await NoKeyThereOrMakeAnywayAsync(tool);
+    }
+
+    /// <summary>
+    /// Asks the security key first whether it already holds one of this app's keys. When it does,
+    /// or when it could not be asked, the page says so and a new key needs a second yes.
+    /// </summary>
+    private async Task<bool> NoKeyThereOrMakeAnywayAsync(string tool)
+    {
+        NewKeyText.Text = NewKeyLogic.CheckWaitText;
+        string? lead;
+        try
+        {
+            lead = NewKeyLogic.BeforeMaking(await _platform.SecurityKeyHoldsAppKeyAsync(tool));
+        }
+        catch (InvalidOperationException couldNot)
+        {
+            lead = NewKeyLogic.CouldNotCheck(couldNot.Message);
+        }
+
+        NewKeyText.Text = lead ?? string.Empty;
+        return lead is null || _platform.Confirm(this, lead + "\n\n" + NewKeyLogic.MakeAnyway, NewKeyLogic.Caption);
     }
 
     /// <summary>
@@ -102,16 +130,17 @@ public partial class MainWindow
 
         NoteConnection(NewKeyLogic.Ended(DateTimeOffset.Now, name, result));
         if (result.Outcome != NewKeyOutcome.Made) throw new InvalidOperationException(NewKeyLogic.Sentence(result));
-        NewKeyText.Text = NewKeyLogic.Made(name, NewKeyLogic.FingerprintOf(await File.ReadAllTextAsync(result.PublicFile)));
+        NewKeyText.Text = NewKeyLogic.Made(NewKeyLogic.NameOf(result.KeyFile), NewKeyLogic.FingerprintOf(await File.ReadAllTextAsync(result.PublicFile)));
         return result.PublicFile;
     }
 
     internal async void RestoreKey_Click(object sender, RoutedEventArgs e) => await RunBusy(RestoreKeysAsync, sender);
 
     /// <summary>
-    /// Reads this app's keys back from the security key, for a new PC or a lost .ssh folder, and
-    /// says what happened. Restoring trusts nothing: a restored key only joins the list of keys
-    /// found on this PC, and becomes a signer the usual way, with Add this key.
+    /// Reads this app's keys back from the security key, for another PC or a lost .ssh folder, and
+    /// says what happened, and whether each key now here is one of the site's signers. Restoring
+    /// trusts nothing: a key that is not a signer only joins the list of keys found on this PC,
+    /// and becomes one the usual way, with Add this key.
     /// </summary>
     private async Task RestoreKeysAsync()
     {
@@ -119,7 +148,9 @@ public partial class MainWindow
         RestoreKeyText.Text = RestoreKeyLogic.WaitText;
         try
         {
-            RestoreKeyText.Text = RestoreKeyLogic.Summary(await _platform.RestoreHardwareKeysAsync(tool));
+            var restored = await _platform.RestoreHardwareKeysAsync(tool);
+            var trusted = RestoreKeyLogic.Trusted(restored, _platform.PublicKeyFiles(), FleetPublishLogic.Signers(HostSigners.Text));
+            RestoreKeyText.Text = string.Join("\n", new[] { RestoreKeyLogic.Summary(restored), trusted }.Where(text => text.Length > 0));
         }
         catch
         {
@@ -129,6 +160,8 @@ public partial class MainWindow
         finally
         {
             ShowFoundKeys();
+            ShowSigners();
+            ShowSigningKey();
         }
     }
 }

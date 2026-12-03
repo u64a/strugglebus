@@ -33,8 +33,58 @@ public sealed class NewKeyTests
     public void TheToolIsAskedForAResidentKeyThatNeedsItsPinEveryTime()
     {
         Assert.Equal(
-            ["-t", "ed25519-sk", "-O", "resident", "-O", "verify-required", "-O", "application=ssh:strugglebus-signing", "-O", "user=spare", "-N", "", "-C", "strugglebus-spare", "-f", @"C:\u\.ssh\id_ed25519_sk_strugglebus_spare"],
-            NewKeyLogic.Arguments("spare", @"C:\u\.ssh\id_ed25519_sk_strugglebus_spare"));
+            ["-t", "ed25519-sk", "-O", "resident", "-O", "verify-required", "-O", "application=ssh:strugglebus-signing", "-O", "user=spare-3f9a1c", "-N", "", "-C", "strugglebus-spare-3f9a1c", "-f", @"C:\u\.ssh\id_ed25519_sk_strugglebus_spare-3f9a1c"],
+            NewKeyLogic.Arguments("spare-3f9a1c", @"C:\u\.ssh\id_ed25519_sk_strugglebus_spare-3f9a1c"));
+    }
+
+    /// <summary>
+    /// Never overwrite, by construction: a resident key is found by its application and user id,
+    /// so every new key gets an id no earlier key has. The application is the one every key has
+    /// had, so Restore finds old and new keys alike.
+    /// </summary>
+    [Theory]
+    [InlineData("A")]
+    [InlineData("spare")]
+    [InlineData("abcdefghijklmnopqrstuvwx")]
+    public void EveryNewKeyGetsAUserIdOfItsOwn(string name)
+    {
+        var ids = Enumerable.Range(0, 200).Select(_ => NewKeyLogic.UserId(name)).ToList();
+
+        Assert.Equal(ids.Count, ids.Distinct().Count());
+        Assert.All(ids, id =>
+        {
+            Assert.Matches("^" + name + "-[0-9a-f]{6}$", id);
+            Assert.True(NewKeyLogic.IsUserId(id));
+            Assert.InRange(id.Length, 1, 31);
+            Assert.Equal(new ToolName(id, OwnName: true), RestoreKeyLogic.NameFrom(id));
+        });
+        Assert.Equal("ssh:strugglebus-signing", NewKeyLogic.Application);
+        Assert.Contains("application=ssh:strugglebus-signing", NewKeyLogic.Arguments(ids[0], "k"));
+    }
+
+    [Fact]
+    public void AUserIdIsNeverMadeFromABadName() =>
+        Assert.Equal(NewKeyLogic.NameNeeded, Assert.Throws<InvalidOperationException>(() => NewKeyLogic.UserId(@"..\x")).Message);
+
+    [Fact]
+    public async Task TwoKeysMadeWithTheSameNameAreAskedForUnderDifferentUserIds()
+    {
+        var asked = new List<string[]>();
+        var folder = Directory.CreateTempSubdirectory("new-key-test-").FullName;
+        try
+        {
+            await SshKeygen.CreateKeyAsync(folder, "spare", Writes(255, null, null, asked));
+            await SshKeygen.CreateKeyAsync(folder, "spare", Writes(255, null, null, asked));
+
+            var users = asked.Select(arguments => arguments.Single(argument => argument.StartsWith("user=", StringComparison.Ordinal))).ToList();
+            Assert.All(users, user => Assert.Matches("^user=spare-[0-9a-f]{6}$", user));
+            Assert.NotEqual(users[0], users[1]);
+            Assert.All(users.Zip(asked), pair => Assert.EndsWith(NewKeyLogic.FileName(pair.First["user=".Length..]), pair.Second[^1]));
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
     }
 
     private static byte[] Field(byte[] value)
@@ -64,7 +114,7 @@ public sealed class NewKeyTests
         var folder = Directory.CreateTempSubdirectory("new-key-test-").FullName;
         try
         {
-            return await SshKeygen.CreateKeyAsync(Path.Combine(folder, ".ssh"), "spare", tool);
+            return await SshKeygen.CreateKeyAsync(Path.Combine(folder, ".ssh"), "spare", tool, _ => "spare-3f9a1c");
         }
         finally
         {
@@ -80,12 +130,13 @@ public sealed class NewKeyTests
         try
         {
             var ssh = Path.Combine(folder, ".ssh");
-            var made = await SshKeygen.CreateKeyAsync(ssh, "spare", Writes(0, "a key handle", HardwarePublic(), asked));
+            var made = await SshKeygen.CreateKeyAsync(ssh, "spare", Writes(0, "a key handle", HardwarePublic(), asked), _ => "spare-3f9a1c");
 
-            var keyFile = Path.Combine(ssh, "id_ed25519_sk_strugglebus_spare");
+            var keyFile = Path.Combine(ssh, "id_ed25519_sk_strugglebus_spare-3f9a1c");
             Assert.Equal(new NewKeyResult(NewKeyOutcome.Made, 0, keyFile), made);
             Assert.Equal(keyFile + ".pub", made.PublicFile);
-            Assert.Equal(NewKeyLogic.Arguments("spare", keyFile), Assert.Single(asked));
+            Assert.Equal("spare-3f9a1c", NewKeyLogic.NameOf(made.KeyFile));
+            Assert.Equal(NewKeyLogic.Arguments("spare-3f9a1c", keyFile), Assert.Single(asked));
             Assert.Equal(FleetPublishLogic.Signers(SiteSignersLogic.LineFor(HardwarePublic()))[0].Fingerprint, NewKeyLogic.FingerprintOf(File.ReadAllText(made.PublicFile)));
         }
         finally
@@ -95,8 +146,8 @@ public sealed class NewKeyTests
     }
 
     [Theory]
-    [InlineData("id_ed25519_sk_strugglebus_spare")]
-    [InlineData("id_ed25519_sk_strugglebus_spare.pub")]
+    [InlineData("id_ed25519_sk_strugglebus_spare-3f9a1c")]
+    [InlineData("id_ed25519_sk_strugglebus_spare-3f9a1c.pub")]
     public async Task AnExistingKeyFileIsNeverOverwrittenAndTheToolIsNotStarted(string existing)
     {
         var folder = Directory.CreateTempSubdirectory("new-key-test-").FullName;
@@ -105,11 +156,11 @@ public sealed class NewKeyTests
             File.WriteAllText(Path.Combine(folder, existing), "mine");
             var asked = new List<string[]>();
 
-            var result = await SshKeygen.CreateKeyAsync(folder, "spare", Writes(0, "x", "y", asked));
+            var result = await SshKeygen.CreateKeyAsync(folder, "spare", Writes(0, "x", "y", asked), _ => "spare-3f9a1c");
 
             Assert.Equal(NewKeyOutcome.NameTaken, result.Outcome);
             Assert.Null(result.ExitCode);
-            Assert.Equal(NewKeyLogic.Exists("id_ed25519_sk_strugglebus_spare"), NewKeyLogic.Sentence(result));
+            Assert.Equal(NewKeyLogic.Exists("id_ed25519_sk_strugglebus_spare-3f9a1c"), NewKeyLogic.Sentence(result));
             Assert.Empty(asked);
             Assert.Equal("mine", File.ReadAllText(Path.Combine(folder, existing)));
         }
@@ -260,15 +311,67 @@ public sealed class NewKeyTests
         Assert.Null(await SshKeygen.RunInConsoleAsync(SshKeygen.ConsoleStart(@"C:\no\such\ssh-keygen.exe", [])));
     }
 
+    /// <summary>
+    /// Keys are made only by Windows' own ssh-keygen, which pads the user id with random bytes;
+    /// Git for Windows' does not, so there y could really overwrite. The tool the app starts is the
+    /// one it was given, in a console of its own, and the app never writes to its input.
+    /// </summary>
+    [Fact]
+    public async Task OnlyWindowsOwnToolMakesAKeyAndNothingIsEverTypedIntoIt()
+    {
+        Assert.Equal(
+            [Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "OpenSSH", "ssh-keygen.exe"), Path.Combine(Environment.SystemDirectory, "OpenSSH", "ssh-keygen.exe")],
+            SshKeygen.WindowsOwnTools);
+        var folder = Directory.CreateTempSubdirectory("new-key-test-").FullName;
+        try
+        {
+            var started = new List<ProcessStartInfo>();
+            Task<int?> Start(ProcessStartInfo start)
+            {
+                started.Add(start);
+                return Task.FromResult<int?>(1);
+            }
+
+            foreach (var tool in SshKeygen.WindowsOwnTools)
+            {
+                await SshKeygen.CreateKeyAsync(tool.ToUpperInvariant(), folder, "spare", SshKeygen.WindowsOwnTools, Start);
+            }
+
+            Assert.Equal(SshKeygen.WindowsOwnTools.Select(tool => tool.ToUpperInvariant()), started.Select(start => start.FileName));
+            Assert.All(started, start =>
+            {
+                Assert.True(start.UseShellExecute);
+                Assert.False(start.RedirectStandardInput);
+                Assert.Equal(string.Empty, start.Verb);
+            });
+
+            foreach (var other in new[] { @"C:\Program Files\Git\usr\bin\ssh-keygen.exe", "ssh-keygen.exe", "ssh-keygen", @"C:\Windows\System32\OpenSSH\ssh-keygen.exe.bak" })
+            {
+                var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => SshKeygen.CreateKeyAsync(other, folder, "spare", SshKeygen.WindowsOwnTools, Start));
+                Assert.Equal(NewKeyLogic.NotWindowsOwn, refused.Message);
+            }
+
+            Assert.Equal(2, started.Count);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => SshKeygen.CreateKeyAsync(@"C:\Program Files\Git\usr\bin\ssh-keygen.exe", folder, "spare"));
+            Assert.Empty(Directory.EnumerateFileSystemEntries(folder));
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
     [Fact]
     public async Task TheRealToolIsNeverStartedForANameAlreadyTaken()
     {
         var folder = Directory.CreateTempSubdirectory("new-key-test-").FullName;
         try
         {
-            File.WriteAllText(Path.Combine(folder, "id_ed25519_sk_strugglebus_A"), "mine");
+            File.WriteAllText(Path.Combine(folder, "id_ed25519_sk_strugglebus_A-000000"), "mine");
 
-            Assert.Equal(NewKeyOutcome.NameTaken, (await SshKeygen.CreateKeyAsync(@"C:\no\such\ssh-keygen.exe", folder, "A")).Outcome);
+            var result = await SshKeygen.CreateKeyAsync(folder, "A", _ => throw new InvalidOperationException("started"), _ => "A-000000");
+
+            Assert.Equal(NewKeyOutcome.NameTaken, result.Outcome);
         }
         finally
         {
@@ -282,9 +385,12 @@ public sealed class NewKeyTests
         var folder = Directory.CreateTempSubdirectory("new-key-test-").FullName;
         try
         {
-            var result = await SshKeygen.CreateKeyAsync(@"C:\no\such\ssh-keygen.exe", folder, "A");
+            var result = await SshKeygen.CreateKeyAsync(@"C:\no\such\ssh-keygen.exe", folder, "A", [@"C:\no\such\ssh-keygen.exe"], SshKeygen.RunInConsoleAsync);
 
-            Assert.Equal(new NewKeyResult(NewKeyOutcome.NotStarted, null, Path.Combine(folder, "id_ed25519_sk_strugglebus_A")), result);
+            Assert.Equal(NewKeyOutcome.NotStarted, result.Outcome);
+            Assert.Null(result.ExitCode);
+            Assert.Equal(folder, Path.GetDirectoryName(result.KeyFile));
+            Assert.Matches("^id_ed25519_sk_strugglebus_A-[0-9a-f]{6}$", result.FileName);
         }
         finally
         {
@@ -315,9 +421,12 @@ public sealed class NewKeyTests
         Assert.Contains("console window", NewKeyLogic.Steps);
         Assert.Contains("PIN", NewKeyLogic.Steps);
         Assert.Contains("Touch the key when it flashes", NewKeyLogic.Steps);
-        Assert.Contains("\"Overwrite key in token (y/n)?\"", NewKeyLogic.Steps);
-        Assert.Contains("Answer y only if this security key has no signing key of that name that any site still trusts", NewKeyLogic.Steps);
-        Assert.Contains("answer n and choose another name", NewKeyLogic.Steps);
+        Assert.Contains(
+            "5. Windows' own OpenSSH asks 'Overwrite key in token?' every time, even when there's nothing to overwrite. " +
+            "This app gives every key its own id, so answering y here makes a new key and cannot replace one. " +
+            "But if this security key already holds your StruggleBus key, don't make a new one: use Restore.\n", NewKeyLogic.Steps);
+        Assert.Contains("1. First the app asks the security key whether it already holds a StruggleBus key.", NewKeyLogic.Steps);
+        Assert.DoesNotContain("answer y only", NewKeyLogic.Steps, StringComparison.OrdinalIgnoreCase);
         Assert.StartsWith("Waiting for the console window: enter the PIN there and touch the key. If you cannot see it, look behind this window.", NewKeyLogic.WaitText);
         Assert.Contains("Windows gives up after a short while", NewKeyLogic.WaitText);
     }
@@ -491,6 +600,7 @@ public sealed class NewKeyAndSetupWindowTests(StaWindowAdminFixture sta)
 
             Assert.Equal(LineA, window.HostSigners.Text);
             Assert.Equal((scene.Platform.HardwareSigningTool!, "spare"), Assert.Single(scene.Platform.KeysAsked));
+            Assert.Equal(scene.Platform.HardwareSigningTool, Assert.Single(scene.Platform.ChecksAsked));
             var asked = Assert.Single(scene.Platform.Confirmations).Item1;
             Assert.StartsWith("A new key was made on your security key.", asked);
             Assert.Contains($"Fingerprint:  {FleetPublishLogic.Signers(LineA)[0].Fingerprint}", asked);
@@ -508,6 +618,62 @@ public sealed class NewKeyAndSetupWindowTests(StaWindowAdminFixture sta)
         {
             Directory.Delete(folder, recursive: true);
         }
+    });
+
+    /// <summary>
+    /// A security key that already holds a StruggleBus key: the page leads with restoring it, and
+    /// a new key needs a second yes. No, the safe answer, starts nothing.
+    /// </summary>
+    [Fact]
+    public void ASecurityKeyThatAlreadyHoldsOneOfTheAppsKeysLeadsWithRestoreAndNeedsASecondYes() => sta.Run(() =>
+    {
+        using var scene = Open(fleet: null);
+        var window = scene.Window;
+        scene.Platform.Holds = () =>
+        {
+            Assert.Equal(NewKeyLogic.CheckWaitText, window.NewKeyText.Text);
+            return true;
+        };
+        scene.Platform.ConfirmAnswer = false;
+
+        window.NewKeyName.Text = "spare";
+        StaWindowAdminScene.ClickAndWait(window.NewKeyButton);
+
+        Assert.Equal("This security key already has a StruggleBus key: restore it. Press Restore your signing key from your security key instead of making a new one.", window.NewKeyText.Text);
+        Assert.Equal((NewKeyLogic.AlreadyHasKey + "\n\n" + NewKeyLogic.MakeAnyway, NewKeyLogic.Caption), Assert.Single(scene.Platform.Confirmations));
+        Assert.StartsWith("Make a new key anyway?", NewKeyLogic.MakeAnyway);
+        Assert.Empty(scene.Platform.KeysAsked);
+        Assert.Equal("spare", window.NewKeyName.Text);
+        Assert.Equal(string.Empty, scene.Notice);
+
+        scene.Platform.ConfirmAnswer = true;
+        StaWindowAdminScene.ClickAndWait(window.NewKeyButton);
+
+        Assert.Single(scene.Platform.KeysAsked);
+    });
+
+    /// <summary>Without administrator rights the key cannot be asked: the page says so, and a new key needs the same second yes.</summary>
+    [Fact]
+    public void ASecurityKeyThatCouldNotBeAskedIsSaidAndANewKeyNeedsTheSameSecondYes() => sta.Run(() =>
+    {
+        using var scene = Open(fleet: null);
+        var window = scene.Window;
+        scene.Platform.Holds = null;
+        scene.Platform.ConfirmAnswers.Enqueue(false);
+
+        window.NewKeyName.Text = "spare";
+        StaWindowAdminScene.ClickAndWait(window.NewKeyButton);
+
+        var said = NewKeyLogic.CouldNotCheck(NewKeyLogic.CheckRefused);
+        Assert.Equal(said, window.NewKeyText.Text);
+        Assert.Equal("The app could not ask the security key whether it already holds a StruggleBus key. Windows did not give administrator rights, so the security key was not asked. Checking needs administrator rights on this PC.", said);
+        Assert.Equal((said + "\n\n" + NewKeyLogic.MakeAnyway, NewKeyLogic.Caption), Assert.Single(scene.Platform.Confirmations));
+        Assert.Empty(scene.Platform.KeysAsked);
+
+        scene.Platform.ConfirmAnswers.Enqueue(true);
+        StaWindowAdminScene.ClickAndWait(window.NewKeyButton);
+
+        Assert.Single(scene.Platform.KeysAsked);
     });
 
     [Fact]
