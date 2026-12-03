@@ -56,6 +56,14 @@ internal interface IWindowPlatform
     /// </summary>
     Task<IReadOnlyList<RestoredKey>> RestoreHardwareKeysAsync(string tool);
 
+    /// <summary>
+    /// Whether the plugged-in security key already holds a key this app made, asked before a new
+    /// one is made. Windows asks for permission, then the tool's own console for the PIN. Throws
+    /// <see cref="InvalidOperationException"/>, in words, when it could not be asked. See
+    /// <see cref="SshKeygen.HoldsThisAppsKeyAsync(string, string)"/>.
+    /// </summary>
+    Task<bool> SecurityKeyHoldsAppKeyAsync(string tool);
+
     /// <summary>Whether a file is on this PC.</summary>
     bool FileExists(string path);
 
@@ -167,7 +175,12 @@ internal sealed class WindowPlatform : IWindowPlatform
 
     /// <summary>The tool writes into a folder made inside the operator's own profile, never a shared temporary place.</summary>
     public Task<IReadOnlyList<RestoredKey>> RestoreHardwareKeysAsync(string tool) =>
-        SshKeygen.RestoreKeysAsync(tool, SshFolder, System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "StruggleBusMonitor"));
+        SshKeygen.RestoreKeysAsync(tool, SshFolder, KeyWorkParent);
+
+    public Task<bool> SecurityKeyHoldsAppKeyAsync(string tool) => SshKeygen.HoldsThisAppsKeyAsync(tool, KeyWorkParent);
+
+    /// <summary>Where the elevated tool's own new folders are made, each removed after use.</summary>
+    private static string KeyWorkParent => System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "StruggleBusMonitor");
 
     public IReadOnlyList<(string Path, string Text)> PublicKeyFiles() => PublicKeyFilesIn(SshFolder);
 

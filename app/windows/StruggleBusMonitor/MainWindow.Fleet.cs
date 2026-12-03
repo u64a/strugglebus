@@ -62,11 +62,15 @@ public partial class MainWindow
         ShowSigningKey();
     }
 
-    /// <summary>Says which key the app will ask to sign, or why it cannot ask any.</summary>
+    /// <summary>Says which key the app will ask to sign, or why it cannot ask any, and puts Restore first when that is what this PC needs.</summary>
     private void ShowSigningKey()
     {
         var key = KeyToUseHere();
         SigningKeyText.Text = FleetSignLogic.SigningKeyText(key, _platform.HardwareSigningTool is not null);
+        var restoreFirst = SiteSignersLogic.RestoreFirst(FleetPublishLogic.Signers(HostSigners.Text).Count, key is not null);
+        RestoreFirstPanel.Visibility = VisibleWhen(restoreFirst);
+        NewKeyHeading.Text = SiteSignersLogic.NewKeyHeading(restoreFirst);
+        NewKeyButton.Style = (Style)FindResource(restoreFirst ? "BtnOutline" : "Btn");
     }
 
     /// <summary>Offers the keys an earlier version kept unprotected, when there are any not yet confirmed.</summary>

@@ -33,6 +33,26 @@ internal static partial class SiteSignersLogic
 
     public const string AlreadyHeld = "That key is already one of this PC's site signers.";
 
+    /// <summary>The main action when the site has signers but this PC has none of their files.</summary>
+    public const string RestoreButton = "Restore your signing key from your security key";
+
+    /// <summary>The one sentence beside it, and wherever the app says it has no key to sign with.</summary>
+    public const string RestoreWhy = "Your key is on your security key; this PC just needs its file. Restore copies it here.";
+
+    /// <summary>Where to find it, for messages shown away from the Signing keys page.</summary>
+    public const string RestoreWhere = RestoreWhy + " On Admin, Signing keys, plug the security key in and press " + RestoreButton + ".";
+
+    /// <summary>
+    /// Whether Restore is offered first: the site has signers, and this PC has the key file of
+    /// none of them. Then the key is almost certainly on the owner's security key already, and
+    /// what this PC lacks is its file, which Restore brings back; a new key would be a new signer.
+    /// </summary>
+    public static bool RestoreFirst(int heldSigners, bool keyFileHere) => heldSigners > 0 && !keyFileHere;
+
+    /// <summary>The heading over Set up a new hardware key: second when Restore comes first, and only for a new security key.</summary>
+    public static string NewKeyHeading(bool restoreFirst) =>
+        restoreFirst ? "Only for a new security key, one that holds no StruggleBus key yet" : "A new security key";
+
     public const string PrivateKeyChosen =
         "That is the key file itself, not its public half. Choose the file ending in .pub beside it.";
 
@@ -189,7 +209,7 @@ internal static partial class SiteSignersLogic
     {
         var signers = FleetPublishLogic.Signers(held);
         var hardware = signers.Count(signer => signer.KeyType == FleetPublishLogic.HardwareKeyType);
-        if (signers.Count == 0) return "No site signers yet. Set up a hardware key or add one you have. One is enough; a second means losing one does not lock the site out.";
+        if (signers.Count == 0) return "No site signers yet. If your security key already holds this site's key, restore its file below, then add it. Otherwise set up a hardware key or add one you have. One is enough; a second means losing one does not lock the site out.";
         var keys = string.Join(",  ", signers.Select(signer => signer.Fingerprint));
         var enough = signers.Count > 1 ? string.Empty : "  " + OneKeyNote;
         return $"{signers.Count} site signer{(signers.Count == 1 ? "" : "s")}, {hardware} on a hardware key:  {keys}.{enough}";

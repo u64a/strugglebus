@@ -100,22 +100,31 @@ for Windows Hello, and adds the key to the site's signers.
 **Setting up a new key (a), as proposed and reviewed by security (bus message 29377):**
 - The app starts Windows' own `ssh-keygen`, by full path and only a copy validly signed by
   Microsoft (as for signing), to create the key on the security key:
-  `ssh-keygen -t ed25519-sk -O resident -O verify-required -O application=ssh:strugglebus-signing -O user=<short name> -N "" -f <new file>`
+  `ssh-keygen -t ed25519-sk -O resident -O verify-required -O application=ssh:strugglebus-signing -O user=<user id> -N "" -f <new file>`
+  - `user=<user id>`: the short name, a hyphen and six random hex characters, new for every key.
+    A resident key is found by its application and user id, so a new key can never replace one
+    already on the security key.
   - `verify-required`: the key asks for its PIN, as well as a touch, every time it signs.
   - `application=ssh:strugglebus-signing`: the same as the project's existing keys, so every
     site key is one kind and hosts treat them alike.
   - `resident`: the key's handle can be recovered from the security key itself. See below.
   - No passphrase on the file: it is only a handle, useless without the key, its touch and PIN.
+- Before that, the app asks the security key whether it already holds a key with that
+  application (the same elevated `ssh-keygen -K`, into a new folder of the operator's own that is
+  deleted straight after). If it does, or cannot be asked, the page leads with Restore and a new
+  key needs a second yes. Only Windows' own `ssh-keygen` makes a key; the app never types into it.
 - Windows shows its own security-key prompt. The app never sees the PIN.
 - The two small files go in the operator's `.ssh` folder under a name the app makes from the
-  short name. An existing file is never overwritten: the app refuses and asks for another name.
+  user id. An existing file is never overwritten: the app refuses and asks for another name.
 - The private half never leaves the security key.
 - **The fingerprint:** for a key the app has just made there is nothing to compare it with. The
   app shows it, asks the operator to write it down or photograph it, and records it. The
   comparison that matters happens later, when each host reports the keys it pins.
 - The app then adds the key as in (b), with Windows Hello.
-- **Restore a key's file from the key.** Because the key is resident, the app also offers this
-  (`ssh-keygen -K`) for a PC that has lost its `.ssh` folder or is new. Listing what is on a
+- **Restore your signing key from your security key.** Because the key is resident, the app also
+  offers this (`ssh-keygen -K`) for a PC that has lost its `.ssh` folder or is new: one key, many
+  PCs; restore on each. When the site has signers and this PC has none of their files, it is the
+  first thing the app offers. Listing what is on a
   security key needs its PIN, so a finder without the PIN recovers nothing.
 - A security key with no PIN set cannot be used. The app says so and points at Windows
   Settings, Accounts, Sign-in options, Security key.

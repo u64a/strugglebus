@@ -961,7 +961,14 @@
                                 <StackPanel>
                                     <TextBlock Text="SITE SIGNERS" Style="{StaticResource Label}"/>
                                     <TextBlock Text="The hardware keys (YubiKeys) that may sign this site's fleet: which agents may task the worker hosts, and which PCs are hosts. Register each key you own, spares included. One is enough; a second means that losing one does not lock the site out. Set up a new key here, or add ones you already have: the app looks in your .ssh folder and lists them below. Adding or removing a key shows its fingerprint, and needs Windows Hello." Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,8,0,12"/>
-                                    <TextBlock Text="A new key" Style="{StaticResource FieldLabel}"/>
+                                    <Border x:Name="RestoreFirstPanel" Visibility="Collapsed" Background="{DynamicResource S1}" BorderBrush="{DynamicResource Accent}" BorderThickness="1" CornerRadius="6" Padding="12" Margin="0,0,0,12">
+                                        <StackPanel>
+                                            <TextBlock x:Name="RestoreFirstText" TextWrapping="Wrap" Margin="0,0,0,4"/>
+                                            <TextBlock x:Name="RestoreFirstTrust" Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                                            <Button x:Name="RestoreFirstButton" Style="{StaticResource Btn}" Click="RestoreKey_Click" HorizontalAlignment="Left"/>
+                                        </StackPanel>
+                                    </Border>
+                                    <TextBlock x:Name="NewKeyHeading" Text="A new security key" Style="{StaticResource FieldLabel}"/>
                                     <TextBlock x:Name="NewKeySteps" Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,4,0,8"/>
                                     <DockPanel Margin="0,0,0,8">
                                         <Button x:Name="NewKeyButton" DockPanel.Dock="Right" Content="Set up a new hardware key" Style="{StaticResource Btn}" Click="NewKey_Click" Margin="12,0,0,0"/>
@@ -985,9 +992,10 @@
                                         </ItemsControl.ItemTemplate>
                                     </ItemsControl>
                                     <DockPanel Margin="0,0,0,8">
-                                        <Button x:Name="RestoreKeyButton" DockPanel.Dock="Left" Content="Restore a key's file from the key" Style="{StaticResource BtnOutline}" Click="RestoreKey_Click" VerticalAlignment="Top" Margin="0,0,12,0"/>
-                                        <TextBlock Text="On a new PC, or if the key file was lost: plug the security key in and press this. Windows first asks for permission, because reading keys back from a security key needs administrator rights; if you are not an administrator, it asks for an administrator's password. Then a black window asks for the key's PIN (typing shows nothing, which is normal). The app never sees the PIN." Style="{StaticResource MutedText}" TextWrapping="Wrap" VerticalAlignment="Center"/>
+                                        <Button x:Name="RestoreKeyButton" DockPanel.Dock="Left" Content="Restore your signing key from your security key" Style="{StaticResource BtnOutline}" Click="RestoreKey_Click" VerticalAlignment="Top" Margin="0,0,12,0"/>
+                                        <TextBlock Text="On another PC, or if the key file was lost: one key serves every PC, and each PC needs only its file. Plug the security key in and press this. Windows first asks for permission, because reading keys back from a security key needs administrator rights; if you are not an administrator, it asks for an administrator's password. Then a black window asks for the key's PIN (typing shows nothing, which is normal). The app never sees the PIN." Style="{StaticResource MutedText}" TextWrapping="Wrap" VerticalAlignment="Center"/>
                                     </DockPanel>
+                                    <TextBlock x:Name="RestoreTrust" Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,0,0,8"/>
                                     <TextBlock x:Name="RestoreKeyText" TextWrapping="Wrap" Margin="0,0,0,8"/>
                                     <Button x:Name="SignerAddButton" Content="Choose a key file from somewhere else" Style="{StaticResource BtnOutline}" Click="SignerAdd_Click" HorizontalAlignment="Left" Margin="0,0,0,8"/>
                                     <Button x:Name="SignersEarlierButton" Style="{StaticResource BtnOutline}" Click="SignersEarlier_Click" HorizontalAlignment="Left" Margin="0,0,0,8" Visibility="Collapsed"/>
