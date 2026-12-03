@@ -52,16 +52,18 @@ class BadQuestionError(ValueError):
         self.reason = reason
 
 
+def _checked_name(name: object) -> str:
+    """One host name as asked, or BadQuestionError."""
+    if isinstance(name, str) and len(name) <= _HOST_NAME_MAX and HOST_NAME.fullmatch(name):
+        return name
+    raise BadQuestionError("bad-host")
+
+
 def checked_question(version: str, hosts: Iterable[str]) -> tuple[str, list[str]]:
     """The version and the distinct host names, in the order asked, or BadQuestionError."""
     if not isinstance(version, str) or VERSION.fullmatch(version) is None:
         raise BadQuestionError("bad-version")
-    names: list[str] = []
-    for name in hosts:
-        if not isinstance(name, str) or len(name) > _HOST_NAME_MAX or HOST_NAME.fullmatch(name) is None:
-            raise BadQuestionError("bad-host")
-        if name not in names:
-            names.append(name)
+    names = list(dict.fromkeys(_checked_name(name) for name in hosts))
     if not names:
         raise BadQuestionError("no-hosts")
     if len(names) > MAX_HOSTS:
