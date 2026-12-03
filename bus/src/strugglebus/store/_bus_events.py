@@ -92,6 +92,36 @@ class BusEventsMixin:
             )
         return new
 
+    def host_update_events(
+        self, caller_agent_id: str, names: list[str], types: tuple[str, ...],
+    ) -> dict[str, list[tuple[str, dict, datetime]]]:
+        """
+        Each named host's stored events of these types, oldest first, for a caller marked as a
+        host (B-108's test-ring question). Raises NotAHostError for any other caller.
+        """
+        with self._transaction() as connection:
+            if connection.execute(
+                "SELECT 1 FROM host_agents WHERE agent_id = ?", (caller_agent_id,),
+            ).fetchone() is None:
+                raise NotAHostError("the caller is not marked as a host")
+            rows = connection.execute(
+                """
+                SELECT subject, type, fields, received_at FROM bus_events
+                WHERE source = 'host'
+                  AND subject IN (SELECT value FROM json_each(?))
+                  AND type IN (SELECT value FROM json_each(?))
+                ORDER BY seq
+                """,
+                (json.dumps(names), json.dumps(list(types))),
+            ).fetchall()
+        found: dict[str, list[tuple[str, dict, datetime]]] = {}
+        for row in rows:
+            received_at = _parse_utc(row["received_at"])
+            if received_at is None:
+                raise StorageError("database contains an event without received_at")
+            found.setdefault(row["subject"], []).append((row["type"], json.loads(row["fields"]), received_at))
+        return found
+
     def record_bus_event(self, event: Event, *, received_at: datetime, cap: int) -> bool:
         """Stores one of the bus's own events. Returns whether it was new."""
         with self._transaction() as connection:

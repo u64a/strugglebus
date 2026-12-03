@@ -38,9 +38,9 @@ PINNED = {
 #: Types and fields the bus accepts before the worker host sends them (B-82): the bus is released first.
 BUS_FIRST_TYPES = {
     "command-refused", "limits-cannot-admit", "github-token-stored", "copilot-auth", "clone-unsafe-config",
-    "worker-stopped", "self-check-failed", "app-restored",
+    "worker-stopped", "self-check-failed", "app-restored", "held-by-test-ring", "clock-behind-release",
 }
-BUS_FIRST_FIELDS = {"command_seq", "worker", "count"}
+BUS_FIRST_FIELDS = {"command_seq", "worker", "count", "test_host", "outcome"}
 EVENTS = "/api/hosts/events"
 LOG = "/api/mobile/admin/logs"
 FULL = "/api/mobile/admin/logs/full"
@@ -624,7 +624,7 @@ def test_a_restore_whose_count_is_not_a_whole_number_is_refused(value) -> None:
 
 
 @pytest.mark.parametrize("fields", [
-    {"count": 1, "path": "workerhost\host.py"},
+    {"count": 1, "path": "workerhost/host.py"},
     {"count": 1, "reason": "restored"},
     {"count": 1, "worker": "w01"},
 ])

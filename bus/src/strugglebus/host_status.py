@@ -46,6 +46,8 @@ ADMIN_ONLY = (
     ("copilot_auth",),
     # Which tools a host installed, at which versions and hashes, and which it could not.
     ("tools",),
+    # Its release ring and what it is waiting on (B-108).
+    ("update", "ring"), ("update", "due_at"), ("update", "held_by"), ("update", "held_version"),
 )
 #: Like ``ADMIN_ONLY``, for a key inside every row of a list: the path to the list, then the key.
 #: Which task a worker runs, and the worker's name, are a coordinator's business.
@@ -91,6 +93,9 @@ def _match(pattern: str) -> tuple[str, re.Pattern[str]]:
 
 #: The size of machine a host chose its limits for, by its installed memory.
 PROFILES = ("under-12gb", "12-24gb", "24-60gb", "60-96gb", "96gb-up")
+#: A host's release ring, from its signed fleet (B-108), and why it may hold a due release.
+RINGS = ("test", "main")
+HOLDS = ("test-ring",)
 #: The limits a host says where it took from.
 CHOSEN = ("max_workers", "worker_commit_gb", "min_free_ram_gb", "guard_free_gb")
 #: Where: `table`, the host's table for the machine's size; `config`, the owner's own setting;
@@ -146,7 +151,13 @@ SNAPSHOT: dict[str, object] = {
         "source": _maybe(_text(32)), "serial": _maybe(_COUNT),
         "coordinators": _maybe(("list", _text(64), 32)), "state": _maybe(_text(32)),
     },
-    "update": _maybe({"version": _maybe(_text(32)), "when": _maybe(_text(32))}),
+    "update": _maybe({
+        "version": _maybe(_text(32)), "when": _maybe(_text(32)),
+        # Release rings (B-108): the host's ring from its signed fleet, when a waiting release is
+        # due, and, only while it holds one for the test ring, why and which version.
+        "ring": _later(_maybe(("one-of", RINGS))), "due_at": _later(_maybe(_text(32))),
+        "held_by": _later(_maybe(("one-of", HOLDS))), "held_version": _later(_maybe(_text(32))),
+    }),
     "release": {"source": _maybe(_text(256)), "serial": _maybe(_COUNT)},
     "last_command": _maybe({
         "nonce": _maybe(_text(128)), "verb": _maybe(_text(32)),

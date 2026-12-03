@@ -1,0 +1,20 @@
+{
+ "v": 1,
+ "agent": "host-box1-host",
+ "events": [
+  {
+   "id": "00000000-0000-4000-8000-000000000001",
+   "type": "held-by-test-ring",
+   "at": "2026-12-05T03:00:00Z",
+   "version": "2026.12.05",
+   "test_host": "host-sbtest2-host",
+   "outcome": "update-failed"
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000002",
+   "type": "clock-behind-release",
+   "at": "2026-12-05T04:00:00Z",
+   "version": "2026.12.06"
+  }
+ ]
+}
