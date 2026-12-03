@@ -63,6 +63,8 @@ HOST_FIELDS = {
     "version": "version", "previous": "version", "reason": "code", "code": "code", "step": "code",
     "error": "type-name", "exit_code": "int", "attempt": "int", "tool_version": "tool-version",
     "command_seq": "seq", "worker": "worker", "count": "int",
+    # B-108: the test-ring host a held host waited on (an agent name), and how it did.
+    "test_host": "code", "outcome": "code",
 }
 #: A host's event types: the fields each may carry, and the level the bus gives it. A host sends
 #: no level; how much an event matters is the bus's judgement.
@@ -126,6 +128,13 @@ HOST_TYPES: dict[str, tuple[tuple[str, ...], str]] = {
     # it has done so in the last 24 hours: a host restored again and again is a worker persisting.
     # Sent beside `self-check-failed` with the reason `restored`. Never healed quietly.
     "app-restored": (("count",), "error"),
+    # Release rings (B-108, worker-host/docs/release-rings.md 7a): a main-ring host held a due
+    # release because a test-ring host reported `update-failed`, `update-rolled-back` or
+    # `self-check-failed` for it. Once per version. Only ever a wait: it never makes a host
+    # apply sooner.
+    "held-by-test-ring": (("version", "test_host", "outcome"), "warning"),
+    # The host's clock is behind a release's `not_before`, so it waits. Once per version.
+    "clock-behind-release": (("version",), "warning"),
 }
 
 #: The bus's own event types, by source: the fields each may carry and its level. ``reason`` is
@@ -261,6 +270,10 @@ class _Store(Protocol):
 
     def record_bus_event(self, event: Event, *, received_at: datetime, cap: int) -> bool: ...
 
+    def host_update_events(
+        self, caller_agent_id: str, names: list[str], types: tuple[str, ...],
+    ) -> dict[str, list[tuple[str, dict, datetime]]]: ...
+
     def recent_bus_events(self, sources: tuple[str, ...], limit: int) -> list[StoredEvent]: ...
 
 
@@ -287,6 +300,12 @@ class BusEventLog:
             agent_id, events, received_at=self._clock(), minimum_gap=MINIMUM_GAP,
             per_host=PER_HOST, cap=CAPS["host"],
         )
+
+    def host_update_events(
+        self, caller_agent_id: str, names: list[str], types: tuple[str, ...],
+    ) -> dict[str, list[tuple[str, dict, datetime]]]:
+        """Named hosts' stored events of these types, for a caller marked as a host (B-108)."""
+        return self._store.host_update_events(caller_agent_id, names, types)
 
     def record(self, source: str, type_name: str, subject: str = "", **fields: object) -> bool:
         """Records one of the bus's own events. Returns whether it was stored."""

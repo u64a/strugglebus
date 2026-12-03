@@ -471,6 +471,13 @@ class HostEventsResponse(StrictModel):
     stored: int
 
 
+class HostUpdateOutcomesResponse(StrictModel):
+    """How each named host did with one worker-host release, as a short code (B-108)."""
+
+    version: str
+    hosts: dict[str, Literal["applied", "update-failed", "update-rolled-back", "self-check-failed", "none"]]
+
+
 class MobileFullLogRequest(StrictModel):
     """The whole log, for an administrator: the device's grant and how many rows."""
 

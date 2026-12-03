@@ -4,7 +4,7 @@ import asyncio
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 
 from strugglebus.errors import (
     AgentAccessFrozenError,
@@ -15,7 +15,7 @@ from strugglebus.errors import (
     StorageError,
 )
 from strugglebus.errors import ConfigurationError
-from strugglebus import fleet_offers
+from strugglebus import fleet_offers, update_outcomes
 from strugglebus.host_status import NotAHostError, RefusedError, TooLargeError, TooSoonError
 from strugglebus.models import Agent
 from strugglebus.routes.dependencies import _secret_response_headers, require_agent
@@ -23,6 +23,7 @@ from strugglebus.routes.schemas import (
     HostRedemptionRequest,
     HostEventsResponse,
     HostReportResponse,
+    HostUpdateOutcomesResponse,
     RedeemedHostResponse,
     SiteDocumentResponse,
 )
@@ -239,6 +240,42 @@ def add_host_routes(router: APIRouter) -> None:
         except (DomainValidationError, StorageError) as error:
             raise _report_refusal(error) from None
         return HostEventsResponse(stored=stored)
+
+    @router.get(
+        "/api/hosts/update-outcomes",
+        response_model=HostUpdateOutcomesResponse,
+        responses={
+            400: {"description": "bad-version, bad-host, no-hosts or too-many-hosts"},
+            403: {"description": "not-a-host"},
+            503: {"description": "unavailable"},
+        },
+    )
+    async def host_update_outcomes(
+        request: Request,
+        agent: Annotated[Agent, Depends(require_agent)],
+        version: str = "",
+        host: Annotated[list[str] | None, Query()] = None,
+    ) -> HostUpdateOutcomesResponse:
+        """How the hosts you name did with one worker-host release (B-108 release rings).
+
+        For a worker host only. Name at most eight hosts, the test-ring hosts
+        from your own signed fleet. Each answer is ``applied``,
+        ``update-failed``, ``update-rolled-back``, ``self-check-failed`` or
+        ``none``. The answer is unsigned: use it only to wait, never to apply
+        sooner. A name the bus does not hold answers ``none``.
+        """
+
+        try:
+            answer = await asyncio.to_thread(
+                update_outcomes.ask, request.app.state.event_log, agent.id, version, host or [],
+            )
+        except update_outcomes.BadQuestionError as error:
+            raise HTTPException(status_code=400, detail=error.reason) from None
+        except NotAHostError:
+            raise HTTPException(status_code=403, detail=NOT_A_HOST) from None
+        except (DomainValidationError, StorageError):
+            raise HTTPException(status_code=503, detail=UNAVAILABLE) from None
+        return HostUpdateOutcomesResponse.model_validate(answer)
 
     @router.get(
         "/api/site-documents/{name}",

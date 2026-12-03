@@ -3333,6 +3333,27 @@ morning. `bus_events` keeps an event for thirty days.
   `self-check-failed` with the reason `restored`, so a restore is never silent,
   and a host restored again and again shows as a worker persisting. No other
   field.
+- **`held-by-test-ring`** and **`clock-behind-release`** (level `warning`) are
+  release rings (B-108, `worker-host/docs/release-rings.md`). The first is a
+  main-ring host holding a due release because a test-ring host reported a
+  failure for it: `version`, `test_host` (that host's agent name) and `outcome`
+  (`update-failed`, `update-rolled-back` or `self-check-failed`). The second is
+  a host whose clock is behind a release's `not_before`, so it waits: `version`.
+  Each is raised once per version. The status's `update` object carries the
+  host's `ring`, the `due_at` of a waiting release and, while it holds one,
+  `held_by` (`test-ring`) and `held_version`, all for the operator only.
+- **The test-ring question** (`GET /api/hosts/update-outcomes?version=<v>&host=<name>`,
+  `host` at most eight times, for a marked host's own credential only) answers
+  how each named host did with one release: `applied`, `update-failed`,
+  `update-rolled-back`, `self-check-failed` or `none`. The asking host names
+  its test-ring hosts from its own signed fleet, so the bus holds no ring data.
+  Each code comes from that host's stored events: the latest `update-applied`,
+  `update-failed` or `update-rolled-back` for the version, or
+  `self-check-failed` when one came within 30 minutes after that host applied
+  the version and before it applied another. A name the bus holds nothing for
+  answers `none`, so the route reveals no host names. Only those codes leave the
+  bus, and the answer is unsigned: a host uses it only to wait, never to apply
+  sooner.
 - **Limits:** thirty days, and a most each source may hold (host 5000, update
   2000, security 5000, bus 1000), with 500 per host inside the host source's
   share. One noisy host cannot push out another's events, and hosts together
