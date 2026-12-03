@@ -375,6 +375,26 @@ def apply_files(files: dict[str, bytes], app_dir: Path, backup_dir: Path, rel: R
         record["moved_to"] = {"repo": rel.moved_to[0], "path": rel.moved_to[1]}
     (app_dir / INSTALLED).write_text(json.dumps(record, indent=1) + "\n", encoding="utf-8")
     keep_release(app_dir, rel)
+    isolate_wh_cmd(app_dir)
+
+
+WH_CMD_PYTHON_RE = re.compile(r'^("[^"\r\n]*\\python[w]?\.exe")( -I)? (")', re.IGNORECASE | re.MULTILINE)
+
+
+def isolate_wh_cmd(app_dir: Path) -> bool:
+    """install.ps1 writes app\\wh.cmd once, and an update never rewrote it: one written before serial 27 starts Python
+    without -I, so a manual `wh` command ran unisolated (u64-security 33274). Insert -I after the Python path if it is
+    missing; nothing else in the file changes. True when it was changed."""
+    path = Path(app_dir) / "wh.cmd"
+    try:
+        text = path.read_bytes().decode("ascii")  # bytes: its CRLF line endings stay as they are
+    except (OSError, UnicodeDecodeError):
+        return False
+    fixed = WH_CMD_PYTHON_RE.sub(lambda m: m.group(1) + " -I " + m.group(3), text, count=1)
+    if fixed == text:
+        return False
+    path.write_bytes(fixed.encode("ascii"))
+    return True
 
 
 def keep_release(app_dir: Path, rel: Release) -> None:
