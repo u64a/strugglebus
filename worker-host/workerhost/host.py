@@ -2051,7 +2051,7 @@ class Host:
             limits_cannot_admit=self.cannot_admit_detail(),
             isolation_weak=bool((read_json_file(self.cfg.state_dir / "isolation.json") or {}).get("exec_hits")),
             engine_update_interrupted=self.dedicated() and engineupdate.marker_interrupted(),
-            self_check_failed=self.self_check is not None and self.self_check.failed,
+            self_check_failed=(self.self_check is not None and self.self_check.failed) or self.system_check_failed(),
             self_check_refuses=self.self_check is not None and self.self_check.refuses,
             identity_retire_failed=self.identity_retire_failing,
             identity_retire_unconfirmed=self.identity_retire_unconfirmed,
@@ -2321,6 +2321,36 @@ class Host:
         (engineupdate)? Admission stays closed until the updater itself removes its marker."""
         return self.dedicated() and engineupdate.marker_present()
 
+    def system_check(self) -> dict | None:
+        """This host's entry in the machine's SYSTEM check (engineupdate.read_app_check), by its home folder's name."""
+        r = engineupdate.read_app_check()
+        return (r or {}).get("hosts", {}).get(Path(self.cfg.home).name)
+
+    def system_check_failed(self) -> bool:
+        return self.dedicated() and (self.st.data.get("system_check") or {}).get("state") == "failed"
+
+    def app_check_tick(self) -> None:
+        """B-104 part 2, P1: report the machine's own check of this host's code once per change (at most once a
+        minute). A failure is logged as self-check-failed with the reason prefixed system- (so it's told apart from the
+        host's own start check), raised as that host event, and is the status problem self-check-failed."""
+        now = time.time()
+        if not self.dedicated() or now - getattr(self, "app_check_read", 0.0) < 60:
+            return
+        self.app_check_read = now
+        mine = self.system_check()
+        if mine is None:
+            return
+        kept = self.st.data.get("system_check") or {}
+        if (kept.get("state"), kept.get("reason")) == (mine["state"], mine["reason"]):
+            return
+        self.st.data["system_check"] = mine
+        self.st.save()
+        if mine["state"] == "failed":
+            self.log("self-check-failed", reason=f"system-{mine['reason'] or 'unknown'}", detail="machine-check",
+                     enforced=False, serial=mine["serial"])
+        else:
+            self.log("system-check", state=mine["state"], serial=mine["serial"])
+
     def engine_update_tick(self) -> None:
         """On a dedicated host: log each new outcome of the machine's engine updater once (they become the host events
         tool-updated / tool-update-failed), and take Copilot's state from it. Read at most once a minute."""
@@ -2382,6 +2412,7 @@ class Host:
             self.update_ghcp()
         if self.dedicated():
             self.engine_update_tick()
+            self.app_check_tick()
             return
         today = datetime.now().strftime("%Y-%m-%d")
         if not self.in_window() or self.st.data.get("last_ghcp_day") == today:

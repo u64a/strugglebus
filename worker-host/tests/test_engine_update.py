@@ -241,3 +241,57 @@ def test_a_dedicated_host_never_runs_winget_itself(dedicated, monkeypatch):
     monkeypatch.setattr(ghcp, "update", lambda *a, **k: pytest.fail("a dedicated host ran winget"))
     h.update_ghcp()
     assert logged == [("ghcp-update-skipped", {"reason": "machine-task"})]
+
+
+
+# --- B-104 part 2, P1: the machine's check of this host's code -----------------------------------------------------
+
+def _app_check(folder, hosts, at=1000):
+    (folder / "app-check.json").write_text(json.dumps({"v": 1, "written_at": at, "hosts": hosts}), encoding="utf-8")
+
+
+def test_the_app_check_is_read_strictly(tmp_path):
+    f = tmp_path / "app-check.json"
+    f.write_text(json.dumps({"v": 1, "written_at": 7, "hosts": {
+        "sbworker": {"state": "failed", "reason": "tree-mismatch", "serial": 29, "highest": 29},
+        "other": {"state": "ok", "reason": None, "serial": 28},
+        "odd": {"state": "fine"}, "../x": {"state": "ok"},
+        "made": {"state": "failed", "reason": "made-up; rm -rf", "serial": "x"}}}), encoding="utf-8")
+    got = engineupdate.read_app_check(f)
+    assert got == {"written_at": 7, "hosts": {
+        "sbworker": {"state": "failed", "reason": "tree-mismatch", "serial": 29},
+        "other": {"state": "ok", "reason": None, "serial": 28},
+        "made": {"state": "failed", "reason": None, "serial": 0}}}
+    f.write_text("not json", encoding="utf-8")
+    assert engineupdate.read_app_check(f) is None
+
+
+def test_the_host_reports_the_machine_check_once_per_change(dedicated):
+    from workerhost import hoststatus
+    h, folder, logged = dedicated
+    name = h.cfg.home.name
+    _app_check(folder, {name: {"state": "ok", "reason": None, "serial": 29}})
+    h.app_check_tick()
+    assert logged == [("system-check", {"state": "ok", "serial": 29})] and not h.system_check_failed()
+    h.app_check_read = 0
+    h.app_check_tick()
+    assert len(logged) == 1   # nothing new: not logged again
+    _app_check(folder, {name: {"state": "failed", "reason": "tree-mismatch", "serial": 29}}, at=5000)
+    h.app_check_read = 0
+    h.app_check_tick()
+    assert logged[-1] == ("self-check-failed", {"reason": "system-tree-mismatch", "detail": "machine-check",
+                                                "enforced": False, "serial": 29})
+    assert h.system_check_failed() and hoststatus.problem_of(h.status_facts()) == "self-check-failed"
+    event = hostevents.make("self-check-failed", reason="system-tree-mismatch")
+    assert hostevents.event_problem(event) is None   # the bus's own forms take the reason
+    h.app_check_read = 0
+    h.app_check_tick()
+    assert len(logged) == 2   # the same failure isn't raised again every minute
+
+
+def test_only_a_dedicated_host_reads_the_machine_check(dedicated):
+    h, folder, logged = dedicated
+    _app_check(folder, {h.cfg.home.name: {"state": "failed", "reason": "tree-mismatch", "serial": 1}})
+    h.cfg.dedicated_account = False
+    h.app_check_tick()
+    assert logged == [] and not h.system_check_failed()

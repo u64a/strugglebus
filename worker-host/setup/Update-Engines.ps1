@@ -589,17 +589,24 @@ function Get-SignersFor([string]$text, [string]$namespace) {
 
 function Test-ToolsSignature([byte[]]$data, [string]$sig, [string]$work, [string]$signers = $PinnedSigners) {
     # The list's signature by a security key the machine's pinned allowed_signers lets sign tools, with the touch and
-    # the PIN (0x05): @(ok, why). Any other key is refused. Windows' own ssh-keygen, the signed bytes as a FILE on stdin (a pipe changes them).
+    # the PIN (0x05): @(ok, why).
+    return Test-PinnedSignature $data $sig $work $signers $ToolsNs
+}
+
+function Test-PinnedSignature([byte[]]$data, [string]$sig, [string]$work, [string]$signers, [string]$namespace) {
+    # A signature in $namespace by a security key the machine's pinned allowed_signers lets sign there, with the touch
+    # and the PIN (0x05): @(ok, why). Any other key is refused. Windows' own ssh-keygen, the signed bytes as a FILE on
+    # stdin (a pipe changes them).
     if (-not (Test-Path -LiteralPath $signers)) { return $false, 'no-signers' }
     if (-not (Test-Path -LiteralPath $Keygen)) { return $false, 'no-ssh-keygen' }
-    $principals = Get-SignersFor ([IO.File]::ReadAllText($signers)) $ToolsNs
+    $principals = Get-SignersFor ([IO.File]::ReadAllText($signers)) $namespace
     if ($principals.Count -eq 0) { return $false, 'no-signers' }
-    $dataFile, $sigFile = (Join-Path $work 'tools.toml'), (Join-Path $work 'tools.toml.sig')
+    $dataFile, $sigFile = (Join-Path $work "$namespace.data"), (Join-Path $work "$namespace.sig")
     [IO.File]::WriteAllBytes($dataFile, $data)
     [IO.File]::WriteAllText($sigFile, $sig, [Text.Encoding]::ASCII)
     foreach ($p in $principals) {
-        $out = & cmd.exe /d /c "`"$Keygen`" -Y verify -f `"$signers`" -I $p -n $ToolsNs -s `"$sigFile`" < `"$dataFile`" 2>&1"
-        if ($LASTEXITCODE -eq 0 -and "$($out | Select-Object -First 1)" -like "Good `"$ToolsNs`" signature for $p with *") {
+        $out = & cmd.exe /d /c "`"$Keygen`" -Y verify -f `"$signers`" -I $p -n $namespace -s `"$sigFile`" < `"$dataFile`" 2>&1"
+        if ($LASTEXITCODE -eq 0 -and "$($out | Select-Object -First 1)" -like "Good `"$namespace`" signature for $p with *") {
             try { $flags = Get-SkFlags $sig } catch { return $false, 'sig-shape' }
             # Touch AND PIN, whatever allowed_signers holds (u64-security 33284.1): a key that isn't a security key
             # (Get-SkFlags -1) carries no flags and is refused too.
@@ -1047,6 +1054,170 @@ function Test-ToolsDue([string]$hostRoot) {
     return $false
 }
 
+# --- B-104 part 2, P1: the SYSTEM check of each dedicated host's code (host-code-integrity.md 4.4; report only) -----
+# About hourly, from this admin-only script, each dedicated host's app\ is checked against the signed release it keeps
+# (RELEASE.toml and .sig in app\): the signature by a pinned release key with touch and PIN; a serial never below the
+# highest this task has verified for that host (no rollback, even to an older SIGNED release); and the installed files
+# hashed exactly as the host's own start check hashes them (selfcheck.installed_files). Every read goes through
+# Read-HomeFile, and any reparse point under app\ is a failure: nothing is followed. Nothing is changed (restoring is
+# P2). The outcome goes to the admin-only app-check.json, which the host reports and the SIEM can read directly; none
+# of this runs as the host's account, so a worker can't hide from it.
+$ReleaseNs = 'strugglebus-release'
+$AppCheckFile = Join-Path $Here 'app-check.json'
+$AppCheckEverySeconds = 3000    # about hourly: the window's 15-minute runs don't repeat it
+$AppRootFiles = @('wh.py', 'config.template.toml', 'README.md')     # update.ROOT_FILES (a test keeps them equal)
+$AppRootOther = @('wh.cmd', 'RELEASE.json', 'RELEASE.toml', 'RELEASE.toml.sig', 'workerhost', '__pycache__')   # selfcheck.ROOT_OTHER
+$AppFileMax, $ReleaseMax = 4MB, 16KB
+# A second path that doesn't go through the host (u64-security 34167.2): each change of a host's state to failed, and
+# each recovery, is a fixed line in the Windows Application log, written by SYSTEM, which the account can neither
+# forge nor suppress. The SIEM collects this source on its own.
+$AppCheckSource = 'StrugglebusEngineUpdate'
+$AppCheckFailedId, $AppCheckOkId = 4610, 4611
+
+function Get-TreeSha256($files) {
+    # Pure: the host's tree_sha256 (workerhost/update.py), as tools\bootstrap.ps1 computes it (a test keeps them
+    # identical): SHA-256 over "<sha256 of the file>  <path>`n" for each file, sorted by path ORDINALLY.
+    $paths = [string[]]@($files.Keys)
+    [Array]::Sort($paths, [StringComparer]::Ordinal)
+    $sha = [Security.Cryptography.SHA256]::Create()
+    $lines = ($paths | ForEach-Object {
+            (-join ($sha.ComputeHash([byte[]]$files[$_]) | ForEach-Object { $_.ToString('x2') })) + '  ' + $_ + "`n"
+        }) -join ''
+    return -join ($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($lines)) | ForEach-Object { $_.ToString('x2') })
+}
+
+function Read-ReleaseHead([string]$text) {
+    # Pure: a release.toml's serial and tree_sha256, each exactly once before the first [table], or $null.
+    $head = ($text -split '(?m)^\s*\[', 2)[0]
+    $s = [regex]::Matches($head, '(?m)^serial = ([0-9]{1,9})\r?$')
+    $t = [regex]::Matches($head, '(?m)^tree_sha256 = "([0-9a-f]{64})"\r?$')
+    if ($s.Count -ne 1 -or $t.Count -ne 1) { return $null }
+    return @{ serial = [int]$s[0].Groups[1].Value; tree = $t[0].Groups[1].Value }
+}
+
+function Get-AppTree([string]$homeDir) {
+    # The files the host's start check hashes (selfcheck.installed_files), read through Read-HomeFile:
+    # @{ files; extra; problem }. A reparse point anywhere under app\, or a file it can't read, is a problem.
+    $app = Join-Path $homeDir 'app'
+    if (-not (Test-ReparseFree $homeDir $app)) { return @{ problem = 'reparse-point' } }
+    $files = @{}
+    $extra = New-Object System.Collections.Generic.List[string]
+    foreach ($e in @(Get-ChildItem -LiteralPath $app -Force)) {
+        if ($e.Attributes -band [IO.FileAttributes]::ReparsePoint) { return @{ problem = 'reparse-point' } }
+        if (($AppRootFiles -ccontains $e.Name) -and -not $e.PSIsContainer) {
+            $b = Read-HomeFile $homeDir "app\$($e.Name)" $AppFileMax
+            if ($null -eq $b) { return @{ problem = 'unreadable' } }
+            $files[$e.Name] = $b
+        } elseif ($AppRootOther -cnotcontains $e.Name) { $extra.Add($e.Name) }
+    }
+    $pkg = Join-Path $app 'workerhost'
+    if (Test-Path -LiteralPath $pkg -PathType Container) {
+        foreach ($e in @(Get-ChildItem -LiteralPath $pkg -Force)) {
+            if ($e.Attributes -band [IO.FileAttributes]::ReparsePoint) { return @{ problem = 'reparse-point' } }
+            if (-not $e.PSIsContainer -and $e.Name -cmatch '^[A-Za-z0-9_]+\.py$') {
+                $b = Read-HomeFile $homeDir "app\workerhost\$($e.Name)" $AppFileMax
+                if ($null -eq $b) { return @{ problem = 'unreadable' } }
+                $files["workerhost/$($e.Name)"] = $b
+            } elseif ($e.Name -cne '__pycache__') { $extra.Add("workerhost/$($e.Name)") }
+        }
+    }
+    return @{ files = $files; extra = @($extra); problem = $null }
+}
+
+function Test-HostApp([string]$homeDir, [int]$highest, [string]$work) {
+    # One host's code against its kept signed release: @{ state = ok|failed|none; reason; serial }.
+    $app = Join-Path $homeDir 'app'
+    $kept = (Test-Path -LiteralPath (Join-Path $app 'RELEASE.toml')) -or (Test-Path -LiteralPath (Join-Path $app 'RELEASE.toml.sig'))
+    if (-not $kept) {
+        # A dev install from source keeps no signed release (selfcheck: none), unless this task has verified one here.
+        if ($highest -gt 0) { return @{ state = 'failed'; reason = 'release-missing'; serial = 0 } }
+        return @{ state = 'none'; reason = $null; serial = 0 }
+    }
+    $data = Read-HomeFile $homeDir 'app\RELEASE.toml' $ReleaseMax
+    $sig = Read-HomeFile $homeDir 'app\RELEASE.toml.sig' $ReleaseMax
+    if ($null -eq $data -or $null -eq $sig) { return @{ state = 'failed'; reason = 'release-missing'; serial = 0 } }
+    $ok, $why = Test-PinnedSignature $data ([Text.Encoding]::ASCII.GetString($sig)) $work $PinnedSigners $ReleaseNs
+    if (-not $ok) { return @{ state = 'failed'; reason = 'signature-invalid'; serial = 0 } }
+    $rel = Read-ReleaseHead ([Text.Encoding]::UTF8.GetString($data))
+    if (-not $rel) { return @{ state = 'failed'; reason = 'signature-invalid'; serial = 0 } }
+    if ($rel.serial -lt $highest) { return @{ state = 'failed'; reason = 'rolled-back'; serial = $rel.serial } }
+    $tree = Get-AppTree $homeDir
+    if ($tree.problem) { return @{ state = 'failed'; reason = $tree.problem; serial = $rel.serial } }
+    if ($tree.extra.Count -or (Get-TreeSha256 $tree.files) -cne $rel.tree) {
+        return @{ state = 'failed'; reason = 'tree-mismatch'; serial = $rel.serial }
+    }
+    return @{ state = 'ok'; reason = $null; serial = $rel.serial }
+}
+
+function Read-AppCheck {
+    # The last check (admin-only): when it ran, and per host the highest serial verified and the last state and reason.
+    try { $s = Get-Content -LiteralPath $AppCheckFile -Raw -Encoding UTF8 | ConvertFrom-Json } catch { $s = $null }
+    $highest, $last = @{}, @{}
+    $at = 0
+    if ($s) {
+        $at = [long]$s.written_at
+        foreach ($p in @($s.hosts.PSObject.Properties)) {
+            $highest[$p.Name] = [int]$p.Value.highest
+            $last[$p.Name] = "$($p.Value.state)/$($p.Value.reason)"
+        }
+    }
+    return @{ written_at = $at; highest = $highest; last = $last }
+}
+
+function Get-AppCheckEvents($last, $hosts) {
+    # Pure: the event-log entries for this run. A host whose state became failed (or failed for a new reason) is one
+    # error entry; one that was failed and is ok again is one information entry; anything unchanged writes nothing.
+    $out = @()
+    foreach ($name in @($hosts.Keys)) {
+        $h = $hosts[$name]
+        $now = "$($h.state)/$($h.reason)"
+        $was = if ($last.ContainsKey($name)) { $last[$name] } else { '' }
+        if ($now -eq $was) { continue }
+        if ($h.state -eq 'failed') {
+            $out += @{ id = $AppCheckFailedId; type = 'Error'; message = "APP-CHECK-FAILED host=$name reason=$($h.reason) serial=$($h.serial)" }
+        } elseif ($h.state -eq 'ok' -and $was -like 'failed/*') {
+            $out += @{ id = $AppCheckOkId; type = 'Information'; message = "APP-CHECK-OK host=$name serial=$($h.serial)" }
+        }
+    }
+    return , $out
+}
+
+function Write-AppCheckEvent($entry) {
+    # One fixed line in the Application log under this task's own source (registered on first use; SYSTEM may).
+    if (-not [Diagnostics.EventLog]::SourceExists($AppCheckSource)) { [Diagnostics.EventLog]::CreateEventSource($AppCheckSource, 'Application') }
+    [Diagnostics.EventLog]::WriteEntry($AppCheckSource, $entry.message, [Diagnostics.EventLogEntryType]$entry.type, [int]$entry.id)
+}
+
+function Invoke-AppCheck([string]$hostRoot, [long]$now) {
+    # Every dedicated host under $hostRoot, at most about hourly. Returns the hosts' results, or $null if not due.
+    $prev = Read-AppCheck
+    if ($now - $prev.written_at -lt $AppCheckEverySeconds) { return $null }
+    $work = Join-Path $Here ('appcheck-' + [guid]::NewGuid().ToString('n'))
+    New-Item -ItemType Directory -Path $work | Out-Null   # inherits engine-update's ACL: Administrators and SYSTEM
+    try {
+        $hosts = [ordered]@{}
+        foreach ($d in @(Get-ChildItem -LiteralPath $hostRoot -Directory -ErrorAction SilentlyContinue | Sort-Object Name)) {
+            $hi = if ($prev.highest.ContainsKey($d.Name)) { $prev.highest[$d.Name] } else { 0 }
+            # A check that throws is a failure of that host, never a silent gap (u64-security 34167.1).
+            try {
+                $r = if ($d.Attributes -band [IO.FileAttributes]::ReparsePoint) { @{ state = 'failed'; reason = 'reparse-point'; serial = 0 } }
+                     else { Test-HostApp $d.FullName $hi $work }
+            } catch { $r = @{ state = 'failed'; reason = 'check-error'; serial = 0 } }
+            $hosts[$d.Name] = @{ state = $r.state; reason = $r.reason; serial = $r.serial
+                                 highest = [Math]::Max($hi, $(if ($r.state -eq 'ok') { $r.serial } else { 0 })) }
+        }
+        $tmp = Join-Path $Here ('app-check-' + [guid]::NewGuid().ToString('n') + '.tmp')
+        [IO.File]::WriteAllText($tmp, (@{ v = 1; written_at = $now; hosts = $hosts } | ConvertTo-Json -Depth 4), [Text.UTF8Encoding]::new($false))
+        Move-Item -LiteralPath $tmp -Destination $AppCheckFile -Force
+        foreach ($entry in (Get-AppCheckEvents $prev.last $hosts)) {
+            try { Write-AppCheckEvent $entry } catch { }   # the file above stands; the log is the second path
+        }
+        return $hosts
+    } finally {
+        Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
 if ($MyInvocation.InvocationName -eq '.') { return }
 
 # --- 0. One run at a time on this PC (u64-security, #humans 29459): a second start exits at once. A holder that died
@@ -1066,6 +1237,13 @@ if (Test-Path -LiteralPath $Marker) {
     if ($rec.results.Count) { Write-Result (New-Result $(if ($rec.safe) { 'done' } else { 'interrupted' }) $rec.results @() 'recovery') }
     if ($rec.safe) { Remove-Item -LiteralPath $Marker -Force }
     exit 0
+}
+
+# --- 1b. B-104 part 2 (P1): check every dedicated host's code against its signed release, about hourly. Report only:
+#        it changes nothing and never closes admission, and a failure of the check itself never stops the update.
+# A failure of the whole check (before any host is reached) is still a line in the Application log, never silent.
+try { [void](Invoke-AppCheck (Join-Path $SbRoot 'host') ([DateTimeOffset]::UtcNow.ToUnixTimeSeconds())) } catch {
+    try { Write-AppCheckEvent @{ id = $AppCheckFailedId; type = 'Error'; message = 'APP-CHECK-FAILED host=* reason=check-error serial=0' } } catch { }
 }
 
 # --- 2. The nightly update: the engines inside the window, once a night; the tool list (B-106) inside the window, or

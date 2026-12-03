@@ -54,6 +54,36 @@ def _version(value) -> str | None:
     return value if isinstance(value, str) and len(value) <= 32 and TOOL_VERSION_RE.fullmatch(value) else None
 
 
+APP_CHECK_STATES = ("ok", "failed", "none")
+APP_CHECK_REASONS = ("release-missing", "signature-invalid", "rolled-back", "reparse-point", "unreadable",
+                     "tree-mismatch", "check-error")
+APP_CHECK_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+
+
+def read_app_check(path: Path | None = None) -> dict | None:
+    """The machine's SYSTEM check of each dedicated host's code (B-104 part 2, P1; host-code-integrity.md 4.4):
+    {"written_at": int, "hosts": {<home folder name>: {"state", "reason", "serial"}}}, keeping only what fits, or None.
+    app-check.json is admin-only, written by the SYSTEM task from admin-only code, so the host's account can't change
+    what it says; the host only reports it."""
+    p = path or folder() / "app-check.json"
+    try:
+        raw = json.loads(p.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(raw, dict) or type(raw.get("written_at")) is not int or not isinstance(raw.get("hosts"), dict):
+        return None
+    hosts = {}
+    for name, h in raw["hosts"].items():
+        if not isinstance(name, str) or not APP_CHECK_NAME_RE.fullmatch(name) or not isinstance(h, dict):
+            continue
+        state, reason, serial = h.get("state"), h.get("reason"), h.get("serial")
+        if state not in APP_CHECK_STATES:
+            continue
+        hosts[name] = {"state": state, "reason": reason if reason in APP_CHECK_REASONS else None,
+                       "serial": serial if type(serial) is int and 0 <= serial < 2 ** 31 else 0}
+    return {"written_at": raw["written_at"], "hosts": hosts}
+
+
 def read_tools(path: Path | None = None) -> dict | None:
     """The `tools` section of the updater's last run (B-106): {"serial": int, "installed": [...], "failed": [...]} as
     the updater wrote it, or None. hoststatus.tools_field keeps only what fits the bus's forms. result.json is
