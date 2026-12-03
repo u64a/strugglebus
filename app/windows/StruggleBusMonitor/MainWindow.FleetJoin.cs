@@ -33,10 +33,13 @@ public partial class MainWindow
         }
 
         var current = await ReadCurrentFleetAsync();
-        var next = FleetCompose.Next(Encoding.UTF8.GetString(current.Fleet.Body), join.AgentName, join.AgentId, current.BusSerial, ReportedFleetSerials());
+        var text = Encoding.UTF8.GetString(current.Fleet.Body);
+        var removing = FleetJoinLogic.RetiredOnSameMachine(join, FleetCompose.Agents(text), await ManagedAgentsOrNoneAsync());
+        var next = FleetCompose.Next(text, join.AgentName, join.AgentId, current.BusSerial, ReportedFleetSerials(), removing);
+        var change = FleetJoinLogic.Change(join, removing);
         var result = SigningKeyHere() is { } key
-            ? await SignAndPublishAsync(new UTF8Encoding(encoderShouldEmitUTF8Identifier: false).GetBytes(next), FleetSignLogic.AddsHost(join.AgentName), key)
-            : await SaveForSigningAsync(join, current, next);
+            ? await SignAndPublishAsync(new UTF8Encoding(encoderShouldEmitUTF8Identifier: false).GetBytes(next), change, key)
+            : await SaveForSigningAsync(join, current, next, removing);
         ShowFleetResult(result ?? FleetJoinLogic.NothingChanged);
     }
 
@@ -151,17 +154,17 @@ public partial class MainWindow
     private IEnumerable<long> ReportedFleetSerials() => _adminHosts.Select(row => row.FleetSerial).OfType<long>();
 
     /// <summary>Shows what will be signed, asks where to save, and saves. Null when the operator stops at either question.</summary>
-    private async Task<string?> SaveForSigningAsync(HostJoin join, (SignedFleet Fleet, long BusSerial) current, string next)
+    private async Task<string?> SaveForSigningAsync(HostJoin join, (SignedFleet Fleet, long BusSerial) current, string next, IReadOnlyList<string> removing)
     {
-        if (!_platform.Confirm(this, FleetJoinLogic.SignText(join, current.BusSerial, current.Fleet.Signer), FleetJoinLogic.SignCaption)) return null;
+        if (!_platform.Confirm(this, FleetJoinLogic.SignText(join, current.BusSerial, current.Fleet.Signer, removing.Select(name => FleetAllowList.TableText(Encoding.UTF8.GetString(current.Fleet.Body), "host", name)).ToList()), FleetJoinLogic.SignCaption)) return null;
         if (_platform.PickFleetSavePath(this) is not { } path) return null;
 
         var bytes = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false).GetBytes(next);
         await File.WriteAllBytesAsync(path, bytes);
         await File.WriteAllTextAsync(FleetJoinLogic.SignersPath(path), FleetJoinLogic.SignersFile(FleetPublishLogic.Signers(HostSigners.Text)));
         _composedFleet = bytes;
-        _composedFor = FleetSignLogic.AddsHost(join.AgentName);
-        return FleetJoinLogic.SavedText(path, current.BusSerial + 1, join);
+        _composedFor = FleetJoinLogic.Change(join, removing);
+        return FleetJoinLogic.SavedText(path, current.BusSerial + 1, join, removing);
     }
 
     /// <summary>

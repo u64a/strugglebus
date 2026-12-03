@@ -295,12 +295,33 @@ internal static partial class FleetAllowList
         if (kind == "coordinator") RequireAnother(ReadStrict(current), agentName);
         else ReadStrict(current);
 
-        var lines = current.Split('\n');
-        if (BlockOf(lines, kind, agentName) is not { } block) throw Refused(FleetRefusal.NotListed, $"The fleet does not list a {kind} named {agentName}.");
+        var kept = Without(current, kind, agentName);
         FleetCompose.CheckSerials(FleetCompose.SerialOf(current), busSerial, reported);
-        var kept = lines[..StartOf(lines, block.Header)].Concat(lines[(block.Header + 1 + block.Length)..]);
-        return FleetCompose.WithSerial(string.Join("\n", kept), busSerial + 1);
+        return FleetCompose.WithSerial(kept, busSerial + 1);
     }
+
+    /// <summary>
+    /// The text without one table and the blank line before it, with the serial left as it is.
+    /// Refused as <see cref="Remove"/> refuses: a table that is not there, or one edited by hand.
+    /// </summary>
+    internal static string Without(string current, string kind, string agentName)
+    {
+        var lines = current.Split('\n');
+        var block = Listed(lines, kind, agentName);
+        var kept = lines[..StartOf(lines, block.Header)].Concat(lines[(block.Header + 1 + block.Length)..]);
+        return string.Join("\n", kept);
+    }
+
+    /// <summary>One table's lines exactly as the document has them, its header first: what the operator is shown is removed.</summary>
+    public static string TableText(string current, string kind, string agentName)
+    {
+        var lines = current.Split('\n');
+        var block = Listed(lines, kind, agentName);
+        return string.Join("\n", lines[block.Header..(block.Header + 1 + block.Length)]);
+    }
+
+    private static (int Header, int Length) Listed(string[] lines, string kind, string agentName) =>
+        BlockOf(lines, kind, agentName) ?? throw Refused(FleetRefusal.NotListed, $"The fleet does not list a {kind} named {agentName}.");
 
     /// <summary>Refuses to remove the only coordinator: hosts with nobody allowed to task them would have nothing to do.</summary>
     private static void RequireAnother(IReadOnlyList<FleetAgent> agents, string agentName)

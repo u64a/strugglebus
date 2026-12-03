@@ -71,6 +71,18 @@ internal sealed class StaWindowAdminPlatform : IWindowPlatform
         return ConfirmAnswers.Count > 0 ? ConfirmAnswers.Dequeue() : ConfirmAnswer;
     }
 
+    /// <summary>The Yes/No/Cancel questions asked.</summary>
+    public List<(string Message, string Caption)> Choices { get; } = [];
+
+    /// <summary>The answer to every Yes/No/Cancel question: true for Yes (the default), false for No, null for Cancel.</summary>
+    public bool? ChoiceAnswer { get; set; } = true;
+
+    public bool? Choose(Window owner, string message, string caption)
+    {
+        Choices.Add((message, caption));
+        return ChoiceAnswer;
+    }
+
     public string? PickExportPath(Window owner, string suggestedName)
     {
         SuggestedExportNames.Add(suggestedName);

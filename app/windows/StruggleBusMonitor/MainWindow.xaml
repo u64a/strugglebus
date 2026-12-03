@@ -931,6 +931,7 @@
                                                         <Run Text="{Binding Name, Mode=OneWay}" FontFamily="{StaticResource Mono}"/>
                                                         <Run Text="  "/>
                                                         <Run Text="{Binding KindLabel, Mode=OneWay}" Foreground="{DynamicResource Muted}" FontSize="11"/>
+                                                        <Run Text="{Binding RetiredLabel, Mode=OneWay}" Foreground="{DynamicResource Warn}" FontSize="11"/>
                                                     </TextBlock>
                                                 </DockPanel>
                                             </DataTemplate>

@@ -22,6 +22,12 @@ internal interface IWindowPlatform
     /// <summary>An OK/Cancel warning dialog whose default button is Cancel. True only for OK.</summary>
     bool ConfirmOrCancel(Window owner, string message, string caption);
 
+    /// <summary>
+    /// A Yes/No/Cancel warning dialog whose default button is Yes: for two ways forward where Yes is
+    /// the recommended one. True for Yes, false for No, null for Cancel or closing it.
+    /// </summary>
+    bool? Choose(Window owner, string message, string caption);
+
     /// <summary>Asks where to save the CSV export. Null when the operator cancels.</summary>
     string? PickExportPath(Window owner, string suggestedName);
 
@@ -139,6 +145,11 @@ internal sealed class WindowPlatform : IWindowPlatform
 
     public bool ConfirmOrCancel(Window owner, string message, string caption) =>
         MessageBox.Show(owner, message, caption, MessageBoxButton.OKCancel, MessageBoxImage.Warning, MessageBoxResult.Cancel) == MessageBoxResult.OK;
+
+    public bool? Choose(Window owner, string message, string caption) =>
+        ChoiceOf.GetValueOrDefault(MessageBox.Show(owner, message, caption, MessageBoxButton.YesNoCancel, MessageBoxImage.Warning, MessageBoxResult.Yes));
+
+    private static readonly Dictionary<MessageBoxResult, bool?> ChoiceOf = new() { [MessageBoxResult.Yes] = true, [MessageBoxResult.No] = false };
 
     public string? PickExportPath(Window owner, string suggestedName)
     {

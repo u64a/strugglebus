@@ -38,7 +38,7 @@ public partial class MainWindow
         NoteFleetForSetup(held, fleet);
         var agents = await ManagedAgentsOrNoneAsync();
         FleetStartPanel.Visibility = VisibleWhen(!held);
-        Replace(_fleetEntries, FleetAccessLogic.Rows(fleet));
+        Replace(_fleetEntries, FleetAccessLogic.Rows(fleet, FleetAccessLogic.RetiredHosts(fleet, agents)));
         _accessAllChoices = FleetAccessLogic.Choices(agents, fleet, DateTimeOffset.Now);
         ShowAccessMatches();
         ChooseAccessAgent(_accessAllChoices.FirstOrDefault(choice => choice.Id == _accessAgent?.Id));
@@ -52,7 +52,8 @@ public partial class MainWindow
         if (!held) return "The bus holds no fleet yet. Start one below.";
         return listed == 0 && _fleetUnreadable
             ? "The bus holds a fleet this app cannot read strictly, so it is not listed and cannot be changed here."
-            : $"The fleet on the bus lists {_fleetEntries.Count(row => row.Kind == "coordinator")} agent(s) that may task the hosts and {_fleetEntries.Count(row => row.Kind == "host")} worker host(s).";
+            : $"The fleet on the bus lists {_fleetEntries.Count(row => row.Kind == "coordinator")} agent(s) that may task the hosts and {_fleetEntries.Count(row => row.Kind == "host")} worker host(s)." +
+              FleetAccessLogic.RetiredSummary(_fleetEntries.Count(row => row.Retired));
     }
 
     private bool _fleetUnreadable;
@@ -164,11 +165,12 @@ public partial class MainWindow
         }
     }
 
+    /// <summary>Every managed agent, retired ones too: a retired host in the fleet is marked for removal.</summary>
     private async Task<List<ManagedAgent>> ManagedAgentsOrNoneAsync()
     {
         try
         {
-            return await _api.GetManagedAgentsAsync(includeRetired: false, CancellationToken.None);
+            return await _api.GetManagedAgentsAsync(includeRetired: true, CancellationToken.None);
         }
         catch (BusApiException error) when (AdminFlow.IsLegacyBus(error))
         {
@@ -330,10 +332,32 @@ public partial class MainWindow
     private async Task RemoveFleetEntryAsync(FleetEntryRow row)
     {
         if (!_api.HasOperatorGrant()) throw new InvalidOperationException(AdminFlow.GrantNeeded);
+        if (row.Retired)
+        {
+            ShowFleetResult(await RemoveRetiredHostAsync(row.Name) ?? FleetAccessLogic.RetiredStays(row.Name));
+            await LoadFleetAccessAsync();
+            return;
+        }
+
         var change = await ComposeChangeAsync(current =>
             (FleetAllowList.Remove(current.Text, row.Kind, row.Name, current.BusSerial, ReportedFleetSerials()), FleetAccessLogic.RemoveText(row)));
         if (!_platform.Confirm(this, change.Question, FleetAccessLogic.RemoveCaption)) return;
         await FinishChangeAsync(change, FleetAccessLogic.Removes(row));
+    }
+
+    /// <summary>
+    /// The one-host removal for a retired host, from the fleet's list or straight after retiring
+    /// it: the fleet on the bus is read and verified, the operator is shown exactly the lines
+    /// removed, and the change is signed the usual way. Null when the operator stops before it is
+    /// signed or saved; a refusal or failure throws in words.
+    /// </summary>
+    private async Task<string?> RemoveRetiredHostAsync(string agentName)
+    {
+        var change = await ComposeChangeAsync(current =>
+            (FleetAllowList.Remove(current.Text, "host", agentName, current.BusSerial, ReportedFleetSerials()),
+             FleetAccessLogic.RetiredHostText(agentName, FleetAllowList.TableText(current.Text, "host", agentName))));
+        if (!_platform.Confirm(this, change.Question, FleetAccessLogic.RemoveCaption)) return null;
+        return await SignOrHandOverAsync(change, FleetAccessLogic.RemovesRetired(agentName));
     }
 
     /// <summary>Reads and verifies the fleet on the bus, then composes the next one. A refusal comes back in words with a way forward.</summary>
@@ -354,12 +378,15 @@ public partial class MainWindow
     /// <summary>Signs and publishes when a hardware key can be asked on this PC; otherwise saves the document for signing elsewhere.</summary>
     private async Task FinishChangeAsync((byte[] Next, long Serial, string Question) change, string words)
     {
-        var result = SigningKeyHere() is { } key
-            ? await SignAndPublishAsync(change.Next, words, key)
-            : await HandOverForSigningAsync(change.Next, change.Serial, words);
-        ShowFleetResult(result ?? FleetJoinLogic.NothingChanged);
+        ShowFleetResult(await SignOrHandOverAsync(change, words) ?? FleetJoinLogic.NothingChanged);
         await LoadFleetAccessAsync();
     }
+
+    /// <summary>What came of signing and publishing, or of saving for signing elsewhere; null when the operator stopped first.</summary>
+    private async Task<string?> SignOrHandOverAsync((byte[] Next, long Serial, string Question) change, string words) =>
+        SigningKeyHere() is { } key
+            ? await SignAndPublishAsync(change.Next, words, key)
+            : await HandOverForSigningAsync(change.Next, change.Serial, words);
 
     private async Task<string?> HandOverForSigningAsync(byte[] next, long serial, string words)
     {

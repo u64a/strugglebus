@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.Globalization;
 using System.IO;
+using System.Net.Http;
 using System.Security.Cryptography;
 using System.Text;
 using System.Windows;
@@ -376,19 +377,64 @@ public partial class MainWindow
     /// <summary>
     /// Acts on an agent or service principal with an action the bus listed for it: the audit reason
     /// and operator grant first, then the review dialog, then Windows Hello, and only then the request.
+    /// Retiring a host the fleet lists offers to take it out of the fleet in the same step.
     /// </summary>
     private async Task ControlRowAsync(AdminRowAction action)
     {
         var reason = AdminFlow.RequireControl(ActionReason.Text, _api.HasOperatorGrant());
-        if (!_platform.Confirm(this, AdminFlow.ControlReview(action), "Review operator action")) return;
+        if (await ReviewControlAsync(action) is not { } leaveFleet) return;
         await RequireHelloAsync(AdminFlow.ControlHelloPrompt(action));
 
         var result = await SendControlAsync(action, reason);
-        ShowAdminResult(AdminFlow.ControlResultText(result));
+        ShowAdminResult(AdminFlow.ControlResultText(result) + await FleetAfterRetireAsync(leaveFleet, result, action.Row.Name));
         if (result.Secret is not null)
             ShowOneTimeSecret($"New credential for {result.TargetLabel}", "Shown once and not saved on this PC. The previous secret no longer works.", result.Secret);
         await LoadAdminListsAsync();
         await RefreshAsync();
+    }
+
+    /// <summary>
+    /// The review before an action: null when the operator stops, otherwise whether to take the
+    /// agent out of the fleet too. Only retiring a host the fleet lists offers that, and as the default.
+    /// </summary>
+    private async Task<bool?> ReviewControlAsync(AdminRowAction action)
+    {
+        if (AdminFlow.IsRetire(action) && await FleetListsHostAsync(action.Row))
+            return _platform.Choose(this, AdminFlow.RetireHostReview(action), AdminFlow.RetireHostCaption);
+        return _platform.Confirm(this, AdminFlow.ControlReview(action), "Review operator action") ? false : null;
+    }
+
+    /// <summary>Whether the bus's current fleet lists this agent as a host. A fleet the app cannot read, or an older bus, lists nothing.</summary>
+    private async Task<bool> FleetListsHostAsync(AdminRow row)
+    {
+        try
+        {
+            var stored = await _api.GetSiteDocumentAsync(FleetPublishLogic.DocumentName, CancellationToken.None);
+            return stored is not null && AdminFlow.ListsHost(FleetCompose.Agents(Encoding.UTF8.GetString(stored.Body)), row);
+        }
+        catch (Exception error) when (error is FleetRefusedException || (error is BusApiException bus && AdminFlow.IsLegacyBus(bus)))
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// The fleet half of retiring a host, once the retire has been applied; empty otherwise. The
+    /// retire has already happened, so whatever stops the fleet change (a refusal, the operator,
+    /// the key) is said plainly and never undoes it.
+    /// </summary>
+    private async Task<string> FleetAfterRetireAsync(bool leaveFleet, ControlResult result, string agentName)
+    {
+        if (!leaveFleet || !result.Applied) return string.Empty;
+        ShowAdminResult(AdminFlow.ControlResultText(result));
+        try
+        {
+            return "\n\n" + (await RemoveRetiredHostAsync(agentName) ?? AdminFlow.RetiredStillListed(agentName, AdminFlow.FleetNotSigned));
+        }
+        catch (Exception error) when (error is InvalidOperationException or HttpRequestException or IOException)
+        {
+            return "\n\n" + AdminFlow.RetiredStillListed(agentName, error.Message);
+        }
     }
 
     private async Task RequireHelloAsync(string prompt)

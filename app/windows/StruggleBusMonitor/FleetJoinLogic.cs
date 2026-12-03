@@ -3,10 +3,16 @@ using System.Net.Sockets;
 
 namespace StruggleBusMonitor;
 
-/// <summary>A host that joined with a host code, with what the bus recorded and what the host says of itself.</summary>
-internal sealed record HostJoin(string AgentId, string AgentName, ManagedServicePrincipal Principal, HostStatus? Status)
+/// <summary>
+/// A host that joined with a host code, with what the bus recorded and what the host says of itself.
+/// <paramref name="AgentHost"/> is the PC name the host gave the bus when it registered.
+/// </summary>
+internal sealed record HostJoin(string AgentId, string AgentName, ManagedServicePrincipal Principal, HostStatus? Status, string AgentHost = "")
 {
     public string Code => HostsLogic.ConfirmationCode(AgentId, Principal.HostRedeemRequestId!);
+
+    /// <summary>The PC the host reports it runs on: from its status, else from its registration. Empty when it reported neither.</summary>
+    public string Machine => (Status?.Host is { Length: > 0 } reported ? reported : AgentHost).Trim();
 }
 
 /// <summary>
@@ -122,13 +128,12 @@ internal static class FleetJoinLogic
     public static string OtherAgentsWarning(HostJoin join) =>
         $"Only the host agent was retired. Check Admin, Agents for any other agent named {join.Principal.AgentNamePrefix}-... that this principal registered, and retire it.";
 
-    /// <summary>Exactly what the operator is about to save and sign: the serials and the lines added.</summary>
-    public static string SignText(HostJoin join, long currentSerial, SiteSigner currentSigner) => string.Join("\n",
+    /// <summary>Exactly what the operator is about to save and sign: the serials, the lines added, and any lines removed.</summary>
+    public static string SignText(HostJoin join, long currentSerial, SiteSigner currentSigner, IReadOnlyList<string>? removedTables = null) => string.Join("\n",
     [
         $"The fleet the bus holds is serial {currentSerial}. Its signature verifies, signed by {currentSigner.Principal} ({currentSigner.Fingerprint}).",
         "",
-        $"The next fleet will be serial {currentSerial + 1}. It is that document with one change besides the serial, these lines added at the end:",
-        FleetCompose.HostBlock(join.AgentName, join.AgentId).TrimEnd('\n'),
+        .. Changes(join, currentSerial, removedTables ?? []),
         "",
         "Every other byte is kept.",
         "",
@@ -137,10 +142,57 @@ internal static class FleetJoinLogic
         "Save the new fleet document?"
     ]);
 
+    private static IEnumerable<string> Changes(HostJoin join, long currentSerial, IReadOnlyList<string> removedTables)
+    {
+        var added = FleetCompose.HostBlock(join.AgentName, join.AgentId).TrimEnd('\n');
+        if (removedTables.Count == 0)
+        {
+            return [$"The next fleet will be serial {currentSerial + 1}. It is that document with one change besides the serial, these lines added at the end:", added];
+        }
+
+        return
+        [
+            $"The next fleet will be serial {currentSerial + 1}. It is that document with these changes besides the serial.",
+            "",
+            "Added at the end, the new host:",
+            added.TrimStart('\n'),
+            "",
+            $"Removed, the retired host{(removedTables.Count == 1 ? "" : "s")} on the same PC:",
+            .. removedTables.SelectMany(table => new[] { "", table }),
+            "",
+            RetiredMatchNote
+        ];
+    }
+
+    /// <summary>
+    /// The fleet's hosts on the PC the new host joins from whose identity the bus says is retired:
+    /// the ones the join takes out of the fleet in the same change. The PC is matched by the name
+    /// each host reported, ignoring case; a host that reported none matches nothing.
+    /// </summary>
+    public static IReadOnlyList<string> RetiredOnSameMachine(HostJoin join, IEnumerable<FleetAgent> fleet, IEnumerable<ManagedAgent> agents)
+    {
+        var machine = join.Machine;
+        if (machine.Length == 0) return [];
+        var sameMachine = agents.Where(agent => agent.Id != join.AgentId && string.Equals(agent.Host.Trim(), machine, StringComparison.OrdinalIgnoreCase));
+        return FleetAccessLogic.RetiredHosts(fleet, sameMachine);
+    }
+
+    /// <summary>Why a removal is matched: the PC name each host reported, which is a label and not proof.</summary>
+    public const string RetiredMatchNote = "They are matched on the PC name each host reported when it enrolled. That name is a label, not proof, so check it is the PC you rebuilt. Taking a host out of the fleet does not free its identity: it stays retired on the bus and its name stays reserved.";
+
+    private static string Adding(HostJoin join, IReadOnlyList<string> removed) =>
+        removed.Count == 0 ? $"adding {join.AgentName}" : $"adding {join.AgentName} and removing {string.Join(", ", removed)}";
+
+    /// <summary>The change in words: the host added, and any retired host removed with it.</summary>
+    public static string Change(HostJoin join, IReadOnlyList<string> removed) =>
+        removed.Count == 0
+            ? FleetSignLogic.AddsHost(join.AgentName)
+            : $"{FleetSignLogic.AddsHost(join.AgentName)} and removes retired worker host{(removed.Count == 1 ? "" : "s")} {string.Join(", ", removed)} from the same PC";
+
     /// <summary>What to do next, once the file is saved.</summary>
-    public static string SavedText(string path, long serial, HostJoin join) => string.Join("\n",
+    public static string SavedText(string path, long serial, HostJoin join, IReadOnlyList<string>? removed = null) => string.Join("\n",
     [
-        $"Saved fleet serial {serial}, adding {join.AgentName}, as {path}",
+        $"Saved fleet serial {serial}, {Adding(join, removed ?? [])}, as {path}",
         $"Saved the signer lines this PC holds as {SignersPath(path)}",
         "",
         "1. Sign it with the site's hardware key (touch and PIN). From a checkout of the project:",

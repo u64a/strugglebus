@@ -201,13 +201,13 @@ public sealed class FleetAccessWindowTests(StaWindowAdminFixture sta)
     });
 
     /// <summary>Admin, Worker hosts, with a fleet on the bus and, unless told otherwise, a key the app can ask to sign.</summary>
-    private static StaWindowAdminScene Open(string? fleet, long serial, bool canSign = true, bool withGrant = true)
+    private static StaWindowAdminScene Open(string? fleet, long serial, bool canSign = true, bool withGrant = true, string? managed = null)
     {
         var scene = new StaWindowAdminScene().WithSettings(settings => settings.SignerKeyFiles[Convert.ToBase64String(Key)] = KeyFile).Enroll(withGrant);
         try
         {
             var bus = scene.Bus;
-            bus.On("GET /api/mobile/admin/agents", _ => StaWindowAdminBus.Ok(Managed));
+            bus.On("GET /api/mobile/admin/agents", _ => StaWindowAdminBus.Ok(managed ?? Managed));
             bus.On("GET /api/mobile/admin/devices", _ => StaWindowAdminBus.Ok("[]"));
             bus.On("GET /api/mobile/admin/service-principals", _ => StaWindowAdminBus.Ok("[]"));
             bus.On(FleetRoute, _ => fleet is null ? StaWindowAdminBus.Fail(404, "Not found.") : StaWindowAdminBus.Ok(Stored(Vector(fleet), serial)));
@@ -388,6 +388,141 @@ public sealed class FleetAccessWindowTests(StaWindowAdminFixture sta)
         hosts.Window.FleetEntryRemove_Click(new Button { Tag = host }, new RoutedEventArgs());
         Wait(hosts);
         Assert.Equal(Convert.ToBase64String(Vector("remove-host-after.toml")), Published(hosts).GetProperty("body").GetString());
+    });
+
+    private const string Office2Retired =
+        """
+        [{"id":"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb","name":"host-office2-host","description":"","host":"OFFICE2","state":"retired","credential_epoch":3,"last_seen_at":null,"actions":[]},
+         {"id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","name":"host-office1-host","description":"","host":"OFFICE1","state":"enabled","credential_epoch":1,"last_seen_at":null,"actions":[]}]
+        """;
+
+    [Fact]
+    public void ARetiredHostIsMarkedAndItsButtonTakesItOutInOneSignedChange() => sta.Run(() =>
+    {
+        using var scene = Open("two-each.toml", 7, managed: Office2Retired);
+        var window = scene.Window;
+
+        Assert.Equal(FleetAccessLogic.RetiredMark, RowOf(scene, "host-office2-host").RetiredLabel);
+        Assert.Equal("", RowOf(scene, "host-office1-host").RetiredLabel);
+        Assert.EndsWith(FleetAccessLogic.RetiredSummary(1), window.FleetAccessSummary.Text);
+
+        window.FleetEntryRemove_Click(new Button { Tag = RowOf(scene, "host-office2-host") }, new RoutedEventArgs());
+        Wait(scene);
+
+        Assert.Equal([FleetAccessLogic.RemoveCaption, "Sign the fleet"], scene.Platform.Confirmations.Select(asked => asked.Item2));
+        Assert.Contains(
+            "these lines removed:\n[[host]]\nagent_name = \"host-office2-host\"\nagent_id   = \"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb\"\n\nEvery other byte is kept.",
+            scene.Platform.Confirmations[0].Item1);
+        Assert.Contains("Change:   removes retired worker host host-office2-host", scene.Platform.Confirmations[1].Item1);
+        Assert.Equal(Convert.ToBase64String(Vector("remove-host-after.toml")), Published(scene).GetProperty("body").GetString());
+    });
+
+    [Fact]
+    public void StoppingBeforeARetiredHostsRemovalIsSignedChangesNothing() => sta.Run(() =>
+    {
+        using var scene = Open("two-each.toml", 7, managed: Office2Retired);
+        scene.Platform.ConfirmAnswer = false;
+        scene.Window.FleetEntryRemove_Click(new Button { Tag = RowOf(scene, "host-office2-host") }, new RoutedEventArgs());
+        Wait(scene);
+
+        Assert.Equal(FleetAccessLogic.RetiredStays("host-office2-host"), scene.Window.FleetResult.Text);
+        Assert.Empty(scene.Bus.RequestsTo(PublishRoute));
+    });
+
+    // ---- Retiring a host on Admin, Agents ----------------------------------------------------
+
+    private const string Office2Id = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    private const string RetireRoute = "POST /api/mobile/admin/agents/" + Office2Id + "/control";
+
+    private static AdminRowAction Retire(string name, string id) =>
+        new(new AdminRow { Kind = AdminRowKind.Agent, Id = id, Name = name, State = "enabled", Version = 3 }, "retire", "Retire this agent permanently.");
+
+    /// <summary>Presses Retire on Admin, Agents for <paramref name="action"/>, with an audit reason, and waits for all of it.</summary>
+    private static void PressRetire(StaWindowAdminScene scene, AdminRowAction action)
+    {
+        scene.Bus.On($"POST /api/mobile/admin/agents/{action.Row.Id}/control", _ =>
+            StaWindowAdminBus.Ok(JsonSerializer.Serialize(new { applied = true, detail = "Retired.", target_label = action.Row.Name, state = "retired" })));
+        scene.Window.ActionReason.Text = "machine re-enrolled";
+        var button = new Button { Tag = action };
+        scene.Window.AdminRowAction_Click(button, new RoutedEventArgs());
+        StaWindowAdminScene.WaitFor(button);
+    }
+
+    [Fact]
+    public void RetiringAHostInTheFleetTakesItOutInOneSignedChangeByDefault() => sta.Run(() =>
+    {
+        using var scene = Open("two-each.toml", 7);
+
+        PressRetire(scene, Retire("host-office2-host", Office2Id));
+
+        var (message, caption) = Assert.Single(scene.Platform.Choices);
+        Assert.Equal(AdminFlow.RetireHostCaption, caption);
+        Assert.Contains("\n\n" + AdminFlow.HostInFleet + "\n\n", message);
+        Assert.Equal("retire", JsonDocument.Parse(Assert.Single(scene.Bus.RequestsTo(RetireRoute)).Body).RootElement.GetProperty("action").GetString());
+        Assert.Equal([FleetAccessLogic.RemoveCaption, "Sign the fleet"], scene.Platform.Confirmations.Select(asked => asked.Item2));
+        Assert.Contains("these lines removed:\n[[host]]\nagent_name = \"host-office2-host\"", scene.Platform.Confirmations[0].Item1);
+        Assert.Equal(Convert.ToBase64String(Vector("remove-host-after.toml")), Published(scene).GetProperty("body").GetString());
+        Assert.StartsWith("host-office2-host: Retired.\n\n", scene.Window.AdminResult.Text);
+        Assert.Contains("removes retired worker host host-office2-host", scene.Window.AdminResult.Text);
+    });
+
+    [Fact]
+    public void WhenSigningIsCancelledAfterTheRetireTheRetireStandsAndSaysSo() => sta.Run(() =>
+    {
+        using var scene = Open("two-each.toml", 7);
+        scene.Platform.ConfirmAnswers.Enqueue(true);
+        scene.Platform.ConfirmAnswers.Enqueue(false);
+
+        PressRetire(scene, Retire("host-office2-host", Office2Id));
+
+        Assert.Single(scene.Bus.RequestsTo(RetireRoute));
+        Assert.Empty(scene.Bus.RequestsTo(PublishRoute));
+        Assert.Equal("host-office2-host: Retired.\n\n" + AdminFlow.RetiredStillListed("host-office2-host", AdminFlow.FleetNotSigned), scene.Window.AdminResult.Text);
+        Assert.Contains("can take it out later", scene.Window.AdminResult.Text);
+    });
+
+    [Fact]
+    public void WhenPublishingFailsAfterTheRetireTheRetireStandsAndTheBusWordsAreShown() => sta.Run(() =>
+    {
+        using var scene = Open("two-each.toml", 7);
+        scene.Bus.On(PublishRoute, _ => StaWindowAdminBus.Fail(500, "Store unavailable."));
+
+        PressRetire(scene, Retire("host-office2-host", Office2Id));
+
+        Assert.Single(scene.Bus.RequestsTo(RetireRoute));
+        Assert.StartsWith("host-office2-host: Retired.\n\nhost-office2-host is retired, but the fleet was not changed: ", scene.Window.AdminResult.Text);
+        Assert.Contains("Store unavailable.", scene.Window.AdminResult.Text);
+    });
+
+    [Fact]
+    public void RetireOnlyLeavesTheFleetAloneAndCancelDoesNothing() => sta.Run(() =>
+    {
+        using var scene = Open("two-each.toml", 7);
+        scene.Platform.ChoiceAnswer = false;
+        PressRetire(scene, Retire("host-office2-host", Office2Id));
+
+        Assert.Single(scene.Bus.RequestsTo(RetireRoute));
+        Assert.Empty(scene.Platform.Confirmations);
+        Assert.Empty(scene.Bus.RequestsTo(PublishRoute));
+        Assert.Equal("host-office2-host: Retired.", scene.Window.AdminResult.Text);
+
+        scene.Platform.ChoiceAnswer = null;
+        PressRetire(scene, Retire("host-office2-host", Office2Id));
+        Assert.Single(scene.Bus.RequestsTo(RetireRoute));
+        Assert.Equal(2, scene.Platform.Choices.Count);
+    });
+
+    [Fact]
+    public void RetiringAHostTheFleetDoesNotListIsTheUsualReview() => sta.Run(() =>
+    {
+        using var scene = Open("before.toml", 5);
+        PressRetire(scene, Retire("host-office2-host", Office2Id));
+
+        Assert.Empty(scene.Platform.Choices);
+        Assert.Equal("Review operator action", Assert.Single(scene.Platform.Confirmations).Item2);
+        Assert.DoesNotContain(AdminFlow.HostInFleet, scene.Platform.Confirmations[0].Item1);
+        Assert.Single(scene.Bus.RequestsTo(RetireRoute));
+        Assert.Empty(scene.Bus.RequestsTo(PublishRoute));
     });
 
     [Fact]
