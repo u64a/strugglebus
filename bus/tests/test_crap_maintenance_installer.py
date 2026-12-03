@@ -719,6 +719,72 @@ def test_updater_is_not_touched_without_a_current_release_to_fall_back_to(
     assert sorted(path.name for path in config.updater_current_link.parent.iterdir()) == ["releases"]
 
 
+@pytest.fixture
+def recording(config, tmp_path, monkeypatch, children, updater):
+    """An installer whose supervisor state sits in the test's directory."""
+    stated = replace(config, state_path=tmp_path / "state" / "supervisor.json")
+    stated.state_path.parent.mkdir()
+    monkeypatch.setattr(runtime, "active_application_version", lambda checked: "0.2.81")
+    value = HostReleaseInstaller(stated)
+    return SimpleNamespace(installer=value, record=runtime.rollback_record_path(stated), config=stated)
+
+
+@posix_only
+def test_activation_records_what_it_installed_and_what_it_replaced(recording, children):
+    recording.installer._activate_updater(VERSION, application_previous="0.2.79", updater_previous="0.2.49")
+
+    assert json.loads(recording.record.read_text()) == {
+        "version": 1, "application": "0.2.81", "application_previous": "0.2.79",
+        "updater": VERSION, "updater_previous": "0.2.49",
+    }
+    assert stat.S_IMODE(recording.record.stat().st_mode) == 0o600
+    assert runtime.rollback_reads_timezone(recording.config, "0.2.81", VERSION) is False
+    assert runtime.rollback_reads_timezone(recording.config, "0.2.80", VERSION) is False
+
+
+@posix_only
+def test_activation_without_a_readable_application_leaves_no_record(recording, monkeypatch, children):
+    recording.record.write_text("stale")
+
+    def unreadable(checked):
+        raise MaintenanceError("installation_failed")
+
+    monkeypatch.setattr(runtime, "active_application_version", unreadable)
+    recording.installer._activate_updater(VERSION, application_previous="0.2.79", updater_previous="0.2.79")
+
+    assert not recording.record.exists()
+    assert len(children.calls) == 3
+
+
+@posix_only
+def test_a_failed_activation_forgets_the_record(recording, children):
+    children.outputs = [MaintenanceError("installation_failed")]
+    with pytest.raises(MaintenanceError, match="installation_failed"):
+        recording.installer._activate_updater(
+            VERSION, application_previous="0.2.79", updater_previous="0.2.79",
+        )
+    assert not recording.record.exists()
+
+
+def test_a_record_that_cannot_be_written_is_an_installation_failure(config, tmp_path):
+    missing = replace(config, state_path=tmp_path / "no-such-directory" / "supervisor.json")
+    with pytest.raises(MaintenanceError, match="installation_failed"):
+        runtime.write_rollback_record(
+            missing, application="0.2.80", application_previous="0.2.79",
+            updater="0.2.80", updater_previous="0.2.79",
+        )
+    runtime.forget_rollback_record(missing)
+    assert not (tmp_path / "no-such-directory").exists()
+
+
+@pytest.mark.parametrize(
+    ("value", "reads"),
+    [("0.2.79", True), ("0.3.0", True), ("0.2.78", False), ("not a version", False), (79, False)],
+)
+def test_only_0_2_79_and_later_read_a_zone(value, reads):
+    assert runtime._reads_timezone(value) is reads
+
+
 # --- whole installation -----------------------------------------------------
 
 

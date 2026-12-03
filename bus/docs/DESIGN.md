@@ -2759,12 +2759,54 @@ root-owned Unix socket after normal operator authentication; agent, admin bearer
 message and board paths have no maintenance authority.
 
 Automatic updates default to enabled at 01:00 `Australia/Brisbane`. The owner may
-change the hour/minute or pause/resume automatic attempts in the portal. The
-window is fixed at 30 minutes. Exactly one automatic attempt is admitted per
-local calendar window; failure waits until the next daily window unless the
-owner manually starts an update. Pausing automatic updates never disables manual
-updates. Every portal mutation requires the current operator password, CSRF,
-Origin, bounded-form and final active-session checks.
+change the hour/minute, the time zone or pause/resume automatic attempts in the
+portal. The window is fixed at 30 minutes. Exactly one automatic attempt is
+admitted per local calendar window; failure waits until the next daily window
+unless the owner manually starts an update. Pausing automatic updates never
+disables manual updates. Every portal mutation requires the current operator
+password, CSRF, Origin, bounded-form and final active-session checks.
+
+The window's time zone is an IANA key, never a path: it must be a name in the
+system zone database (`/usr/share/zoneinfo`, root-owned; the supervisor resets
+its search path to that one directory, so a `tzdata` package in the bus's own
+environment is never used), at most 64 characters, with no leading `/`, `..`,
+backslash or NUL. The page and the supervisor each check it, and it is resolved
+with `ZoneInfo(key)` only, never `TZ` or the machine's local zone. A bus keeps
+Brisbane until its operator changes it; nothing migrates a zone.
+
+Bus 0.2.79 taught every part to read a stored zone. The supervisor accepts a
+zone other than Brisbane only when it can show, from its own root-owned record,
+that both things a rollback could return to are 0.2.79 or later. It writes
+`rollback.json` (mode 0600) beside its state when it activates an updater: the
+application it installed and the one it replaced, the updater it activated and
+the one it replaced, each read from the root-owned `current` links before and
+after the switch. The record counts only while the links still name exactly the
+application and updater it records, and is removed when an installation starts
+or an activation fails. No version reported by the application or a request
+counts. So a bus installed by hand, or one that reached this release from an older
+one (whose supervisor writes no record), has none and refuses a change until it
+has been updated by a supervisor at this release or later. The capabilities probe reports
+`accepts_timezone: true` exactly when this check passes and the system zone
+database is present; every other V1 frame is unchanged. Going back to Brisbane
+is always accepted, because every release reads it.
+
+A change never starts an update by itself. When the change puts "now" inside
+the new zone's window, or the new zone's next window would fall on the same
+local day, in either zone, as the last automatic attempt, that window is marked
+used. Separately, no automatic attempt starts within 20 hours of the last
+automatic attempt's UTC instant. A window's wall time is resolved to a UTC
+instant before any comparison and lasts 30 minutes of elapsed time. A wall time
+in the spring-forward gap opens at the first valid instant after it (02:30 on
+4 October 2026 in `Australia/Sydney` opens at 03:00 AEDT, 16:00 UTC, and runs
+until 16:30 UTC); a wall time in the autumn fold opens at its first occurrence
+only (02:30 on 5 April 2026 opens at 15:30 UTC, AEDT, until 16:00 UTC; the
+repeated 02:30 AEST is not a second window).
+
+The supervisor writes one journal line for each change and refusal:
+`maintenance-timezone-changed old=<key> new=<key> operator=<name> source=<ip>`,
+and `maintenance-timezone-refused reason=<code>` with `bad-key`,
+`rollback-unreadable`, `password` or `csrf`. The page reports its own password
+and CSRF refusals to the supervisor so that it writes their line.
 
 Before any outage, the supervisor attempts one idempotent fixed-format message to
 `#announce` five minutes in advance; a failed notice is logged and does not block

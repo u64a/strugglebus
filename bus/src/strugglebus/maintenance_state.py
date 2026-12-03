@@ -166,12 +166,24 @@ class MaintenanceState:
             self.journal.attempt,
         )
 
-    def configure(self, *, enabled: bool, hour: int, minute: int) -> None:
-        # The zone is never changed here: release A reads a zone, release B writes one.
+    def configure(
+        self, *, enabled: bool, hour: int, minute: int,
+        timezone: str | None = None, now: datetime | None = None,
+    ) -> None:
         policy = replace(
             self.journal.policy, enabled=enabled, hour=hour, minute=minute,
         )
-        self._save(replace(self.journal, policy=policy))
+        last_window = self.journal.last_window
+        old = policy.timezone
+        if timezone is not None and timezone != old:
+            # A change of zone never starts an attempt by itself: a window it puts now
+            # inside, or on the same day as the last automatic attempt, counts as used.
+            policy = replace(policy, timezone=timezone)
+            attempt = self.journal.attempt
+            last = None if attempt is None or attempt.mode != "automatic" else attempt.started_at
+            used = policy.used_by_change(datetime.now(UTC) if now is None else now, last, old)
+            last_window = used or last_window
+        self._save(replace(self.journal, policy=policy, last_window=last_window))
 
     def accept(
         self, operation_id: str, mode: str, actor_id: str, *, now: int,

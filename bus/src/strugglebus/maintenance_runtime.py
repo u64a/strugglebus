@@ -367,6 +367,129 @@ def active_application_version(config: RuntimeConfig) -> str:
         raise MaintenanceError("installation_failed") from None
 
 
+def _is_direct_updater(target: Path, resolved: Path, release_root: Path, config: RuntimeConfig) -> bool:
+    return (
+        target.is_absolute()
+        and target.parent == release_root
+        and release_root == config.updater_release_root
+        and resolved == target
+    )
+
+
+def active_updater_version(config: RuntimeConfig) -> str:
+    """The updater release root's own link names, read like the application's."""
+    try:
+        before = config.updater_current_link.lstat()
+        target = Path(os.readlink(config.updater_current_link))
+        release_root = config.updater_release_root.resolve(strict=True)
+        resolved = target.resolve(strict=True)
+        after = config.updater_current_link.lstat()
+        protected = [*reversed(release_root.parents), release_root, resolved]
+        metadata = [path.lstat() for path in protected]
+    except (OSError, RuntimeError, ValueError):
+        raise MaintenanceError("installation_failed") from None
+    if (
+        not _is_stable_root_link(before, after)
+        or not _is_direct_updater(target, resolved, release_root, config)
+        or not _are_protected_directories(metadata)
+    ):
+        raise MaintenanceError("installation_failed")
+    try:
+        return require_version(resolved.name)
+    except UpdateError:
+        raise MaintenanceError("installation_failed") from None
+
+
+# The first release whose every part reads a stored time zone.
+READS_TIMEZONE_FROM = (0, 2, 79)
+_ROLLBACK_KEYS = frozenset({
+    "version", "application", "application_previous", "updater", "updater_previous",
+})
+_ROLLBACK_BYTES = 4096
+
+
+def rollback_record_path(config: RuntimeConfig) -> Path:
+    """The supervisor's own record of what it installed, and what it replaced."""
+    return config.state_path.with_name("rollback.json")
+
+
+def forget_rollback_record(config: RuntimeConfig) -> None:
+    # Best effort: a record left behind no longer matches the links, so it is refused anyway.
+    try:
+        rollback_record_path(config).unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def write_rollback_record(
+    config: RuntimeConfig, *, application: str, application_previous: str,
+    updater: str, updater_previous: str,
+) -> None:
+    path = rollback_record_path(config)
+    raw = json.dumps(
+        {
+            "version": 1,
+            "application": require_version(application),
+            "application_previous": require_version(application_previous),
+            "updater": require_version(updater),
+            "updater_previous": require_version(updater_previous),
+        },
+        sort_keys=True, separators=(",", ":"),
+    ).encode("ascii")
+    temporary = path.with_name(f".{path.name}.{uuid4().hex}")
+    try:
+        descriptor = os.open(
+            temporary,
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0),
+            0o600,
+        )
+        with os.fdopen(descriptor, "wb") as stream:
+            stream.write(raw)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, path)
+    except OSError:
+        raise MaintenanceError("installation_failed") from None
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def _rollback_record(config: RuntimeConfig) -> dict[str, Any] | None:
+    """The supervisor's own record, only when it is root's private, well-formed file."""
+    posix = os.name == "posix"
+    try:
+        raw = _read_regular(
+            rollback_record_path(config), _ROLLBACK_BYTES,
+            uid=os.geteuid() if posix else None, mode=0o600 if posix else None,
+        )
+        record = json.loads(raw.decode("ascii"))
+    except (MaintenanceError, OSError, UnicodeError, ValueError, RecursionError):
+        return None
+    if not isinstance(record, dict) or set(record) != _ROLLBACK_KEYS or record["version"] != 1:
+        return None
+    return record
+
+
+def _reads_timezone(version: object) -> bool:
+    try:
+        return isinstance(version, str) and _version_key(version) >= READS_TIMEZONE_FROM
+    except (UpdateError, TypeError, ValueError):
+        return False
+
+
+def rollback_reads_timezone(config: RuntimeConfig, application: str, updater: str) -> bool:
+    """Whether both releases a rollback could return to read a stored zone.
+
+    Taken only from the supervisor's own record, written when it installed the running
+    application and activated the running updater, and only while that record still
+    names exactly what the root-owned links do now. Anything else is "cannot show".
+    """
+    record = _rollback_record(config)
+    if record is None or record["application"] != application or record["updater"] != updater:
+        return False
+    return all(_reads_timezone(record[key]) for key in sorted(_ROLLBACK_KEYS - {"version"}))
+
+
 def _sha256(path: Path) -> str:
     digest = hashlib.sha256()
     descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
@@ -745,6 +868,7 @@ class HostReleaseInstaller(ReleaseInstaller):
                 },
             ]
             helper = helper_root / "strugglebus-maintenance"
+            application_previous, updater_previous = self._running_versions()
             _run(
                 [str(self.config.python), "-I", str(helper), "stage"],
                 input_bytes=json.dumps(
@@ -754,6 +878,8 @@ class HostReleaseInstaller(ReleaseInstaller):
                 ).encode("ascii"),
                 timeout=120,
             )
+            # From here the running releases may change, so the old record no longer holds.
+            forget_rollback_record(self.config)
             _run(
                 [str(self.config.python), "-I", str(helper), "run"],
                 input_bytes=json.dumps(
@@ -763,7 +889,11 @@ class HostReleaseInstaller(ReleaseInstaller):
                 ).encode("ascii"),
                 timeout=min(900, self.config.release_lock_lease_seconds - 60),
             )
-            self._activate_updater(release.version)
+            self._activate_updater(
+                release.version,
+                application_previous=application_previous,
+                updater_previous=updater_previous,
+            )
         finally:
             self._release_lock(
                 helper_root,
@@ -1066,7 +1196,17 @@ class HostReleaseInstaller(ReleaseInstaller):
         }
         return request, unit.decode("ascii")
 
-    def _activate_updater(self, version: str) -> None:
+    def _running_versions(self) -> tuple[str | None, str | None]:
+        """The application and updater a rollback would return to; unknown when unreadable."""
+        try:
+            return active_application_version(self.config), active_updater_version(self.config)
+        except MaintenanceError:
+            return None, None
+
+    def _activate_updater(
+        self, version: str, *,
+        application_previous: str | None = None, updater_previous: str | None = None,
+    ) -> None:
         target = self.config.updater_release_root / version
         previous = self.config.updater_current_link.resolve(strict=True)
         temporary = self.config.updater_current_link.with_name(
@@ -1075,6 +1215,19 @@ class HostReleaseInstaller(ReleaseInstaller):
         temporary.symlink_to(target, target_is_directory=True)
         os.replace(temporary, self.config.updater_current_link)
         try:
+            if application_previous is not None and updater_previous is not None:
+                # Written before the restarts, which end this supervisor too. Without it
+                # a change of zone is refused, which is the safe side, so it never fails this.
+                try:
+                    write_rollback_record(
+                        self.config,
+                        application=active_application_version(self.config),
+                        application_previous=application_previous,
+                        updater=version,
+                        updater_previous=updater_previous,
+                    )
+                except (MaintenanceError, UpdateError):
+                    forget_rollback_record(self.config)
             for unit in (
                 "strugglebus-updater.service",
                 "strugglebus-maintenance.service",
@@ -1091,6 +1244,7 @@ class HostReleaseInstaller(ReleaseInstaller):
                 "strugglebus-updater.service",
             ], timeout=10)
         except MaintenanceError:
+            forget_rollback_record(self.config)
             rollback = self.config.updater_current_link.with_name(
                 f".{self.config.updater_current_link.name}.{uuid4().hex}",
             )

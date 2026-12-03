@@ -2026,11 +2026,25 @@ It does not itself restart or upgrade Strugglebus.
 
 Adopt `STRUGGLEBUS_MAINTENANCE_SOCKET_PATH` in the application unit only through
 the ordinary reviewed release-maintenance path. Once present,
-`/operator/updates` shows automatic policy, next Brisbane window and last
-attempt. Pause/resume, schedule changes and **Update now** each require a fresh
-operator password. Automatic updates default to daily 01:00 Brisbane, use a
-fixed 30-minute window, post to `#announce` five minutes before outage, and make
-no second attempt in the same window.
+`/operator/updates` shows automatic policy, next window and last attempt.
+Pause/resume, schedule changes, time zone changes and **Update now** each
+require a fresh operator password. Automatic updates default to daily 01:00
+Brisbane, use a fixed 30-minute window, post to `#announce` five minutes before
+outage, and make no second attempt in the same window or within 20 hours of the
+last automatic one.
+
+The window's time zone stays `Australia/Brisbane` until the operator changes it
+under **Updates > Time zone**. The page shows the next window in the new zone
+and in UTC before asking for the password. The supervisor accepts a zone other
+than Brisbane only when `/usr/share/zoneinfo` is present and its own
+`/var/lib/strugglebus-maintenance/rollback.json` shows that the application and
+the updater a rollback would return to are both 0.2.79 or later. That record is
+written by the supervisor's own updates, and only by a supervisor at this
+release or later. So a bus deployed this way, or one that reached this release
+from an older one, refuses a change, with the reason on the page, until it has
+been updated once more by a supervisor at this release or later. Going back to Brisbane is always allowed. Changes and refusals are
+logged by `strugglebus-maintenance` as `maintenance-timezone-changed ...` and
+`maintenance-timezone-refused reason=...`.
 
 After a failed post-migration activation, do not rerun ordinary deployment,
 restore the predecessor automatically or delete

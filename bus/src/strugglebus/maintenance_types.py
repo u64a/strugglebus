@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta, timezone, tzinfo
 from functools import cache
+import os
+import re
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError, available_timezones
 
 from strugglebus.update_types import (
@@ -39,14 +41,24 @@ MAINTENANCE_ERROR_CODES = frozenset(
         "state_corrupt",
         "unknown_outcome",
         "internal_error",
+        # Only ever the answer to a change of time zone; no older request can meet it.
+        "rollback_unreadable",
     }
 )
 MAINTENANCE_PHASES = frozenset({"accepted", "running", "succeeded", "failed"})
 MAINTENANCE_MODES = frozenset({"automatic", "manual"})
-MAINTENANCE_ACTIONS = frozenset({"status", "configure", "install", "capabilities"})
+MAINTENANCE_ACTIONS = frozenset({"status", "configure", "install", "capabilities", "refused"})
 REQUEST_KEYS = frozenset({"version", "action", "operation_id", "actor_id", "enabled", "hour", "minute"})
 CAPABILITIES_KEYS = frozenset({"version", "ok", "error", "reads_timezone", "accepts_timezone"})
 DEFAULT_TIMEZONE = "Australia/Brisbane"
+# Zone keys and data come only from the machine's own root-owned zone database, never
+# from a tzdata package in the bus's Python environment.
+SYSTEM_TZPATH = "/usr/share/zoneinfo"
+# Why the page turned a change of zone away before it reached the supervisor.
+PAGE_REFUSALS = frozenset({"password", "csrf"})
+# No automatic attempt starts within this long of the last attempt's start, in any zone.
+ONCE_ONLY_SECONDS = 20 * 3600
+_LOG_TOKEN = re.compile(r"[A-Za-z0-9:._@%\[\]-]{1,256}")
 # The default needs nothing from the machine. Queensland has had no daylight saving
 # since 1992, so the real zone and this fixed UTC+10 give the same instant for every
 # date the bus will meet. It stands in only when the machine has no zone data.
@@ -56,10 +68,11 @@ DEFAULT_NOTICE_SECONDS = 300
 
 
 class MaintenanceError(Exception):
-    """Sanitized supervisor failure."""
+    """Sanitized supervisor failure; ``refused`` names a refused change of zone for its audit line."""
 
-    def __init__(self, code: str):
+    def __init__(self, code: str, *, refused: str | None = None):
         self.code = code if code in MAINTENANCE_ERROR_CODES else "internal_error"
+        self.refused = refused
         super().__init__(self.code)
 
 
@@ -74,7 +87,17 @@ def _maintenance_error(value: JsonValue) -> str | None:
 
 @cache
 def _zone_names() -> frozenset[str]:
-    return frozenset(available_timezones())
+    # Only keys the system database has a file for, so ZoneInfo never falls back to a
+    # tzdata package; the supervisor also puts the system database alone on its TZPATH.
+    return frozenset(
+        key for key in available_timezones()
+        if os.path.isfile(os.path.join(SYSTEM_TZPATH, key))
+    )
+
+
+def zone_names() -> list[str]:
+    """Every zone key this machine accepts, sorted; the default is always one."""
+    return sorted(_zone_names() | {DEFAULT_TIMEZONE})
 
 
 def _zone_shaped(value: JsonValue) -> bool:
@@ -101,9 +124,20 @@ def require_timezone(value: JsonValue) -> str:
     return value
 
 
+def _requested_zone(value: JsonValue) -> str:
+    """A zone sent to the supervisor; a bad one is refused and audited as such."""
+    try:
+        return require_timezone(value)
+    except MaintenanceError:
+        raise MaintenanceError("invalid_request", refused="bad-key") from None
+
+
 def _zone(name: str) -> tzinfo:
     # Only the validated key; never TZ, the environment or the machine's own zone.
     key = require_timezone(name)
+    if key not in _zone_names():
+        # Only the default gets here, and it needs no zone data.
+        return _DEFAULT_FIXED
     try:
         return ZoneInfo(key)
     except ZoneInfoNotFoundError:
@@ -168,11 +202,69 @@ class MaintenancePolicy:
         end = start + timedelta(minutes=self.window_minutes)
         return start, end, day.isoformat()
 
-    def due(self, now: datetime, last_window: str | None) -> bool:
+    def due(
+        self, now: datetime, last_window: str | None, last_attempt_at: int | None = None,
+    ) -> bool:
+        """Whether an automatic attempt may start now.
+
+        Once a day is counted in UTC as well as by window: never within twenty hours of
+        the last attempt's start, whatever zone either window was in.
+        """
         if not self.enabled:
             return False
         start, end, identity = self.window(now)
-        return start <= now < end and last_window != identity
+        if not start <= now < end or last_window == identity:
+            return False
+        return last_attempt_at is None or now.timestamp() >= last_attempt_at + ONCE_ONLY_SECONDS
+
+    def used_by_change(
+        self, now: datetime, last_attempt_at: int | None = None,
+        previous: str = DEFAULT_TIMEZONE,
+    ) -> str | None:
+        """The window a change to this policy at ``now`` uses up, if any.
+
+        Today's window when now is inside it, and the next window when it falls on the
+        same day as the last automatic attempt, in the old zone or the new one. A window
+        the twenty-hour rule already closes needs no mark, so one mark is always enough.
+        """
+        attempt = None if last_attempt_at is None else datetime.fromtimestamp(last_attempt_at, UTC)
+        day = now.astimezone(_zone(self.timezone)).date()
+        used = None
+        for offset in range(3):
+            current = day + timedelta(days=offset)
+            start = self._start_on(current)
+            end = start + timedelta(minutes=self.window_minutes)
+            if end <= now:
+                continue
+            if start > now and not self._shares_day(start, attempt, previous):
+                break
+            if attempt is None or end > attempt + timedelta(seconds=ONCE_ONLY_SECONDS):
+                used = current.isoformat()
+        return used
+
+    def _shares_day(self, start: datetime, attempt: datetime | None, previous: str) -> bool:
+        if attempt is None:
+            return False
+        return any(
+            start.astimezone(_zone(key)).date() == attempt.astimezone(_zone(key)).date()
+            for key in {self.timezone, previous}
+        )
+
+    def next_attempt(
+        self, now: datetime, last_window: str | None, last_attempt_at: int | None,
+    ) -> int:
+        """When the first window an automatic attempt could start in opens; it may have opened."""
+        day = now.astimezone(_zone(self.timezone)).date()
+        floor = now
+        if last_attempt_at is not None:
+            floor = max(now, datetime.fromtimestamp(last_attempt_at + ONCE_ONLY_SECONDS, UTC))
+        for offset in range(3):
+            current = day + timedelta(days=offset)
+            start = self._start_on(current)
+            end = start + timedelta(minutes=self.window_minutes)
+            if current.isoformat() != last_window and max(start, floor) < end:
+                return int(start.timestamp())
+        return int(self._start_on(day + timedelta(days=3)).timestamp())
 
     def next_window(self, now: datetime) -> int:
         start, end, identity = self.window(now)
@@ -240,8 +332,12 @@ class MaintenanceRequest:
     enabled: bool | None = None
     hour: int | None = None
     minute: int | None = None
-    # Optional on configure, and only ever the zone already stored (release A never changes it).
+    # Optional on configure: the zone to keep, or to change to.
     timezone: str | None = None
+    # Where the operator's change came from, for the audit line; only with a zone.
+    source: str | None = None
+    # Only on "refused": why the page turned a change of zone away (PAGE_REFUSALS).
+    reason: str | None = None
 
     def __post_init__(self) -> None:
         if self.action not in MAINTENANCE_ACTIONS:
@@ -249,19 +345,29 @@ class MaintenanceRequest:
         if self.action in {"status", "capabilities"}:
             _require_absent(
                 self.operation_id, self.actor_id, self.enabled, self.hour, self.minute,
-                self.timezone,
+                self.timezone, self.source, self.reason,
             )
             return
         require_hex(self.operation_id, 32)
         require_safe_text(self.actor_id, 256)
-        if self.action == "install":
-            _require_absent(self.enabled, self.hour, self.minute, self.timezone)
+        if self.action in {"install", "refused"}:
+            _require_absent(self.enabled, self.hour, self.minute, self.timezone, self.source)
+            if (self.action == "refused") != (self.reason in PAGE_REFUSALS):
+                raise MaintenanceError("invalid_request")
             return
+        _require_absent(self.reason)
         require_bool(self.enabled)
         require_int(self.hour, 23)
         require_int(self.minute, 59)
         if self.timezone is not None:
-            require_timezone(self.timezone)
+            _requested_zone(self.timezone)
+        if self.source is not None and (self.timezone is None or not log_token(self.source)):
+            raise MaintenanceError("invalid_request")
+
+
+def log_token(value: object) -> bool:
+    """Whether a value can go into a fixed-format audit line as it is."""
+    return isinstance(value, str) and _LOG_TOKEN.fullmatch(value) is not None
 
 
 def _require_absent(*values: object) -> None:
@@ -361,15 +467,29 @@ def request_to_json(value: MaintenanceRequest) -> JsonObject:
         "hour": value.hour,
         "minute": value.minute,
     }
-    # The key is sent only when a zone is chosen, so a request without one keeps the old shape.
-    if value.timezone is not None:
-        request["timezone"] = value.timezone
+    # Each key is sent only when it has a value, so a request without them keeps the old shape.
+    for key in _OPTIONAL_REQUEST_KEYS:
+        if getattr(value, key) is not None:
+            request[key] = getattr(value, key)
     return request
 
 
+_OPTIONAL_REQUEST_KEYS = ("timezone", "source", "reason")
+
+
+def _optional_fields(obj: dict[str, JsonValue]) -> tuple[str | None, str | None, str | None]:
+    """The keys a request carries only when they have a value."""
+    timezone, source, reason = (obj.get(key) for key in _OPTIONAL_REQUEST_KEYS)
+    return (
+        None if "timezone" not in obj else _requested_zone(timezone),
+        None if "source" not in obj else require_safe_text(source, 256),
+        None if "reason" not in obj else require_safe_text(reason),
+    )
+
+
 def request_from_json(value: JsonValue) -> MaintenanceRequest:
-    zoned = isinstance(value, dict) and "timezone" in value
-    obj = require_object(value, set(REQUEST_KEYS | ({"timezone"} if zoned else set())))
+    present = {key for key in _OPTIONAL_REQUEST_KEYS if isinstance(value, dict) and key in value}
+    obj = require_object(value, set(REQUEST_KEYS | present))
     require_int(obj["version"], MAINTENANCE_PROTOCOL_VERSION, MAINTENANCE_PROTOCOL_VERSION)
     return MaintenanceRequest(
         require_safe_text(obj["action"]),
@@ -378,7 +498,7 @@ def request_from_json(value: JsonValue) -> MaintenanceRequest:
         None if obj["enabled"] is None else require_bool(obj["enabled"]),
         None if obj["hour"] is None else require_int(obj["hour"], 23),
         None if obj["minute"] is None else require_int(obj["minute"], 59),
-        require_timezone(obj["timezone"]) if zoned else None,
+        *_optional_fields(obj),
     )
 
 
@@ -393,13 +513,15 @@ class MaintenanceCapabilities:
     accepts_timezone: bool = False
 
 
-def capabilities_to_json() -> JsonObject:
+def capabilities_to_json(accepts: bool = False) -> JsonObject:
     """The supervisor's answer to the capability probe; no other response changes shape.
 
-    Release A reads a zone but never accepts a change of one. A machine with no zone
-    data could resolve only the default, so it says it reads none.
+    ``accepts`` is whether both releases a rollback could return to read a zone. A
+    machine with no system zone data could resolve only the default, so it says it
+    reads none and accepts none.
     """
-    return _FRAME | {"reads_timezone": has_zone_data(), "accepts_timezone": False}
+    reads = has_zone_data()
+    return _FRAME | {"reads_timezone": reads, "accepts_timezone": reads and accepts}
 
 
 def capabilities_from_json(value: JsonValue) -> MaintenanceCapabilities:
