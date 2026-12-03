@@ -242,7 +242,7 @@ internal static class HostsLogic
 
     /// <summary>What the operator compares before adding the host to the fleet; null unless it joined with a host code.</summary>
     private static HostJoin? JoinOf(BusAgent agent, HostStatus? status, ManagedServicePrincipal? principal) =>
-        principal is { HostRedeemRequestId.Length: > 0 } ? new HostJoin(agent.Id, agent.Name, principal, status) : null;
+        principal is { HostRedeemRequestId.Length: > 0 } ? new HostJoin(agent.Id, agent.Name, principal, status, agent.Host) : null;
 
     /// <summary>
     /// The PC's own name. A host that has not reported one is named from its bus name, without the

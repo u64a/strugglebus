@@ -102,6 +102,41 @@ public sealed class FleetJoinLogicTests
     }
 
     [Fact]
+    public void OnlyARetiredFleetHostOnTheSamePcIsTakenOutWithTheJoin()
+    {
+        var fleet = FleetCompose.Agents(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Contracts", "fleet", "compose", "two-each.toml")));
+        ManagedAgent Agent(string id, string name, string host, string state) => new(id, name, "", host, state, 1, null, []);
+        var office1 = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+        var joining = new HostJoin("cccccccc-cccc-4ccc-8ccc-cccccccccccc", "host-office3-host", Join().Principal, null, " office2 ");
+
+        Assert.Equal(["host-office1-host"], FleetJoinLogic.RetiredOnSameMachine(joining, fleet, [Agent(office1, "host-office1-host", "OFFICE2", "retired")]));
+        Assert.Empty(FleetJoinLogic.RetiredOnSameMachine(joining, fleet, [Agent(office1, "host-office1-host", "OFFICE1", "retired")]));
+        Assert.Empty(FleetJoinLogic.RetiredOnSameMachine(joining, fleet, [Agent(office1, "host-office1-host", "office2", "enabled")]));
+        Assert.Empty(FleetJoinLogic.RetiredOnSameMachine(joining with { AgentHost = "" }, fleet, [Agent(office1, "host-office1-host", "", "retired")]));
+
+        // The PC the host reports in its status wins over the name it registered with.
+        var status = new HostStatus("OFFICE1", "host-office3-host", "v", "needs-fleet", "", [], 0, 0, 0, 0, null, "", []);
+        Assert.Equal(["host-office1-host"], FleetJoinLogic.RetiredOnSameMachine(joining with { Status = status }, fleet, [Agent(office1, "host-office1-host", "office1", "retired")]));
+
+        Assert.Equal("adds worker host host-office3-host", FleetJoinLogic.Change(joining, []));
+        Assert.Contains("The next fleet will be serial 6. It is that document with one change besides the serial, these lines added at the end:",
+            FleetJoinLogic.SignText(joining, 5, FleetPublishLogic.Signers(SshSignatureMaker.SignerLine(SshSignatureMaker.Key()))[0], []));
+    }
+
+    [Fact]
+    public void ANextFleetCanTakeOutRetiredHostsAndKeepsEveryOtherByte()
+    {
+        var before = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Contracts", "fleet", "compose", "two-each.toml"));
+
+        var next = FleetCompose.Next(before, "host-office3-host", "cccccccc-cccc-4ccc-8ccc-cccccccccccc", 7, [7], ["host-office2-host"]);
+
+        Assert.Equal(
+            File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Contracts", "fleet", "compose", "remove-host-after.toml"))
+            + FleetCompose.HostBlock("host-office3-host", "cccccccc-cccc-4ccc-8ccc-cccccccccccc"),
+            next);
+    }
+
+    [Fact]
     public void AnActionIsUsedOnlyWhenTheBusOffersIt()
     {
         Assert.NotNull(FleetJoinLogic.Offered(Join(actions: ["block", "revoke"]).Principal.Actions, "revoke"));
@@ -144,12 +179,12 @@ public sealed class FleetJoinWindowTests(StaWindowAdminFixture sta)
         public StaWindowAdminScene Scene { get; }
         public string Saved => Path.Combine(_folder, "fleet.toml");
 
-        public Joining(bool withGrant = true, bool fleetOnBus = true, long busSerial = 5)
+        public Joining(bool withGrant = true, bool fleetOnBus = true, long busSerial = 5, string? managed = null)
         {
             Scene = new StaWindowAdminScene().Enroll(withGrant);
             var bus = Scene.Bus;
             bus.AgentsJson = Agents;
-            bus.On("GET /api/mobile/admin/agents", _ => StaWindowAdminBus.Ok(Managed));
+            bus.On("GET /api/mobile/admin/agents", _ => StaWindowAdminBus.Ok(managed ?? Managed));
             bus.On("GET /api/mobile/admin/devices", _ => StaWindowAdminBus.Ok("[]"));
             bus.On("GET /api/mobile/admin/service-principals", _ => StaWindowAdminBus.Ok(Principals));
             bus.On(FleetRoute, _ => fleetOnBus
@@ -210,6 +245,37 @@ public sealed class FleetJoinWindowTests(StaWindowAdminFixture sta)
         StaWindowAdminScene.ClickAndWait(scene.Window.FleetPublishButton);
         Assert.Contains(FleetJoinLogic.ComposedNote(FleetSignLogic.AddsHost("host-office2-host")), scene.Platform.Confirmations[^1].Item1);
         Assert.Single(scene.Bus.RequestsTo(PublishRoute));
+    });
+
+    private const string Office1Table = "[[host]]\nagent_name = \"host-office1-host\"\nagent_id   = \"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa\"";
+
+    /// <summary>The joining host, and the fleet's host-office1-host retired on the PC the new host joins from.</summary>
+    private static readonly string ManagedWithRetiredOnTheSamePc =
+        $$"""
+        [{"id":"{{AgentId}}","name":"host-office2-host","description":"","host":"office2","state":"enabled","credential_epoch":7,"last_seen_at":null,"actions":[{"action":"block","effect":"e"},{"action":"retire","effect":"e"}]},
+         {"id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","name":"host-office1-host","description":"","host":"OFFICE2","state":"retired","credential_epoch":2,"last_seen_at":null,"actions":[]}]
+        """;
+
+    [Fact]
+    public void AJoinFromAPcWithARetiredHostInTheFleetAlsoRemovesItInTheSameChange() => sta.Run(() =>
+    {
+        using var joining = new Joining(managed: ManagedWithRetiredOnTheSamePc);
+        var scene = joining.Scene;
+
+        joining.Press();
+
+        var expected = File.ReadAllText(Path.Combine(Vectors, "after.toml")).Replace("\n\n" + Office1Table, "");
+        Assert.Equal(expected, File.ReadAllText(joining.Saved));
+        var review = scene.Platform.Confirmations[1].Item1;
+        Assert.Contains("Added at the end, the new host:\n[[host]]\nagent_name = \"host-office2-host\"", review);
+        Assert.Contains("Removed, the retired host on the same PC:\n\n" + Office1Table + "\n", review);
+        Assert.StartsWith("Saved fleet serial 6, adding host-office2-host and removing host-office1-host, as ", scene.Window.FleetResult.Text);
+        Assert.Empty(scene.Bus.RequestsTo(PublishRoute));
+
+        File.WriteAllText(joining.Saved + ".sig", SshSignatureMaker.File(Key));
+        scene.Platform.FleetFilePath = joining.Saved;
+        StaWindowAdminScene.ClickAndWait(scene.Window.FleetPublishButton);
+        Assert.Contains("adds worker host host-office2-host and removes retired worker host host-office1-host from the same PC", scene.Platform.Confirmations[^1].Item1);
     });
 
     [Fact]
