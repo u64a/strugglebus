@@ -144,6 +144,33 @@ public sealed class ToolsEditLogicTests
     }
 
     [Fact]
+    public void ANameCloseToAWellKnownOneNeedsItsOwnTickBeforeSigning()
+    {
+        var rows = ToolsEditLogic.Add([], [Found(Wheel("reqeusts")), Found(ToolsDocumentTests.Pester() with { Name = "pester5" }), Found(Wheel("requests")), Found(ToolsDocumentTests.Pester())], null);
+
+        Assert.Equal(("requests", "Pester", (string?)null, (string?)null), (rows[0].NearMiss, rows[1].NearMiss, rows[2].NearMiss, rows[3].NearMiss));
+        Assert.Equal((true, true, false, false), (rows[0].LookAlike, rows[1].LookAlike, rows[2].LookAlike, rows[3].LookAlike));
+        Assert.Equal("Looks like \"requests\": check the spelling. Look-alike names are a common trick. Tick to say you mean \"reqeusts\".", rows[0].LookAlikeText);
+        Assert.Equal("Tick reqeusts to say you mean it: its name looks like requests.", ToolsEditLogic.SignProblem(rows, []));
+        rows[0].Ticked = true;
+        Assert.Equal("Tick pester5 to say you mean it: its name looks like Pester.", ToolsEditLogic.SignProblem(rows, []));
+        rows[1].Ticked = true;
+        Assert.Null(ToolsEditLogic.SignProblem(rows, []));
+        Assert.Null(ToolsEditLogic.Rows([Wheel("reqeusts")])[0].NearMiss);
+    }
+
+    [Fact]
+    public void ANewProjectIsShownAsAWarning()
+    {
+        var young = Found(Wheel("fresh")) with { History = new PackageHistory(new DateTimeOffset(2026, 11, 20, 0, 0, 0, TimeSpan.Zero), 2), NewProject = true };
+        var rows = ToolsEditLogic.Add([], [young, Found(Wheel("idna"))], null);
+
+        Assert.Equal((true, "New project: check this is the one you mean (first release 2026-11-20, 2 releases)."), (rows[0].NewProject, rows[0].NewProjectText));
+        Assert.Equal((false, string.Empty), (rows[1].NewProject, rows[1].NewProjectText));
+        Assert.Equal("age not checked (already on the list)", ToolsEditLogic.Rows([Wheel("idna")])[0].History);
+    }
+
+    [Fact]
     public void AListThatChangesNothingOrThatAHostWouldRefuseCannotBeSigned()
     {
         Assert.Equal("Nothing has changed from the list on the bus.", ToolsEditLogic.SignProblem([], []));

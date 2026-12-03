@@ -43,8 +43,11 @@ internal static partial class Gallery
     public static Uri SearchAddress(string text) =>
         new($"{Root}Search()?searchTerm='{Uri.EscapeDataString(text)}'&includePrerelease=false&$filter=IsLatestVersion&$top=20");
 
+    /// <summary>The most versions of one module the page asks the Gallery for, newest first.</summary>
+    public const int VersionsShown = 40;
+
     public static Uri VersionsAddress(string name) =>
-        new($"{Root}FindPackagesById()?id='{Uri.EscapeDataString(name)}'&$filter=IsPrerelease%20eq%20false&$orderby=Published%20desc&$top=40");
+        new($"{Root}FindPackagesById()?id='{Uri.EscapeDataString(name)}'&$filter=IsPrerelease%20eq%20false&$orderby=Published%20desc&$top={VersionsShown}");
 
     public static Uri ModuleAddress(string name, string version) =>
         new($"{Root}Packages(Id='{Uri.EscapeDataString(name)}',Version='{Uri.EscapeDataString(version)}')");
@@ -167,16 +170,32 @@ internal static partial class Gallery
         return read(path);
     }
 
-    /// <summary>The entry and everything the owner sees about it.</summary>
-    public static ToolCandidate Candidate(GalleryModule module, byte[] package, string? publisher, string searched)
+    /// <summary>
+    /// A module's first release and how many it has, from its versions as the page already read
+    /// them. When the Gallery gave as many as the page asks for, there may be older ones.
+    /// </summary>
+    public static PackageHistory History(IReadOnlyList<GalleryModule> versions)
     {
+        var stable = versions.Where(module => !module.IsPrerelease).ToList();
+        var first = stable.Select(module => PyPi.WhenOf(module.Published)).OfType<DateTimeOffset>().DefaultIfEmpty().Min();
+        var count = stable.Select(module => module.Version).Distinct(StringComparer.OrdinalIgnoreCase).Count();
+        return new PackageHistory(first == default ? null : first, count, count >= VersionsShown);
+    }
+
+    /// <summary>The history from the versions the page read, with the chosen one counted when the page read none.</summary>
+    public static PackageHistory History(IReadOnlyList<GalleryModule>? versions, GalleryModule chosen) => History([.. versions ?? [], chosen]);
+
+    /// <summary>The entry and everything the owner sees about it.</summary>
+    public static ToolCandidate Candidate(GalleryModule module, byte[] package, string? publisher, string searched, PackageHistory? history = null, DateTimeOffset? now = null)
+    {
+        history ??= History([module]);
         var entry = new ToolEntry(ToolsDocument.Gallery, module.Name, module.Version, Convert.ToHexStringLower(SHA256.HashData(package)), publisher);
         var page = module.DetailsPage.StartsWith("https://www.powershellgallery.com/", StringComparison.Ordinal)
             ? module.DetailsPage
             : $"https://www.powershellgallery.com/packages/{Uri.EscapeDataString(module.Name)}/{Uri.EscapeDataString(module.Version)}";
         var who = publisher is null ? $"{Authors(module)} (its files are not all signed by one publisher)" : $"{publisher} (signed); authors: {Authors(module)}";
         return new ToolCandidate(entry, page, who, module.Published, $"{module.Name.ToLowerInvariant()}.{module.Version}.nupkg", [],
-            !string.Equals(module.Name, searched, StringComparison.OrdinalIgnoreCase), searched);
+            !string.Equals(module.Name, searched, StringComparison.OrdinalIgnoreCase), searched, history, history.IsNew(now ?? DateTimeOffset.UtcNow));
     }
 
     private static string Authors(GalleryModule module) => module.Authors.Length > 0 ? module.Authors : "not stated";
@@ -185,7 +204,9 @@ internal static partial class Gallery
 /// <summary>Adding one module: look it up at the exact version, refuse one with dependencies, download, check and read its publisher.</summary>
 internal static class GalleryAdder
 {
-    public static async Task<ToolCandidate> AddAsync(IToolSources sources, Func<string, FileSignature> read, string name, string version, string searched, CancellationToken cancellationToken)
+    /// <summary><paramref name="versions"/> are the module's versions as the page read them, for its age; none means only this one is known.</summary>
+    public static async Task<ToolCandidate> AddAsync(IToolSources sources, Func<string, FileSignature> read, string name, string version, string searched, CancellationToken cancellationToken,
+        IReadOnlyList<GalleryModule>? versions = null, DateTimeOffset? now = null)
     {
         var modules = Gallery.Modules(await sources.GetAsync(Gallery.ModuleAddress(name, version), ToolSourceRules.MostJson, cancellationToken));
         var module = modules.FirstOrDefault() ?? throw new InvalidOperationException($"The PowerShell Gallery has no {name} {version}.");
@@ -194,6 +215,6 @@ internal static class GalleryAdder
         if (Gallery.HashProblem(module, package) is { } problem) throw new InvalidOperationException(problem);
         var fileName = $"{module.Name.ToLowerInvariant()}.{module.Version}.nupkg";
         ArtifactChecks.RequireSafeNupkg(fileName, package);
-        return Gallery.Candidate(module, package, Gallery.Publisher(Gallery.Signatures(package, read)), searched);
+        return Gallery.Candidate(module, package, Gallery.Publisher(Gallery.Signatures(package, read)), searched, Gallery.History(versions, module), now);
     }
 }

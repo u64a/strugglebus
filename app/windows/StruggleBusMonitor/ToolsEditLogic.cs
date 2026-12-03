@@ -37,11 +37,24 @@ public sealed class ToolRow : Notifier
 
     public string Hosts => ToolsDocument.HostsText(Entry.Hosts);
 
-    /// <summary>Its name is not exactly what was searched for: a likely look-alike, shown in the warning colour.</summary>
-    public bool LookAlike => Found?.LookAlike == true;
+    /// <summary>The project's first release and how many it has, beside its publisher; for a tool on the bus's list, nothing.</summary>
+    public string History => Found?.History?.Text ?? "age not checked (already on the list)";
+
+    /// <summary>A new tool whose project is young or has few releases, shown in the warning colour.</summary>
+    public bool NewProject => Found?.NewProject == true;
+
+    public string NewProjectText => NewProject ? $"{PackageHistory.NewWarning} ({History})." : string.Empty;
+
+    /// <summary>The well-known name a new tool's name is close to but is not, or null.</summary>
+    public string? NearMiss => IsNew ? WellKnown.NearMiss(Entry.Kind, Entry.Name) : null;
+
+    /// <summary>Its name is not exactly what was searched for, or is close to a well-known name: a likely look-alike, shown in the warning colour.</summary>
+    public bool LookAlike => Found?.LookAlike == true || NearMiss is not null;
 
     public string LookAlikeText => LookAlike
-        ? $"You searched for \"{Found!.Searched}\", but this is \"{Entry.Name}\". Look-alike names are a common trick. Tick to say you mean this one."
+        ? Found!.LookAlike
+            ? $"You searched for \"{Found.Searched}\", but this is \"{Entry.Name}\". Look-alike names are a common trick. Tick to say you mean this one."
+            : $"Looks like \"{NearMiss}\": check the spelling. Look-alike names are a common trick. Tick to say you mean \"{Entry.Name}\"."
         : string.Empty;
 
     /// <summary>The owner's separate tick that he means this look-alike.</summary>
@@ -139,7 +152,9 @@ internal static partial class ToolsEditLogic
     {
         if (rows.FirstOrDefault(row => row.LookAlike && !row.Ticked) is { } unticked)
         {
-            return $"Tick {unticked.Entry.Name} to say you mean it: its name is not what you searched for.";
+            return unticked.Found!.LookAlike
+                ? $"Tick {unticked.Entry.Name} to say you mean it: its name is not what you searched for."
+                : $"Tick {unticked.Entry.Name} to say you mean it: its name looks like {unticked.NearMiss}.";
         }
 
         var tools = rows.Select(row => row.Entry).ToList();

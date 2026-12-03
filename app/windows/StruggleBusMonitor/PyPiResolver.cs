@@ -8,7 +8,7 @@ namespace StruggleBusMonitor;
 /// what is already chosen, it stops and says which, and nothing is added: it does not go back to
 /// try other versions in this cut.
 /// </summary>
-internal sealed class PyPiResolver(IToolSources sources, IReadOnlyList<ToolEntry> listed)
+internal sealed class PyPiResolver(IToolSources sources, IReadOnlyList<ToolEntry> listed, DateTimeOffset? now = null)
 {
     /// <summary>The most packages one addition may bring in; more than this stops in words.</summary>
     public const int MostPackages = 60;
@@ -95,7 +95,7 @@ internal sealed class PyPiResolver(IToolSources sources, IReadOnlyList<ToolEntry
         var file = found.WheelFor(version)!;
         var bytes = await sources.GetAsync(file.Address, ToolSourceRules.MostFile, cancellationToken);
         if (PyPi.HashProblem(file, bytes) is { } problem) throw new InvalidOperationException(problem);
-        package.Requires = ArtifactChecks.RequireSafeWheel(file.FileName, bytes).Select(PythonRequirement.Parse).ToList();
+        package.Requires = ArtifactChecks.RequireSafeWheel(file.FileName, bytes, found.Name).Select(PythonRequirement.Parse).ToList();
         package.Chosen = version;
         foreach (var (requirement, _) in package.Wanted) package.Extras.UnionWith(requirement.Extras);
         _added.Add((package, found, file, Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(bytes)), asked));
@@ -135,12 +135,12 @@ internal sealed class PyPiResolver(IToolSources sources, IReadOnlyList<ToolEntry
 
     private static string By(string by) => by.Length == 0 ? "you" : by;
 
-    private static ToolCandidate Candidate(Package package, PyPiPackage found, PyPiFile file, string sha256, string asked)
+    private ToolCandidate Candidate(Package package, PyPiPackage found, PyPiFile file, string sha256, string asked)
     {
         var version = package.Chosen!.Text;
         var entry = new ToolEntry(ToolsDocument.Wheel, found.Name, version, sha256, Python: ToolsDocument.Python, File: file.FileName);
         var neededBy = package.Wanted.Select(want => want.By).Where(by => by.Length > 0).Distinct(StringComparer.Ordinal).ToList();
         return new ToolCandidate(entry, PyPi.ReleasePage(found.Name, version), found.Maintainer, PyPi.DateOf(file.Uploaded), file.FileName,
-            neededBy, PyPi.IsLookAlike(asked, found.Name), asked);
+            neededBy, PyPi.IsLookAlike(asked, found.Name), asked, found.History, found.History.IsNew(now ?? DateTimeOffset.UtcNow));
     }
 }

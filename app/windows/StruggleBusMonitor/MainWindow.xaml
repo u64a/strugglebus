@@ -1008,7 +1008,7 @@
                                                             </TextBlock>
                                                         </DockPanel>
                                                         <TextBlock Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,4,0,0">
-                                                            <Run Text="Publisher or maintainer: "/><Run Text="{Binding Publisher, Mode=OneWay}"/><LineBreak/>
+                                                            <Run Text="Publisher or maintainer: "/><Run Text="{Binding Publisher, Mode=OneWay}"/><Run Text="; "/><Run Text="{Binding History, Mode=OneWay}"/><LineBreak/>
                                                             <Run Text="Released: "/><Run Text="{Binding Released, Mode=OneWay}"/><LineBreak/>
                                                             <Run Text="Pulled in: "/><Run Text="{Binding PulledInBy, Mode=OneWay}"/><LineBreak/>
                                                             <Run Text="Hosts: "/><Run Text="{Binding Hosts, Mode=OneWay}"/>
@@ -1017,6 +1017,8 @@
                                                             <Run Text="{Binding FileName, Mode=OneWay}"/><LineBreak/>
                                                             <Run Text="sha256 "/><Run Text="{Binding Sha256, Mode=OneWay}"/>
                                                         </TextBlock>
+                                                        <TextBlock Text="{Binding NewProjectText}" Foreground="{DynamicResource Warn}" TextWrapping="Wrap" Margin="0,6,0,0"
+                                                                   Visibility="{Binding NewProject, Converter={StaticResource BoolToVisibility}}"/>
                                                         <StackPanel Visibility="{Binding LookAlike, Converter={StaticResource BoolToVisibility}}" Margin="0,6,0,0">
                                                             <TextBlock Text="{Binding LookAlikeText}" Foreground="{DynamicResource Warn}" TextWrapping="Wrap"/>
                                                             <CheckBox Content="I mean this package" IsChecked="{Binding Ticked}" Style="{StaticResource Check}" Click="ToolTick_Click" Margin="0,4,0,0"/>

@@ -17,10 +17,80 @@ internal sealed record ToolCandidate(
     string FileName,
     IReadOnlyList<string> NeededBy,
     bool LookAlike,
-    string Searched)
+    string Searched,
+    PackageHistory? History = null,
+    bool NewProject = false)
 {
     /// <summary>The entry that first pulled this one in; null for one the owner added himself.</summary>
     public string? PulledInBy => NeededBy.Count > 0 ? NeededBy[0] : null;
+}
+
+/// <summary>
+/// How old a project is: its first release and how many releases it has, from the data already
+/// fetched. <paramref name="AtLeast"/> when the source listed only the newest releases, so the
+/// first may be earlier and there may be more.
+/// </summary>
+internal sealed record PackageHistory(DateTimeOffset? FirstRelease, int Releases, bool AtLeast = false)
+{
+    public const int NewDays = 90;
+    public const int FewReleases = 3;
+    public const string NewWarning = "New project: check this is the one you mean";
+
+    /// <summary>A first release under 90 days before <paramref name="now"/>, none stated, or fewer than 3 releases.</summary>
+    public bool IsNew(DateTimeOffset now) =>
+        Releases < FewReleases || FirstRelease is not { } first || now - first < TimeSpan.FromDays(NewDays);
+
+    /// <summary>"first release 2024-08-06, 12 releases", as the owner reads it beside the publisher.</summary>
+    public string Text => $"{FirstText}, {Releases}{(AtLeast ? " or more releases" : Releases == 1 ? " release" : " releases")}";
+
+    private string FirstText => FirstRelease is { } when
+        ? $"first release {(AtLeast ? "on or before " : string.Empty)}{when.UtcDateTime.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}"
+        : "first release not stated";
+}
+
+/// <summary>
+/// Well-known package names, and names close enough to one to be a likely typosquat: within two
+/// edits of it, compared case-insensitively after PyPI's name normalisation, but not exactly it.
+/// </summary>
+internal static class WellKnown
+{
+    public static readonly string[] Python =
+    [
+        "requests", "pytest", "pyyaml", "numpy", "pandas", "urllib3", "certifi", "idna", "charset-normalizer",
+        "setuptools", "wheel", "packaging", "cryptography", "pydantic", "httpx"
+    ];
+
+    public static readonly string[] PowerShell = ["Pester", "PSScriptAnalyzer", "PowerShellGet", "PackageManagement"];
+
+    public const int MostEdits = 2;
+
+    /// <summary>The well-known name <paramref name="name"/> looks like but is not, or null.</summary>
+    public static string? NearMiss(string kind, string name)
+    {
+        var known = kind == ToolsDocument.Gallery ? PowerShell : Python;
+        var typed = ToolsDocument.Normalised(name);
+        if (known.Any(one => ToolsDocument.Normalised(one) == typed)) return null;
+        return known.FirstOrDefault(one => Distance(ToolsDocument.Normalised(one), typed) <= MostEdits);
+    }
+
+    /// <summary>The Levenshtein distance: the fewest single-character insertions, deletions and substitutions.</summary>
+    public static int Distance(string one, string two)
+    {
+        var row = Enumerable.Range(0, two.Length + 1).ToArray();
+        for (var i = 1; i <= one.Length; i++)
+        {
+            var previous = row[0];
+            row[0] = i;
+            for (var j = 1; j <= two.Length; j++)
+            {
+                var above = row[j];
+                row[j] = Math.Min(Math.Min(row[j] + 1, row[j - 1] + 1), previous + (one[i - 1] == two[j - 1] ? 0 : 1));
+                previous = above;
+            }
+        }
+
+        return row[two.Length];
+    }
 }
 
 /// <summary>One file of a release on PyPI.</summary>
@@ -39,6 +109,17 @@ internal sealed record PyPiPackage(string Name, string Maintainer, IReadOnlyDict
 
     /// <summary>The newest version that is not a pre-release, or else the newest of all; null when there is none.</summary>
     public PythonVersion? Newest => Versions.FirstOrDefault(version => !version.IsPrerelease) ?? Versions.FirstOrDefault();
+
+    /// <summary>The project's first upload and how many releases have any file, yanked or not.</summary>
+    public PackageHistory History
+    {
+        get
+        {
+            var released = Releases.Values.Where(files => files.Count > 0).ToList();
+            var first = released.SelectMany(files => files).Select(file => PyPi.WhenOf(file.Uploaded)).OfType<DateTimeOffset>().DefaultIfEmpty().Min();
+            return new PackageHistory(first == default ? null : first, released.Count);
+        }
+    }
 
     /// <summary>The wheel the hosts would install for this version, or null.</summary>
     public PyPiFile? WheelFor(PythonVersion version) =>
@@ -108,9 +189,11 @@ internal static class PyPi
 
     /// <summary>The date part of an upload time, or "not stated".</summary>
     public static string DateOf(string uploaded) =>
-        DateTimeOffset.TryParse(uploaded, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var when)
-            ? when.UtcDateTime.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
-            : "not stated";
+        WhenOf(uploaded) is { } when ? when.UtcDateTime.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) : "not stated";
+
+    /// <summary>An upload time, read as UTC when it names no offset; null when it cannot be read.</summary>
+    public static DateTimeOffset? WhenOf(string uploaded) =>
+        DateTimeOffset.TryParse(uploaded, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var when) ? when : null;
 
     /// <summary>Why a downloaded file cannot be used, comparing its hash with the one PyPI publishes; null when they match.</summary>
     public static string? HashProblem(PyPiFile file, byte[] bytes)

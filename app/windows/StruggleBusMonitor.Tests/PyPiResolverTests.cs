@@ -169,6 +169,22 @@ public sealed class PyPiResolverTests
     }
 
     [Fact]
+    public async Task ANewProjectIsWarnedAndAnOldOneIsNot()
+    {
+        var pypi = new RecordedPyPi().Release("fresh", "1.0").Release("idna", "3.8").Release("idna", "3.9").Release("idna", "3.10");
+        var later = new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero);
+        var soon = new DateTimeOffset(2024, 9, 1, 0, 0, 0, TimeSpan.Zero);
+
+        var fresh = Assert.Single(await new PyPiResolver(pypi.Sources, [], later).AddAsync("fresh", "1.0", CancellationToken.None));
+        var old = Assert.Single(await new PyPiResolver(pypi.Sources, [], later).AddAsync("idna", "3.10", CancellationToken.None));
+        var recent = Assert.Single(await new PyPiResolver(pypi.Sources, [], soon).AddAsync("idna", "3.10", CancellationToken.None));
+
+        Assert.Equal((true, "first release 2024-08-06, 1 release"), (fresh.NewProject, fresh.History!.Text));
+        Assert.Equal((false, "first release 2024-08-06, 3 releases"), (old.NewProject, old.History!.Text));
+        Assert.True(recent.NewProject);
+    }
+
+    [Fact]
     public async Task TooManyPackagesStop()
     {
         var pypi = new RecordedPyPi();
@@ -246,6 +262,9 @@ public sealed class PyPiTests
         Assert.True(PyPi.IsLookAlike("requests", "requestz"));
         Assert.False(PyPi.IsLookAlike("PyYAML", "pyyaml"));
         Assert.False(PyPi.IsLookAlike("typing_extensions", "typing-extensions"));
+        Assert.Equal(("requests", "pyyaml", (string?)null, (string?)null), (WellKnown.NearMiss(ToolsDocument.Wheel, "reqeusts"), WellKnown.NearMiss(ToolsDocument.Wheel, "Py_Yamll"), WellKnown.NearMiss(ToolsDocument.Wheel, "Requests"), WellKnown.NearMiss(ToolsDocument.Wheel, "flask")));
+        Assert.Equal("Pester", WellKnown.NearMiss(ToolsDocument.Gallery, "pester5"));
+        Assert.Null(WellKnown.NearMiss(ToolsDocument.Gallery, "pester"));
         Assert.Equal("https://pypi.org/pypi/a%20b/json", PyPi.PackageAddress("a b").AbsoluteUri);
     }
 }

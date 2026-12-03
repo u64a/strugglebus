@@ -132,6 +132,23 @@ public sealed class GalleryTests
     }
 
     [Fact]
+    public async Task AModulesAgeComesFromTheVersionsThePageRead()
+    {
+        var sources = new RecordedToolSources()
+            .Answer(Gallery.ModuleAddress("Pester", "5.7.1"), GalleryFeed.Entry("Pester", "5.7.1", Package))
+            .Answer(Gallery.DownloadAddress("Pester", "5.7.1"), Package);
+        var now = new DateTimeOffset(2025, 2, 1, 0, 0, 0, TimeSpan.Zero);
+        var few = Gallery.Modules(Encoding.UTF8.GetBytes(GalleryFeed.Feed(GalleryFeed.Entry("Pester", "5.7.1", Package), GalleryFeed.Entry("Pester", "5.7.0", Package, published: "2024-12-30T10:00:00"))));
+        var many = Enumerable.Range(0, Gallery.VersionsShown - 1).Select(i => few[0] with { Version = $"4.{i}.0", Published = "2020-01-01" }).Append(few[0]).ToList();
+
+        var young = await GalleryAdder.AddAsync(sources, _ => Signed(), "Pester", "5.7.1", "Pester", CancellationToken.None, few, now);
+        var old = await GalleryAdder.AddAsync(sources, _ => Signed(), "Pester", "5.7.1", "Pester", CancellationToken.None, many, now);
+
+        Assert.Equal((true, "first release 2024-12-30, 2 releases"), (young.NewProject, young.History!.Text));
+        Assert.Equal((false, "first release on or before 2020-01-01, 40 or more releases"), (old.NewProject, old.History!.Text));
+    }
+
+    [Fact]
     public async Task AddingRefusesAMissingModuleOneWithDependenciesAndABadDownload()
     {
         var sources = new RecordedToolSources()

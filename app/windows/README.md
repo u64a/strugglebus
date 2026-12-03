@@ -272,10 +272,17 @@ holds an address, a path or a command.
   Windows and CPython 3.12, and adds each dependency as its own entry at the newest version that
   meets every requirement seen so far, and so on down. When two requirements cannot both be met it
   stops, names them and adds nothing; it does not go back to try other versions. Every file is
-  checked against the sha256 PyPI publishes.
-- **Before signing** each entry shows its source page (a link), its publisher or maintainer, its
-  release date, its file name and sha256, and which entry pulled it in. A package whose name is not
-  the one you typed is shown in the warning colour and needs its own tick before signing.
+  checked against the sha256 PyPI publishes. Like the hosts, the app refuses a wheel with a `.pth`
+  file, `sitecustomize`/`usercustomize`, scripts or commands, anything in a `.data` folder other
+  than `purelib/` and `platlib/`, or any file (in the zip or its RECORD) outside its own top-level
+  names and its `.dist-info`.
+- **Before signing** each entry shows its source page (a link), its publisher or maintainer with the
+  project's first release date and how many releases it has, its release date, its file name and
+  sha256, and which entry pulled it in. A project first released under 90 days ago or with fewer
+  than 3 releases is warned "New project: check this is the one you mean". A package whose name is
+  not the one you typed, or whose name is within two edits of a well-known one (such as `requests`,
+  `pyyaml` or `Pester`) without being it ("Looks like "requests": check the spelling"), is shown in
+  the warning colour and needs its own tick before signing.
 - **Hosts:** tick machine names to narrow what you add next to those hosts; with none ticked it is
   for every host.
 - **Remove** asks first, says which entries still need it, and offers to remove what was pulled in
