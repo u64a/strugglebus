@@ -239,6 +239,10 @@ public sealed partial class HostCard
     public bool ShowResume => CanCommand && State == "paused";
     public bool ShowDrain => CanCommand && State is not ("paused" or "draining");
     public bool ShowUpdate => CanCommand;
+
+    /// <summary>The limits the host says it is using, in words. Null until it has reported.</summary>
+    public HostLimitsView? Limits { get; init; }
+    public bool HasLimits => Limits is not null;
 }
 
 /// <summary>Pure decisions for the Hosts page, kept apart from the window so they can be tested.</summary>
@@ -262,7 +266,11 @@ internal static class HostsPageLogic
         return IsReporting(report.ReceivedAt, now) ? HostsLogic.Badge(true, report.Snapshot.Basic.State) : ("NOT REPORTING", "Off");
     }
 
-    public static HostCard Card(HostReport report, DateTimeOffset now)
+    /// <summary>
+    /// One host's card. <paramref name="whole"/> is whether operator access is saved: without it the
+    /// bus leaves out what only the operator sees, the limits among them.
+    /// </summary>
+    public static HostCard Card(HostReport report, DateTimeOffset now, bool whole = true)
     {
         var (label, tone) = Badge(report, now);
         var card = new HostCard
@@ -277,11 +285,11 @@ internal static class HostsPageLogic
             Computer = Computer(report),
             Facts = HostsListLogic.NameFacts(report.Agent, Computer(report))
         };
-        return report.Snapshot is { } snapshot ? Filled(card, snapshot, now) : card;
+        return report.Snapshot is { } snapshot ? Filled(card, snapshot, now, whole) : card;
     }
 
     /// <summary>The card with what the host reported about itself.</summary>
-    private static HostCard Filled(HostCard card, HostSnapshot snapshot, DateTimeOffset now) => new()
+    private static HostCard Filled(HostCard card, HostSnapshot snapshot, DateTimeOffset now, bool whole) => new()
     {
         AgentId = card.AgentId,
         Name = card.Name,
@@ -305,6 +313,7 @@ internal static class HostsPageLogic
         Tasks = TasksLine(snapshot.Tasks),
         Details = Joined(Details(snapshot)),
         Alerts = string.Join(Environment.NewLine, Alerts(snapshot)),
+        Limits = HostLimitsLogic.View(snapshot.Basic, whole),
         HasReport = true,
         Busy = snapshot.Basic.Busy,
         Max = snapshot.Basic.Max,
