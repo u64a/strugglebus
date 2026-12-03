@@ -216,3 +216,39 @@ def test_status_reports_tools_only_on_a_host_with_the_machines_updater(host, mon
     assert host.status_facts().tools is None                 # not a dedicated host: no updater serves it
     monkeypatch.setattr(host.cfg, "dedicated_account", True)
     assert host.status_facts().tools == {"serial": 1, "installed": [], "failed": []}
+
+
+# --- stage 2: the updater's per-tool outcomes become the host's events, once -------------------------------------
+
+def test_only_well_formed_tool_outcomes_are_kept():
+    from workerhost import engineupdate
+    got = engineupdate.tool_events([
+        {"tool": "pyyaml", "outcome": "installed", "version": "6.0.2"},
+        {"tool": "pester", "outcome": "failed", "reason": "hash-mismatch"},
+        {"tool": "x", "outcome": "failed", "reason": "Not A Code"},
+        {"tool": "PyYAML", "outcome": "installed"},                     # not a normalised name
+        {"tool": "y", "outcome": "deleted"},
+        {"tool": "z", "outcome": "would-install", "version": "2.0.1+local.1"}])
+    assert got == [{"tool": "pyyaml", "outcome": "installed", "version": "6.0.2", "reason": None},
+                   {"tool": "pester", "outcome": "failed", "version": None, "reason": "hash-mismatch"},
+                   {"tool": "x", "outcome": "failed", "version": None, "reason": "unknown"},
+                   {"tool": "z", "outcome": "would-install", "version": None, "reason": None}]
+    assert engineupdate.tool_events(None) == []
+
+
+def test_the_host_logs_each_tool_outcome_once_as_the_engines(host, monkeypatch, tmp_path):
+    from workerhost import engineupdate
+    monkeypatch.setattr(host.cfg, "dedicated_account", True)
+    result = {"written_at": 100, "results": [], "tools_dry_run": False, "tool_events": [
+        {"tool": "pester", "outcome": "installed", "version": "5.7.1", "reason": None},
+        {"tool": "pyyaml", "outcome": "failed", "version": None, "reason": "hash-mismatch"},
+        {"tool": "requests", "outcome": "would-install", "version": "2.32.3", "reason": None}]}
+    monkeypatch.setattr(engineupdate, "read_result", lambda: result)
+    host.st.data["engine_result_at"] = 50
+    host.engine_update_tick()
+    host.engine_checked = 0.0
+    host.engine_update_tick()                               # the same run again: nothing new
+    log = "".join(p.read_text(encoding="utf-8") for p in host.cfg.logs_dir.glob("host-*.log"))
+    assert log.count("tool-updated tool=pester version=5.7.1") == 1
+    assert log.count("tool-update-failed tool=pyyaml reason=hash-mismatch") == 1
+    assert log.count("tool-dry-run tool=requests version=2.32.3") == 1

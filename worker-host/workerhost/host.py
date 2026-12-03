@@ -2348,6 +2348,15 @@ class Host:
                 self.log("tool-update-failed", tool=r["tool"], reason=r["reason"])
             if r["tool"] == "ghcp" and r["outcome"] in ("updated", "current", "failed"):
                 self.ghcp_ok, self.ghcp_version = self.ghcp_after_machine_update(r)
+        # B-106: the tool list's installs, each once (tool-updated / tool-update-failed, as the engines'; a failed one's
+        # reason is its fixed code, which u64-security's 100869 matches). A dry run's would-install is the log's only.
+        for e in result.get("tool_events", []):
+            if e["outcome"] == "installed":
+                self.log("tool-updated", tool=e["tool"], version=e["version"] or "-", previous="-")
+            elif e["outcome"] == "failed":
+                self.log("tool-update-failed", tool=e["tool"], reason=e["reason"])
+            else:
+                self.log("tool-dry-run", tool=e["tool"], version=e["version"] or "-")
 
     def ghcp_after_machine_update(self, r: dict) -> tuple[bool, str | None]:
         """Copilot's state after one finished run of the machine's updater: (usable, version).

@@ -86,4 +86,27 @@ def read_result(path: Path | None = None) -> dict | None:
                         "after": _version(r.get("after")),
                         "reason": reason if isinstance(reason, str) and len(reason) <= 64 and REASON_RE.fullmatch(reason)
                         else ("unknown" if r["outcome"] == "failed" else None)})
-    return {"written_at": raw["written_at"], "results": results}
+    return {"written_at": raw["written_at"], "results": results, "tool_events": tool_events(raw.get("tool_events")),
+            "tools_dry_run": raw.get("tools_dry_run") is True}
+
+
+TOOL_OUTCOMES = ("installed", "failed", "would-install")
+TOOL_NAME_RE = re.compile(r"(?=.{1,64}\Z)[a-z0-9]+(?:-[a-z0-9]+)*")  # a PEP 503 name: the bus's `code` kind
+
+
+def tool_events(raw) -> list[dict]:
+    """The tool list's per-tool outcomes from the updater's run (B-106), each kept only in the forms the host's events
+    carry: `tool` a normalised name, `outcome` installed | failed | would-install, `version` when it is an agent
+    tool-version form, `reason` a code (unknown otherwise)."""
+    out = []
+    for e in raw if isinstance(raw, list) else []:
+        if not isinstance(e, dict) or e.get("outcome") not in TOOL_OUTCOMES:
+            continue
+        tool = e.get("tool")
+        if not isinstance(tool, str) or not TOOL_NAME_RE.fullmatch(tool):
+            continue
+        reason = e.get("reason")
+        out.append({"tool": tool, "outcome": e["outcome"], "version": _version(e.get("version")),
+                    "reason": reason if isinstance(reason, str) and len(reason) <= 64 and REASON_RE.fullmatch(reason)
+                    else ("unknown" if e["outcome"] == "failed" else None)})
+    return out
