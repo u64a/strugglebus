@@ -26,7 +26,137 @@ public sealed record HostStatus(
     string ProblemText,
     IReadOnlyList<string> Warnings,
     string ReleaseSource = "",
-    string ProblemCode = "");
+    string ProblemCode = "",
+    HostLimits? Limits = null);
+
+/// <summary>
+/// The memory limits a host says it is using, and where it took each from. Every figure may be
+/// missing: a host leaves out one it cannot send within bounds, and an older host sends none.
+/// <see cref="Chosen"/> maps a limit's name to "table", "config" or "migrated".
+/// </summary>
+public sealed record HostLimits(
+    int? MaxWorkers,
+    double? WorkerCommitGb,
+    double? MinFreeRamGb,
+    double? GuardFreeGb,
+    double? MaxCommitPct,
+    double? GuardCommitPct,
+    double? InstalledGb,
+    string Profile,
+    IReadOnlyDictionary<string, string> Chosen);
+
+/// <summary>One line of a host's Limits: what it is, in words, and where the host took it from.</summary>
+public sealed record HostLimitLine(string Label, string Value, string Source);
+
+/// <summary>The Limits section of a host's details. <see cref="Warning"/> leads when the limits cannot admit a worker.</summary>
+public sealed record HostLimitsView(string Warning, IReadOnlyList<HostLimitLine> Lines, string Note);
+
+/// <summary>
+/// The host's limits in a person's words. Display only: nothing here changes a limit.
+/// </summary>
+internal static class HostLimitsLogic
+{
+    /// <summary>What the host allows for Windows and itself at idle (worker-host capacity.IDLE_ALLOWANCE_GB).</summary>
+    public const double IdleAllowanceGb = 3.0;
+    public const string CannotAdmitCode = "limits-cannot-admit";
+    public const string CannotAdmit = "By estimate, this machine cannot run a worker at its memory settings; they need changing.";
+    public const string WhereChanged = "Until the App can change them, they're changed in the host's config.toml.";
+    public const string NotReported = "This host doesn't report its limits yet (it needs a newer release).";
+    public const string NeedsOperator = "Save operator access on Admin to see this host's limits.";
+
+    /// <summary>
+    /// The section for a host's status. Without operator access the bus leaves the limits out, so
+    /// the note says how to see them rather than blaming the host.
+    /// </summary>
+    public static HostLimitsView View(HostStatus status, bool whole)
+    {
+        var lines = status.Limits is { } limits ? Lines(limits) : [];
+        var warning = status.ProblemCode == CannotAdmitCode ? $"{CannotAdmit} {WhereChanged}" : string.Empty;
+        var note = lines.Count > 0 ? string.Empty : whole ? NotReported : NeedsOperator;
+        return new HostLimitsView(warning, lines, note);
+    }
+
+    internal static List<HostLimitLine> Lines(HostLimits limits) => new[]
+    {
+        limits.MaxWorkers is { } most ? new HostLimitLine("Workers", $"Up to {most} at once", Source(limits, "max_workers")) : null,
+        limits.WorkerCommitGb is { } reserve
+            ? new HostLimitLine("Memory per worker", $"{Figure(reserve)} GB set aside for each", Source(limits, "worker_commit_gb"))
+            : null,
+        KeptFree(limits),
+        Allows(limits)
+    }.OfType<HostLimitLine>().ToList();
+
+    private static HostLimitLine? KeptFree(HostLimits limits)
+    {
+        var parts = new[]
+        {
+            limits.MinFreeRamGb is { } floor ? $"{Figure(floor)} GB of memory always left free" : string.Empty,
+            limits.MaxCommitPct is { } pct ? $"stops taking work above {Figure(pct)}% memory committed" : string.Empty
+        }.Where(part => part.Length > 0).ToList();
+        if (parts.Count == 0) return null;
+        var text = string.Join("; ", parts);
+        return new HostLimitLine("Kept free", char.ToUpperInvariant(text[0]) + text[1..], Source(limits, "min_free_ram_gb"));
+    }
+
+    private static HostLimitLine? Allows(HostLimits limits) =>
+        limits.InstalledGb is { } installed && Room(limits) is { } room
+            ? new HostLimitLine("What that allows here", $"This machine has {Figure(installed)} GB: room for {Workers(room)} at these settings", string.Empty)
+            : null;
+
+    /// <summary>
+    /// How many workers these limits let the machine run at once, as the host works it out: each
+    /// worker is admitted only while the memory left after Windows at idle, less every worker's
+    /// reservation, stays above the free-memory floor (worker-host capacity.cannot_admit and
+    /// resources.check). Never more than the host's own maximum; null when a figure is missing.
+    /// </summary>
+    internal static int? Room(HostLimits limits) =>
+        limits is { MaxWorkers: { } most, InstalledGb: { } installed } ? Room(limits, most, installed) : null;
+
+    private static int? Room(HostLimits limits, int most, double installed) =>
+        limits is { WorkerCommitGb: { } reserve, MinFreeRamGb: { } floor } ? Room(most, reserve, floor, installed) : null;
+
+    private static int Room(int most, double reserve, double floor, double installed)
+    {
+        if (reserve <= 0) return most;
+        // A hair over, so a figure that fits exactly is not lost to rounding.
+        var room = (int)Math.Floor((installed - IdleAllowanceGb - floor) / reserve + 1e-9);
+        return Math.Clamp(room, 0, most);
+    }
+
+    private static string Workers(int count) => count switch
+    {
+        0 => "no workers",
+        1 => "1 worker",
+        _ => $"{count} workers"
+    };
+
+    /// <summary>
+    /// Where the host took a limit from, in words; empty when it did not say. A source this
+    /// version does not know is taken as set on the host.
+    /// </summary>
+    internal static string Source(HostLimits limits, string key) =>
+        limits.Chosen.GetValueOrDefault(key) switch
+        {
+            null => string.Empty,
+            "table" => TableSource(limits.Profile),
+            "migrated" => "accepted from the App",
+            "app" => "set from the App",
+            _ => "set on the host"
+        };
+
+    private static readonly Dictionary<string, string> TableSources = new(StringComparer.Ordinal)
+    {
+        ["under-12gb"] = "default for a machine under 12 GB",
+        ["12-24gb"] = "default for a 12 to 24 GB machine",
+        ["24-60gb"] = "default for a 24 to 60 GB machine",
+        ["60-96gb"] = "default for a 60 to 96 GB machine",
+        ["96gb-up"] = "default for a machine of 96 GB or more"
+    };
+
+    private static string TableSource(string profile) => TableSources.GetValueOrDefault(profile, "default for this machine's size");
+
+    private static string Figure(double value) => value.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture);
+}
 
 /// <summary>
 /// Reads a host's status out of untrusted message metadata. Anything missing or of the wrong type
@@ -86,8 +216,54 @@ internal static class HostStatusParser
             ProblemText: Text(Property(status, "problem"), "text"),
             Warnings: Items(status, "warnings").Select(Clean).Where(warning => warning.Length > 0).ToList(),
             ReleaseSource: Text(Property(status, "release"), "source"),
-            ProblemCode: Text(Property(status, "problem"), "code"));
+            ProblemCode: Text(Property(status, "problem"), "code"),
+            Limits: Limits(Property(status, "limits")));
     }
+
+    private static readonly HashSet<string> LimitProfiles = new(StringComparer.Ordinal) { "under-12gb", "12-24gb", "24-60gb", "60-96gb", "96gb-up" };
+    private static readonly HashSet<string> LimitKeys = new(StringComparer.Ordinal) { "max_workers", "worker_commit_gb", "min_free_ram_gb", "guard_free_gb" };
+
+    /// <summary>
+    /// Where the host took each limit from, by limit. A source this version does not know is kept,
+    /// so it can still be shown (as set on the host); a value that is not text is left out.
+    /// </summary>
+    private static Dictionary<string, string> Chosen(JsonElement? chosen) =>
+        chosen is { ValueKind: JsonValueKind.Object } element
+            ? element.EnumerateObject()
+                .Where(item => LimitKeys.Contains(item.Name) && Clean(item.Value).Length > 0)
+                .GroupBy(item => item.Name, StringComparer.Ordinal)
+                .ToDictionary(group => group.Key, group => Clean(group.First().Value), StringComparer.Ordinal)
+            : [];
+
+    /// <summary>
+    /// The limits the host reports, within the bounds the bus accepts; a figure out of them is left
+    /// out. Null when the host sends no limits object.
+    /// </summary>
+    internal static HostLimits? Limits(JsonElement? limits)
+    {
+        if (limits is not { ValueKind: JsonValueKind.Object }) return null;
+        return new HostLimits(
+            Whole(Figure(limits, "max_workers", 1, 256)),
+            Figure(limits, "worker_commit_gb", 0, 1024),
+            Figure(limits, "min_free_ram_gb", 0, 1024),
+            Figure(limits, "guard_free_gb", 0, 1024),
+            Figure(limits, "max_commit_pct", 1, 100),
+            Figure(limits, "guard_commit_pct", 1, 100),
+            Figure(limits, "installed_gb", 0, 65536),
+            Known(Text(limits, "profile"), LimitProfiles),
+            Chosen(Property(limits, "chosen")));
+    }
+
+    private static int? Whole(double? number) => number is { } value && value == Math.Floor(value) ? (int)value : null;
+
+    private static string Known(string text, HashSet<string> known) => known.Contains(text) ? text : string.Empty;
+
+    private static double? Figure(JsonElement? parent, string name, double least, double most) =>
+        Property(parent, name) is { ValueKind: JsonValueKind.Number } value ? Within(value.GetDouble(), least, most) : null;
+
+    /// <summary>The number when it lies within the bounds; infinity and NaN never do.</summary>
+    private static double? Within(double number, double least, double most) =>
+        number >= least && number <= most ? number : null;
 
     private static string State(string state) => KnownStates.Contains(state) ? state : "unknown";
 

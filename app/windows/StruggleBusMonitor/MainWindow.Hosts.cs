@@ -87,7 +87,7 @@ public partial class MainWindow
             ShowHosts([], HostsPageLogic.Unsupported);
             return;
         }
-        var cards = status.Hosts.Select(host => HostsPageLogic.Card(host, status.Now)).ToList();
+        var cards = status.Hosts.Select(host => HostsPageLogic.Card(host, status.Now, whole)).ToList();
         foreach (var card in cards)
             HostsPageLogic.Draw(card, await _api.GetHostHistoryAsync(card.AgentId, CancellationToken.None), status.Now);
         foreach (var card in cards)

@@ -116,7 +116,24 @@ public sealed class HostsPageLogicTests
 
         Assert.Equal(("host-new-host", "NO REPORT YET", "Warn", "It has not reported to the bus yet."), (card.Name, card.StateLabel, card.Tone, card.Seen));
         Assert.Equal((string.Empty, string.Empty, string.Empty, string.Empty, string.Empty, string.Empty), (card.Workers, card.Running, card.Machine, card.Tasks, card.Details, card.Alerts));
-        Assert.False(card.HasAlerts || card.HasRunning || card.HasHistory);
+        Assert.False(card.HasAlerts || card.HasRunning || card.HasHistory || card.HasLimits);
+    }
+
+    [Fact]
+    public void TheCardWordsTheLimitsInTheContractSnapshot()
+    {
+        var card = HostsPageLogic.Card(Report("snapshot-v2-limits.json"), Now);
+
+        Assert.True(card.HasLimits);
+        Assert.Equal(
+        [
+            new HostLimitLine("Workers", "Up to 2 at once", "set on the host"),
+            new HostLimitLine("Memory per worker", "4.5 GB set aside for each", "default for a 12 to 24 GB machine"),
+            new HostLimitLine("Kept free", "3 GB of memory always left free; stops taking work above 85% memory committed", "accepted from the App"),
+            new HostLimitLine("What that allows here", "This machine has 15.8 GB: room for 2 workers at these settings", "")
+        ], card.Limits!.Lines);
+        Assert.Equal(HostLimitsLogic.NotReported, HostsPageLogic.Card(Report(), Now).Limits!.Note);
+        Assert.Equal(HostLimitsLogic.NeedsOperator, HostsPageLogic.Card(Report("snapshot-v2-device.json"), Now, whole: false).Limits!.Note);
     }
 
     [Fact]

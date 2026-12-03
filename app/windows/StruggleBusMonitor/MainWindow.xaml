@@ -574,6 +574,29 @@
                                                 </Grid>
                                             </Border>
                                             <TextBlock Text="{Binding HistoryLabel}" Style="{StaticResource MutedUnlessEmpty}" FontSize="11" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                                            <!-- The limits the host says it uses, in words, and where each came from (B-88c). Shown only: nothing here changes them. -->
+                                            <StackPanel Margin="0,14,0,0" Visibility="{Binding HasLimits, Converter={StaticResource BoolToVisibility}}">
+                                                <TextBlock Text="LIMITS" Style="{StaticResource Label}"/>
+                                                <TextBlock Text="{Binding Limits.Warning}" Style="{StaticResource TextUnlessEmpty}" Foreground="{DynamicResource Warn}" FontSize="12" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                                                <TextBlock Text="{Binding Limits.Note}" Style="{StaticResource MutedUnlessEmpty}" FontSize="12" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                                                <ItemsControl ItemsSource="{Binding Limits.Lines}" Focusable="False" Margin="0,4,0,0">
+                                                    <ItemsControl.ItemTemplate>
+                                                        <DataTemplate>
+                                                            <Grid Margin="0,2">
+                                                                <Grid.ColumnDefinitions>
+                                                                    <ColumnDefinition Width="104"/>
+                                                                    <ColumnDefinition Width="*"/>
+                                                                </Grid.ColumnDefinitions>
+                                                                <TextBlock Text="{Binding Label}" Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,0,8,0"/>
+                                                                <TextBlock Grid.Column="1" FontSize="12" TextWrapping="Wrap">
+                                                                    <Run Text="{Binding Value, Mode=OneWay}"/>
+                                                                    <Run Text="{Binding Source, Mode=OneWay}" FontSize="11" Foreground="{DynamicResource Muted}"/>
+                                                                </TextBlock>
+                                                            </Grid>
+                                                        </DataTemplate>
+                                                    </ItemsControl.ItemTemplate>
+                                                </ItemsControl>
+                                            </StackPanel>
                                             <ItemsControl ItemsSource="{Binding Facts}" Focusable="False" Margin="0,12,0,0">
                                                 <ItemsControl.ItemTemplate>
                                                     <DataTemplate>
