@@ -23,7 +23,7 @@ internal static class FleetSignLogic
     public const string Namespace = FleetPublishLogic.Namespace;
 
     public const string NoSigningKey =
-        "This PC has no key file for any of its site signers, so the app cannot ask a hardware key to sign. Add the key again with Add a hardware key, choosing the .pub file that sits beside the key's own file.";
+        "This PC has no key file for any of its site signers, so the app cannot ask a hardware key to sign. " + SiteSignersLogic.RestoreWhere;
 
     public const string NoTool =
         @"The app cannot ask the hardware key to sign on this PC: it found no ssh-keygen validly signed by Microsoft in C:\Program Files\OpenSSH or in Windows' own System32\OpenSSH. Add it in Windows Settings > System > Optional features > OpenSSH Client. Until then a fleet change is saved for signing with sign-config.ps1 and published with Publish a signed fleet document.";
@@ -140,7 +140,7 @@ internal static class FleetSignLogic
     /// <summary>Which key the app will ask to sign, or why it cannot ask any on this PC.</summary>
     public static string SigningKeyText(SigningKey? key, bool toolHere)
     {
-        if (key is null) return "The app cannot sign on this PC yet: none of the signers above has its key file in your .ssh folder. The key file is the one beside the .pub file, with the same name without .pub. Copy it here from the PC the key was set up on, or set up a new key above.";
+        if (key is null) return "The app cannot sign on this PC yet: none of the signers above has its key file in your .ssh folder. " + SiteSignersLogic.RestoreWhy + " Plug the security key in and press " + SiteSignersLogic.RestoreButton + ". Set up a new hardware key only for a new security key.";
         return toolHere
             ? $"The app signs the fleet with {key.Signer.Fingerprint} ({Path.GetFileName(key.KeyFile)}). To use another, plug it in and choose Sign with this key beside it."
             : NoTool;

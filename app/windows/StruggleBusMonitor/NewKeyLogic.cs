@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 
 namespace StruggleBusMonitor;
@@ -51,15 +52,68 @@ internal static partial class NewKeyLogic
     public const string NoTool =
         "This PC has no ssh-keygen signed by Microsoft that can talk to a hardware key. Install the Windows OpenSSH Client (Settings, System, Optional features), then try again.";
 
+    /// <summary>
+    /// What to do when ssh-keygen asks "Overwrite key in token (y/n)?". Windows' own OpenSSH asks
+    /// it for every new key. The app never answers it; every key gets a user id of its own (see
+    /// <see cref="UserId"/>), and Windows' own ssh-keygen pads it with random bytes, so y makes a
+    /// new key and cannot replace one.
+    /// </summary>
+    public const string OverwriteQuestion =
+        "Windows' own OpenSSH asks 'Overwrite key in token?' every time, even when there's nothing to overwrite. " +
+        "This app gives every key its own id, so answering y here makes a new key and cannot replace one. " +
+        "But if this security key already holds your StruggleBus key, don't make a new one: use Restore.";
+
     /// <summary>What happens when the button is pressed, shown on the page before anything starts.</summary>
     public const string Steps =
         "Plug the YubiKey in, give the key a short name, and press the button. Then:\n" +
-        "1. A console window (a black window) opens: Windows' own ssh-keygen, which makes the key.\n" +
-        "2. Windows asks for the security key's PIN. Type it where Windows asks; the app never sees it.\n" +
-        "3. Touch the key when it flashes.\n" +
-        "4. If the console asks \"Overwrite key in token (y/n)?\": some versions of Windows' OpenSSH ask this even when the key holds nothing by that name. " +
-        "Answer y only if this security key has no signing key of that name that any site still trusts. If you are not sure, answer n and choose another name.\n" +
+        "1. First the app asks the security key whether it already holds a StruggleBus key. Windows asks for administrator rights, then a black window asks for the key's PIN.\n" +
+        "2. A console window (a black window) opens: Windows' own ssh-keygen, which makes the key.\n" +
+        "3. Windows asks for the security key's PIN. Type it where Windows asks; the app never sees it.\n" +
+        "4. Touch the key when it flashes.\n" +
+        "5. " + OverwriteQuestion + "\n" +
         "The secret half is made on the YubiKey and never leaves it.";
+
+    /// <summary>Shown while the security key is asked whether it already holds one of this app's keys.</summary>
+    public const string CheckWaitText =
+        "First the app asks the security key whether it already holds a StruggleBus key. Allow Windows' permission prompt, then enter the PIN in the black window. " +
+        "Nothing is copied from the key by this check.";
+
+    /// <summary>The page leads with this when the security key already holds one of this app's keys.</summary>
+    public static readonly string AlreadyHasKey =
+        "This security key already has a StruggleBus key: restore it. Press " + SiteSignersLogic.RestoreButton + " instead of making a new one.";
+
+    /// <summary>The security key could not be asked; why comes after.</summary>
+    public const string NotChecked = "The app could not ask the security key whether it already holds a StruggleBus key.";
+
+    /// <summary>
+    /// What the page leads with after the security key was asked: null when it holds none of this
+    /// app's keys, and a new one is made straight away. Otherwise a new key needs
+    /// <see cref="MakeAnyway"/> as well.
+    /// </summary>
+    public static string? BeforeMaking(bool holdsOne) => holdsOne ? AlreadyHasKey : null;
+
+    public static string CouldNotCheck(string why) => NotChecked + " " + why;
+
+    public const string CheckRefused =
+        "Windows did not give administrator rights, so the security key was not asked. Checking needs administrator rights on this PC.";
+
+    public static string CheckFailed(int exitCode) =>
+        $"ssh-keygen stopped with code {Code(exitCode)}: the PIN prompt was cancelled or timed out, the PIN was wrong, or the security key has no PIN yet.";
+
+    /// <summary>
+    /// The second confirmation, asked when the security key holds one of this app's keys or could
+    /// not be asked. No is the safe answer.
+    /// </summary>
+    public static readonly string MakeAnyway =
+        "Make a new key anyway?\n\n" +
+        "Do this only for a security key that holds no StruggleBus key yet. If it already holds your key, choose No and press " + SiteSignersLogic.RestoreButton + ": " +
+        "a new key is a new signer, and hosts trust only the keys they were given.\n\n" +
+        "The new key gets an id of its own, so it cannot replace a key already on the security key.";
+
+    /// <summary>Keys are made only with Windows' own ssh-keygen, never one found on PATH or Git for Windows'.</summary>
+    public const string NotWindowsOwn =
+        "No key was made: the app makes keys only with Windows' own ssh-keygen, in Program Files\\OpenSSH or Windows\\System32\\OpenSSH, never one found on PATH or Git for Windows'. " +
+        "Install the Windows OpenSSH Client (Settings, System, Optional features), then try again.";
 
     /// <summary>Shown while the console is open. Windows decides how long it waits, so no countdown is shown.</summary>
     public const string WaitText =
@@ -86,6 +140,24 @@ internal static partial class NewKeyLogic
     /// <summary>Why this name cannot be used, or null when it can.</summary>
     public static string? NameProblem(string name) => Name().IsMatch(name) ? null : NameNeeded;
 
+    /// <summary>
+    /// The user id a new key is made under: the name, a hyphen and six random lower-case hex
+    /// characters. A resident key is found on the security key by its application and user id,
+    /// so with an id no earlier key has, ssh-keygen has nothing to replace. The application stays
+    /// <see cref="Application"/>, so Restore finds old and new keys alike. At most 31 characters:
+    /// ssh-keygen keeps the id in 32 bytes, ending in a zero.
+    /// </summary>
+    public static string UserId(string name) =>
+        NameProblem(name) is { } problem ? throw new InvalidOperationException(problem) : name + "-" + RandomNumberGenerator.GetHexString(UserIdSuffix, lowercase: true);
+
+    private const int UserIdSuffix = 6;
+
+    [GeneratedRegex(@"\A[A-Za-z0-9][A-Za-z0-9-]{0,23}-[0-9a-f]{6}\z")]
+    private static partial Regex UserIdShape();
+
+    /// <summary>Whether this is a user id <see cref="UserId"/> could have given.</summary>
+    public static bool IsUserId(string text) => UserIdShape().IsMatch(text);
+
     public static string FileName(string name) => FilePrefix + name;
 
     /// <summary>The short name the operator gave a key, read back from its file's name; any other file is called by its own name.</summary>
@@ -98,17 +170,18 @@ internal static partial class NewKeyLogic
     /// <summary>
     /// What ssh-keygen is asked: a key on the security key, kept on it (resident) so its file can
     /// be recovered from the key, needing the PIN as well as a touch for every signature, and no
-    /// passphrase on the file, which is only a handle.
+    /// passphrase on the file, which is only a handle. <paramref name="userId"/> is the key's own,
+    /// from <see cref="UserId"/>.
     /// </summary>
-    public static string[] Arguments(string name, string keyFile) =>
+    public static string[] Arguments(string userId, string keyFile) =>
     [
         "-t", "ed25519-sk",
         "-O", "resident",
         "-O", "verify-required",
         "-O", "application=" + Application,
-        "-O", "user=" + name,
+        "-O", "user=" + userId,
         "-N", string.Empty,
-        "-C", "strugglebus-" + name,
+        "-C", "strugglebus-" + userId,
         "-f", keyFile
     ];
 

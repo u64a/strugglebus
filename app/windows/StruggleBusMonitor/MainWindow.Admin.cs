@@ -43,6 +43,10 @@ public partial class MainWindow
         ShowSigningKey();
         ShowFoundKeys();
         NewKeySteps.Text = NewKeyLogic.Steps;
+        RestoreFirstText.Text = SiteSignersLogic.RestoreWhy;
+        RestoreFirstButton.Content = SiteSignersLogic.RestoreButton;
+        RestoreFirstTrust.Text = RestoreKeyLogic.SignFromATrustedPc;
+        RestoreTrust.Text = RestoreKeyLogic.SignFromATrustedPc;
         HostRemotes.Text = AddHostLogic.AddressText(_settings.HostRemotes);
         HostFleetGit.IsChecked = _settings.HostFleetSource == "git";
         HostFleetEither.IsChecked = _settings.HostFleetSource == "either";

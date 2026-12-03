@@ -135,6 +135,42 @@ public sealed class RestoreKeyTests : IDisposable
         Assert.Equal(["known_hosts"], Directory.EnumerateFiles(Ssh).Select(Path.GetFileName));
     }
 
+    /// <summary>
+    /// Before a new key is made the security key is asked whether it holds one of the app's keys,
+    /// with the same elevated tool, in a new folder of the operator's own that is then deleted.
+    /// Other services' keys do not count, and nothing reaches .ssh.
+    /// </summary>
+    [Fact]
+    public async Task TheSecurityKeyIsAskedWhetherItHoldsOneOfTheAppsKeysAndNothingIsKept()
+    {
+        string? ranIn = null;
+        var holds = await SshKeygen.HoldsThisAppsKeyAsync(Work, async folder =>
+        {
+            ranIn = folder;
+            return await Writes(0, [.. Pair(Prefix + "spare-3f9a1c", PublicA), .. Pair("id_ed25519_sk_rk_github", PublicFile(9, "ssh:github"))])(folder);
+        });
+
+        Assert.True(holds);
+        Assert.False(Directory.Exists(ranIn));
+        Assert.True(WorkIsEmpty());
+        Assert.True(SshIsEmpty());
+        Assert.False(await SshKeygen.HoldsThisAppsKeyAsync(Work, Writes(0, Pair("id_ed25519_sk_rk_github", PublicFile(9, "ssh:github")))));
+        Assert.False(await SshKeygen.HoldsThisAppsKeyAsync(Work, Writes(0, Pair(Prefix + "spare", PublicFile(9, "ssh:other")))));
+        Assert.False(await SshKeygen.HoldsThisAppsKeyAsync(Work, Writes(0)));
+        Assert.True(WorkIsEmpty());
+    }
+
+    [Fact]
+    public async Task ASecurityKeyThatCouldNotBeAskedIsSaidInWords()
+    {
+        Assert.Equal(NewKeyLogic.CheckFailed(1), (await Assert.ThrowsAsync<InvalidOperationException>(() => SshKeygen.HoldsThisAppsKeyAsync(Work, Writes(1, Pair(Prefix + "spare", PublicA))))).Message);
+        Assert.Equal(NewKeyLogic.CheckRefused, (await Assert.ThrowsAsync<InvalidOperationException>(() => SshKeygen.HoldsThisAppsKeyAsync(Work, _ => throw new Win32Exception(1223)))).Message);
+        Assert.Equal(NewKeyLogic.CheckRefused, (await Assert.ThrowsAsync<InvalidOperationException>(() => SshKeygen.HoldsThisAppsKeyAsync(Work, _ => throw new Win32Exception(5)))).Message);
+        Assert.Contains("administrator rights", NewKeyLogic.CheckRefused);
+        Assert.Equal("ssh-keygen stopped with code 1: the PIN prompt was cancelled or timed out, the PIN was wrong, or the security key has no PIN yet.", NewKeyLogic.CheckFailed(1));
+        Assert.True(WorkIsEmpty());
+    }
+
     [Fact]
     public async Task APairIsPutInSshUnderTheAppsNameAndTheFolderIsRemoved()
     {
@@ -145,7 +181,7 @@ public sealed class RestoreKeyTests : IDisposable
         Assert.Equal(PublicA, File.ReadAllText(Path.Combine(Ssh, "id_ed25519_sk_strugglebus_spare.pub")));
         Assert.Equal(2, Directory.EnumerateFiles(Ssh).Count());
         Assert.True(WorkIsEmpty());
-        Assert.Equal("Restored 1 key: spare. Each is listed under Keys you already have; it signs nothing until you add it with Add this key.", RestoreKeyLogic.Summary(restored));
+        Assert.Equal("Restored 1 key: spare. A key that is not yet a site signer is listed under Keys you already have, and signs nothing until you add it with Add this key.", RestoreKeyLogic.Summary(restored));
     }
 
     /// <summary>The two names the tool really wrote, from the owner's security key on 2026-11-30: one this app made ("YubiKey-Gold"), one made by hand with no user.</summary>
@@ -204,6 +240,55 @@ public sealed class RestoreKeyTests : IDisposable
         Assert.Null(NewKeyLogic.NameProblem(named.Name));
     }
 
+    /// <summary>A key made with a user id of its own comes back under that id, even when it is longer than any name, so Restore finds new keys as it finds old ones.</summary>
+    [Theory]
+    [InlineData("spare-3f9a1c")]
+    [InlineData("abcdefghijklmnopqrstuvwx-0a1b2c")]
+    public async Task AKeyMadeWithAUniqueUserIdIsRestoredUnderThatId(string userId)
+    {
+        Assert.Equal(new ToolName(userId, OwnName: true), RestoreKeyLogic.NameFrom(Id(userId, 0)));
+        Assert.Equal(new ToolName(userId, OwnName: true), RestoreKeyLogic.NameFrom(userId));
+
+        var restored = await Restore(Writes(0, Pair(Prefix + Id(userId, 0), PublicA)));
+
+        Assert.Equal([new RestoredKey(userId, RestoreResult.Restored)], restored);
+        Assert.Equal(PublicA, File.ReadAllText(Path.Combine(Ssh, NewKeyLogic.FileName(userId) + ".pub")));
+    }
+
+    [Theory]
+    [InlineData("abcdefghijklmnopqrstuvwxy-0a1b2c")]
+    [InlineData("abcdefghijklmnopqrstuvwxy-0A1B2C")]
+    [InlineData("-spare-0a1b2c")]
+    public void AnIdThatIsNeitherANameNorOneTheAppGivesIsNotTakenAsAName(string text) => Assert.Null(RestoreKeyLogic.NameFrom(text));
+
+    private static SiteSigner SignerOf(string publicText) => FleetPublishLogic.Signers(SiteSignersLogic.LineFor(publicText))[0];
+
+    /// <summary>After a restore, each key now here is matched by its key against the site's signers, and said either way.</summary>
+    [Fact]
+    public void ARestoredKeyIsCheckedAgainstTheSitesSigners()
+    {
+        var files = new[]
+        {
+            (@"C:\u\.ssh\id_ed25519_sk_strugglebus_desk-3f9a1c.pub", PublicA),
+            (@"C:\u\.ssh\id_ed25519_sk_strugglebus_spare.pub", PublicB),
+            (@"C:\u\.ssh\id_ed25519_sk_strugglebus_old.pub", PublicA)
+        };
+        RestoredKey[] keys =
+        [
+            new("desk-3f9a1c", RestoreResult.Restored),
+            new("spare", RestoreResult.AlreadyHere),
+            new("old", RestoreResult.NameTaken),
+            new("gone", RestoreResult.Restored)
+        ];
+
+        Assert.Equal(
+            "This is your key desk-3f9a1c, already trusted by this site.\n" +
+            "The key spare is not one of this site's signers on this PC. Add it with Add this key only if its fingerprint is one you know as yours.",
+            RestoreKeyLogic.Trusted(keys, files, [SignerOf(PublicA)]));
+        Assert.Equal(RestoreKeyLogic.NotASigner("desk-3f9a1c"), RestoreKeyLogic.Trusted([keys[0]], files, []));
+        Assert.Equal(string.Empty, RestoreKeyLogic.Trusted([keys[0]], [(files[0].Item1, "not a key")], [SignerOf(PublicA)]));
+    }
+
     [Fact]
     public async Task TheRealNamesAreRestoredOneUnderItsOwnNameAndOneUnderTheAppsName()
     {
@@ -216,7 +301,7 @@ public sealed class RestoreKeyTests : IDisposable
         Assert.Equal(4, Directory.EnumerateFiles(Ssh).Count());
         Assert.True(WorkIsEmpty());
         Assert.Equal(
-            "Restored 2 keys: YubiKey-Gold, key-bfc8a295. Each is listed under Keys you already have; it signs nothing until you add it with Add this key.\n" +
+            "Restored 2 keys: YubiKey-Gold, key-bfc8a295. A key that is not yet a site signer is listed under Keys you already have, and signs nothing until you add it with Add this key.\n" +
             "Made without a name, so this app named the file after the start of the key's id: key-bfc8a295. To tell which key that is, use its fingerprint, shown in the list.",
             RestoreKeyLogic.Summary(restored));
     }
@@ -474,8 +559,19 @@ public sealed class RestoreKeyTests : IDisposable
 
         Assert.Equal(RestoreKeyLogic.Refused, error.Message);
         Assert.StartsWith("Nothing was changed", error.Message);
+        Assert.Contains("Restoring needs administrator rights on this PC. Ask whoever manages it, or sign from a PC where you have them.", error.Message);
         Assert.Equal(1, asked);
         Assert.False(Directory.Exists(Ssh));
+        Assert.True(WorkIsEmpty());
+    }
+
+    /// <summary>An account that may not ask for administrator rights at all is told so in the same words.</summary>
+    [Fact]
+    public async Task ElevationDeniedOutrightIsSaidInWords()
+    {
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => Restore(_ => throw new Win32Exception(RestoreKeyLogic.AccessDenied)));
+
+        Assert.Equal(RestoreKeyLogic.Refused, error.Message);
         Assert.True(WorkIsEmpty());
     }
 
@@ -529,10 +625,51 @@ public sealed class RestoreKeyWindowTests(StaWindowAdminFixture sta)
         StaWindowAdminScene.ClickAndWait(window.RestoreKeyButton);
 
         Assert.Equal([scene.Platform.HardwareSigningTool!], scene.Platform.RestoresAsked);
-        Assert.Equal(RestoreKeyLogic.Summary([new("spare", RestoreResult.Restored), new("A", RestoreResult.AlreadyHere)]), window.RestoreKeyText.Text);
+        Assert.Equal(RestoreKeyLogic.Summary([new("spare", RestoreResult.Restored), new("A", RestoreResult.AlreadyHere)]) + "\n" + RestoreKeyLogic.NotASigner("spare"), window.RestoreKeyText.Text);
         Assert.Equal("id_ed25519_sk_strugglebus_spare.pub", Assert.Single(Found(window)).FileName);
         Assert.Equal(string.Empty, window.HostSigners.Text);
         Assert.Empty(scene.Platform.Confirmations);
+        Assert.Empty(scene.Platform.HelloPrompts);
+        Assert.Equal(string.Empty, scene.Notice);
+    });
+
+    /// <summary>
+    /// On another PC: the site has a signer, this PC has none of their files. Restore is the main
+    /// action, a new key comes second, and once the file is back the key is said to be trusted.
+    /// </summary>
+    [Fact]
+    public void WithSignersButNoKeyFileHereRestoreComesFirstAndTheRestoredKeyIsSaidToBeTrusted() => sta.Run(() =>
+    {
+        using var scene = Open();
+        var window = scene.Window;
+        Assert.Equal(System.Windows.Visibility.Collapsed, window.RestoreFirstPanel.Visibility);
+        Assert.Equal(SiteSignersLogic.NewKeyHeading(restoreFirst: false), window.NewKeyHeading.Text);
+
+        window.HostSigners.Text = SiteSignersLogic.LineFor($"sk-ssh-ed25519@openssh.com {KeyA}");
+
+        Assert.Equal(System.Windows.Visibility.Visible, window.RestoreFirstPanel.Visibility);
+        Assert.Equal(SiteSignersLogic.RestoreWhy, window.RestoreFirstText.Text);
+        Assert.Equal(SiteSignersLogic.RestoreButton, window.RestoreFirstButton.Content);
+        Assert.Equal("Your key stays safe on the security key, but this PC shows you what you're signing, so sign releases from a PC you trust.", window.RestoreFirstTrust.Text);
+        Assert.Equal(RestoreKeyLogic.SignFromATrustedPc, window.RestoreTrust.Text);
+        Assert.Equal(SiteSignersLogic.NewKeyHeading(restoreFirst: true), window.NewKeyHeading.Text);
+        Assert.Same(window.FindResource("BtnOutline"), window.NewKeyButton.Style);
+        Assert.Contains(SiteSignersLogic.RestoreWhy, window.SigningKeyText.Text);
+
+        scene.Platform.Restore = () =>
+        {
+            scene.Platform.PublicKeys.Add((@"C:\u\.ssh\id_ed25519_sk_strugglebus_desk-3f9a1c.pub", $"sk-ssh-ed25519@openssh.com {KeyA}\n"));
+            scene.Platform.KeyFiles.Add(@"C:\u\.ssh\id_ed25519_sk_strugglebus_desk-3f9a1c");
+            return [new RestoredKey("desk-3f9a1c", RestoreResult.Restored)];
+        };
+        StaWindowAdminScene.ClickAndWait(window.RestoreFirstButton);
+
+        Assert.EndsWith("\n" + RestoreKeyLogic.IsASigner("desk-3f9a1c"), window.RestoreKeyText.Text);
+        Assert.Equal("This is your key desk-3f9a1c, already trusted by this site.", RestoreKeyLogic.IsASigner("desk-3f9a1c"));
+        Assert.Equal(System.Windows.Visibility.Collapsed, window.RestoreFirstPanel.Visibility);
+        Assert.Same(window.FindResource("Btn"), window.NewKeyButton.Style);
+        Assert.Contains("(id_ed25519_sk_strugglebus_desk-3f9a1c)", window.SigningKeyText.Text);
+        Assert.Equal("desk-3f9a1c", Assert.Single((IEnumerable<SignerRow>)window.SignersList.ItemsSource).Name);
         Assert.Empty(scene.Platform.HelloPrompts);
         Assert.Equal(string.Empty, scene.Notice);
     });

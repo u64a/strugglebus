@@ -84,10 +84,13 @@ internal static class RestoreKeyLogic
     /// </summary>
     public static ToolName? NameFrom(string written)
     {
-        if (!IsId(written)) return NewKeyLogic.NameProblem(written) is null ? new(written, OwnName: true) : null;
+        if (!IsId(written)) return Named(written) ? new(written, OwnName: true) : null;
         var text = TextBeforeZero(IdOf(written));
-        return text is not null && NewKeyLogic.NameProblem(text) is null ? new(text, OwnName: true) : new(UnnamedPrefix + written[..8], OwnName: false);
+        return text is not null && Named(text) ? new(text, OwnName: true) : new(UnnamedPrefix + written[..8], OwnName: false);
     }
+
+    /// <summary>A name the app accepts, or a user id it gives a new key: a name, a hyphen and six hex characters.</summary>
+    private static bool Named(string text) => NewKeyLogic.NameProblem(text) is null || NewKeyLogic.IsUserId(text);
 
     /// <summary>
     /// Whole bytes of lower-case hex, longer than any name and no longer than an id. The tool
@@ -117,6 +120,15 @@ internal static class RestoreKeyLogic
     /// <summary>The Windows error for "the operator said no to the permission prompt".</summary>
     public const int PromptRefused = 1223;
 
+    /// <summary>The Windows error when elevation is denied outright, as for an account that may not ask for it.</summary>
+    public const int AccessDenied = 5;
+
+    /// <summary>Whether a failure to start the tool means Windows gave it no administrator rights.</summary>
+    public static bool NotElevated(int windowsError) => windowsError is PromptRefused or AccessDenied;
+
+    public const string NeedsAdministrator =
+        "Restoring needs administrator rights on this PC. Ask whoever manages it, or sign from a PC where you have them.";
+
     public const string WaitText =
         "Windows is asking for permission now: reading keys back from a security key needs administrator rights. " +
         "Then a black window asks for the security key's PIN; typing it shows nothing, which is normal. Touch the key if it flashes. " +
@@ -126,7 +138,8 @@ internal static class RestoreKeyLogic
         "This PC has no ssh-keygen signed by Microsoft that can talk to a hardware key, so nothing could be read from it. Install the Windows OpenSSH Client (Settings, System, Optional features), then try again.";
 
     public const string Refused =
-        "Nothing was changed: Windows was not given permission, so the security key was not read. Reading keys back from a security key needs administrator rights on Windows. Press the button again and choose Yes, or ask an administrator to type their password.";
+        "Nothing was changed: Windows did not give administrator rights, so the security key was not read. " + NeedsAdministrator +
+        " If you are an administrator here, press the button again and choose Yes.";
 
     /// <summary>The tool's console closes when it stops, and the app cannot read an elevated console, so its exit code is all there is.</summary>
     public static string Failed(int exitCode) =>
@@ -183,7 +196,7 @@ internal static class RestoreKeyLogic
 
     private static string[] Sentences(IReadOnlyList<RestoredKey> keys) =>
     [
-        Sentence(keys, RestoreResult.Restored, names => $"Restored {Keys(Count(keys, RestoreResult.Restored))}: {names}. Each is listed under Keys you already have; it signs nothing until you add it with Add this key."),
+        Sentence(keys, RestoreResult.Restored, names => $"Restored {Keys(Count(keys, RestoreResult.Restored))}: {names}. A key that is not yet a site signer is listed under Keys you already have, and signs nothing until you add it with Add this key."),
         Sentence([.. keys.Where(key => !key.OwnName)], RestoreResult.Restored, names => $"Made without a name, so this app named the file after the start of the key's id: {names}. To tell which key that is, use its fingerprint, shown in the list."),
         Sentence(keys, RestoreResult.AlreadyHere, names => $"Already here: {names}. The same key's file is already in your .ssh folder, so nothing was changed."),
         Sentence(keys, RestoreResult.NameTaken, names => $"A different key has this name: {names}. A file of that name in your .ssh folder is not this key, so it was left alone and this key was not restored. Move or rename that file, then try again."),
@@ -211,4 +224,44 @@ internal static class RestoreKeyLogic
     }
 
     private static string Keys(int count) => count == 1 ? "1 key" : $"{count} keys";
+
+    /// <summary>
+    /// For each key whose file is now in .ssh, restored or already there, whether it is one of the
+    /// site's signers, matched by the key in its public file. A key whose public file is not found
+    /// among <paramref name="publicFiles"/> is not mentioned.
+    /// </summary>
+    public static string Trusted(IReadOnlyList<RestoredKey> keys, IEnumerable<(string Path, string Text)> publicFiles, IReadOnlyList<SiteSigner> held)
+    {
+        var signers = held.Select(signer => signer.KeyBase64).ToHashSet();
+        var keyOf = publicFiles
+            .Select(file => (Name: System.IO.Path.GetFileName(file.Path), Key: KeyIn(file.Text)))
+            .Where(file => file.Key is not null)
+            .GroupBy(file => file.Name, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(group => group.Key, group => group.First().Key!, StringComparer.OrdinalIgnoreCase);
+        return string.Join("\n", keys
+            .Where(key => key.Result is RestoreResult.Restored or RestoreResult.AlreadyHere)
+            .Where(key => keyOf.ContainsKey(NewKeyLogic.FileName(key.Name) + ".pub"))
+            .Select(key => signers.Contains(keyOf[NewKeyLogic.FileName(key.Name) + ".pub"]) ? IsASigner(key.Name) : NotASigner(key.Name)));
+    }
+
+    /// <summary>Said beside Restore: the key is safe on the security key, but this PC shows what is signed.</summary>
+    public const string SignFromATrustedPc =
+        "Your key stays safe on the security key, but this PC shows you what you're signing, so sign releases from a PC you trust.";
+
+    public static string IsASigner(string name) => $"This is your key {name}, already trusted by this site.";
+
+    public static string NotASigner(string name) =>
+        $"The key {name} is not one of this site's signers on this PC. Add it with Add this key only if its fingerprint is one you know as yours.";
+
+    private static string? KeyIn(string publicFile)
+    {
+        try
+        {
+            return FleetPublishLogic.Signers(SiteSignersLogic.LineFor(publicFile))[0].KeyBase64;
+        }
+        catch (InvalidOperationException)
+        {
+            return null;
+        }
+    }
 }

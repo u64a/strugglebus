@@ -88,7 +88,8 @@ internal static partial class HostCommandLogic
     public const string NeedsOperator = "Sending a command to a host needs operator access saved on this PC. Save it on Admin first.";
     public const string NoChannel = "This host has not reported its channel on the bus, so there is nowhere to send it a command. Nothing was signed or sent.";
     public const string NoSigningKey =
-        "This PC has no key file for any of its site signers, so the app cannot ask a hardware key to sign a command here. Nothing was sent. Sign it on the PC that has the key's file in its .ssh folder: a command lasts five minutes, so it is not saved for signing elsewhere.";
+        "This PC has no key file for any of its site signers, so the app cannot ask a hardware key to sign a command here. Nothing was sent. " + SiteSignersLogic.RestoreWhere +
+        " Or sign it on a PC that has the key's file in its .ssh folder: a command lasts five minutes, so it is not saved for signing elsewhere.";
     public const string NoSigningTool =
         @"The app cannot ask the hardware key to sign on this PC: it found no ssh-keygen validly signed by Microsoft in C:\Program Files\OpenSSH or in Windows' own System32\OpenSSH. Nothing was sent. Add it in Windows Settings > System > Optional features > OpenSSH Client.";
     public const string NotSigned =
