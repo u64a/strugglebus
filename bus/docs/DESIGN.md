@@ -3322,9 +3322,17 @@ morning. `bus_events` keeps an event for thirty days.
   any work, so it refuses work (`worker-host/docs/host-code-integrity.md` 3).
   The security reviewer alerts on it. `reason` is the host's own short code
   (`tree-mismatch`, `signature-invalid`, `release-missing` or
-  `not-isolated`); the bus does not list them, and checks it as any short
-  code. No other field. Like every event field, it may be left out. The
-  matching status problem rides in the status's existing `problem` object.
+  `not-isolated`, and from B-104 part 2 `restored`); the bus does not list
+  them, and checks it as any short code. No other field. Like every event
+  field, it may be left out. The matching status problem rides in the status's
+  existing `problem` object.
+- **`app-restored`** (level `error`) is a host whose SYSTEM task found its
+  installed code changed and put back the signed release's files
+  (`worker-host/docs/host-code-integrity.md` 4.4). `count` is a whole number:
+  how many times it has done so in the last 24 hours. It comes beside a
+  `self-check-failed` with the reason `restored`, so a restore is never silent,
+  and a host restored again and again shows as a worker persisting. No other
+  field.
 - **Limits:** thirty days, and a most each source may hold (host 5000, update
   2000, security 5000, bus 1000), with 500 per host inside the host source's
   share. One noisy host cannot push out another's events, and hosts together

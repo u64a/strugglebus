@@ -62,7 +62,7 @@ _EVENT_KEYS = frozenset({"id", "type", "at"})
 HOST_FIELDS = {
     "version": "version", "previous": "version", "reason": "code", "code": "code", "step": "code",
     "error": "type-name", "exit_code": "int", "attempt": "int", "tool_version": "tool-version",
-    "command_seq": "seq", "worker": "worker",
+    "command_seq": "seq", "worker": "worker", "count": "int",
 }
 #: A host's event types: the fields each may carry, and the level the bus gives it. A host sends
 #: no level; how much an event matters is the bus's judgement.
@@ -121,6 +121,11 @@ HOST_TYPES: dict[str, tuple[tuple[str, ...], str]] = {
     # (`tree-mismatch`, `signature-invalid`, `release-missing`, `not-isolated`); the bus does not
     # list them. The security reviewer alerts on it.
     "self-check-failed": (("reason",), "error"),
+    # The host's SYSTEM task found its installed code changed and put back the signed release's
+    # files (B-104 part 2, worker-host/docs/host-code-integrity.md 4.4). In `count` how many times
+    # it has done so in the last 24 hours: a host restored again and again is a worker persisting.
+    # Sent beside `self-check-failed` with the reason `restored`. Never healed quietly.
+    "app-restored": (("count",), "error"),
 }
 
 #: The bus's own event types, by source: the fields each may carry and its level. ``reason`` is
