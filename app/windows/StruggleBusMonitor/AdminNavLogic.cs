@@ -1,7 +1,7 @@
 namespace StruggleBusMonitor;
 
-/// <summary>The ten places on the Admin page. Each shows one panel, as each tab did before.</summary>
-public enum AdminPlace { Agents, Devices, ServicePrincipals, Enroll, Hosts, AddHost, WhoMayTask, SigningKeys, Access, Export }
+/// <summary>The eleven places on the Admin page. Each shows one panel, as each tab did before.</summary>
+public enum AdminPlace { Agents, Devices, ServicePrincipals, Enroll, Hosts, AddHost, WhoMayTask, SigningKeys, Access, Export, Tools }
 
 /// <summary>
 /// What the app already knows about each place, without asking the bus again. Null means it does
@@ -74,7 +74,7 @@ internal static class AdminNavLogic
     private static readonly (string Group, (AdminPlace Place, string Label)[] Items)[] Layout =
     [
         (WhoIsOnTheBus, [(AdminPlace.Agents, "Agents"), (AdminPlace.Devices, "Devices"), (AdminPlace.ServicePrincipals, "Service principals"), (AdminPlace.Enroll, "Enroll someone new")]),
-        (WorkerHosts, [(AdminPlace.Hosts, "Hosts"), (AdminPlace.AddHost, "Add a host"), (AdminPlace.WhoMayTask, "Who may task the hosts")]),
+        (WorkerHosts, [(AdminPlace.Hosts, "Hosts"), (AdminPlace.AddHost, "Add a host"), (AdminPlace.WhoMayTask, "Who may task the hosts"), (AdminPlace.Tools, "Host tools")]),
         (KeepingItSafe, [(AdminPlace.SigningKeys, "Signing keys"), (AdminPlace.Access, "Access and freeze")]),
         (Records, [(AdminPlace.Export, "Export")])
     ];
@@ -160,7 +160,7 @@ internal static class AdminNavLogic
 
     /// <summary>The places whose panels carry their own inputs and reasons, so the shared audit reason is not shown on them.</summary>
     public static bool HasOwnInputs(AdminPlace place) =>
-        place is AdminPlace.Enroll or AdminPlace.Export or AdminPlace.Hosts or AdminPlace.AddHost or AdminPlace.WhoMayTask or AdminPlace.SigningKeys;
+        place is AdminPlace.Enroll or AdminPlace.Export or AdminPlace.Hosts or AdminPlace.AddHost or AdminPlace.WhoMayTask or AdminPlace.SigningKeys or AdminPlace.Tools;
 
     /// <summary>The places that show the worker hosts or the fleet, which are loaded together.</summary>
     public static bool ShowsHostsOrFleet(AdminPlace place) => place is AdminPlace.Hosts or AdminPlace.WhoMayTask;

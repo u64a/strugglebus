@@ -90,12 +90,21 @@ public partial class MainWindow
         var cards = status.Hosts.Select(host => HostsPageLogic.Card(host, status.Now, whole)).ToList();
         foreach (var card in cards)
             HostsPageLogic.Draw(card, await _api.GetHostHistoryAsync(card.AgentId, CancellationToken.None), status.Now);
-        foreach (var card in cards)
-            HostCommandLogic.Offer(card, whole, _hostCommands.GetValueOrDefault(card.AgentId), DateTimeOffset.UtcNow);
+        OfferToCards(cards, whole);
         ShowDeviceSignIns(cards);
         ShowStops(cards);
         ShowHosts(cards, HostsPageLogic.Summary(cards, whole));
         _hostsLoadedAt = DateTimeOffset.Now;
+    }
+
+    /// <summary>The commands each card offers, and, without the operator's grant, why its tools are not shown.</summary>
+    private void OfferToCards(IReadOnlyList<HostCard> cards, bool whole)
+    {
+        foreach (var card in cards)
+        {
+            HostCommandLogic.Offer(card, whole, _hostCommands.GetValueOrDefault(card.AgentId), DateTimeOffset.UtcNow);
+            if (!whole) card.ToolsText = HostToolsLogic.NeedsOperator;
+        }
     }
 
     private void ShowHosts(IReadOnlyList<HostCard> cards, string summary)

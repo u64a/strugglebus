@@ -86,6 +86,7 @@ drop-down above the panel.
 | Worker hosts | **Hosts** | See each host; check a new host's code and add it to the fleet; mark or unmark a host |
 | | **Add a host** | Make the installer and the data file a new host needs |
 | | **Who may task the hosts** | Start the site's fleet; authorise or remove an agent; remove a host |
+| | **Host tools** | Build the list of exact tools every host installs (PowerShell Gallery modules and Python wheels); sign and publish it |
 | Keeping it safe | **Signing keys** | Set up a new hardware key; add or remove the keys that sign for the site |
 | | **Access and freeze** | Save operator access; **Activate freeze** and **Clear freeze** |
 | Records | **Export** | Save the latest 200 retained messages as CSV, with spreadsheet-safe text and body hashes |
@@ -213,8 +214,8 @@ When a key's file is in `.ssh`, the app signs a fleet change itself:
    bus holds.
 5. Windows Hello, then the app publishes the bytes and the signature unchanged.
 
-Any failure publishes nothing. The app only ever signs for the purposes `strugglebus-fleet` and
-`strugglebus-host-command`, and only bytes that read strictly as what they claim to be, so it cannot
+Any failure publishes nothing. The app only ever signs for the purposes `strugglebus-fleet`,
+`strugglebus-host-command` and `strugglebus-tools`, and only bytes that read strictly as what they claim to be, so it cannot
 be used to get a software release signed. On a PC with no key file, the document is saved for
 signing on the PC that has one, and the fleet card publishes a `fleet.toml` with its
 `fleet.toml.sig` after the same checks.
@@ -247,6 +248,57 @@ signing on the PC that has one, and the fleet card publishes a `fleet.toml` with
   on the bus and its name stays reserved.
 
 ![Admin, Who may task the hosts](../../docs/images/app-admin-fleet.png)
+
+### Host tools (Admin, Host tools)
+
+The tools the workers need on every host, such as Pester 5 or a project's Python packages, are one
+signed list, `tools.toml`, kept on the bus like the fleet
+([the design](../../worker-host/docs/host-tools.md)). Each host's elevated updater checks its
+signature itself, downloads each exact file, checks its hash and installs it. The list names only
+PowerShell Gallery modules and Python 3.12 wheels, each by its exact version and sha256; it never
+holds an address, a path or a command.
+
+- **The list now:** its serial, how many tools and which key signed it, or that there is none yet. A
+  list the app cannot check is said so, and the page starts from empty.
+- **Add a module:** type a name and **Search**, choose the module, then its version
+  (the newest stable first) and **Add this module**. The app downloads that `.nupkg`, checks it against the hash
+  the Gallery publishes, computes its sha256 and reads its publisher from its signed files where it
+  can. A module that needs other modules is refused: "This module needs other modules; that is not
+  supported yet."
+- **Add a Python package:** type a name and **Look up** (on PyPI), choose a version (the newest
+  first) and **Add this package and what it needs**. The app takes the one wheel for CPython 3.12 on 64-bit Windows
+  (`cp312-…-win_amd64`, else `py3-none-any`); a release with no such wheel is refused, never built
+  from source. It reads the wheel's `Requires-Dist`, skips those whose marker does not apply on
+  Windows and CPython 3.12, and adds each dependency as its own entry at the newest version that
+  meets every requirement seen so far, and so on down. When two requirements cannot both be met it
+  stops, names them and adds nothing; it does not go back to try other versions. Every file is
+  checked against the sha256 PyPI publishes.
+- **Before signing** each entry shows its source page (a link), its publisher or maintainer, its
+  release date, its file name and sha256, and which entry pulled it in. A package whose name is not
+  the one you typed is shown in the warning colour and needs its own tick before signing.
+- **Hosts:** tick machine names to narrow what you add next to those hosts; with none ticked it is
+  for every host.
+- **Remove** asks first, says which entries still need it, and offers to remove what was pulled in
+  only for it.
+- **Sign and publish the tool list** shows the whole new list and what changed, then, above the PIN and
+  touch, the exact document's whole SHA-256 (lower-case hex) and its size in bytes under "Compare this
+  with the one posted for you to sign", then the hardware key's PIN and
+  touch (namespace `strugglebus-tools`), the same checks as a fleet signature, Windows Hello, and
+  says "Published tool list serial N. Hosts install it within the hour while idle."
+- A signer line the app writes carries `strugglebus-tools` beside the fleet and host-command
+  namespaces, so a host joined from this app can check a tool list. Hosts installed before that
+  are re-pinned by `bootstrap.ps1 -EngineUpdater`, not by the app.
+
+The app refuses, in words naming the file, a wheel that holds a `.pth` file, `sitecustomize` or
+`usercustomize`, or installs scripts, and any `.nupkg` or wheel with an absolute path, a drive
+letter or `..` in it. It fetches only from `www.powershellgallery.com` (and the one download
+redirect to `cdn.powershellgallery.com`), `pypi.org` and `files.pythonhosted.org`.
+
+Hosts accept a tool list only from a key they hold for `strugglebus-tools`: their allowed signers
+need a line for that namespace, as the design describes. On the **Hosts** page each host's details
+show the tool list serial it applied, each tool installed (kind, name, version and the first 16
+characters of its hash) and each failure with its reason, or "This host does not report its tools
+yet."
 
 ### Adding a host (Admin, Add a host, then Hosts)
 

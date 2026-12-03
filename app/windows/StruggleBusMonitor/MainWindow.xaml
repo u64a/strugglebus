@@ -611,6 +611,9 @@
                                                     </DataTemplate>
                                                 </ItemsControl.ItemTemplate>
                                             </ItemsControl>
+                                            <!-- What the host installed from the site's tool list (operators only; B-106c). -->
+                                            <TextBlock Text="TOOLS" Style="{StaticResource Label}" Margin="0,14,0,0"/>
+                                            <TextBlock x:Name="HostToolsText" Text="{Binding ToolsText}" FontFamily="{StaticResource Mono}" FontSize="12" TextWrapping="Wrap" Margin="0,4,0,0"/>
                                             <!-- Signed commands: shown only with operator access and a channel the host reported. -->
                                             <TextBlock Text="{Binding CommandText}" FontSize="12" TextWrapping="Wrap" Margin="0,12,0,0" Visibility="{Binding HasCommandText, Converter={StaticResource BoolToVisibility}}"/>
                                             <!-- A device sign-in: what the host says of it, and its code only for the command this app sent (DeviceSignInLogic). -->
@@ -978,6 +981,103 @@
                                     <Border x:Name="FleetResultPanel" Visibility="Collapsed" Background="{DynamicResource S1}" BorderBrush="{DynamicResource Accent}" BorderThickness="1" CornerRadius="6" Padding="12" Margin="0,12,0,0">
                                         <TextBox x:Name="FleetResult" IsReadOnly="True" BorderThickness="0" Background="Transparent" FontFamily="{StaticResource Mono}" FontSize="12" TextWrapping="Wrap" AcceptsReturn="True"/>
                                     </Border>
+                                </StackPanel>
+                            </Border>
+
+                            <Border x:Name="AdminToolsPanel" Style="{StaticResource Card}" Visibility="Collapsed">
+                                <StackPanel>
+                                    <DockPanel>
+                                        <Button x:Name="ToolsReload" DockPanel.Dock="Right" Content="Reload" Style="{StaticResource BtnOutline}" Click="ToolsReload_Click"/>
+                                        <TextBlock Text="HOST TOOLS" Style="{StaticResource Label}" VerticalAlignment="Center"/>
+                                    </DockPanel>
+                                    <TextBlock Text="The exact tools your worker hosts install for their workers: PowerShell Gallery modules and Python packages, each pinned by the hash of its file. Your hardware key signs the list; each host checks the signature and every hash itself before it installs anything." Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,8,0,0"/>
+                                    <TextBlock x:Name="ToolsCurrentText" FontFamily="{StaticResource Mono}" FontSize="12" TextWrapping="Wrap" Margin="0,8,0,8"/>
+
+                                    <ItemsControl x:Name="ToolsList" Focusable="False">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Border BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" Padding="0,6,0,8">
+                                                    <StackPanel>
+                                                        <DockPanel>
+                                                            <Button DockPanel.Dock="Right" Content="Remove" Tag="{Binding}" Style="{StaticResource BtnOutline}" Click="ToolRemove_Click" Margin="8,0,0,0"/>
+                                                            <Button DockPanel.Dock="Right" Content="Source page" Tag="{Binding}" ToolTip="{Binding SourcePage}" Style="{StaticResource BtnGhost}" Click="ToolSource_Click" Margin="8,0,0,0"/>
+                                                            <TextBlock VerticalAlignment="Center" TextWrapping="Wrap">
+                                                                <Run Text="{Binding Title, Mode=OneWay}" FontWeight="SemiBold"/>
+                                                                <Run Text="  "/>
+                                                                <Run Text="{Binding State, Mode=OneWay}" Foreground="{DynamicResource Muted}" FontSize="11"/>
+                                                            </TextBlock>
+                                                        </DockPanel>
+                                                        <TextBlock Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,4,0,0">
+                                                            <Run Text="Publisher or maintainer: "/><Run Text="{Binding Publisher, Mode=OneWay}"/><LineBreak/>
+                                                            <Run Text="Released: "/><Run Text="{Binding Released, Mode=OneWay}"/><LineBreak/>
+                                                            <Run Text="Pulled in: "/><Run Text="{Binding PulledInBy, Mode=OneWay}"/><LineBreak/>
+                                                            <Run Text="Hosts: "/><Run Text="{Binding Hosts, Mode=OneWay}"/>
+                                                        </TextBlock>
+                                                        <TextBlock FontFamily="{StaticResource Mono}" FontSize="11" TextWrapping="Wrap" Margin="0,4,0,0">
+                                                            <Run Text="{Binding FileName, Mode=OneWay}"/><LineBreak/>
+                                                            <Run Text="sha256 "/><Run Text="{Binding Sha256, Mode=OneWay}"/>
+                                                        </TextBlock>
+                                                        <StackPanel Visibility="{Binding LookAlike, Converter={StaticResource BoolToVisibility}}" Margin="0,6,0,0">
+                                                            <TextBlock Text="{Binding LookAlikeText}" Foreground="{DynamicResource Warn}" TextWrapping="Wrap"/>
+                                                            <CheckBox Content="I mean this package" IsChecked="{Binding Ticked}" Style="{StaticResource Check}" Click="ToolTick_Click" Margin="0,4,0,0"/>
+                                                        </StackPanel>
+                                                    </StackPanel>
+                                                </Border>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+
+                                    <TextBlock Text="Hosts for the next tools you add (none ticked means every host)" Style="{StaticResource FieldLabel}"/>
+                                    <TextBlock x:Name="ToolsHostsNone" Text="No host in the fleet has reported its machine name yet, so tools go to every host." Style="{StaticResource MutedText}" TextWrapping="Wrap" Visibility="Collapsed"/>
+                                    <ItemsControl x:Name="ToolsHostsList" Focusable="False">
+                                        <ItemsControl.ItemsPanel>
+                                            <ItemsPanelTemplate>
+                                                <WrapPanel/>
+                                            </ItemsPanelTemplate>
+                                        </ItemsControl.ItemsPanel>
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <CheckBox Content="{Binding Name}" IsChecked="{Binding Ticked}" Style="{StaticResource Check}" FontFamily="{StaticResource Mono}" Margin="0,0,16,4"/>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+
+                                    <TextBlock Text="Add a PowerShell module: search the PowerShell Gallery" Style="{StaticResource FieldLabel}"/>
+                                    <DockPanel>
+                                        <Button x:Name="ToolsGallerySearch" DockPanel.Dock="Right" Content="Search" Style="{StaticResource BtnOutline}" Click="ToolsGallerySearch_Click" Margin="8,0,0,0"/>
+                                        <TextBox x:Name="ToolsModuleName" FontFamily="{StaticResource Mono}" Tag="for example Pester"/>
+                                    </DockPanel>
+                                    <TextBlock x:Name="ToolsGalleryText" Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,4,0,4"/>
+                                    <ItemsControl x:Name="ToolsGalleryMatches" Focusable="False">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <DockPanel Margin="0,0,0,4">
+                                                    <Button DockPanel.Dock="Left" Content="{Binding Label}" Tag="{Binding}" Style="{StaticResource BtnOutline}" Click="ToolsGalleryMatch_Click" Margin="0,0,8,0"/>
+                                                    <TextBlock Text="{Binding Detail}" Style="{StaticResource MutedText}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                                </DockPanel>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                    <TextBlock x:Name="ToolsModuleChosen" FontFamily="{StaticResource Mono}" FontSize="12" TextWrapping="Wrap" Margin="0,4,0,4"/>
+                                    <StackPanel Orientation="Horizontal">
+                                        <ComboBox x:Name="ToolsModuleVersion" MinWidth="140" FontFamily="{StaticResource Mono}"/>
+                                        <Button x:Name="ToolsModuleAdd" Content="Add this module" Style="{StaticResource BtnOutline}" Click="ToolsModuleAdd_Click" IsEnabled="False" Margin="8,0,0,0"/>
+                                    </StackPanel>
+
+                                    <TextBlock Text="Add a Python package (for Python 3.12): look it up on PyPI" Style="{StaticResource FieldLabel}"/>
+                                    <DockPanel>
+                                        <Button x:Name="ToolsPyPiLookUp" DockPanel.Dock="Right" Content="Look up" Style="{StaticResource BtnOutline}" Click="ToolsPyPiLookUp_Click" Margin="8,0,0,0"/>
+                                        <TextBox x:Name="ToolsPackageName" FontFamily="{StaticResource Mono}" Tag="for example PyYAML"/>
+                                    </DockPanel>
+                                    <TextBlock x:Name="ToolsPackageFound" Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,4,0,4"/>
+                                    <StackPanel Orientation="Horizontal">
+                                        <ComboBox x:Name="ToolsPackageVersion" MinWidth="140" FontFamily="{StaticResource Mono}"/>
+                                        <Button x:Name="ToolsPackageAdd" Content="Add this package and what it needs" Style="{StaticResource BtnOutline}" Click="ToolsPackageAdd_Click" IsEnabled="False" Margin="8,0,0,0"/>
+                                    </StackPanel>
+
+                                    <TextBlock x:Name="ToolsSignProblem" Foreground="{DynamicResource Warn}" TextWrapping="Wrap" Margin="0,16,0,0"/>
+                                    <Button x:Name="ToolsSignButton" Content="Sign and publish the tool list" Style="{StaticResource Btn}" Click="ToolsSign_Click" IsEnabled="False" HorizontalAlignment="Left" Margin="0,8,0,0"/>
+                                    <TextBlock x:Name="ToolsResult" FontFamily="{StaticResource Mono}" FontSize="12" TextWrapping="Wrap" Margin="0,8,0,0"/>
                                 </StackPanel>
                             </Border>
 

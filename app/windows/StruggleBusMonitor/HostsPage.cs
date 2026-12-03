@@ -42,7 +42,8 @@ public sealed record HostSnapshot(
     string ClaudeTokenSince = "",
     string GitHubTokenSince = "",
     string GitHubTokenExpires = "",
-    HostDeviceCode? SignInCode = null);
+    HostDeviceCode? SignInCode = null,
+    HostTools? Tools = null);
 
 /// <summary>One marked host as the bus knows it. <see cref="Snapshot"/> is null until it has reported.</summary>
 public sealed record HostReport(string AgentId, string Agent, DateTimeOffset? ReceivedAt, HostSnapshot? Snapshot);
@@ -94,7 +95,8 @@ internal static class HostsParser
             ClaudeTokenSince: HostStatusParser.Text(snapshot, "claude_token_since"),
             GitHubTokenSince: HostStatusParser.Text(snapshot, "github_token_since"),
             GitHubTokenExpires: HostStatusParser.Text(snapshot, "github_token_expires"),
-            SignInCode: SignInCode(HostStatusParser.Property(snapshot, "sign_in")));
+            SignInCode: SignInCode(HostStatusParser.Property(snapshot, "sign_in")),
+            Tools: HostToolsLogic.Read(HostStatusParser.Property(snapshot, "tools")));
     }
 
     /// <summary>
@@ -234,6 +236,9 @@ public sealed partial class HostCard
     public string CommandText { get; set; } = string.Empty;
     public bool HasCommandText => CommandText.Length > 0;
 
+    /// <summary>The host's tools from the site's tool list, in words. Reported only with operator access.</summary>
+    public string ToolsText { get; set; } = HostToolsLogic.NotReported;
+
     // Only the buttons that apply: Resume for a paused host, Pause otherwise; no Drain while it drains or is paused.
     public bool ShowPause => CanCommand && State != "paused";
     public bool ShowResume => CanCommand && State == "paused";
@@ -313,6 +318,7 @@ internal static class HostsPageLogic
         Tasks = TasksLine(snapshot.Tasks),
         Details = Joined(Details(snapshot)),
         Alerts = string.Join(Environment.NewLine, Alerts(snapshot)),
+        ToolsText = HostToolsLogic.Text(snapshot.Tools),
         Limits = HostLimitsLogic.View(snapshot.Basic, whole),
         HasReport = true,
         Busy = snapshot.Basic.Busy,

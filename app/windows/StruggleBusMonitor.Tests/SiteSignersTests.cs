@@ -15,10 +15,10 @@ public sealed class SiteSignersLogicTests
     {
         var line = SiteSignersLogic.LineFor(PublicFile(KeyA));
 
-        Assert.Equal($"owner namespaces=\"strugglebus-fleet,strugglebus-host-command\" sk-ssh-ed25519@openssh.com {KeyA}", line);
+        Assert.Equal($"owner namespaces=\"strugglebus-fleet,strugglebus-host-command,strugglebus-tools\" sk-ssh-ed25519@openssh.com {KeyA}", line);
         Assert.True(HostEnrolFile.IsSignerLine(line));
         Assert.Equal(line, SiteSignersLogic.LineFor(PublicFile(KeyA, comment: string.Empty).Replace("\n", "\r\n")));
-        Assert.Equal(line, SshSignatureMaker.SignerLine(SshSignatureMaker.Key(), principal: "owner"));
+        Assert.Equal(line, SshSignatureMaker.SignerLine(SshSignatureMaker.Key(), principal: "owner", namespaces: SiteSignersLogic.Namespaces));
     }
 
     [Theory]

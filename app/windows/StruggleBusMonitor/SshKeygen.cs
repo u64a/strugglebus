@@ -466,13 +466,13 @@ internal static class SshKeygen
     /// this is the lowest place a signature can be asked for, so the refusal lives here: no screen
     /// built later can turn the app into a release signer by passing something else.
     /// </summary>
-    public static readonly IReadOnlyList<string> SignablePurposes = ["strugglebus-fleet", "strugglebus-host-command"];
+    public static readonly IReadOnlyList<string> SignablePurposes = ["strugglebus-fleet", "strugglebus-tools", "strugglebus-host-command"];
 
     internal static void RequireSignablePurpose(string purpose)
     {
         if (!SignablePurposes.Contains(purpose, StringComparer.Ordinal))
         {
-            throw new InvalidOperationException($"This app never asks a hardware key to sign for \"{purpose}\". It signs only the site's fleet and commands to its hosts.");
+            throw new InvalidOperationException($"This app never asks a hardware key to sign for \"{purpose}\". It signs only the site's fleet, its tool list and commands to its hosts.");
         }
     }
 
