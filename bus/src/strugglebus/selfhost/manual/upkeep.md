@@ -31,6 +31,32 @@ On Docker, automatic updates also need one scheduled line on the Docker
 host. The full details are under "Updating" in the
 [install guide](../INSTALL.md#updating).
 
+### The update window's time zone
+
+Where the Updates page shows a daily update window (for example "01:00
+Australia/Brisbane"), the window is in Brisbane time until you change it.
+**Updates > Time zone**: type or pick a zone, for example
+`Australia/Sydney`, and choose **Show the new window**. The next page shows when the next
+window would open, in that zone and in UTC; nothing is saved until you enter
+the operator password and confirm.
+
+- Changing the zone never starts an update by itself. If the change puts
+  "now" inside today's window, or the next window would land on the same day
+  as the last automatic update, that window counts as used and the next
+  update waits for the following day. There is never more than one automatic
+  update within 20 hours.
+- On the day the clocks go forward, a window in the skipped hour opens at
+  the first minute that exists after it (02:30 becomes 03:00). On the day the
+  clocks go back, a window in the repeated hour runs once, the first time.
+  Either way it lasts its full 30 minutes.
+- The control is greyed out, with the reason, when the bus cannot change
+  zone safely: usually "a rollback could not read the new zone", which means
+  the bus has not yet installed an update by itself since its install, or the
+  version it would go back to is older than 0.2.79. It clears after the next
+  update. **Go back to Brisbane time** is always allowed.
+- Each change, and each refused one, is written to the maintenance log
+  (`journalctl -u strugglebus-maintenance`).
+
 ## Clean-up (retention)
 
 **Console: Administration > Retention.** Changing a period asks for the

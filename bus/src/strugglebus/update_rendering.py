@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from html import escape
 from typing import TYPE_CHECKING
@@ -10,7 +11,7 @@ from strugglebus import __version__
 from strugglebus.operator_lifecycle_rendering import disclosure, facts, hidden, panel
 from strugglebus.maintenance_types import (
     DEFAULT_TIMEZONE, MaintenanceAttempt, MaintenanceCapabilities, MaintenancePolicy,
-    MaintenanceStatus, _zone,
+    MaintenanceStatus, _zone, zone_names,
 )
 from strugglebus.update_types import (
     ERROR_MESSAGES, UPDATE_REPOSITORY, UpdateCandidate, UpdateObservation, UpdateStatus,
@@ -93,17 +94,52 @@ MAINTENANCE_MESSAGES = {
         ),
         "state_corrupt": "Maintenance state is corrupt or unsupported. Protected recovery is required.",
         "forbidden": "The maintenance supervisor refused the caller identity.",
+        "rollback_unreadable": (
+            "The time zone was not changed, because a rollback could not read the new zone: "
+            "the version this bus would go back to if an update failed is older than 0.2.79, "
+            "or the bus cannot show which version that is. Going back to Brisbane is always allowed."
+        ),
 }
+
+
+def _today_used(value: MaintenanceStatus, now: datetime) -> bool:
+    """Whether today's window, in the policy's zone, has already been used."""
+    return value.last_window is not None and value.last_window == value.policy.window(now)[2]
+
+
+def _last_automatic(value: MaintenanceStatus) -> int | None:
+    attempt = value.attempt
+    return None if attempt is None or attempt.mode != "automatic" else attempt.started_at
+
+
+def next_automatic(value: MaintenanceStatus, now: datetime) -> int:
+    """When the next window an automatic update could start in opens."""
+    return value.policy.next_attempt(now, value.last_window, _last_automatic(value))
+
+
+def _zoned(value: int, key: str) -> str:
+    moment = datetime.fromtimestamp(value, _zone(key))
+    return f"{moment:%H:%M} on {moment.day} {moment:%b %Y}"
+
+
+def _utc(value: int) -> str:
+    moment = datetime.fromtimestamp(value, UTC)
+    return f"{moment:%H:%M} on {moment.day} {moment:%b %Y}"
 
 
 def _policy_facts(value: MaintenanceStatus) -> str:
     policy = value.policy
+    used = (
+        {"Today's window": "Used. The next automatic update waits for the next day's window."}
+        if _today_used(value, datetime.now(UTC)) else {}
+    )
     return facts({
         "Automatic updates": "Enabled" if policy.enabled else "Paused",
         "Daily window": f"{policy.hour:02d}:{policy.minute:02d} {policy.timezone}",
         "Window length": f"{policy.window_minutes} minutes",
         "Advance notice": f"{policy.notice_seconds // 60} minutes in #announce",
         "Next window": f"{_day(value.next_window)} (Brisbane time)",
+        **used,
         "Current application version": value.current_version,
     }) + (
         "<p>At most one automatic update is tried in each daily window. If one fails, "
@@ -144,11 +180,17 @@ def _password(identifier: str) -> str:
     )
 
 
-def maintenance_controls(value: MaintenanceStatus, csrf: str) -> str:
-    """The schedule and pause forms, each with its own password box, in their own fold."""
+def maintenance_controls(
+    value: MaintenanceStatus, csrf: str, zone: MaintenanceCapabilities | None = None,
+) -> str:
+    """The schedule, time zone and pause forms, each with its own password box, in their own fold."""
     policy = value.policy
     toggle = "false" if policy.enabled else "true"
     toggle_label = "Pause automatic updates" if policy.enabled else "Resume automatic updates"
+    hour_label = (
+        "Brisbane hour (0-23)" if policy.timezone == DEFAULT_TIMEZONE
+        else f"Hour in {escape(policy.timezone)} (0-23)"
+    )
     return disclosure(
         "Change the schedule or pause automatic updates",
         _policy_facts(value)
@@ -160,15 +202,122 @@ def maintenance_controls(value: MaintenanceStatus, csrf: str) -> str:
         + f'<div class="form-actions"><button type="submit">{toggle_label}</button></div></form>'
         f'<form method="post" action="{ROOT}/maintenance/schedule" class="form-stack">'
         f'{hidden("csrf", csrf)}'
-        '<div class="field"><label for="maintenance-hour">Brisbane hour (0-23)</label>'
+        f'<div class="field"><label for="maintenance-hour">{hour_label}</label>'
         f'<input id="maintenance-hour" name="hour" type="number" min="0" max="23" '
         f'value="{policy.hour}" required></div>'
         '<div class="field"><label for="maintenance-minute">Minute (0-59)</label>'
         f'<input id="maintenance-minute" name="minute" type="number" min="0" max="59" '
         f'value="{policy.minute}" required></div>'
         + _password("maintenance-schedule-password")
-        + '<div class="form-actions"><button type="submit">Change daily window</button></div></form>',
+        + '<div class="form-actions"><button type="submit">Change daily window</button></div></form>'
+        + timezone_control(policy.timezone, zone),
     )
+
+
+TIMEZONE_PATH = ROOT + "/maintenance/timezone"
+
+
+def _timezone_refusal(zone: MaintenanceCapabilities | None) -> str | None:
+    """Why the time zone cannot be changed now, in plain words; nothing when it can."""
+    if zone is None or not zone.reads_timezone:
+        return (
+            "The part of the bus that installs updates cannot use another time zone: it is "
+            "older than 0.2.79, or this machine has no time zone data."
+        )
+    if not zone.accepts_timezone:
+        return (
+            "A rollback could not read the new zone. If an update failed, the bus would go "
+            "back to a version older than 0.2.79, or it cannot show which version that is. "
+            "This clears after the bus installs its next update by itself."
+        )
+    return None
+
+
+def timezone_control(current: str, zone: MaintenanceCapabilities | None) -> str:
+    """Choose the zone the daily window is in; shown first, then confirmed with the password."""
+    shown = escape(current, quote=True)
+    reason = _timezone_refusal(zone)
+    if reason is not None:
+        back = "" if current == DEFAULT_TIMEZONE else (
+            f'<form method="get" action="{TIMEZONE_PATH}" class="form-stack">'
+            f'{hidden("zone", DEFAULT_TIMEZONE)}'
+            '<div class="form-actions"><button type="submit">Go back to Brisbane time</button></div></form>'
+        )
+        return (
+            '<div class="field"><label for="maintenance-zone">Time zone</label>'
+            f'<input id="maintenance-zone" value="{shown}" disabled></div>'
+            f"<p>{escape(reason)}</p>" + back
+        )
+    options = "".join(f'<option value="{escape(key, quote=True)}">' for key in zone_names())
+    return (
+        f'<form method="get" action="{TIMEZONE_PATH}" class="form-stack">'
+        '<div class="field"><label for="maintenance-zone">Time zone</label>'
+        f'<input id="maintenance-zone" name="zone" list="maintenance-zones" value="{shown}" '
+        'maxlength="64" autocomplete="off" required>'
+        f'<datalist id="maintenance-zones">{options}</datalist></div>'
+        "<p>Type to search, for example Sydney. You see when the next window would be "
+        "before anything is saved.</p>"
+        '<div class="form-actions"><button type="submit">Show the new window</button></div></form>'
+    )
+
+
+def _change_note(policy: MaintenancePolicy, used: str | None, now: datetime) -> str:
+    """What the change does to the windows it touches, in plain words."""
+    never = "Changing the zone never starts an update by itself.</p>"
+    if used is None:
+        return "<p>" + never
+    zone = escape(policy.timezone)
+    start, end, today = policy.window(now)
+    if used == today and start <= now < end:
+        return f"<p><strong>Today's window in {zone} has already begun, so it counts as used.</strong> " + never
+    return (
+        f"<p><strong>The window on {escape(used)} in {zone} would be on the same day as the last "
+        "automatic update, so it counts as used.</strong> " + never
+    )
+
+
+def timezone_confirm(value: MaintenanceStatus, key: str, csrf: str, now: datetime) -> str:
+    """The window the new zone implies, in that zone and in UTC, and the confirm form."""
+    current = value.policy
+    if key == current.timezone:
+        return panel("Nothing to change", (
+            f"<p>The daily window is already in {escape(key)}.</p>"
+            f'<p><a href="{ROOT}">Back to Updates</a></p>'
+        ))
+    policy = replace(current, timezone=key)
+    used = policy.used_by_change(now, _last_automatic(value), current.timezone)
+    start = policy.next_attempt(now, used or value.last_window, _last_automatic(value))
+    zone = escape(key)
+    note = _change_note(policy, used, now)
+    paused = "" if current.enabled else "<p>Automatic updates are paused, and stay paused.</p>"
+    return panel("Check the new window", (
+        f"<p>The daily window would be {current.hour:02d}:{current.minute:02d} in {zone}, "
+        f"for {current.window_minutes} minutes, instead of in {escape(current.timezone)}.</p>"
+        + facts({
+            f"Next automatic window, {key} time": _zoned(start, key),
+            "The same moment in UTC": _utc(start),
+        })
+        + note + paused
+        + f'<form method="post" action="{TIMEZONE_PATH}" class="form-stack">'
+        f'{hidden("csrf", csrf)}{hidden("zone", key)}'
+        + _password("maintenance-zone-password")
+        + f'<div class="form-actions"><button type="submit">Change the time zone to {zone}</button></div></form>'
+        f'<p><a href="{ROOT}">Cancel</a></p>'
+    ))
+
+
+def timezone_changed(old: str, new: str) -> str:
+    """The plain outcome of a change of zone."""
+    if old == new:
+        body = f"<p>The daily window was already in {escape(new)}. Nothing changed.</p>"
+    else:
+        body = (
+            f"<p>The daily window is now in {escape(new)}, instead of {escape(old)}.</p>"
+            "<p>The change did not start an update. If the new window had already begun "
+            "today, today's window counts as used and the next automatic update waits for "
+            "the next day's window.</p>"
+        )
+    return panel("Time zone changed", body + f'<p><a href="{ROOT}">Back to Updates</a></p>')
 
 
 INSTALL_PATH = ROOT + "/maintenance/install"
@@ -262,6 +411,12 @@ def _automatic_sentence(maintenance: MaintenanceStatus | None, error: str | None
         return "This bus is not set up to install updates by itself, so it has no Update now button."
     if not maintenance.policy.enabled:
         return "Automatic updates are paused. You can still update by hand with Update now."
+    if _today_used(maintenance, datetime.now(UTC)):
+        nxt = next_automatic(maintenance, datetime.now(UTC))
+        return (
+            "Automatic updates are on. Today's window is used, so the next automatic update "
+            f"waits for the window at {_day(nxt)} (Brisbane time)."
+        )
     return (
         "Automatic updates are on. The next window is at "
         f"{_day(maintenance.next_window)} (Brisbane time)."

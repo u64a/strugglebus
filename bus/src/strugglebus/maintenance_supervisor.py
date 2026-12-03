@@ -12,9 +12,11 @@ from typing import Protocol
 
 from strugglebus.maintenance_state import MaintenanceState
 from strugglebus.maintenance_types import (
+    DEFAULT_TIMEZONE,
     MaintenanceError,
     MaintenanceRequest,
     MaintenanceStatus,
+    log_token,
 )
 
 
@@ -49,10 +51,14 @@ class MaintenanceController:
         *,
         trigger: Callable[[], None],
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+        rollback_reads_timezone: Callable[[], bool] = lambda: False,
     ) -> None:
         self.state = state
         self.trigger = trigger
         self.clock = clock
+        # Whether both releases a rollback could return to read a zone, from the
+        # supervisor's own records. Asked only when a zone other than Brisbane is chosen.
+        self.rollback_reads_timezone = rollback_reads_timezone
 
     def dispatch(self, request: MaintenanceRequest) -> MaintenanceStatus:
         now = self.clock()
@@ -60,8 +66,11 @@ class MaintenanceController:
             return self.state.status(now)
         if request.operation_id is None or request.actor_id is None:
             raise MaintenanceError("invalid_request")
+        if request.action == "refused":
+            # The page turned a change of zone away; the supervisor writes the audit line.
+            raise MaintenanceError("forbidden", refused=request.reason)
         if request.action == "configure":
-            self._configure(request)
+            self._configure(request, now)
             return self.state.status(now)
         attempt = self.state.accept(
             request.operation_id, "manual", request.actor_id,
@@ -71,19 +80,34 @@ class MaintenanceController:
             self.trigger()
         return self.state.status(now)
 
-    def _configure(self, request: MaintenanceRequest) -> None:
+    def _configure(self, request: MaintenanceRequest, now: datetime) -> None:
         if request.enabled is None or request.hour is None or request.minute is None:
             raise MaintenanceError("invalid_request")
-        # Release A reads a zone; release B writes one. A zone may come with a configure
-        # only when it is the one already stored, so a later application can send it
-        # harmlessly. Any other is refused before anything is stored.
-        # Release B: once it can show that both releases it could roll back to read the
-        # zone, the change goes here, with "today's window is used" and its audit line.
-        if request.timezone is not None and request.timezone != self.state.journal.policy.timezone:
-            raise MaintenanceError("invalid_request")
+        old = self.state.journal.policy.timezone
+        changed = self._zone_change_allowed(request, old)
         self.state.configure(
             enabled=request.enabled, hour=request.hour, minute=request.minute,
+            timezone=request.timezone, now=now,
         )
+        if changed:
+            print(
+                f"maintenance-timezone-changed old={old} new={request.timezone} "
+                f"operator={request.actor_id} source={request.source or '-'}",
+                file=sys.stderr, flush=True,
+            )
+
+    def _zone_change_allowed(self, request: MaintenanceRequest, old: str) -> bool:
+        """Whether the request changes the zone; refused when that is not safe to store."""
+        new = request.timezone
+        if new is None or new == old:
+            return False
+        if not log_token(request.actor_id):
+            raise MaintenanceError("invalid_request")
+        # Never store a zone a release a rollback could return to cannot read. Every
+        # release reads Brisbane, so going back to it is always allowed.
+        if new != DEFAULT_TIMEZONE and not self.rollback_reads_timezone():
+            raise MaintenanceError("rollback_unreadable", refused="rollback-unreadable")
+        return True
 
 
 class MaintenanceRunner:
@@ -107,7 +131,9 @@ class MaintenanceRunner:
     def accept_automatic_if_due(self) -> str | None:
         now = self.clock()
         policy = self.state.journal.policy
-        if not policy.due(now, self.state.journal.last_window):
+        last = self.state.journal.attempt
+        last_automatic = None if last is None or last.mode != "automatic" else last.started_at
+        if not policy.due(now, self.state.journal.last_window, last_automatic):
             return None
         _, _, window = policy.window(now)
         operation_id = self.state.new_operation_id()

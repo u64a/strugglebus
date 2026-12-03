@@ -1,7 +1,7 @@
-"""Release A of the site time zone: the supervisor and the application read a zone.
+"""The site time zone: release A (0.2.79) taught every part to read a zone, and release B
+lets the operator change it, only when a rollback could read it too.
 
-Nothing sends one, and the supervisor refuses any change of zone: release A reads,
-release B writes. "Old" here means the maintenance modules exactly as released in
+"Old" here means the maintenance modules exactly as released in
 bus 0.2.78, kept in ``tests/data/maintenance_0_2_78`` and loaded under their real module
 names, so an old supervisor or an old application reader runs its own released code.
 """
@@ -15,8 +15,10 @@ import time
 from contextlib import contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from itertools import pairwise
 from pathlib import Path
 from types import SimpleNamespace
+from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
@@ -148,44 +150,49 @@ def _store(path, zone, last_window=None):
     ("stored", "sent"),
     [
         pytest.param("Australia/Brisbane", "Australia/Sydney", id="brisbane-to-sydney"),
-        pytest.param("Australia/Sydney", "Australia/Brisbane", id="sydney-to-brisbane"),
         pytest.param("Australia/Sydney", "Europe/London", id="sydney-to-london"),
     ],
 )
-async def test_supervisor_refuses_any_change_of_zone_and_keeps_everything(handler, stored, sent):
+async def test_without_a_rollback_record_a_change_is_refused_and_keeps_everything(
+    handler, stored, sent, capsys,
+):
     _store(handler.config.state_path, stored, last_window="2026-06-14")
     before = handler.config.state_path.read_bytes()
 
     writer = await handler.handle(_zoned_configure(sent))
 
-    assert writer.reply() == {"version": 1, "ok": False, "error": "invalid_request", "status": None}
+    assert writer.reply() == {"version": 1, "ok": False, "error": "rollback_unreadable", "status": None}
     # The policy, the journal and the "window used today" are byte for byte as they were.
     assert handler.config.state_path.read_bytes() == before
     assert "trigger" not in handler.events
+    assert capsys.readouterr().err == "maintenance-timezone-refused reason=rollback-unreadable\n"
 
 
 @pytest.mark.parametrize("stored", ["Australia/Brisbane", "Australia/Sydney"])
-async def test_configure_may_carry_the_zone_already_stored(handler, stored):
+async def test_configure_may_carry_the_zone_already_stored(handler, stored, capsys):
     _store(handler.config.state_path, stored, last_window="2026-06-14")
 
     status = response_from_json((await handler.handle(_zoned_configure(stored))).reply())
 
     assert (status.policy.enabled, status.policy.hour, status.policy.minute) == (False, 4, 30)
     assert (status.policy.timezone, status.last_window) == (stored, "2026-06-14")
+    assert capsys.readouterr().err == ""
 
 
-def test_controller_refuses_a_change_of_zone_without_writing_or_logging(tmp_path, capsys):
+def test_controller_refuses_a_change_it_cannot_show_is_safe_without_writing(tmp_path, capsys):
     path = tmp_path / "maintenance.json"
     policy = _store(path, "Australia/Brisbane", last_window="2026-06-14")
     before = path.read_bytes()
     state = MaintenanceState(path, "0.2.79")
     controller = MaintenanceController(state, trigger=lambda: None, clock=lambda: utc(2026, 6, 15, 0, 10))
 
-    with pytest.raises(MaintenanceError, match="invalid_request"):
+    with pytest.raises(MaintenanceError, match="rollback_unreadable") as caught:
         controller.dispatch(MaintenanceRequest("configure", OPERATION, ACTOR, True, 1, 0, "Europe/London"))
 
+    assert caught.value.refused == "rollback-unreadable"
     assert path.read_bytes() == before
     assert state.journal == MaintenanceJournal(policy, "2026-06-14")
+    # The supervisor's request handler writes the refusal's line; the controller writes nothing.
     assert capsys.readouterr().err == ""
 
 
@@ -732,3 +739,413 @@ async def test_without_zone_data_the_probe_says_no(handler, no_zone_data):
     reply = (await handler.handle(frame)).reply()
     assert reply == {"version": 1, "ok": True, "error": None, "reads_timezone": False, "accepts_timezone": False}
     assert capabilities_from_json(reply) == MaintenanceCapabilities(False, False)
+
+
+# --- release B: the operator changes the zone ---------------------------------
+
+NEW = "0.2.80"
+
+
+def _rollback(
+    monkeypatch, config, *, application_previous="0.2.79", updater_previous="0.2.79",
+    recorded=NEW, running=NEW,
+):
+    """The supervisor's own record of what it installed, and what root's links say runs now.
+
+    ``application_previous=None`` writes no record: the supervisor cannot show anything.
+    """
+    monkeypatch.setattr(daemon_module, "active_application_version", lambda lock_config: running)
+    monkeypatch.setattr(daemon_module, "active_updater_version", lambda lock_config: running)
+    if application_previous is not None:
+        config.state_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        runtime_module.write_rollback_record(
+            config, application=recorded, application_previous=application_previous,
+            updater=recorded, updater_previous=updater_previous,
+        )
+
+
+async def _probe(handler):
+    frame = encode_frame(request_to_json(MaintenanceRequest("capabilities")), MAINTENANCE_REQUEST_BYTES)
+    return capabilities_from_json((await handler.handle(frame)).reply())
+
+
+def _changed(old, new, source="-"):
+    return f"maintenance-timezone-changed old={old} new={new} operator={ACTOR} source={source}\n"
+
+
+@pytest.mark.parametrize("zone", BAD_ZONES)
+async def test_every_bad_key_is_refused_with_its_audit_line_and_the_policy_kept(
+    handler, monkeypatch, zone, capsys,
+):
+    _rollback(monkeypatch, handler.config)
+    _store(handler.config.state_path, "Australia/Brisbane")
+    before = handler.config.state_path.read_bytes()
+
+    writer = await handler.handle(_zoned_configure(zone))
+
+    assert handler.config.state_path.read_bytes() == before
+    if zone == "Australia/Sydney\0":
+        # Refused with the frame itself, before the zone is looked at.
+        assert writer.reply()["error"] == "internal_error"
+        assert capsys.readouterr().err == ""
+    else:
+        assert writer.reply() == {"version": 1, "ok": False, "error": "invalid_request", "status": None}
+        assert capsys.readouterr().err == "maintenance-timezone-refused reason=bad-key\n"
+
+
+ROLLBACKS = [
+    pytest.param({}, True, id="both-0.2.79"),
+    pytest.param({"application_previous": "0.2.81", "updater_previous": "0.2.80"}, True, id="both-later"),
+    pytest.param({"application_previous": "0.2.78"}, False, id="application-older"),
+    pytest.param({"updater_previous": "0.2.78"}, False, id="updater-older"),
+    pytest.param({"application_previous": None}, False, id="unknown"),
+    pytest.param({"recorded": "0.2.80", "running": "0.2.81"}, False, id="record-of-other-releases"),
+    pytest.param({"recorded": "0.2.78", "running": "0.2.78"}, False, id="running-older"),
+]
+
+
+@pytest.mark.parametrize(("targets", "accepted"), ROLLBACKS)
+async def test_a_change_needs_both_rollback_targets_to_read_a_zone_and_the_probe_agrees(
+    handler, monkeypatch, targets, accepted, capsys,
+):
+    _rollback(monkeypatch, handler.config, **targets)
+    _store(handler.config.state_path, "Australia/Brisbane")
+    before = handler.config.state_path.read_bytes()
+
+    assert await _probe(handler) == MaintenanceCapabilities(True, accepted)
+    reply = (await handler.handle(_zoned_configure("Australia/Sydney"))).reply()
+
+    if accepted:
+        assert response_from_json(reply).policy.timezone == "Australia/Sydney"
+        assert capsys.readouterr().err == _changed("Australia/Brisbane", "Australia/Sydney")
+    else:
+        assert reply == {"version": 1, "ok": False, "error": "rollback_unreadable", "status": None}
+        assert handler.config.state_path.read_bytes() == before
+        assert capsys.readouterr().err == "maintenance-timezone-refused reason=rollback-unreadable\n"
+
+
+@pytest.mark.skipif(os.name != "posix", reason="file modes")
+@pytest.mark.parametrize("damage", ["mode", "content", "extra-key"])
+async def test_an_unreadable_record_refuses_the_change(handler, monkeypatch, damage):
+    _rollback(monkeypatch, handler.config)
+    record = runtime_module.rollback_record_path(handler.config)
+    if damage == "mode":
+        record.chmod(0o644)
+    elif damage == "content":
+        record.write_text("not json")
+    else:
+        record.write_text(json.dumps(json.loads(record.read_text()) | {"note": "x"}))
+
+    assert await _probe(handler) == MaintenanceCapabilities(True, False)
+    reply = (await handler.handle(_zoned_configure("Australia/Sydney"))).reply()
+    assert reply["error"] == "rollback_unreadable"
+
+
+async def test_the_application_claiming_a_newer_release_does_not_count(handler, monkeypatch, capsys):
+    # The daemon's own record says the application it would go back to is 0.2.78.
+    _rollback(monkeypatch, handler.config, application_previous="0.2.78")
+    _store(handler.config.state_path, "Australia/Brisbane")
+    before = handler.config.state_path.read_bytes()
+    claim = json.loads(_zoned_configure("Australia/Sydney")) | {"application_version": "0.2.80"}
+
+    refused = (await handler.handle(json.dumps(claim).encode("ascii") + b"\n")).reply()
+    plain = (await handler.handle(_zoned_configure("Australia/Sydney"))).reply()
+
+    # A version in the request is not a field the supervisor knows: the frame itself is refused.
+    assert refused["error"] == "internal_error"
+    assert plain["error"] == "rollback_unreadable"
+    assert handler.config.state_path.read_bytes() == before
+    assert await _probe(handler) == MaintenanceCapabilities(True, False)
+
+
+async def test_back_to_brisbane_is_accepted_whatever_the_rollback_targets(handler, monkeypatch, capsys):
+    _rollback(monkeypatch, handler.config, application_previous="0.2.40", updater_previous="0.2.40")
+    _store(handler.config.state_path, "Australia/Sydney")
+
+    status = response_from_json((await handler.handle(_zoned_configure("Australia/Brisbane"))).reply())
+
+    assert status.policy.timezone == "Australia/Brisbane"
+    assert capsys.readouterr().err == _changed("Australia/Sydney", "Australia/Brisbane")
+    assert OLD.state.MaintenanceState(handler.config.state_path, "0.2.78").journal.policy.timezone == (
+        "Australia/Brisbane"
+    )
+
+
+@pytest.fixture
+def no_system_zone_data(monkeypatch, tmp_path):
+    """The system zone database is missing; a tzdata package may still be installed."""
+    monkeypatch.setattr(types_module, "SYSTEM_TZPATH", str(tmp_path / "no-zoneinfo"))
+    types_module._zone_names.cache_clear()
+    yield
+    monkeypatch.undo()
+    types_module._zone_names.cache_clear()
+
+
+async def test_without_system_zone_data_only_brisbane_is_accepted(
+    handler, monkeypatch, no_system_zone_data, capsys,
+):
+    _rollback(monkeypatch, handler.config)
+
+    assert await _probe(handler) == MaintenanceCapabilities(False, False)
+    refused = (await handler.handle(_zoned_configure("Australia/Sydney"))).reply()
+    kept = response_from_json((await handler.handle(_zoned_configure("Australia/Brisbane"))).reply())
+
+    assert refused["error"] == "invalid_request"
+    assert kept.policy.timezone == "Australia/Brisbane"
+    assert capsys.readouterr().err == "maintenance-timezone-refused reason=bad-key\n"
+
+
+@pytest.mark.parametrize("reason", ["password", "csrf"])
+async def test_a_refusal_on_the_page_is_audited_by_the_supervisor(handler, reason, capsys):
+    frame = encode_frame(
+        request_to_json(MaintenanceRequest("refused", OPERATION, ACTOR, reason=reason)),
+        MAINTENANCE_REQUEST_BYTES,
+    )
+    assert (await handler.handle(frame)).reply()["error"] == "forbidden"
+    assert capsys.readouterr().err == f"maintenance-timezone-refused reason={reason}\n"
+    assert not handler.config.state_path.exists()
+
+
+@pytest.mark.parametrize("reason", ["bad-key", "other", None])
+def test_only_the_page_refusals_can_be_reported(reason):
+    with pytest.raises(MaintenanceError, match="invalid_request"):
+        MaintenanceRequest("refused", OPERATION, ACTOR, reason=reason)
+
+
+def test_new_requests_keep_the_old_frame_when_they_carry_nothing_new():
+    request = MaintenanceRequest("configure", OPERATION, ACTOR, True, 1, 0, "Asia/Kolkata", "192.0.2.7")
+    assert request_from_json(json.loads(json.dumps(request_to_json(request)))) == request
+    with pytest.raises(MaintenanceError, match="invalid_request"):
+        MaintenanceRequest("configure", OPERATION, ACTOR, True, 1, 0, None, "192.0.2.7")
+    with pytest.raises(MaintenanceError, match="invalid_request"):
+        MaintenanceRequest("configure", OPERATION, ACTOR, True, 1, 0, "Asia/Kolkata", "a b")
+
+
+# --- once only ------------------------------------------------------------------
+
+
+def _timeline(tmp_path, start, end, changes, *, hour=1, step=timedelta(minutes=5)):
+    """The timer every ``step`` from ``start`` to ``end``, with the zone changed at each instant
+    in ``changes``; the instants it started an automatic update."""
+    state = MaintenanceState(tmp_path / f"{uuid4().hex}.json", NEW)
+    state._save(MaintenanceJournal(MaintenancePolicy(hour=hour, minute=0)))
+    now = start
+    controller = MaintenanceController(
+        state, trigger=lambda: None, clock=lambda: now, rollback_reads_timezone=lambda: True,
+    )
+    runner = MaintenanceRunner(state, None, None, None, clock=lambda: now)
+    started = []
+    while now < end:
+        if now in changes:
+            controller.dispatch(MaintenanceRequest(
+                "configure", uuid4().hex, ACTOR, True, hour, 0, changes[now],
+            ))
+        operation_id = runner.accept_automatic_if_due()
+        if operation_id is not None:
+            started.append(now)
+            state.finish(operation_id, now=int(now.timestamp()))
+        now += step
+    return started
+
+
+def _once_a_day(started, zones):
+    for earlier, later in pairwise(started):
+        assert later - earlier >= timedelta(hours=20)
+    for key in zones:
+        days = [moment.astimezone(types_module._zone(key)).date() for moment in started]
+        assert len(days) == len(set(days)), (key, started)
+
+
+def test_a_change_that_puts_now_inside_the_new_window_uses_it(tmp_path, capsys):
+    # 13:10 UTC on 14 June is 01:10 on 15 June in Auckland: inside its 01:00 window.
+    now = utc(2026, 6, 14, 13, 10)
+    started = _timeline(tmp_path, now, now + timedelta(days=2), {now: "Pacific/Auckland"})
+    assert started[0] == utc(2026, 6, 15, 13, 0)
+    _once_a_day(started, ["Australia/Brisbane", "Pacific/Auckland"])
+
+
+def test_the_state_records_the_window_a_change_used(tmp_path):
+    path = tmp_path / "maintenance.json"
+    _store(path, "Australia/Brisbane")
+    state = MaintenanceState(path, NEW)
+    state.configure(enabled=True, hour=1, minute=0, timezone="Pacific/Auckland", now=utc(2026, 6, 14, 13, 10))
+    assert (state.journal.policy.timezone, state.journal.last_window) == ("Pacific/Auckland", "2026-06-15")
+    state.configure(enabled=True, hour=1, minute=0, timezone="Australia/Perth", now=utc(2026, 6, 14, 13, 20))
+    assert (state.journal.policy.timezone, state.journal.last_window) == ("Australia/Perth", "2026-06-15")
+
+
+@pytest.mark.parametrize("zone", ["Pacific/Kiritimati", "Pacific/Auckland", "Australia/Perth", "Asia/Kolkata"])
+def test_a_change_just_after_an_attempt_never_gives_a_second_that_day(tmp_path, zone):
+    # The Brisbane window opens at 15:00 UTC; the change comes twenty minutes after its attempt.
+    start = utc(2026, 6, 14, 14, 0)
+    started = _timeline(tmp_path, start, start + timedelta(days=3), {utc(2026, 6, 14, 15, 20): zone})
+    assert started[0] == utc(2026, 6, 14, 15, 0)
+    _once_a_day(started, ["Australia/Brisbane", zone])
+
+
+def test_the_twenty_hour_rule_holds_whatever_the_window_says():
+    policy = MaintenancePolicy(hour=1, minute=0, timezone="Pacific/Kiritimati")
+    inside = utc(2026, 6, 15, 11, 10)  # 01:10 on 16 June in Kiritimati
+    assert policy.due(inside, None) is True
+    assert policy.due(inside, None, int((inside - timedelta(hours=19, minutes=59)).timestamp())) is False
+    assert policy.due(inside, None, int((inside - timedelta(hours=20)).timestamp())) is True
+
+
+@pytest.mark.parametrize("first", [timedelta(hours=hours) for hours in range(0, 24, 3)])
+@pytest.mark.parametrize("gap", [timedelta(minutes=10), timedelta(hours=2), timedelta(hours=7)])
+def test_zone_hops_within_a_day_give_at_most_one_attempt_a_day(tmp_path, first, gap):
+    start = utc(2026, 6, 14, 12, 0)
+    changes = {start + first: "Pacific/Auckland", start + first + gap: "Australia/Perth"}
+    started = _timeline(tmp_path, start, start + timedelta(days=3), changes)
+    _once_a_day(started, ["Australia/Brisbane", "Pacific/Auckland", "Australia/Perth"])
+    within = [moment for moment in started if moment < start + timedelta(hours=24)]
+    assert len(within) <= 1
+
+
+# --- daylight saving: once, for the window's whole length -----------------------
+
+
+def test_a_window_in_the_spring_forward_gap_runs_once_for_thirty_minutes(tmp_path):
+    policy = MaintenancePolicy(hour=2, minute=30, timezone="Australia/Sydney")
+    # 02:30 never happens on 4 October 2026; the window opens at 03:00 AEDT, 16:00 UTC.
+    opens = utc(2026, 10, 3, 16, 0)
+    assert policy.window(opens)[:2] == (opens, opens + timedelta(minutes=30))
+    assert policy.due(opens + timedelta(minutes=29, seconds=59), None) is True
+    assert policy.due(opens + timedelta(minutes=30), None) is False
+    assert _attempts(policy, opens - timedelta(hours=6), opens + timedelta(hours=6), tmp_path) == [opens]
+
+
+def test_a_window_in_the_autumn_fold_runs_once_at_the_first_occurrence(tmp_path):
+    policy = MaintenancePolicy(hour=2, minute=30, timezone="Australia/Sydney")
+    # 02:30 happens twice on 5 April 2026: 15:30 UTC (AEDT), then 16:30 UTC (AEST).
+    first = utc(2026, 4, 4, 15, 30)
+    assert policy.window(first)[:2] == (first, first + timedelta(minutes=30))
+    assert policy.due(first + timedelta(minutes=29, seconds=59), None) is True
+    assert policy.due(first + timedelta(minutes=30), None) is False
+    assert policy.due(utc(2026, 4, 4, 16, 40), None) is False
+    assert _attempts(policy, first - timedelta(hours=6), first + timedelta(hours=6), tmp_path) == [first]
+
+
+# --- the Updates page -----------------------------------------------------------
+
+
+@pytest.fixture
+def zone_page(app_config, monkeypatch, verifier, config, peer_credentials):
+    """The Updates page, linked in-process to the new supervisor's request handler."""
+    supervisor = _link(monkeypatch, _supervisor(daemon_module, NEW, config, monkeypatch))
+    root = Path(app_config.data_dir.anchor)
+    app = replace(app_config, maintenance_socket_path=root / "maintenance-fixture" / "control.sock")
+    monkeypatch.setattr("strugglebus.operator_auth.load_password_verifier", lambda path: verifier)
+    with TestClient(create_app(config=app), base_url="https://bus.lan", follow_redirects=False) as client:
+        login(client)
+        yield client, supervisor
+
+
+ZONE_PATH = "/operator/updates/maintenance/timezone"
+ORIGIN = {"Origin": "https://bus.lan"}
+
+
+def _stored_zone(supervisor):
+    return MaintenanceState(supervisor.config.state_path, NEW).journal.policy.timezone
+
+
+def _change(client, zone, *, password=PASSWORD, token=None):
+    preview = client.get(ZONE_PATH, params={"zone": zone})
+    return client.post(
+        ZONE_PATH,
+        data={"csrf": token or csrf(preview), "zone": zone, "password": password},
+        headers=ORIGIN,
+    )
+
+
+def test_the_page_offers_the_zones_the_supervisor_accepts(zone_page, monkeypatch):
+    client, supervisor = zone_page
+    _rollback(monkeypatch, supervisor.config)
+    page = client.get("/operator/updates")
+    assert page.status_code == 200
+    assert 'name="zone" list="maintenance-zones" value="Australia/Brisbane"' in page.text
+    assert '<option value="Australia/Sydney">' in page.text
+
+
+def test_the_control_is_disabled_with_the_reason_when_the_probe_says_no(zone_page, monkeypatch):
+    client, supervisor = zone_page
+    _rollback(monkeypatch, supervisor.config, application_previous="0.2.78")
+    page = client.get("/operator/updates")
+    assert 'id="maintenance-zone" value="Australia/Brisbane" disabled' in page.text
+    assert "A rollback could not read the new zone." in page.text
+    assert "Go back to Brisbane time" not in page.text
+
+
+def test_the_preview_shows_the_new_window_and_saves_nothing(zone_page, monkeypatch):
+    client, supervisor = zone_page
+    _rollback(monkeypatch, supervisor.config)
+    before = _stored_zone(supervisor)
+    preview = client.get(ZONE_PATH, params={"zone": "Australia/Sydney"})
+    assert preview.status_code == 200
+    assert "<dt>Next automatic window, Australia/Sydney time</dt><dd>01:00 on " in preview.text
+    assert "<dt>The same moment in UTC</dt>" in preview.text
+    assert 'name="password"' in preview.text
+    assert _stored_zone(supervisor) == before == "Australia/Brisbane"
+
+
+@pytest.mark.parametrize("zone", ["../etc/passwd", "/Australia/Sydney", "Not/AZone", "A" * 65])
+def test_the_page_refuses_a_bad_key_before_anything_is_sent(zone_page, monkeypatch, zone):
+    client, supervisor = zone_page
+    _rollback(monkeypatch, supervisor.config)
+    assert client.get(ZONE_PATH, params={"zone": zone}).status_code == 400
+    assert _stored_zone(supervisor) == "Australia/Brisbane"
+
+
+def test_a_confirmed_change_is_stored_and_audited(zone_page, monkeypatch, capsys):
+    client, supervisor = zone_page
+    _rollback(monkeypatch, supervisor.config)
+    capsys.readouterr()
+    response = _change(client, "Australia/Sydney")
+    assert response.status_code == 200, response.text
+    assert "The daily window is now in Australia/Sydney, instead of Australia/Brisbane." in response.text
+    assert _stored_zone(supervisor) == "Australia/Sydney"
+    assert supervisor.events == []
+    line = capsys.readouterr().err
+    assert line.startswith("maintenance-timezone-changed old=Australia/Brisbane new=Australia/Sydney operator=")
+    assert line.endswith(" source=testclient\n")
+
+
+def test_a_wrong_password_is_refused_and_audited(zone_page, monkeypatch, capsys):
+    client, supervisor = zone_page
+    _rollback(monkeypatch, supervisor.config)
+    capsys.readouterr()
+    response = _change(client, "Australia/Sydney", password="not the operator password")
+    assert response.status_code >= 400
+    assert _stored_zone(supervisor) == "Australia/Brisbane"
+    assert capsys.readouterr().err == "maintenance-timezone-refused reason=password\n"
+
+
+def test_a_bad_csrf_token_is_refused_and_audited(zone_page, monkeypatch, capsys):
+    client, supervisor = zone_page
+    _rollback(monkeypatch, supervisor.config)
+    capsys.readouterr()
+    response = _change(client, "Australia/Sydney", token="x" * 43)
+    assert response.status_code >= 400
+    assert _stored_zone(supervisor) == "Australia/Brisbane"
+    assert capsys.readouterr().err == "maintenance-timezone-refused reason=csrf\n"
+
+
+def test_a_change_a_rollback_could_not_read_is_explained(zone_page, monkeypatch):
+    client, supervisor = zone_page
+    _rollback(monkeypatch, supervisor.config, updater_previous="0.2.78")
+    response = _change(client, "Australia/Sydney")
+    assert response.status_code == 409
+    assert "a rollback could not read the new zone" in response.text
+    assert _stored_zone(supervisor) == "Australia/Brisbane"
+
+
+def test_back_to_brisbane_is_offered_when_a_change_is_not(zone_page, monkeypatch):
+    client, supervisor = zone_page
+    _rollback(monkeypatch, supervisor.config)
+    assert _change(client, "Australia/Sydney").status_code == 200
+    _rollback(monkeypatch, supervisor.config, application_previous="0.2.78")
+    page = client.get("/operator/updates")
+    assert "Go back to Brisbane time" in page.text
+    assert "Hour in Australia/Sydney (0-23)" in page.text
+    assert _change(client, "Australia/Brisbane").status_code == 200
+    assert _stored_zone(supervisor) == "Australia/Brisbane"
