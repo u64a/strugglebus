@@ -1,15 +1,15 @@
-serial = 27
+serial = 28
 
 # release.toml: the worker-host code hosts install, signed by a pinned key (release.toml.sig, namespace
 # strugglebus-release). Made by tools/make-release.py; signed and merged with tools/sign-config.ps1 -Pr <n>.
 # Hosts announce it at check_at (01:00) and apply it in their maintenance window (03:00): docs/design.md 10a.
 
-version = "2026.12.02.2"
-commit = "33f76dcc9e8cb64eea53c6279d91022b5266f5cf"
-tree_sha256 = "72ca63e1fe651fbf8cc8f0c6518232700727fed2192e78fbfcf061ea60469183"
+version = "2026.12.03"
+commit = "9f6eb9accf767c206a99edc700c0a1294036af69"
+tree_sha256 = "6a5a267c789e66d74f0da369ac0fb798f8a83c379c7c457823c1ce92b098d361"
 needs_install = false
-notes = "The host checks its own code against its signed release at every start (reported, not enforced yet), finds its keys from Windows not the environment, and gives workers their own copy of the bus client. One git identity per project. A refused model is not a sign-in failure."
-installer_sha256 = "c66c6456f10bb9c8cb52285532eca2ae943838b8220f62239d6cb8ea98af6ce2"
+notes = "Workers get their own vault snapshot per task. The host carries the signed tool list and its machine's updater installs from it (dry run until switched on). Isolated Python without changing the task. Safer release numbering."
+installer_sha256 = "c751230b167917313e9169fb6abd8b08bf456fc9601e508dad5bd92dc99a1786"
 bootstrap_sha256 = "f560b219a6fffbf70115f4cdd34e47fba87171ac0cabdf3abe096cdcb9b97f65"
 authenticode_thumbprints = ["3FF059FA28ED74ACB229CBA2E670CEA565015238"]
 
