@@ -127,7 +127,7 @@ public partial class MainWindow
         var file = await WriteHostFileAsync(path, data);
         var installer = await WriteInstallerBesideAsync(path);
         RememberSiteSettings(form);
-        HostResult.Text = AddHostLogic.ResultText(Path.GetFileName(path), data, file, installer, code.ExpiresAt, now);
+        HostResult.Text = AddHostLogic.ResultText(Path.GetFileName(path), data, file, installer, code.ExpiresAt, now, SiteSignersLogic.LeftOut(form.Signers));
         HostResultPanel.Visibility = Visibility.Visible;
         HostName.Clear();
         HostReason.Clear();

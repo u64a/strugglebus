@@ -26,6 +26,15 @@ public class HostEnrolFileTests
         FleetSource: "bus",
         Remotes: ["https://github.com/acme/"]);
 
+    /// <summary>
+    /// The vector's values with its signers on hardware security keys. The vector itself was
+    /// published with plain keys, which a host has refused to start with since serial 29.
+    /// </summary>
+    private static HostEnrolData HardwareData() => VectorData() with
+    {
+        Signers = [$"owner {Namespaces} sk-ssh-ed25519@openssh.com {Key} vector-key", $"backup {Namespaces} sk-ecdsa-sha2-nistp256@openssh.com {Key} vector-key"]
+    };
+
     [Fact]
     public void TheFileMatchesTheInstallersVectorByteForByte()
     {
@@ -33,7 +42,8 @@ public class HostEnrolFileTests
         // If this fails the vector was changed on checkout: it must stay exactly as published.
         Assert.Equal("42D75E14B586793374ADDFA1E22F1627BB887FEA0EB88AF7F16FDB06D61E9782", Convert.ToHexString(SHA256.HashData(vector)));
 
-        Assert.Null(HostEnrolFile.Problem(VectorData()));
+        Assert.Equal(HostEnrolFile.PlainKey, HostEnrolFile.Problem(VectorData()));
+        Assert.Null(HostEnrolFile.Problem(HardwareData()));
         Assert.Equal(Encoding.ASCII.GetString(vector), Encoding.ASCII.GetString(HostEnrolFile.Render(VectorData())));
         Assert.Equal(vector, HostEnrolFile.Render(VectorData()));
     }
@@ -103,7 +113,7 @@ public class HostEnrolFileTests
     [Fact]
     public void OneSignerIsEnough()
     {
-        var data = VectorData();
+        var data = HardwareData();
         Assert.Null(HostEnrolFile.Problem(data with { Signers = [data.Signers[0]] }));
     }
 
@@ -111,16 +121,47 @@ public class HostEnrolFileTests
     [Fact]
     public void ASignerLineMayCarryTheToolsNamespace()
     {
-        Assert.True(HostEnrolFile.IsSignerLine($"owner namespaces=\"strugglebus-fleet,strugglebus-host-command,strugglebus-tools\" ssh-rsa {Key}"));
-        Assert.True(HostEnrolFile.IsSignerLine($"owner namespaces=\"strugglebus-tools\" ssh-rsa {Key}"));
-        Assert.False(HostEnrolFile.IsSignerLine($"owner namespaces=\"strugglebus-fleet,strugglebus-tools,strugglebus-release\" ssh-rsa {Key}"));
-        Assert.False(HostEnrolFile.IsSignerLine($"owner namespaces=\"strugglebus-fleet,strugglebus-host-command,strugglebus-tools,strugglebus-fleet\" ssh-rsa {Key}"));
+        Assert.True(HostEnrolFile.IsSignerLine($"owner namespaces=\"strugglebus-fleet,strugglebus-host-command,strugglebus-tools\" sk-ssh-ed25519@openssh.com {Key}"));
+        Assert.True(HostEnrolFile.IsSignerLine($"owner namespaces=\"strugglebus-tools\" sk-ssh-ed25519@openssh.com {Key}"));
+        Assert.False(HostEnrolFile.IsSignerLine($"owner namespaces=\"strugglebus-fleet,strugglebus-tools,strugglebus-release\" sk-ssh-ed25519@openssh.com {Key}"));
+        Assert.False(HostEnrolFile.IsSignerLine($"owner namespaces=\"strugglebus-fleet,strugglebus-host-command,strugglebus-tools,strugglebus-fleet\" sk-ssh-ed25519@openssh.com {Key}"));
+    }
+
+    [Theory]
+    [InlineData("sk-ssh-ed25519@openssh.com")]
+    [InlineData("sk-ecdsa-sha2-nistp256@openssh.com")]
+    public void AHardwareSecurityKeyIsAccepted(string type)
+    {
+        var line = $"owner {Namespaces} {type} {Key} key-a";
+
+        Assert.True(HostEnrolFile.IsSignerLine(line));
+        Assert.Null(HostEnrolFile.Problem(HardwareData() with { Signers = [line] }));
+    }
+
+    /// <summary>A host refuses to start with a plain key pinned (signer-not-sk), so the app refuses one first.</summary>
+    [Theory]
+    [InlineData("ssh-ed25519")]
+    [InlineData("ecdsa-sha2-nistp256")]
+    [InlineData("ssh-rsa")]
+    [InlineData("ssh-dss")]
+    [InlineData("ecdsa-sha2-nistp384")]
+    public void APlainKeyIsRefusedWithWhatToDo(string type)
+    {
+        var line = $"owner {Namespaces} {type} {Key} key-a";
+        var data = HardwareData();
+
+        Assert.False(HostEnrolFile.IsSignerLine(line));
+        Assert.True(HostEnrolFile.IsPlainKeyLine(line));
+        Assert.Equal(HostEnrolFile.PlainKey, HostEnrolFile.Problem(data with { Signers = [data.Signers[0], line] }));
+        Assert.Equal(
+            "Only hardware security keys can sign for a host. This line is a plain key: set up the signing key on a YubiKey (Admin, Signing keys).",
+            HostEnrolFile.PlainKey);
     }
 
     [Theory]
     [MemberData(nameof(BadValues))]
     public void AValueTheInstallerWouldRefuseIsNamed(string mentions, Func<HostEnrolData, HostEnrolData> change) =>
-        Assert.Contains(mentions, HostEnrolFile.Problem(change(VectorData())));
+        Assert.Contains(mentions, HostEnrolFile.Problem(change(HardwareData())));
 
     [Fact]
     public void TheDigestIsSixteenHexOfTheFileInFours()

@@ -158,6 +158,25 @@ internal static partial class SiteSignersLogic
         string.Join("\n", FleetPublishLogic.Signers(held).Concat(more).Select(signer => signer.Line));
 
     /// <summary>
+    /// The lines a new host is given: the held lines less any plain key's, since a host with a
+    /// plain key pinned refuses to start. Any other line is kept as it is, so a broken line is
+    /// still refused in words rather than dropped unseen.
+    /// </summary>
+    public static IReadOnlyList<string> HostLines(string held) =>
+        AddHostLogic.Lines(held).Where(line => !HostEnrolFile.IsPlainKeyLine(line)).ToList();
+
+    /// <summary>What was left out of a host's lines and why, or null when nothing was.</summary>
+    public static string? LeftOut(string held)
+    {
+        var plain = AddHostLogic.Lines(held).Where(HostEnrolFile.IsPlainKeyLine).ToList();
+        if (plain.Count == 0) return null;
+        var keys = string.Join(",  ", plain.Select(HostEnrolFile.SignerFingerprint));
+        return $"Left out of the host's signers: {plain.Count} plain key{(plain.Count == 1 ? "" : "s")} in the site's list ({keys}). " +
+            "Only hardware security keys can sign for a host, and a host with a plain key pinned will not start. " +
+            "Set up the signing key on a YubiKey (Admin, Signing keys).";
+    }
+
+    /// <summary>
     /// The hardware keys whose public files are on this PC and that are not site signers yet, so
     /// the operator adds one with a button instead of hunting for a file. A file that is not a
     /// hardware key's public file is simply not listed. Listing a key adds nothing: adding still

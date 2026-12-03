@@ -7,7 +7,7 @@ public class AddHostLogicTests
     private static readonly DateTimeOffset Now = new(2026, 11, 24, 4, 2, 0, TimeSpan.Zero);
     private const string Key = "AAAAC3NzaC1lZDI1NTE5AAAAIGtleWtleWtleWtleWtleWtleWtleWtleWtleWtleWtleWtleWtl";
     private const string Namespaces = "namespaces=\"strugglebus-fleet,strugglebus-host-command\"";
-    private static readonly string TwoSigners = $"owner {Namespaces} ssh-ed25519 {Key} key-a\r\n\r\n  backup {Namespaces} ssh-ed25519 {Key} key-b  \n";
+    private static readonly string TwoSigners = $"owner {Namespaces} sk-ssh-ed25519@openssh.com {Key} key-a\r\n\r\n  backup {Namespaces} sk-ecdsa-sha2-nistp256@openssh.com {Key} key-b  \n";
     private static readonly Session Bus = new("https://bus.example.lan/", "credential", [1, 2, 3], "device-1", "office-laptop");
 
     private static AddHostForm Form(string name = "Office1") =>
@@ -63,6 +63,41 @@ public class AddHostLogicTests
     {
         Assert.Null(AddHostLogic.Problem(Form(), Bus, hasGrant: true, Now));
         Assert.Null(HostEnrolFile.Problem(AddHostLogic.Data(Form(), Bus, AddHostLogic.PlaceholderCode, Now)));
+    }
+
+    /// <summary>A plain key in the site's list is never given to a host: it would stop the host starting.</summary>
+    [Fact]
+    public void APlainKeyInTheSiteListIsLeftOutOfTheFileAndTheResultSaysSo()
+    {
+        var plain = $"old {Namespaces} ssh-ed25519 {Key} key-old";
+        var hardware = $"owner {Namespaces} sk-ssh-ed25519@openssh.com {Key} key-a";
+        var form = Form() with { Signers = plain + "\n" + hardware + "\n" };
+
+        var data = AddHostLogic.Data(form, Bus, AddHostLogic.PlaceholderCode, Now);
+        var file = System.Text.Encoding.ASCII.GetString(HostEnrolFile.Render(data));
+
+        Assert.Equal([hardware], data.Signers);
+        Assert.Null(AddHostLogic.Problem(form, Bus, hasGrant: true, Now));
+        Assert.Contains("sk-ssh-ed25519@openssh.com", file);
+        Assert.DoesNotContain("key-old", file);
+
+        var leftOut = SiteSignersLogic.LeftOut(form.Signers);
+        Assert.NotNull(leftOut);
+        Assert.Contains("1 plain key", leftOut);
+        Assert.Contains(HostEnrolFile.SignerFingerprint(plain), leftOut);
+        Assert.Contains("Only hardware security keys can sign for a host", leftOut);
+        Assert.Null(SiteSignersLogic.LeftOut(TwoSigners));
+        var text = AddHostLogic.ResultText("sbhost-enrol.json", data, HostEnrolFile.Render(data), new HostInstaller(AddHostLogic.Bootstrap()), Now.AddMinutes(15), Now, leftOut);
+        Assert.Contains(leftOut, text);
+        Assert.Equal(1, text.Split("Signer:            SHA256:").Length - 1);
+    }
+
+    [Fact]
+    public void ASiteListOfOnlyPlainKeysCannotAddAHost()
+    {
+        var form = Form() with { Signers = $"old {Namespaces} ssh-rsa {Key} key-old" };
+
+        Assert.Contains("needs a hardware key registered", AddHostLogic.Problem(form, Bus, hasGrant: true, Now));
     }
 
     public static TheoryData<string, AddHostForm, bool> Refused() => new()

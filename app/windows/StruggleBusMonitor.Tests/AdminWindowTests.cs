@@ -206,8 +206,8 @@ public class AdminWindowTests(StaWindowAdminFixture sta)
     });
 
     private const string HostSignerLines =
-        "owner namespaces=\"strugglebus-fleet,strugglebus-host-command\" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGtleWtleWtleWtleWtleWtleWtleWtleWtleWtleWtleWtleWtl key-a\n" +
-        "backup namespaces=\"strugglebus-fleet,strugglebus-host-command\" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGtleWtleWtleWtleWtleWtleWtleWtleWtleWtleWtleWtleWtl key-b";
+        "owner namespaces=\"strugglebus-fleet,strugglebus-host-command\" sk-ssh-ed25519@openssh.com AAAAC3NzaC1lZDI1NTE5AAAAIGtleWtleWtleWtleWtleWtleWtleWtleWtleWtleWtleWtleWtl key-a\n" +
+        "backup namespaces=\"strugglebus-fleet,strugglebus-host-command\" sk-ssh-ed25519@openssh.com AAAAC3NzaC1lZDI1NTE5AAAAIGtleWtleWtleWtleWtleWtleWtleWtleWtleWtleWtleWtleWtl key-b";
     private const string HostCode = "sbhe1_A1b2C3d4E5f6G7h8I9j0K-_zzzzzzzzzzzzzzzzzzzzY_x-W9v8u7t6s5r4q3p2onm";
 
     private static void FillAddHost(MainWindow window)
