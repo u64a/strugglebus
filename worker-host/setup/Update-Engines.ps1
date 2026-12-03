@@ -30,6 +30,9 @@ $WingetLinks = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'WinGet\
 $WindowStart, $WindowEnd = '04:00', '06:00'   # the hosts' [ghcp] window; fixed here, never read from a host's config
 $Marker = Join-Path $Here 'updating.json'
 $BusyFreshSeconds = 900                       # a host's status.json older than this has no live workers
+# The most this task reads of a file in a host's home (Read-HomeFile): the tool list, its signature (the host's own
+# cap, signing.MAX_SIG_BYTES) and status.json (1.6 KB on the VM, 3 Dec).
+$ToolsListMax, $ToolsSigMax, $StatusMax = 64KB, 16KB, 1MB
 $SettleSeconds = 30                           # longer than a host's loop (poll_seconds 10) plus a claim in flight
 $WaitIdleSeconds = 600                        # how long the marker is held waiting for hosts to empty
 $BeatSeconds = 30                             # the marker's heartbeat while a run is alive
@@ -64,9 +67,14 @@ function Get-OrgFromSubject($subject) {
 }
 
 function Get-PublisherProblem($status, $subject, [string]$org) {
-    # Pure: why a signature isn't the pinned publisher's, as a host event reason, or $null.
+    # Pure: why a signature isn't the pinned publisher's, as a host event reason, or $null. The O= value and the pin
+    # are compared ORDINALLY, both normalized to NFC (u64-security 33599): PowerShell's -ceq is culture-aware, which
+    # also equates strings that differ by an ignorable character. NFC only joins a letter and its accent (a decomposed
+    # name, as some tools write it), never two different names.
     if ("$status" -ne 'Valid') { return 'signature-invalid' }
-    if ((Get-OrgFromSubject $subject) -cne $org) { return 'publisher-mismatch' }
+    $got = Get-OrgFromSubject $subject
+    if (-not $got -or -not $org -or -not [string]::Equals($got.Normalize([Text.NormalizationForm]::FormC),
+            $org.Normalize([Text.NormalizationForm]::FormC), [StringComparison]::Ordinal)) { return 'publisher-mismatch' }
     return $null
 }
 
@@ -118,6 +126,47 @@ function Get-ToolVersion($engine) {
     return Get-FileToolVersion (Get-Item -LiteralPath $target).VersionInfo.ProductVersion
 }
 
+function Test-ReparseFree([string]$root, [string]$path) {
+    # Is every component from $root down to $path, both included, an ordinary folder or file: none a junction, a
+    # symbolic link or any other reparse point? $false too when one is missing or $path isn't under $root.
+    $p, $top = $path.TrimEnd('\'), $root.TrimEnd('\')
+    while ($true) {
+        try { $item = Get-Item -LiteralPath $p -Force -ErrorAction Stop } catch { return $false }
+        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { return $false }
+        if ($p -ieq $top) { return $true }
+        $parent = Split-Path -Path $p -Parent
+        if (-not $parent -or $parent -eq $p -or $parent.Length -lt $top.Length) { return $false }
+        $p = $parent
+    }
+}
+
+function Read-HomeFile([string]$homeDir, [string]$rel, [int]$max) {
+    # A file in a host's home, read by SYSTEM. The home is its account's to write (and an owner-account host's is in
+    # that person's profile), so the account could point the path at any file on the machine, or make it huge
+    # (u64-security 33617). Its bytes, or $null: refused when any component from the home down is a reparse point,
+    # when the file is over $max, or when more than $max bytes come out of it. Opened to read, sharing reads only.
+    $path = Join-Path $homeDir $rel
+    if (-not (Test-ReparseFree $homeDir $path)) { return $null }
+    try {
+        $info = New-Object IO.FileInfo($path)
+        if (-not $info.Exists -or $info.Length -gt $max) { return $null }
+        $fs = New-Object IO.FileStream($path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+        try {
+            $buf = New-Object byte[] ($max + 1)
+            $n = 0
+            while ($n -le $max) {
+                $got = $fs.Read($buf, $n, $max + 1 - $n)
+                if ($got -le 0) { break }
+                $n += $got
+            }
+        } finally { $fs.Dispose() }
+        if ($n -gt $max) { return $null }
+        $out = New-Object byte[] $n
+        [Array]::Copy($buf, $out, $n)
+        return , $out
+    } catch { return $null }
+}
+
 function Get-BusyHosts([string]$hostRoot, [double]$nowEpoch, [int]$freshSeconds = $BusyFreshSeconds, [string[]]$extraHomes = @()) {
     # The hosts on this PC with a running worker, by folder name. Each host's status.json is READ only: it is the
     # account's file, so a host can lie, but only about itself. Unreadable and fresh means busy: never guess idle.
@@ -129,7 +178,10 @@ function Get-BusyHosts([string]$hostRoot, [double]$nowEpoch, [int]$freshSeconds 
         $file = Join-Path $dir.FullName 'state\status.json'
         if (-not (Test-Path -LiteralPath $file)) { continue }
         try {
-            $s = Get-Content -LiteralPath $file -Raw -Encoding UTF8 | ConvertFrom-Json
+            # A refused read (a reparse point, too large) is an unreadable one: busy while fresh.
+            $bytes = Read-HomeFile $dir.FullName 'state\status.json' $StatusMax
+            if ($null -eq $bytes) { throw 'refused' }
+            $s = [Text.Encoding]::UTF8.GetString($bytes) | ConvertFrom-Json
         } catch {
             $age = $nowEpoch - ([DateTimeOffset](Get-Item -LiteralPath $file).LastWriteTimeUtc).ToUnixTimeSeconds()
             if ($age -lt $freshSeconds) { $busy += $dir.Name }
@@ -819,9 +871,10 @@ function Get-VerifiedToolsList($homes, [string]$work) {
     foreach ($h in $homes) {
         $f, $s = (Join-Path $h 'state\tools\tools.toml'), (Join-Path $h 'state\tools\tools.toml.sig')
         if (-not (Test-Path -LiteralPath $f) -or -not (Test-Path -LiteralPath $s)) { continue }
-        $data = [IO.File]::ReadAllBytes($f)
-        if ($data.Length -gt 64KB) { $why = 'tools-invalid'; continue }
-        $ok, $r = Test-ToolsSignature $data ([IO.File]::ReadAllText($s)) $work
+        $data = Read-HomeFile $h 'state\tools\tools.toml' $ToolsListMax
+        $sig = Read-HomeFile $h 'state\tools\tools.toml.sig' $ToolsSigMax
+        if ($null -eq $data -or $null -eq $sig) { $why = 'tools-invalid'; continue }
+        $ok, $r = Test-ToolsSignature $data ([Text.Encoding]::ASCII.GetString($sig)) $work
         if (-not $ok) { $why = 'signature-invalid'; continue }
         try { $list = Read-ToolsText ([Text.Encoding]::UTF8.GetString($data)) } catch { $why = 'tools-invalid'; continue }
         if (-not $best -or $list.serial -gt $best.serial) { $best = $list }
@@ -986,9 +1039,9 @@ function Test-ToolsDue([string]$hostRoot) {
     # task last applied (so a new list is in effect the same day). Cheap: reads serials, verifies nothing.
     $state = Read-ToolsState
     foreach ($h in (Get-ServedHomes $hostRoot (Read-ToolsSettings))) {
-        $f = Join-Path $h 'state\tools\tools.toml'
-        if (-not (Test-Path -LiteralPath $f)) { continue }
-        $m = [regex]::Match([IO.File]::ReadAllText($f), '^serial = ([0-9]{1,15})\n')
+        $bytes = Read-HomeFile $h 'state\tools\tools.toml' $ToolsListMax
+        if ($null -eq $bytes) { continue }
+        $m = [regex]::Match([Text.Encoding]::UTF8.GetString($bytes), '^serial = ([0-9]{1,15})\n')
         if ($m.Success -and [long]$m.Groups[1].Value -gt $state.serial) { return $true }
     }
     return $false

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 from datetime import datetime
 
 import pytest
@@ -138,6 +139,37 @@ def test_onboard_sends_the_ttl_only_when_asked():
     b2 = B()
     busclient.onboard(b2, SPN, "host-alpha-x", "d")
     assert "identity_ttl_seconds" not in b2.bodies[0]
+
+
+def test_onboard_names_this_pc_from_windows_not_the_environment(monkeypatch):
+    """The bus records the machine on every identity, and the App matches a re-enrolled machine to its retired host by
+    it (B-114): Windows' own name, never COMPUTERNAME, which the caller can set (sbworkerhost-project 33596)."""
+    class B:
+        base = "https://bus"
+
+        def __init__(self):
+            self.bodies = []
+
+        def call(self, method, path, body=None, query=None, token=None):
+            self.bodies.append(body)
+            if path.endswith("onboarding-packages"):
+                return 201, {"package": {"enrollment_token": "sbse1_t"}}
+            return 201, {"agent": {"id": "i", "name": body["name"]}, "credential": {"id": "c"},
+                         "credential_secret": "sb1_s"}
+
+    monkeypatch.setenv("COMPUTERNAME", "planted")
+    monkeypatch.setattr(busclient.winapi, "computer_name", lambda: "REAL-PC")
+    b = B()
+    busclient.onboard(b, SPN, "host-alpha-x", "d")
+    assert b.bodies[1]["host"] == "REAL-PC"
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows")
+def test_the_pc_name_ignores_a_planted_variable(monkeypatch):
+    from workerhost import winapi
+    real = winapi.computer_name()
+    monkeypatch.setenv("COMPUTERNAME", "planted")
+    assert real and winapi.computer_name() == real != "planted"
 
 
 def test_notes_addressed_to_the_stable_name_reach_a_ttl_worker():

@@ -146,8 +146,27 @@ rules), `unsafe-content` (an archive entry outside its folder or past the caps; 
 npm (a test reads the code for it). On the DevBox, `C:\Program Files\Python312` is also the agents' own interpreter:
 what is installed there is imported by them too, which is why every wheel's content is read before pip runs.
 
-**Per machine, the steps for Chris** (u64-security reads each first):
-1. Copy the new `Update-Engines.ps1` into the admin-only `engine-update` folder (the VM), or install the updater task
-   (the DevBox and the Surface, which have none: 33180).
-2. Add `strugglebus-tools` to the machine's `allowed_signers` (the re-pin).
-3. Let a dry run happen and read its result; then write `settings.json` with `"tools_dry_run": false`.
+**Publisher names** are compared ordinally after NFC normalization (u64-security 33599): Pester's signer is
+`Jakub Jareš`, and a culture-aware compare would also pass a name with an ignorable character added.
+
+**Per machine, the steps for Chris** (u64-security reads each first). One command does the first two, on a PC that
+already has a host: `bootstrap.ps1 -EngineUpdater` (sbworkerhost-project 33596; u64-security 33599).
+1. In his own clone at the signed release, compare `Get-FileHash -Algorithm SHA256 worker-host\tools\bootstrap.ps1`
+   with the release's signed `bootstrap_sha256`. Never a copy from a host's own folder.
+2. From an elevated prompt:
+   `powershell -NoProfile -ExecutionPolicy Bypass -File .\worker-host\tools\bootstrap.ps1 -EngineUpdater`, adding
+   `-HostHome <the host's home>` for an owner-account host (the Surface's `devtest` host). It:
+   - verifies the signed release into an admin-only work folder, as an install does, and refuses unless the staged
+     `Update-Engines.ps1` is exactly the signed bytes;
+   - shows the task it will register (program, arguments, SYSTEM), the script's sha256, and each pinned key that will
+     also sign the tool list (`strugglebus-tools` added to every key that signs the fleet; no key added or removed),
+     with its fingerprint to compare with the App's site keys;
+   - waits for Enter; then installs or refreshes `StrugglebusEngineUpdate`, checks the copied script's bytes again,
+     re-pins `allowed_signers` (the previous file kept beside it), and with `-HostHome` adds that home to
+     `settings.json` `host_homes`;
+   - touches nothing else: no account, enrolment, sign-in, host file or `tools_dry_run`.
+3. Let a dry run happen and read its `result.json` with u64-security; then write `settings.json` with
+   `"tools_dry_run": false`.
+
+New hosts get all of this from the ordinary install: the data file's signer lines may carry `strugglebus-tools`
+(the App adds it, bus-dev 33598).
