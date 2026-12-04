@@ -199,4 +199,24 @@ def test_signing_uses_signtool_with_an_rfc3161_sha256_timestamp_and_a_microsoft_
     assert "Set-AuthenticodeSignature" not in text.split("if ($Sign) {")[1]
     assert "'/tr', $TimestampServer, '/td', 'sha256'" in text and "'/fd', 'sha256'" in text and "'/sha1', $cert[0].Thumbprint" in text
     find = text[text.index("function Find-Signtool"):text.index("function Find-SshKeygen")]
-    assert "'Valid'" in find and "'CN=Microsoft Corporation,*'" in find
+    assert "Test-MicrosoftPublisher (Get-AuthenticodeSignature" in find
+    assert find.index("Get-ChildItem 'C:") < find.index("Join-Path $env:LOCALAPPDATA")   # the admin-only SDK copy first
+
+
+MS = "CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US"
+MS_CA = "CN=Microsoft Code Signing PCA 2011, O=Microsoft Corporation, L=Redmond, S=Washington, C=US"
+
+
+@pytest.mark.parametrize("status, subject, issuer, ok", [
+    ("Valid", MS, MS_CA, True),
+    ("Valid", MS, "CN=Some Public CA, O=Some CA Ltd, C=US", False),   # the right name, issued by someone else
+    ("Valid", "CN=Microsoft Corporation, O=Evil Ltd", MS_CA, False),  # the CN alone is not the publisher
+    ("Valid", MS.replace("Microsoft", "microsoft"), MS_CA, False),
+    ("HashMismatch", MS, MS_CA, False),
+    ("NotSigned", None, None, False),
+])
+def test_signtool_must_be_signed_by_microsoft_through_microsofts_own_chain(status, subject, issuer, ok, tmp_path):
+    cert = "$null" if subject is None else f"[pscustomobject]@{{Subject='{subject}'; Issuer='{issuer}'}}"
+    got = run(f"ConvertTo-Json (Test-MicrosoftPublisher ([pscustomobject]@{{Status='{status}'; SignerCertificate={cert}}}))",
+              tmp_path)
+    assert got is ok

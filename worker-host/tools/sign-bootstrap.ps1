@@ -207,6 +207,15 @@ function Test-ReleaseSignature([string]$keygen, [string]$signers, [byte[]]$data,
     return ''
 }
 
+function Test-MicrosoftPublisher($signature) {
+    # Pure (Get-AuthenticodeSignature's result, passed in): Valid, and BOTH the signer's subject and its issuer are
+    # O=Microsoft Corporation, as the App's release checks Microsoft's files. Valid alone only proves some trusted CA
+    # issued the certificate; the issuer makes it Microsoft's own code-signing chain (u64-security 34392).
+    if ($null -eq $signature -or "$($signature.Status)" -ne 'Valid' -or $null -eq $signature.SignerCertificate) { return $false }
+    $o = '(^|,\s*)O=Microsoft Corporation(,|$)'
+    return ("$($signature.SignerCertificate.Subject)" -cmatch $o) -and ("$($signature.SignerCertificate.Issuer)" -cmatch $o)
+}
+
 function Find-Signtool {
     # signtool.exe, validly signed by Microsoft: the Windows SDK's (newest first), else the copy inside the packaging
     # tool the App's release already installs (vpk, under %LOCALAPPDATA%\StruggleBus\release-tools). It runs while the
@@ -215,8 +224,7 @@ function Find-Signtool {
     $tools = Join-Path $env:LOCALAPPDATA 'StruggleBus\release-tools'
     if (Test-Path -LiteralPath $tools) { $found += @(Get-ChildItem -LiteralPath $tools -Recurse -Filter signtool.exe -ErrorAction SilentlyContinue | Sort-Object FullName -Descending) }
     foreach ($f in $found) {
-        $s = Get-AuthenticodeSignature -LiteralPath $f.FullName
-        if ("$($s.Status)" -eq 'Valid' -and $s.SignerCertificate -and $s.SignerCertificate.Subject -like 'CN=Microsoft Corporation,*') { return $f.FullName }
+        if (Test-MicrosoftPublisher (Get-AuthenticodeSignature -LiteralPath $f.FullName)) { return $f.FullName }
     }
     throw 'no Microsoft-signed signtool.exe: install the Windows SDK signing tools, or run the App release once (it installs vpk, which carries one)'
 }
