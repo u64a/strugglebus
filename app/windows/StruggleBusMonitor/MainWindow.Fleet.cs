@@ -151,8 +151,7 @@ public partial class MainWindow
         var published = await _api.PublishSiteDocumentAsync(
             FleetPublishLogic.DocumentName, fleet.Serial, fleet.Body, fleet.Signature, fleet.Signer.Fingerprint,
             FleetPublishLogic.Reason(fleet.Serial), CancellationToken.None);
-        FleetResult.Text = FleetPublishLogic.ResultText(fleet, published.StoredAt);
-        FleetResultPanel.Visibility = Visibility.Visible;
+        ShowFleetResult(FleetPublishLogic.ResultText(fleet, published.StoredAt));
     }
 
     /// <summary>The document, once its signature has verified for its exact bytes.</summary>
@@ -168,8 +167,7 @@ public partial class MainWindow
     {
         var stored = (await _api.GetSiteDocumentAsync(FleetPublishLogic.DocumentName, CancellationToken.None))?.Serial;
         if (FleetPublishLogic.SerialProblem(fleet.Serial, stored) is { } stale) throw new InvalidOperationException(stale);
-        var question = FleetPublishLogic.ConfirmText(fleet, stored) + ComposedNote(fleet);
-        if (!_platform.Confirm(this, question, "Publish the fleet")) return false;
+        if (!await ReviewAsync(SignReview.PublishFleet(fleet, stored, ComposedNote(fleet)))) return false;
         await RequireHelloAsync(FleetPublishLogic.HelloPrompt(fleet.Serial));
         return true;
     }

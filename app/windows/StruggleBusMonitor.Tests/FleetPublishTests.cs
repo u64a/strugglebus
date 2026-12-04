@@ -389,6 +389,8 @@ public sealed class FleetPublishWindowTests(StaWindowAdminFixture sta)
         Assert.Empty(publishing.Scene.Bus.RequestsTo(Publish));
         Assert.Contains(publishing.Scene.Platform.Confirmations, asked => asked.Item1.Contains("It replaces serial 3."));
         Assert.Equal(Visibility.Collapsed, publishing.Scene.Window.FleetResultPanel.Visibility);
+        SignReviewAssert.CancelSignedNothing(publishing.Scene, "Publish the fleet");
+        Assert.Empty(publishing.Scene.Platform.HelloPrompts);
     });
 
     [Fact]

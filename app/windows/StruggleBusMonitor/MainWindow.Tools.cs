@@ -271,7 +271,7 @@ public partial class MainWindow
         if (ToolsSignLogic.BodyProblem(document) is { } tooBig) throw new InvalidOperationException(tooBig);
         var key = RequireSigningKey();
         var changes = ToolsDocument.Changes(_toolsCurrent, tools);
-        if (!_platform.Confirm(this, ToolsSignLogic.ConfirmText(serial, tools, changes, document, key), "Sign and publish the tool list")) return;
+        if (!await ReviewAsync(SignReview.SignTools(serial, tools, changes, document, key))) return;
 
         var signature = (await TouchAsync(_platform.HardwareSigningTool!, key, document, ToolsSignLogic.Namespace, ToolsSignLogic.NotSigned, ToolsSignLogic.Changed)).Replace("\r\n", "\n");
         var signer = FleetPublishLogic.SignerOf(signature, ToolSigners(), ToolsSignLogic.Purpose);
@@ -306,5 +306,6 @@ public partial class MainWindow
         }
         await LoadToolsAsync();
         ToolsResult.Text = ToolsSignLogic.PublishedText(serial);
+        NoteReviewResult(ToolsResult.Text);
     }
 }

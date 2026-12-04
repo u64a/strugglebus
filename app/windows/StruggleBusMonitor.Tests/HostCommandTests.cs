@@ -2,7 +2,13 @@ using System.IO;
 using System.Text;
 using System.Text.Json;
 using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Automation.Peers;
+using System.Windows.Automation.Provider;
 using System.Windows.Controls;
+using InputKey = System.Windows.Input.Key;
+using System.Windows.Input;
+using System.Windows.Interop;
 
 namespace StruggleBusMonitor.Tests;
 
@@ -527,6 +533,7 @@ public sealed class HostCommandWindowTests(StaWindowAdminFixture sta)
         Press(scene, "drain");
 
         Assert.Contains("stays running and paused", Assert.Single(scene.Platform.Confirmations).Message);
+        SignReviewAssert.CancelSignedNothing(scene, "Drain a host");
         Assert.Empty(scene.Platform.Signed);
         Assert.Empty(scene.Platform.HelloPrompts);
         Assert.Empty(scene.Bus.RequestsTo(CommandRoute));
@@ -683,5 +690,172 @@ public sealed class HostCommandWindowTests(StaWindowAdminFixture sta)
         StaWindowAdminScene.Until(() => scene.Bus.RequestsTo(CommandRoute).Count == 3, "the new command");
         Assert.Equal(2, scene.Platform.Signed.Count);
         Assert.NotEqual(first.GetProperty("request_id").GetString(), Posted(scene, 2).GetProperty("request_id").GetString());
+    });
+
+    // ---- The review panel, as every signed change shows it ----------------------------------
+
+    private static bool PressKey(StaWindowAdminScene scene, InputKey key)
+    {
+        var source = HwndSource.FromHwnd(new WindowInteropHelper(scene.Window).EnsureHandle());
+        var press = new KeyEventArgs(Keyboard.PrimaryDevice, source, 0, key) { RoutedEvent = Keyboard.PreviewKeyDownEvent };
+        scene.Window.RaiseEvent(press);
+        return press.Handled;
+    }
+
+    [Fact]
+    public void ThePanelAsksWithCancelAsTheDefaultThenWaitsInTheWindowForTheKeyAndHelloThenSaysDone() => sta.Run(() =>
+    {
+        using var scene = Open();
+        scene.KeepEndedReviews = true;
+        var panel = scene.Window.SignReviewPanel;
+        var seen = new List<string>();
+        scene.Platform.WhileAsking = () => seen.Add(string.Join(" | ",
+            scene.Window.Review.View.Stage, panel.Visibility, panel.CaptionText.Text, panel.TargetText.Text, panel.ActionText.Text, panel.EffectText.Text,
+            panel.CancelButton.IsDefault, panel.ContinueButton.IsDefault, panel.ContinueButton.Visibility, panel.CloseButton.Visibility, panel.StatusBox.Visibility));
+        scene.Platform.HardwareKey = _ =>
+        {
+            seen.Add(string.Join(" | ", scene.Window.Review.View.Stage, panel.StatusText.Text, panel.ContinueButton.Visibility));
+            return Signature;
+        };
+        scene.Platform.WhileHello = () => seen.Add(string.Join(" | ", scene.Window.Review.View.Stage, panel.StatusText.Text));
+
+        Press(scene, "pause");
+
+        Assert.Equal(
+        [
+            "Asking | Visible | Pause a host | Worker host box1 (host-box1-host), through its channel #worker-hosts | Pause: one command, signed by your hardware key | "
+                + HostCommandLogic.Effect("pause") + " | True | False | Visible | Collapsed | Collapsed",
+            "Waiting | " + SignReview.TouchText + " | Collapsed",
+            "Waiting | " + SignReview.HelloText
+        ], seen);
+        Assert.StartsWith("Pause host box1 (host-box1-host)?", panel.DetailsBox.Text);
+        Assert.Equal((ReviewStage.Done, SignReview.DoneText, Visibility.Visible), (scene.Window.Review.View.Stage, panel.StatusText.Text, panel.CloseButton.Visibility));
+        Assert.Single(scene.Bus.RequestsTo(CommandRoute));
+        Assert.False(scene.BehindThePanelWorks);
+
+        StaWindowAdminScene.Click(panel.CloseButton);
+        Assert.Equal(Visibility.Collapsed, panel.Visibility);
+        Assert.True(scene.BehindThePanelWorks);
+    });
+
+    [Fact]
+    public void WhileThePanelAsksNothingBehindItTakesTheKeyboardOrActsAndAfterCancelTheWindowWorksAgain() => sta.Run(() =>
+    {
+        using var scene = Open();
+        var window = scene.Window;
+        var panel = window.SignReviewPanel;
+        // Keyboard focus needs a window on screen; the scene's own is never shown.
+        (window.WindowStartupLocation, window.Left, window.Top) = (WindowStartupLocation.Manual, -20000, -20000);
+        window.Show();
+        window.Activate();
+        window.UpdateLayout();
+        var reached = new List<IInputElement>();
+        scene.Platform.WhileAsking = () =>
+        {
+            window.UpdateLayout();
+            reached.Add(Keyboard.FocusedElement);
+            foreach (var direction in Enumerable.Repeat(FocusNavigationDirection.Next, 6).Concat(Enumerable.Repeat(FocusNavigationDirection.Previous, 6)))
+            {
+                ((UIElement)Keyboard.FocusedElement).MoveFocus(new TraversalRequest(direction));
+                reached.Add(Keyboard.FocusedElement);
+            }
+            Assert.False(window.HostsReload.IsEnabled);
+            Assert.Throws<ElementNotEnabledException>(() => ((IInvokeProvider)new ButtonAutomationPeer(window.HostsReload)).Invoke());
+            Assert.False(window.RunShortcut(ShortcutAction.OpenQuickFind));
+            StaWindowAdminScene.Click(window.QuickFindButton);
+            Assert.Equal(Visibility.Collapsed, window.QuickFindOverlay.Visibility);
+        };
+        scene.Platform.ConfirmAnswer = false;
+
+        Press(scene, "pause");
+
+        Assert.Same(panel.CancelButton, reached[0]);
+        Assert.All(reached, element => Assert.True(panel.IsAncestorOf((DependencyObject)element), $"{element} is behind the panel"));
+        Assert.Contains(panel.ContinueButton, reached);
+        Assert.Contains(panel.DetailsBox, reached);
+        Assert.Empty(scene.Platform.Signed);
+
+        Assert.True(window.HostsReload.IsEnabled);
+        Assert.True(window.RunShortcut(ShortcutAction.OpenQuickFind));
+        Assert.Equal(Visibility.Visible, window.QuickFindOverlay.Visibility);
+    });
+
+    [Fact]
+    public void EscCancelsTheQuestionAndSignsNothingDoesNothingWhileTheKeyIsAskedAndClosesTheEnd() => sta.Run(() =>
+    {
+        using var scene = Open();
+        scene.KeepEndedReviews = true;
+        scene.Platform.WhileAsking = () => Assert.True(PressKey(scene, InputKey.Escape));
+
+        Press(scene, "pause");
+
+        Assert.Single(scene.Platform.Reviews);
+        Assert.Equal(Visibility.Collapsed, scene.Window.SignReviewPanel.Visibility);
+        Assert.Empty(scene.Platform.Signed);
+        Assert.Empty(scene.Platform.HelloPrompts);
+        Assert.Empty(scene.Bus.RequestsTo(CommandRoute));
+        Assert.False(PressKey(scene, InputKey.Escape));
+
+        scene.Platform.WhileAsking = null;
+        scene.Platform.HardwareKey = _ =>
+        {
+            Assert.True(PressKey(scene, InputKey.Escape));
+            Assert.Equal(ReviewStage.Waiting, scene.Window.Review.View.Stage);
+            return Signature;
+        };
+        Press(scene, "pause");
+        Assert.Equal(ReviewStage.Done, scene.Window.Review.View.Stage);
+        Assert.True(PressKey(scene, InputKey.Escape));
+        Assert.Equal(Visibility.Collapsed, scene.Window.SignReviewPanel.Visibility);
+        Assert.True(scene.BehindThePanelWorks);
+    });
+
+    [Fact]
+    public void AKeyPromptCancelledOrTimedOutIsSaidApartFromAnyOtherFailure() => sta.Run(() =>
+    {
+        using (var cancelled = Open())
+        {
+            cancelled.KeepEndedReviews = true;
+            cancelled.Platform.SigningFailure = new SshSigningException("The operation was canceled by the user.");
+            Press(cancelled, "update");
+            Assert.Equal(ReviewStage.Stopped, cancelled.Window.Review.View.Stage);
+            Assert.StartsWith(SignReview.StoppedLead + "\n\n" + HostCommandLogic.NotSigned, cancelled.Window.SignReviewPanel.StatusText.Text);
+            Assert.StartsWith(HostCommandLogic.NotSigned, cancelled.Notice);
+            Assert.Empty(cancelled.Bus.RequestsTo(CommandRoute));
+        }
+
+        using (var hello = Open())
+        {
+            hello.KeepEndedReviews = true;
+            hello.Platform.HelloAnswer = false;
+            Press(hello, "update");
+            Assert.Equal(ReviewStage.Stopped, hello.Window.Review.View.Stage);
+            Assert.Equal(SignReview.StoppedLead + "\n\n" + AdminFlow.HelloNotCompleted, hello.Window.SignReviewPanel.StatusText.Text);
+            Assert.Empty(hello.Bus.RequestsTo(CommandRoute));
+        }
+
+        using var failed = Open();
+        failed.KeepEndedReviews = true;
+        failed.Platform.SigningFailure = new SshSigningException("device not found");
+        Press(failed, "update");
+        Assert.Equal(ReviewStage.Failed, failed.Window.Review.View.Stage);
+        Assert.StartsWith(SignReview.FailedLead + "\n\n" + HostCommandLogic.NotSigned, failed.Window.SignReviewPanel.StatusText.Text);
+        Assert.DoesNotContain("Cancelled", failed.Window.SignReviewPanel.StatusText.Text);
+    });
+
+    [Fact]
+    public void CancelOnAResendSendsNothing() => sta.Run(() =>
+    {
+        using var scene = Open();
+        scene.Bus.On(CommandRoute, _ => StaWindowAdminBus.Fail(503, "unavailable"));
+        Press(scene, "resume");
+        StaWindowAdminScene.Until(() => scene.Notice.Length > 0, "the notice");
+
+        scene.Platform.ConfirmAnswer = false;
+        Press(scene, "resume");
+
+        SignReviewAssert.CancelSignedNothing(scene, "Resume a host", signedBefore: 1);
+        Assert.Single(scene.Platform.HelloPrompts);
+        Assert.Single(scene.Bus.RequestsTo(CommandRoute));
     });
 }

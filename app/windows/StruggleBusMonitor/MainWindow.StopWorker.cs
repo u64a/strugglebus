@@ -48,7 +48,7 @@ public partial class MainWindow
     {
         var tool = _platform.HardwareSigningTool ?? throw new InvalidOperationException(HostCommandLogic.NoSigningTool);
         var key = KeyToUseHere() ?? throw new InvalidOperationException(HostCommandLogic.NoSigningKey);
-        if (!_platform.ConfirmOrCancel(this, StopWorkerLogic.Question(request, DateTimeOffset.UtcNow, key), StopWorkerLogic.Caption))
+        if (!await ReviewAsync(SignReview.StopWorker(request, DateTimeOffset.UtcNow, key)))
         {
             NoteStop(request.Agent, request.Target, "Ok", StopWorkerLogic.LogCancelled);
             return;

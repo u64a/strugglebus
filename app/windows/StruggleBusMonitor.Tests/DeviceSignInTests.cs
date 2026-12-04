@@ -580,6 +580,7 @@ public sealed class DeviceSignInWindowTests(StaWindowAdminFixture sta)
         scene.Platform.ConfirmAnswer = false;
         Press(scene, "sign-in-gh");
         Assert.Empty(scene.Platform.Signed);
+        SignReviewAssert.CancelSignedNothing(scene, DeviceSignInLogic.Caption(DeviceSignInLogic.GitHub));
         Assert.Empty(scene.Bus.RequestsTo(CommandRoute));
         Assert.False(TheCard(scene).HasSignInText);
     });

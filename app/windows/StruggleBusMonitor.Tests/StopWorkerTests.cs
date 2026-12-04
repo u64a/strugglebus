@@ -561,8 +561,9 @@ public sealed class StopWorkerWindowTests(StaWindowAdminFixture sta)
 
         PressStop(scene);
 
-        Assert.Empty(scene.Platform.Confirmations);
-        var (message, caption) = Assert.Single(scene.Platform.CancelDefaultConfirmations);
+        Assert.Empty(scene.Platform.MessageBoxes);
+        Assert.Equal(ReviewNext.Touch, Assert.Single(scene.Platform.Reviews).Next);
+        var (message, caption) = Assert.Single(scene.Platform.Confirmations);
         Assert.Equal("Stop a worker", caption);
         Assert.StartsWith("Stop worker w01 on host host-box1-host?\n\nHost (bus identity): host-box1-host\nComputer, as the host names itself: box1\nWorker: w01\nTask: 00000000-0000-4000-8000-00000000a001\nRunning for: ", message);
         Assert.Contains("Its folder, and any unfinished work in it, is kept.", message);
@@ -588,7 +589,7 @@ public sealed class StopWorkerWindowTests(StaWindowAdminFixture sta)
 
         // A second press while it waits sends nothing more.
         PressStop(scene);
-        Assert.Single(scene.Platform.CancelDefaultConfirmations);
+        Assert.Single(scene.Platform.Confirmations);
         Assert.Equal(1, Posts(scene));
     });
 
@@ -606,7 +607,7 @@ public sealed class StopWorkerWindowTests(StaWindowAdminFixture sta)
 
         PressStop(scene);
 
-        Assert.Contains("Task: 00000000-0000-4000-8000-00000000a001", Assert.Single(scene.Platform.CancelDefaultConfirmations).Message);
+        Assert.Contains("Task: 00000000-0000-4000-8000-00000000a001", Assert.Single(scene.Platform.Confirmations).Message);
         var document = JsonDocument.Parse(Assert.Single(scene.Platform.Signed).Document).RootElement;
         Assert.Equal((TaskOne, "w01", 1795749480L, "host-box1-host"),
             (document.GetProperty("task_id").GetString(), document.GetProperty("worker").GetString(), document.GetProperty("launched_at").GetInt64(), document.GetProperty("host").GetString()));
@@ -680,7 +681,7 @@ public sealed class StopWorkerWindowTests(StaWindowAdminFixture sta)
         Assert.Equal((true, ""), (Row(scene).CanStop, Row(scene).StopState));
         Assert.Contains(": the host reports it still running, so Stop is offered again; nothing was sent.", Log(scene));
 
-        Assert.Single(scene.Platform.CancelDefaultConfirmations);
+        Assert.Single(scene.Platform.Confirmations);
         Assert.Single(scene.Platform.Signed);
         Assert.Equal(1, Posts(scene));
     });
@@ -708,7 +709,8 @@ public sealed class StopWorkerWindowTests(StaWindowAdminFixture sta)
 
         PressStop(scene);
 
-        Assert.Single(scene.Platform.CancelDefaultConfirmations);
+        Assert.Single(scene.Platform.Confirmations);
+        SignReviewAssert.CancelSignedNothing(scene, StopWorkerLogic.Caption);
         Assert.Empty(scene.Platform.Signed);
         Assert.Equal(0, Posts(scene));
         Assert.Contains(": cancelled at the question, nothing signed.", Log(scene));
@@ -743,7 +745,7 @@ public sealed class StopWorkerWindowTests(StaWindowAdminFixture sta)
         scene.Bus.On(CommandRoute, _ => StaWindowAdminBus.Ok(Carried));
         PressStop(scene);
 
-        Assert.Equal(2, scene.Platform.CancelDefaultConfirmations.Count);
+        Assert.Equal(2, scene.Platform.Confirmations.Count);
         Assert.Equal(2, scene.Platform.Signed.Count);
         var posts = scene.Bus.RequestsTo(CommandRoute).Select(request => JsonDocument.Parse(request.Body).RootElement).ToList();
         Assert.Equal(2, posts.Count);
@@ -777,7 +779,7 @@ public sealed class StopWorkerWindowTests(StaWindowAdminFixture sta)
         PressStop(scene, Row(scene) with { AgentId = "a-gone" });
         Assert.Equal(StopWorkerLogic.HostGone, scene.Notice);
 
-        Assert.Empty(scene.Platform.CancelDefaultConfirmations);
+        Assert.Empty(scene.Platform.Confirmations);
         Assert.Empty(scene.Platform.Signed);
     });
 
@@ -851,7 +853,7 @@ public sealed class StopWorkerWindowTests(StaWindowAdminFixture sta)
         stop.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent, stop));
         StaWindowAdminScene.Until(() => Posts(scene) == 1 && Row(scene).StopState == StopWorkerLogic.Waiting, "the stop sent");
 
-        var (message, caption) = Assert.Single(scene.Platform.CancelDefaultConfirmations);
+        var (message, caption) = Assert.Single(scene.Platform.Confirmations);
         Assert.Equal("Stop a worker", caption);
         Assert.StartsWith("Stop worker w01 on host host-box1-host?", message);
         var rows = RowButtons(scene);

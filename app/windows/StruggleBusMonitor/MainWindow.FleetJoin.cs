@@ -75,7 +75,7 @@ public partial class MainWindow
     {
         var serial = FleetSignLogic.RequireFleet(document);
         var tool = _platform.HardwareSigningTool ?? throw new InvalidOperationException(FleetSignLogic.NoTool);
-        if (!_platform.Confirm(this, FleetSignLogic.TouchText(serial, change, document, key), "Sign the fleet")) return null;
+        if (!await ReviewAsync(SignReview.SignFleet(serial, change, document, key))) return null;
 
         var fleet = await VerifiedAsync(document, await TouchAsync(tool, key, document));
         var stored = (await _api.GetSiteDocumentAsync(FleetPublishLogic.DocumentName, CancellationToken.None))?.Serial;
@@ -103,7 +103,8 @@ public partial class MainWindow
         }
         catch (SshSigningException error)
         {
-            throw new InvalidOperationException(FleetSignLogic.NotSignedText(key, error.Message, notSigned));
+            var text = FleetSignLogic.NotSignedText(key, error.Message, notSigned);
+            throw SignReview.IsCancelOrTimeout(error.Message) ? new StepCancelledException(text) : new InvalidOperationException(text);
         }
         catch (InvalidDataException)
         {
@@ -156,7 +157,8 @@ public partial class MainWindow
     /// <summary>Shows what will be signed, asks where to save, and saves. Null when the operator stops at either question.</summary>
     private async Task<string?> SaveForSigningAsync(HostJoin join, (SignedFleet Fleet, long BusSerial) current, string next, IReadOnlyList<string> removing)
     {
-        if (!_platform.Confirm(this, FleetJoinLogic.SignText(join, current.BusSerial, current.Fleet.Signer, removing.Select(name => FleetAllowList.TableText(Encoding.UTF8.GetString(current.Fleet.Body), "host", name)).ToList()), FleetJoinLogic.SignCaption)) return null;
+        var question = FleetJoinLogic.SignText(join, current.BusSerial, current.Fleet.Signer, removing.Select(name => FleetAllowList.TableText(Encoding.UTF8.GetString(current.Fleet.Body), "host", name)).ToList());
+        if (!await ReviewAsync(SignReview.ChangeFleet(FleetJoinLogic.SignCaption, current.BusSerial + 1, FleetJoinLogic.Change(join, removing), question))) return null;
         if (_platform.PickFleetSavePath(this) is not { } path) return null;
 
         var bytes = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false).GetBytes(next);
@@ -206,6 +208,7 @@ public partial class MainWindow
 
     private void ShowFleetResult(string text)
     {
+        NoteReviewResult(text);
         FleetResult.Text = text;
         FleetResultPanel.Visibility = Visibility.Visible;
     }

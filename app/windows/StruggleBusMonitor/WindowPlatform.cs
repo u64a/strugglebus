@@ -16,11 +16,8 @@ internal interface IWindowPlatform
     /// <summary>Windows' "Show animations" setting (Settings, Accessibility, Visual effects).</summary>
     bool ShowsAnimations { get; }
 
-    /// <summary>A Yes/No warning dialog that defaults to No. True only for Yes.</summary>
+    /// <summary>A Yes/No warning dialog that defaults to No. True only for Yes. Signed changes are asked in the window's review panel instead.</summary>
     bool Confirm(Window owner, string message, string caption);
-
-    /// <summary>An OK/Cancel warning dialog whose default button is Cancel. True only for OK.</summary>
-    bool ConfirmOrCancel(Window owner, string message, string caption);
 
     /// <summary>
     /// A Yes/No/Cancel warning dialog whose default button is Yes: for two ways forward where Yes is
@@ -142,9 +139,6 @@ internal sealed class WindowPlatform : IWindowPlatform
 
     public bool Confirm(Window owner, string message, string caption) =>
         MessageBox.Show(owner, message, caption, MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes;
-
-    public bool ConfirmOrCancel(Window owner, string message, string caption) =>
-        MessageBox.Show(owner, message, caption, MessageBoxButton.OKCancel, MessageBoxImage.Warning, MessageBoxResult.Cancel) == MessageBoxResult.OK;
 
     public bool? Choose(Window owner, string message, string caption) =>
         ChoiceOf.GetValueOrDefault(MessageBox.Show(owner, message, caption, MessageBoxButton.YesNoCancel, MessageBoxImage.Warning, MessageBoxResult.Yes));

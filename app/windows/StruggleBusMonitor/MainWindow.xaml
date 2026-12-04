@@ -1519,5 +1519,8 @@
                 </StackPanel>
             </Border>
         </Grid>
+
+        <!-- Review of a signed change: over everything else, quick find included -->
+        <local:SignReviewPanel x:Name="SignReviewPanel" Grid.Row="0" Grid.RowSpan="3"/>
     </Grid>
 </Window>
