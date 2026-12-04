@@ -52,19 +52,40 @@ def test_a_security_key_signature_needs_both_touch_and_pin(flags, ok):
     assert signing.touch_and_pin(sig) is ok
 
 
-def test_other_key_types_have_no_flags_and_the_start_check_refuses_them():
-    """A plain key's signature carries no touch or PIN at all: selfcheck refuses it (u64-security 33891). signing.py
-    still passes it until the shared contract vectors are re-signed by a security key (its KNOWN GAP)."""
+def test_other_key_types_have_no_flags_and_every_check_refuses_them():
+    """A plain key's signature carries no touch or PIN at all: refused by selfcheck (u64-security 33891) and, now the
+    contract vectors are hardware-key-shaped, by signing.py too (33892's gap closed; u64-security 34440)."""
     for kind in (b"rsa-sha2-512", b"ssh-ed25519", b"ecdsa-sha2-nistp256"):
         sig = sshsig(kind)
         assert signing.sk_flags(sig) is None and selfcheck.touch_and_pin(sig) is False
-        assert signing.touch_and_pin(sig) is True   # the known gap, pinned so its removal is a deliberate change
+        assert signing.touch_and_pin(sig) is False
 
 
 def test_the_start_check_takes_only_the_release_keys_type():
     sk_ecdsa = sshsig(b"sk-ecdsa-sha2-nistp256@openssh.com", b"\x05" + (1).to_bytes(4, "big"))
     assert selfcheck.touch_and_pin(sk_ecdsa) is True
+    assert signing.touch_and_pin(sk_ecdsa) is False   # fleets and commands: sk-ssh-ed25519 only, as the App
     assert selfcheck.touch_and_pin(sk_ecdsa, (selfcheck.SK_ED25519,)) is False
+
+
+def test_a_webauthn_signature_is_refused_though_ssh_keygen_takes_it():
+    """Its signed data differs (u64-security 34440.4); contracts/fleet/fleet-webauthn.toml is one ssh-keygen verifies."""
+    webauthn = sshsig(b"webauthn-sk-ecdsa-sha2-nistp256@openssh.com", b"\x05" + (1).to_bytes(4, "big"))
+    assert signing.sk_flags(webauthn) is None
+    assert signing.touch_and_pin(webauthn) is False and selfcheck.touch_and_pin(webauthn) is False
+
+
+@pytest.mark.parametrize("tail", [
+    b"\x05",                                   # cut before the counter
+    b"\x05" + b"\x00\x00\x01",                  # a counter one byte short
+    b"\x05" + (1).to_bytes(4, "big") + b"\x00",  # something after the counter
+])
+def test_a_flags_byte_without_exactly_its_counter_is_malformed(tail):
+    """u64-security 34440.3: refused as malformed, never an exception that escapes."""
+    sig = sshsig(SK, tail)
+    with pytest.raises(ValueError):
+        signing.sk_flags(sig)
+    assert signing.touch_and_pin(sig) is False and selfcheck.touch_and_pin(sig) is False
 
 
 @pytest.mark.parametrize("sig", [
@@ -142,8 +163,8 @@ def test_the_start_check_takes_only_touch_and_pin(flags, ok, tmp_path):
 
 @needs_keygen
 def test_a_plain_key_is_refused_end_to_end_by_the_start_check(tmp_path):
-    """A plain ed25519 key that ssh-keygen verifies (no flags at all): the start check refuses it; signing.verify still
-    takes it (its known gap, until the contract vectors are re-signed)."""
+    """A plain ed25519 key that ssh-keygen verifies (no flags at all): the start check and signing.verify both refuse
+    it."""
     key = tmp_path / "id"
     subprocess.run([KEYGEN, "-q", "-t", "ed25519", "-N", "", "-f", str(key)], check=True, capture_output=True)
     kind, blob = (tmp_path / "id.pub").read_text().split()[:2]
@@ -157,7 +178,8 @@ def test_a_plain_key_is_refused_end_to_end_by_the_start_check(tmp_path):
         (tmp_path / "doc.sig").unlink()
         assert _keygen_says(signers, "bob", ns, sig, tmp_path)
         if ns == "strugglebus-fleet":
-            assert signing.verify(DATA, sig, ns, signers, KEYGEN, tmp_path / "w").ok is True   # the known gap
+            v = signing.verify(DATA, sig, ns, signers, KEYGEN, tmp_path / "w")
+            assert (v.ok, v.reason) == (False, "sk-no-pin")
         else:
             assert selfcheck.verify(DATA, sig, signers, KEYGEN, tmp_path / "w") is False
 

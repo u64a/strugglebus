@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from conftest import COORD, HOST_A, HOST_B, STRANGER, git, message, task_body
+from sksigner import SkKey
 from workerhost import fleet, signing
 from workerhost.validate import Pin, validate_task
 
@@ -45,21 +46,16 @@ def keygen() -> str:
 @pytest.fixture(scope="module")
 def keys(tmp_path_factory, keygen):
     d = tmp_path_factory.mktemp("keys")
-    for name in ("alice", "stranger"):
-        subprocess.run([keygen, "-q", "-t", "ed25519", "-N", "", "-C", name, "-f", str(d / name)], check=True,
-                       capture_output=True)
-    kind, blob = (d / "alice.pub").read_text().split()[:2]
-    (d / "allowed_signers").write_text(f'alice namespaces="{NAMESPACES}" {kind} {blob} alice-test-key\n')
+    (d / "allowed_signers").write_text(f'alice namespaces="{NAMESPACES}" {SK["alice"].openssh()} alice-test-key\n')
     return d
 
 
+# Hardware-key-shaped, as the real fleet signer is: a plain key is refused (contracts/README.md).
+SK = {name: SkKey(name.encode()) for name in ("alice", "stranger")}
+
+
 def sign(keys: Path, keygen: str, data: bytes, key: str = "alice", ns: str = signing.NS_FLEET) -> bytes:
-    target = keys / f"payload-{abs(hash((data, key, ns)))}"
-    target.write_bytes(data)
-    Path(str(target) + ".sig").unlink(missing_ok=True)
-    subprocess.run([keygen, "-Y", "sign", "-f", str(keys / key), "-n", ns, str(target)], check=True,
-                   capture_output=True)
-    return Path(str(target) + ".sig").read_bytes()
+    return SK[key].sign(data, ns)
 
 
 def test_a_good_signature_and_everything_that_is_not(keys, keygen, tmp_path):

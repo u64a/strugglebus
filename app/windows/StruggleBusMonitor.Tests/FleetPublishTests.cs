@@ -72,9 +72,9 @@ public sealed class SshSignatureTests
     {
         var folder = Path.Combine(AppContext.BaseDirectory, "Contracts", "fleet");
         var signature = SshSignature.Read(File.ReadAllText(Path.Combine(folder, "fleet.toml.sig")));
-        var signer = File.ReadAllText(Path.Combine(folder, "allowed_signers")).Trim().Split(' ');
+        var signer = File.ReadAllLines(Path.Combine(folder, "allowed_signers"))[0].Split(' ');
 
-        Assert.Equal(("ssh-rsa", signer[3], "strugglebus-fleet", (byte?)null), (signature!.KeyType, signature.KeyBase64, signature.Namespace, signature.Flags));
+        Assert.Equal(("sk-ssh-ed25519@openssh.com", signer[3], "strugglebus-fleet", (byte?)0x05), (signature!.KeyType, signature.KeyBase64, signature.Namespace, signature.Flags));
     }
 
     public static TheoryData<string?> NotSignatures()
@@ -146,7 +146,11 @@ public sealed class FleetPublishLogicTests
         Assert.Equal(FleetPublishLogic.WrongPurpose, Refusal(() => FleetPublishLogic.Check(Body, SshSignatureMaker.File(Key, purpose: "strugglebus-host-command"), Held)));
         Assert.Equal(FleetPublishLogic.UnknownSigner, Refusal(() => FleetPublishLogic.Check(Body, SshSignatureMaker.File(OtherKey), Held)));
         Assert.Equal(FleetPublishLogic.NoTouchAndPin, Refusal(() => FleetPublishLogic.Check(Body, SshSignatureMaker.File(Key, flags: 0x01), Held)));
-        Assert.Equal(FleetPublishLogic.NoTouchAndPin, Refusal(() => FleetPublishLogic.Check(Body, SshSignatureMaker.File(Key, flags: 0x07), Held)));
+        Assert.Equal(FleetPublishLogic.NoTouchAndPin, Refusal(() => FleetPublishLogic.Check(Body, SshSignatureMaker.File(Key, flags: 0x04), Held)));
+        Assert.Equal(FleetPublishLogic.NoTouchAndPin, Refusal(() => FleetPublishLogic.Check(Body, SshSignatureMaker.File(Key, flags: 0x00), Held)));
+        // Both bits, and others besides, are accepted: (flags & 0x05) == 0x05, as every host checks (contracts/README.md).
+        Assert.Equal(4L, FleetPublishLogic.Check(Body, SshSignatureMaker.File(Key, flags: 0x07), Held).Serial);
+        Assert.Equal(4L, FleetPublishLogic.Check(Body, SshSignatureMaker.File(Key, flags: 0x85), Held).Serial);
     }
 
     [Fact]
@@ -238,7 +242,7 @@ public sealed class SshKeygenTests
 
     private static Task<SshVerdict> VerifyAsync(string document, string? tool = null)
     {
-        var signer = File.ReadAllText(Path.Combine(Folder, "allowed_signers")).Trim();
+        var signer = File.ReadAllLines(Path.Combine(Folder, "allowed_signers"))[0];   // the owner's line
         return SshKeygen.VerifyAsync(
             tool ?? SshKeygen.DefaultPath, File.ReadAllBytes(Path.Combine(Folder, document)), File.ReadAllText(Path.Combine(Folder, document + ".sig")),
             signer, signer.Split(' ')[0], FleetPublishLogic.Namespace);

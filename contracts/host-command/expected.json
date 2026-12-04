@@ -12,7 +12,14 @@
   "cmd-unknown-field.json": "unknown-field",
   "cmd-replayed.json": "replayed",
   "cmd-duplicate-key.json": "duplicate-key",
-  "cmd-fleet-namespace.json": "bad-signature"
+  "cmd-fleet-namespace.json": "bad-signature",
+  "cmd-touch-only.json": "bad-signature",
+  "cmd-pin-only.json": "bad-signature",
+  "cmd-extra-flags.json": "accept",
+  "cmd-plain-key.json": "bad-signature",
+  "cmd-sk-ecdsa.json": "bad-signature",
+  "cmd-webauthn.json": "bad-signature",
+  "cmd-truncated.json": "bad-signature"
  },
  "command_order": [
   "cmd-pause.json",
@@ -25,6 +32,13 @@
   "cmd-unknown-field.json",
   "cmd-replayed.json",
   "cmd-duplicate-key.json",
-  "cmd-fleet-namespace.json"
+  "cmd-fleet-namespace.json",
+  "cmd-touch-only.json",
+  "cmd-pin-only.json",
+  "cmd-extra-flags.json",
+  "cmd-plain-key.json",
+  "cmd-sk-ecdsa.json",
+  "cmd-webauthn.json",
+  "cmd-truncated.json"
  ]
 }

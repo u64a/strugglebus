@@ -3,6 +3,13 @@
  "fleet": {
   "fleet.toml": "accept",
   "fleet-changed-byte.toml": "bad-signature",
-  "fleet-wrong-namespace.toml": "bad-signature"
+  "fleet-wrong-namespace.toml": "bad-signature",
+  "fleet-touch-only.toml": "sk-no-pin",
+  "fleet-pin-only.toml": "sk-no-pin",
+  "fleet-extra-flags.toml": "accept",
+  "fleet-plain-key.toml": "sk-no-pin",
+  "fleet-sk-ecdsa.toml": "sk-no-pin",
+  "fleet-webauthn.toml": "sk-no-pin",
+  "fleet-truncated.toml": "bad-signature"
  }
 }

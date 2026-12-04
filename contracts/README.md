@@ -16,8 +16,24 @@ contract is one pull request that every side's tests have to pass.
 | `repo-urls/` | `repo-url-cases.json`: repository addresses, each with its one folded (lower-case) form or a refusal, and whether it sits under a prefix. Owner and repository compare without regard to case (the owner, 30 Nov 2026), ASCII only, no percent-encoding, whole path segments (u64-security, #humans 29733) | the worker host (`worker-host/workerhost/urls.py`) | the Windows App (what the operator types for locations and repositories) and the worker host |
 | `sealed-signin/` | `vector.json`: a Claude setup token sealed to a host (X25519, HKDF-SHA256, AES-256-GCM), every input fixed, so the App's sealing and the host's opening make and accept the exact `epk` and `ct`. `vector-github.json`: a GitHub token for `sign-in-github-token`, the same inputs with the GitHub info text, so the same `epk` and a different `ct` (the ephemeral key and nonce are fixed only because these are test inputs). Spec: `worker-host/docs/app-host-integration.md` 4a | the Windows App (seals) | the worker host (`worker-host/workerhost/sealed.py`, opens) |
 
-The worker host's tests pin every file here by SHA-256 (`worker-host/tests/vectors.py`). The signatures were made
-with a throwaway RSA-2048 key, as a Windows Hello key would make them, and its private half was discarded.
+The worker host's tests pin every file here by SHA-256 (`worker-host/tests/vectors.py`).
+
+**The signatures in `fleet/` and `host-command/` are hardware-key-shaped** (re-signed 4 Dec 2026, u64-security
+34440, bus-dev 34441), as the owner's hardware key makes the real ones. They were made by throwaway keys that existed
+only in memory, so nobody holds them. A test checks these fingerprints appear nowhere a real key is pinned:
+
+- `owner`: `sk-ssh-ed25519@openssh.com`, `SHA256:ItrO+l9R0hDmcWDM8+tN1RAUmYvG36A0YO6lnYJucMY`, signs every
+  ordinary vector with flags 0x05 (touch and PIN);
+- `owner-ecdsa`: `sk-ecdsa-sha2-nistp256@openssh.com`, `SHA256:2+u7k/9x716m7o5J5ZtUEUqvv+oLS3iMNT45RCd3wXE`;
+- `owner-plain`: `ssh-ed25519`, `SHA256:4/PDwM24p/qwQCcGtMrX3Rgy61qKN7dcDWNYupam37g`, a plain key.
+
+**The rule every verifier applies** (the worker host's Python and PowerShell, and the Windows App): the signature
+verifies, its key is `sk-ssh-ed25519` (the one hardware key type the App signs with and adds as a signer, and
+the release keys' type: not `sk-ecdsa-sha2-nistp256`, a plain key or `webauthn-sk-ecdsa`), and
+its flags have **both** the touch (0x01) and the PIN (0x04): `(flags & 0x05) == 0x05`. Other bits are allowed
+(an authenticator may set them). The vectors pin each case: touch only, PIN only, extra bits (0x85, accepted), a
+plain key, sk-ecdsa, webauthn (each of those three a signature `ssh-keygen` itself accepts, so the refusal is the
+rule's) and a signature cut before its counter.
 
 ## Rules
 

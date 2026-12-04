@@ -96,6 +96,10 @@ class SkKey:
     def blob(self) -> bytes:
         return _s(SK_ED25519.encode("ascii")) + _s(self.public) + _s(APPLICATION)
 
+    def openssh(self) -> str:
+        """Its public half as a .pub file shows it: type, then base64."""
+        return f"{SK_ED25519} {base64.b64encode(self.blob).decode('ascii')}"
+
     def signer_line(self, principal: str, namespaces: str) -> str:
         """Its allowed_signers line."""
         return f'{principal} namespaces="{namespaces}" {SK_ED25519} {base64.b64encode(self.blob).decode("ascii")}'

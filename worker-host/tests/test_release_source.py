@@ -12,6 +12,7 @@ from types import SimpleNamespace as NS
 import pytest
 
 from test_update import COMMIT, FILES, installed_app, keygen, release_toml, uhost  # noqa: F401 (fixtures)
+from sksigner import SkKey
 from workerhost import hoststatus, update
 
 MOVED = '\n[moved_to]\nrepo = "https://github.com/u64a/strugglebus"\npath = "worker-host"\n'
@@ -139,10 +140,8 @@ def monorepo(tmp_path, keygen):  # noqa: F811
     pull request ref that must never reach a host."""
     keys = tmp_path / "keys"
     keys.mkdir()
-    subprocess.run([keygen, "-q", "-t", "ed25519", "-N", "", "-C", "alice", "-f", str(keys / "alice")], check=True,
-                   capture_output=True)
-    pub = (keys / "alice.pub").read_text().split()
-    (keys / "allowed_signers").write_text(f'alice namespaces="strugglebus-release" {pub[0]} {pub[1]}\n')
+    alice = SkKey(b"alice")   # hardware-key-shaped, as the release keys are
+    (keys / "allowed_signers").write_text(alice.signer_line("alice", "strugglebus-release") + "\n")
     origin = tmp_path / "origin"
     subprocess.run(["git", "init", "-q", "-b", "main", str(origin)], check=True)
     git(origin, "config", "uploadpack.allowFilter", "true")
@@ -154,11 +153,7 @@ def monorepo(tmp_path, keygen):  # noqa: F811
     code = git(origin, "rev-parse", "HEAD")
     data = release_toml(serial=6, commit=code)
     (origin / "worker-host" / "release.toml").write_bytes(data)
-    msg = tmp_path / "msg"
-    msg.write_bytes(data)
-    subprocess.run([keygen, "-Y", "sign", "-f", str(keys / "alice"), "-n", "strugglebus-release", str(msg)],
-                   check=True, capture_output=True)
-    (origin / "worker-host" / "release.toml.sig").write_bytes(Path(str(msg) + ".sig").read_bytes())
+    (origin / "worker-host" / "release.toml.sig").write_bytes(alice.sign(data, "strugglebus-release"))
     git(origin, "add", "-A")
     git(origin, "commit", "-q", "-m", "release")
     git(origin, "update-ref", "refs/pull/1/head", code)  # what GitHub exposes for every pull request

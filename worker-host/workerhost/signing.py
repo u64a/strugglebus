@@ -172,17 +172,12 @@ sk_flags = selfcheck.sk_flags
 
 
 def touch_and_pin(sig: bytes) -> bool:
-    """A security key's signature needs both the touch and the PIN (selfcheck.touch_and_pin). KNOWN GAP, for now: a
-    plain key's signature (no flags at all) still passes HERE, because the shared contract vectors (contracts/fleet,
-    contracts/host-commands) are signed by a plain test key that the bus and the App test against too. It goes once
-    those are re-signed by a security key (sbworkerhost-project 33892). selfcheck, the bootstrap and the tools updater
-    already refuse it, and every key pinned on today's hosts is a security key (checked 3 Dec)."""
-    try:
-        if selfcheck.sk_flags(sig) is None:
-            return True
-    except (ValueError, UnicodeDecodeError):
-        return False
-    return selfcheck.touch_and_pin(sig)
+    """An sk-ssh-ed25519 signature with both the touch and the PIN: (flags & 0x05) == 0x05, other bits allowed
+    (selfcheck.touch_and_pin; contracts/README.md). The only hardware key type the App signs with or adds as a signer,
+    and the release keys' type. Any other key (a plain one, sk-ecdsa, webauthn) or a signature that can't be read is
+    refused. The shared contract vectors are hardware-key-shaped now, so the old pass for a flag-less signature
+    (sbworkerhost-project 33892) is gone."""
+    return selfcheck.touch_and_pin(sig, (selfcheck.SK_ED25519,))
 
 
 def _verify_as(ssh_keygen: str, allowed_signers: Path, principal: str, namespace: str, sig_file: Path,

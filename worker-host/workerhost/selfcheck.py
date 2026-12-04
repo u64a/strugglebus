@@ -446,8 +446,8 @@ def _sk_parts(sig: bytes) -> tuple[str, int | None]:
     if not kind.startswith("sk-"):
         return kind, None
     _, j = field(inner, j)  # the signature itself
-    if j >= len(inner):
-        raise ValueError("no flags")
+    if len(inner) != j + 5:  # then exactly one flags byte and a four-byte counter, and nothing after them
+        raise ValueError("not a flags byte and a counter")
     return kind, inner[j]
 
 

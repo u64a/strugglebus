@@ -25,10 +25,12 @@ def verify(contract: str, name: str, namespace: str, tmp_path) -> signing.Verifi
 
 
 @pytest.mark.parametrize("contract", ["fleet", "host-command"])
-def test_the_vectors_are_signed_by_an_rsa_key_and_ship_no_private_key(contract):
-    signers = vectors.path(contract, "allowed_signers")
-    assert "ssh-rsa" in signers.read_text(encoding="utf-8")
-    assert not any(b"PRIVATE KEY" in p.read_bytes() for p in signers.parent.iterdir() if p.is_file())
+def test_the_vectors_are_signed_by_hardware_key_shaped_keys_and_ship_no_private_key(contract):
+    lines = vectors.path(contract, "allowed_signers").read_text(encoding="utf-8").splitlines()
+    assert [ln.split()[0] for ln in lines] == ["owner", "owner-ecdsa", "owner-plain"]
+    assert [ln.split()[2] for ln in lines] == ["sk-ssh-ed25519@openssh.com", "sk-ecdsa-sha2-nistp256@openssh.com", "ssh-ed25519"]
+    folder = vectors.path(contract, "allowed_signers").parent
+    assert not any(b"PRIVATE KEY" in p.read_bytes() for p in folder.iterdir() if p.is_file())
 
 
 @pytest.mark.parametrize("contract", ["fleet", "host-command", "host-enrol"])
@@ -57,7 +59,8 @@ def test_the_vectors_on_disk_are_byte_for_byte_what_git_stores(contract):
 @pytest.mark.parametrize("name", sorted(FLEET["fleet"]))
 def test_fleet_vectors(name, tmp_path):
     v = verify("fleet", name, signing.NS_FLEET, tmp_path)
-    assert v.ok is (FLEET["fleet"][name] == "accept"), (name, v.reason)
+    want = FLEET["fleet"][name]
+    assert (v.ok, v.reason) == ((True, "good") if want == "accept" else (False, want)), name
 
 
 def test_the_good_fleet_vector_is_a_valid_fleet():
@@ -71,3 +74,31 @@ def test_command_signatures(name, tmp_path):
     # Only a command signed under the command namespace verifies; content checks are tests/test_commands.py.
     v = verify("host-command", name, "strugglebus-host-command", tmp_path)
     assert v.ok is (COMMANDS["commands"][name] != "bad-signature"), (name, v.reason)
+
+
+
+def _fingerprints(contract: str) -> list[str]:
+    import base64
+    import hashlib
+
+    out = []
+    for line in vectors.path(contract, "allowed_signers").read_text(encoding="utf-8").splitlines():
+        blob = base64.b64decode(line.split()[3])
+        out.append("SHA256:" + base64.b64encode(hashlib.sha256(blob).digest()).decode("ascii").rstrip("="))
+    return out
+
+
+@pytest.mark.parametrize("contract", ["fleet", "host-command"])
+def test_the_throwaway_vector_keys_are_pinned_nowhere_real(contract):
+    """u64-security 34440: "discard the private half" made checkable. The test keys' fingerprints and public halves
+    appear only in the contracts (the README names the fingerprints), never in a real pin: worker-host/keys, the
+    scripts' own pins, the App's built-in pins, the bus deploy."""
+    import subprocess
+
+    root = vectors.CONTRACTS.parent
+    for needle in _fingerprints(contract) + [ln.split()[3] for ln in vectors.path(contract, "allowed_signers").read_text(encoding="utf-8").splitlines()]:
+        r = subprocess.run(["git", "grep", "-l", "-F", needle], cwd=root, capture_output=True, text=True)
+        if r.returncode not in (0, 1):
+            pytest.skip("not a git checkout")
+        found = set(r.stdout.split())
+        assert found <= {"contracts/README.md", "contracts/fleet/allowed_signers", "contracts/host-command/allowed_signers"}, (needle, found)

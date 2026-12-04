@@ -3,10 +3,10 @@ from __future__ import annotations
 
 import base64
 import os
-import subprocess
 
 import pytest
 
+from sksigner import SkKey
 from workerhost import signing, tools
 
 KEYGEN = next((k for k in signing.KEYGEN_CANDIDATES if os.path.isfile(k)), None)
@@ -82,19 +82,13 @@ class FakeBus:
 
 
 def key_pair(tmp_path, name="site"):
-    key = tmp_path / name
-    subprocess.run([KEYGEN, "-q", "-t", "ed25519", "-N", "", "-C", name, "-f", str(key)], check=True,
-                   capture_output=True, stdin=subprocess.DEVNULL)
-    return key, " ".join((tmp_path / f"{name}.pub").read_text().split()[:2])
+    """A hardware-key-shaped key (sk-ssh-ed25519, touch and PIN), as the App's site signers are."""
+    key = SkKey(name.encode())
+    return key, key.openssh()
 
 
 def sign(key, data: bytes, tmp_path, namespace=signing.NS_TOOLS) -> bytes:
-    f = tmp_path / "to-sign.toml"
-    f.write_bytes(data)
-    (tmp_path / "to-sign.toml.sig").unlink(missing_ok=True)
-    subprocess.run([KEYGEN, "-Y", "sign", "-f", str(key), "-n", namespace, str(f)], check=True,
-                   capture_output=True, stdin=subprocess.DEVNULL)
-    return (tmp_path / "to-sign.toml.sig").read_bytes()
+    return key.sign(data, namespace)
 
 
 @pytest.fixture

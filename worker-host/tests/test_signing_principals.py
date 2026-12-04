@@ -3,10 +3,10 @@ the code: a real ssh-keygen and throwaway keys."""
 from __future__ import annotations
 
 import os
-import subprocess
 
 import pytest
 
+from sksigner import SkKey
 from workerhost import signing
 
 KEYGEN = next((k for k in signing.KEYGEN_CANDIDATES if os.path.isfile(k)), None)
@@ -25,16 +25,13 @@ def test_principals_for_a_namespace(tmp_path):
 
 
 def key_pair(tmp_path, name):
-    key = tmp_path / name
-    subprocess.run([KEYGEN, "-q", "-t", "ed25519", "-N", "", "-C", name, "-f", str(key)], check=True,
-                   capture_output=True, stdin=subprocess.DEVNULL)
-    return key, " ".join((tmp_path / f"{name}.pub").read_text().split()[:2])
+    """A hardware-key-shaped key (sk-ssh-ed25519, touch and PIN), as every real signer is: a plain key is refused."""
+    key = SkKey(name.encode())
+    return key, key.openssh()
 
 
 def sign(key, data_file, namespace):
-    subprocess.run([KEYGEN, "-Y", "sign", "-f", str(key), "-n", namespace, str(data_file)], check=True,
-                   capture_output=True, stdin=subprocess.DEVNULL)
-    return data_file.with_name(data_file.name + ".sig").read_bytes()
+    return key.sign(data_file.read_bytes(), namespace)
 
 
 @needs_keygen
