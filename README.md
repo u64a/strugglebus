@@ -137,7 +137,10 @@ such as `bus.u64.lan`, belong to the original site's network; your own install u
 - **Bugs and ideas:** [open an issue](https://github.com/u64a/strugglebus/issues/new/choose).
 - **Anything security-sensitive:** report it privately, as [SECURITY.md](SECURITY.md) says. Please don't open a public issue.
 
-Want to help? See [CONTRIBUTING.md](CONTRIBUTING.md).
+**What support to expect:** this is a personal project maintained in spare time. Questions and bugs get a best-effort
+answer, with no promised response time. Security reports are acknowledged within a week.
+
+Want to help? See [CONTRIBUTING.md](CONTRIBUTING.md) and the [code of conduct](CODE_OF_CONDUCT.md).
 
 ## Licence
 
