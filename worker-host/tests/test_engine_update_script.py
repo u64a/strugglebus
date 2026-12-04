@@ -3,6 +3,7 @@
 PowerShells; its structure is read as text, so the conditions can't quietly go."""
 from __future__ import annotations
 
+import base64
 import json
 import os
 import re
@@ -402,7 +403,7 @@ def test_the_bootstrap_registers_one_fixed_action_from_the_admin_only_copy():
 
 # --- B-106 stage 2: the tool list (docs/host-tools.md; u64-security 31891, 33207) ------------------------------------
 
-TOOLS_BLOCK = TEXT[TEXT.index("# --- B-106: the site's signed tool list"):TEXT.index("if ($MyInvocation.InvocationName -eq '.') { return }")]
+TOOLS_BLOCK = TEXT[TEXT.index("# --- B-106: the site's signed tool list"):TEXT.index("# --- B-104 part 2, P1:")]
 APP_TEXT = ("serial = 3\n\n"
             "[[tool]]\nkind = \"psgallery\"\nname = \"Pester\"\nversion = \"5.7.1\"\nsha256 = \"" + "a" * 64 + "\"\n"
             "publisher = \"Pester Team\"\nhosts = [\"surface\", \"desktop-5nevpi5\"]\n\n"
@@ -918,3 +919,306 @@ def test_the_check_is_never_silenced():
     assert "Write-AppCheckEvent" in handler and "APP-CHECK-FAILED host=* reason=check-error" in handler
     fn = _function(TEXT, "Invoke-AppCheck")
     assert "reason = 'check-error'" in fn and "Write-AppCheckEvent" in fn
+
+
+# --- B-104 part 2, P3a: SYSTEM applies a host's release (u64-security 34242) ------------------------------------------
+
+def test_the_apply_uses_the_bootstraps_own_safe_git_and_installed_path_rule():
+    boot = (ROOT / "tools" / "bootstrap.ps1").read_text(encoding="ascii")
+    for name in ("Invoke-GitBytes", "Test-InstalledPath"):
+        assert _function(TEXT, name) == _function(boot, name), name
+    start = boot.index("$GitSafeConfig = @(")
+    assert boot[start:boot.index("function Invoke-GitBytes(", start)] in TEXT
+
+
+def _home(tmp_path, name="sbworker"):
+    home = tmp_path / "host" / name
+    (home / "state" / "requests").mkdir(parents=True)
+    (home / "app" / "workerhost").mkdir(parents=True)
+    (home / "app" / "wh.py").write_bytes(b"old\n")
+    return home
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_a_request_is_read_strictly_and_capped(shell, tmp_path):
+    home = _home(tmp_path)
+    req = home / "state" / "requests" / "update.json"
+    cases = [json.dumps({"serial": 30, "commit": "a" * 40}), json.dumps({"serial": "30; x", "commit": "a" * 40}),
+             json.dumps({"serial": 30, "commit": "A" * 40}), json.dumps({"serial": 30}), "not json",
+             json.dumps({"serial": 30, "commit": "a" * 40, "pad": "x" * 1100})]
+    out = []
+    for c in cases:
+        req.write_text(c, encoding="utf-8")
+        out.append(run(f"$r = Read-UpdateRequest '{home}'; ConvertTo-Json -Compress @($(if ($r) {{ \"$($r.serial) $($r.commit.Substring(0, 3))\" }} else {{ 'none' }}))", shell)[0])
+    req.unlink()
+    out.append(run(f"ConvertTo-Json -Compress @($(if (Read-UpdateRequest '{home}') {{ 'some' }} else {{ 'none' }}))", shell)[0])
+    assert out == ["30 aaa", "none", "none", "none", "none", "none", "none"]
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_an_early_request_into_an_account_owned_home_changes_nothing(shell, tmp_path):
+    """u64-security 34242.1: before P3b's flip the home is the account's (here, the tester's own temp folder): refused
+    as not-admin-owned, before anything is fetched, staged, marked or stopped."""
+    home = _home(tmp_path)
+    here = tmp_path / "engine-update"
+    here.mkdir()
+    body = (f"$Here = '{here}'; $Marker = Join-Path $Here 'updating.json'; $script:calls = @(); "
+            "function Get-SystemRelease { $script:calls += 'fetch' }; function Set-Marker { $script:calls += 'marker' }; "
+            "function Stop-ScheduledTask { $script:calls += 'stop' }; "
+            f"$r = Invoke-HostApply '{home}' @{{ serial = 30; commit = '{'a' * 40}' }} '{home.parent}'; "
+            f"ConvertTo-Json -Compress @($r.outcome, $r.reason, @($script:calls).Count, (Test-Path '{home / 'app.next'}'), "
+            "@(Get-ChildItem -LiteralPath $Here).Count)")
+    assert run(body, shell) == ["apply-refused", "not-admin-owned", 0, False, 0]
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_the_boundary_is_the_home_app_and_package_admin_owned(shell, tmp_path):
+    home = _home(tmp_path)
+    admins, system, user = "S-1-5-32-544", "S-1-5-18", "S-1-5-21-1-2-3-1001"
+    def aces(*rows):
+        return "@(" + ", ".join(f"@{{ sid = '{sid}'; rights = {r}; allow = $true; inheritOnly = ${str(io).lower()} }}"
+                                for sid, r, io in rows) + ")"
+    read, full = 0x1200A9, 0x1F01FF
+    cases = {
+        "admin-owned": (admins, aces((admins, full, False), (system, full, False), (user, read, False))),
+        "user-owner": (user, aces((admins, full, False))),
+        "user-writes": (admins, aces((admins, full, False), (user, full, False))),
+        "user-inherit-only-write": (admins, aces((admins, full, False), (user, full, True))),
+    }
+    out = []
+    for owner, acl in cases.values():
+        body = (f"function Get-FolderAces($p) {{ @{{ owner = '{owner}'; aces = {acl} }} }}; "
+                f"ConvertTo-Json -Compress @(\"$(Get-HomeBoundaryProblem '{home}')\")")
+        out.append(run(body, shell)[0])
+    assert out == ["", "not-admin-owned", "not-admin-owned", "not-admin-owned"]
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_wh_cmd_gets_minus_i_exactly_as_the_host_does(shell, tmp_path):
+    from workerhost import update
+    raw = b'@echo off\r\n"C:\\Program Files\\Python313\\python.exe" "C:\\h\\app\\wh.py" --home "C:\\h" %*\r\n'
+    app = tmp_path / "app"
+    app.mkdir()
+    (app / "wh.cmd").write_bytes(raw)
+    update.isolate_wh_cmd(app)
+    want = (app / "wh.cmd").read_bytes()
+    src = tmp_path / "in.cmd"
+    src.write_bytes(raw)
+    got = run(f"ConvertTo-Json -Compress @([Convert]::ToBase64String((ConvertTo-IsolatedWhCmd ([IO.File]::ReadAllBytes('{src}')))))", shell)[0]
+    assert base64.b64decode(got) == want and b" -I " in want
+
+
+def _apply_body(here, home, healthy="$true", running="$false", busy="@()", rel_serial=30, kept_serial=29):
+    """Invoke-HostApply with only Windows itself stubbed (the task, processes, git): the files, renames, marker and
+    state are real."""
+    files = "@{ 'wh.py' = [Text.Encoding]::ASCII.GetBytes(\"new`n\") }"
+    return (f"$Here = '{here}'; $Marker = Join-Path $Here 'updating.json'; $SettleSeconds = 0; $StopWaitSeconds = 0; "
+            "$HealthWaitSeconds = 1; $HealthPollSeconds = 0; $script:calls = @(); "
+            "function Get-HomeBoundaryProblem($h) { $null }; function Wait-Beating($s, $p) { }; "
+            f"function Get-SystemRelease($w) {{ @{{ fields = @{{ serial = {rel_serial}; version = '2026.12.05'; commit = '{'a' * 40}'; tree = '{'0' * 64}' }}; "
+            f"data = [Text.Encoding]::ASCII.GetBytes(\"serial = {rel_serial}`n\"); sig = [byte[]](1,2); files = {files} }} }}; "
+            f"function Read-HomeFile($h, $r, $m) {{ if ($r -like '*RELEASE.toml') {{ [Text.Encoding]::ASCII.GetBytes(\"serial = {kept_serial}`ntree_sha256 = `\"$('0' * 64)`\"`n\") }} }}; "
+            "function Get-HostTask($h) { 'task' }; "
+            "function Stop-ScheduledTask($InputObject) { $script:calls += 'stop' }; "
+            "function Start-ScheduledTask($InputObject) { $script:calls += 'start' }; "
+            f"function Test-HostRunning($h) {{ {running} }}; function Test-HostHealthy {{ {healthy} }}; "
+            f"function Get-BusyHosts {{ , @({busy}) }}; "
+            f"$r = Invoke-HostApply '{home}' @{{ serial = 30; commit = '{'a' * 40}' }} '{home.parent}'; ")
+
+
+def _tree(home):
+    return {p.name: sorted(x.name for x in p.iterdir()) for p in home.iterdir() if p.is_dir() and p.name.startswith("app")}
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_a_healthy_apply_stops_swaps_starts_and_keeps_the_old_code(shell, tmp_path):
+    home = _home(tmp_path)
+    (home / "app" / "wh.cmd").write_bytes(b'"C:\\P\\python.exe" "x" %*\r\n')
+    here = tmp_path / "engine-update"
+    here.mkdir()
+    body = _apply_body(here, home) + "ConvertTo-Json -Compress @($r.outcome, $script:calls, (Test-Path $Marker))"
+    assert run(body, shell) == ["applied", ["stop", "start"], False]
+    assert (home / "app" / "wh.py").read_bytes() == b"new\n" and (home / "app.prev" / "wh.py").read_bytes() == b"old\n"
+    assert json.loads((home / "app" / "RELEASE.json").read_text(encoding="utf-8"))["serial"] == 30
+    assert (home / "app" / "RELEASE.toml").read_bytes() == b"serial = 30\n"
+    assert b" -I " in (home / "app" / "wh.cmd").read_bytes()
+    assert not (home / "app.next").exists()
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_an_unhealthy_apply_swaps_back_and_restarts_on_the_old_code(shell, tmp_path):
+    home = _home(tmp_path)
+    here = tmp_path / "engine-update"
+    here.mkdir()
+    body = _apply_body(here, home, healthy="$false") + "ConvertTo-Json -Compress @($r.outcome, $r.reason, $script:calls)"
+    assert run(body, shell) == ["update-rolled-back", "unhealthy", ["stop", "start", "stop", "start"]]
+    assert (home / "app" / "wh.py").read_bytes() == b"old\n" and (home / "app.failed" / "wh.py").read_bytes() == b"new\n"
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_an_apply_refuses_without_touching_the_app_when_it_should(shell, tmp_path):
+    out = {}
+    for case, kw in {"busy": {"busy": "'sbworker'"}, "wont-stop": {"running": "$true"},
+                     "not-current": {"rel_serial": 31}, "not-newer": {"kept_serial": 30}}.items():
+        d = tmp_path / case
+        d.mkdir()
+        home = _home(d)
+        here = d / "engine-update"
+        here.mkdir()
+        body = _apply_body(here, home, **kw) + "ConvertTo-Json -Compress @($r.outcome, $r.reason, $script:calls, (Test-Path $Marker))"
+        out[case] = run(body, shell) + [(home / "app" / "wh.py").read_bytes() == b"old\n", (home / "app.prev").exists()]
+    assert out == {"busy": ["waiting", "busy", [], False, True, False],
+                   "wont-stop": ["apply-refused", "host-wont-stop", ["stop", "start"], False, True, False],
+                   "not-current": ["apply-refused", "not-current", [], False, True, False],
+                   "not-newer": ["apply-refused", "not-newer", [], False, True, False]}
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_a_second_refusal_of_the_same_serial_is_held_by_self(shell):
+    body = ("$req = @{ serial = 30; commit = 'c' }; "
+            "$a = Get-ApplyRecord $null 'h' $req @{ outcome = 'update-rolled-back'; reason = 'unhealthy' }; "
+            "$b = Get-ApplyRecord ([pscustomobject]$a) 'h' $req @{ outcome = 'update-rolled-back'; reason = 'unhealthy' }; "
+            "$c = Get-ApplyRecord ([pscustomobject]$b) 'h' @{ serial = 31; commit = 'd' } @{ outcome = 'apply-refused'; reason = 'busy' }; "
+            "$d = Get-ApplyRecord ([pscustomobject]$c) 'h' @{ serial = 31; commit = 'd' } @{ outcome = 'applied'; reason = $null }; "
+            "ConvertTo-Json -Compress @(\"$($a.outcome)/$($a.failures)\", \"$($b.outcome)/$($b.failures)\", \"$($c.outcome)/$($c.failures)\", \"$($d.outcome)/$($d.failures)\", "
+            "(Get-ApplyEvent 'h' $b).message, (Get-ApplyEvent 'h' $d).message)")
+    assert run(body, shell) == ["update-rolled-back/1", "held-by-self/2", "apply-refused/1", "applied/0",
+                                "APPLY-FAILED host=h serial=30 outcome=held-by-self reason=unhealthy",
+                                "APPLY-OK host=h serial=31"]
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_requests_are_applied_once_recorded_and_a_held_serial_is_not_retried(shell, tmp_path):
+    home = _home(tmp_path)
+    (home / "state" / "requests" / "update.json").write_text(json.dumps({"serial": 30, "commit": "a" * 40}), encoding="utf-8")
+    quiet = _home(tmp_path, "other")   # no request: nothing happens for it
+    here = tmp_path / "engine-update"
+    here.mkdir()
+    body = (f"$Here = '{here}'; $ApplyStateFile = Join-Path $Here 'apply-record.json'; $script:n = 0; $script:logged = @(); "
+            "function Write-AppCheckEvent($e) { $script:logged += $e.message }; "
+            "function Invoke-HostApply($h, $req, $root) { $script:n++; @{ outcome = 'update-rolled-back'; reason = 'unhealthy' } }; "
+            f"Invoke-ApplyRequests '{home.parent}'; Invoke-ApplyRequests '{home.parent}'; Invoke-ApplyRequests '{home.parent}'; "
+            "$s = Get-Content -LiteralPath $ApplyStateFile -Raw | ConvertFrom-Json; "
+            "ConvertTo-Json -Compress @($script:n, $s.hosts.sbworker.outcome, [bool]$s.hosts.other, @($script:logged).Count)")
+    assert run(body, shell) == [2, "held-by-self", False, 2]   # the third pass doesn't try a held serial again
+    assert quiet.exists()
+
+
+def test_the_apply_step_is_never_silent_and_checks_before_it_writes():
+    main = TEXT[TEXT.index("if ($MyInvocation.InvocationName -eq '.') { return }"):]
+    step = main[main.index("# --- 1c."):main.index("# --- 2.")]
+    assert "Invoke-ApplyRequests" in step and "APPLY-FAILED host=* serial=0" in step[step.index("} catch {"):]
+    assert main.index("# --- 1b.") < main.index("# --- 1c.") < main.index("if (-not $inWindow -and -not $toolsDue) { exit 0 }")
+    fn = _function(TEXT, "Invoke-HostApply")
+    first_write = min(fn.index(s) for s in ("New-AppNext", "Set-Marker", "Stop-ScheduledTask", "Switch-App"))
+    for before in ("Get-HomeBoundaryProblem", "Get-SystemRelease", "not-current", "not-newer", "Get-HostTask"):
+        assert fn.index(before) < first_write, before
+    assert fn.index("Stop-ScheduledTask") < fn.index("Wait-HostStopped") < fn.index("Switch-App") < fn.index("} finally {")
+    assert "Restore-App" in fn
+    for name in ("Read-UpdateRequest", "Test-HostHealthy"):
+        f = _function(TEXT, name)
+        assert "Read-HomeFile" in f and "ReadAllBytes" not in f and "Get-Content" not in f, name
+
+
+
+def test_the_b104_code_sits_after_the_tools_code_and_reads_no_account_environment():
+    """The tools guard ends where B-104 part 2's code begins; that code gets the same rule. GIT_TEMPLATE_DIR is named
+    only to REMOVE it from git's environment (the bootstrap's safe git), so it's the one allowed mention."""
+    start = TEXT.index("# --- B-104 part 2, P1:")
+    assert TEXT.index("# --- B-106: the site's signed tool list") < start
+    code = "\n".join(ln.split(" # ")[0] for ln in TEXT[start:TEXT.index("if ($MyInvocation.InvocationName -eq '.') { return }")].splitlines()
+                     if not ln.strip().startswith("#")).replace("'GIT_TEMPLATE_DIR'", "")
+    for word in ("$env:", "HKCU", "USERPROFILE", "LOCALAPPDATA", "APPDATA", "AppData", "COMPUTERNAME", "TEMP"):
+        assert word not in code, word
+
+
+
+def _make_junction(link, target):
+    r = subprocess.run(["cmd", "/d", "/c", "mklink", "/J", str(link), str(target)], capture_output=True, text=True)
+    if r.returncode:
+        pytest.skip("can't make a junction here")
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_a_junction_left_in_the_old_app_never_takes_system_into_its_target(shell, tmp_path):
+    """u64-security 34256.1: the swap deletes the previous app.prev as SYSTEM. A junction the account left inside it,
+    pointing at a sentinel, is removed as a link; the sentinel survives. The same delete handles read-only files."""
+    sentinel = tmp_path / "sentinel"
+    sentinel.mkdir()
+    (sentinel / "keep.txt").write_text("system file\n", encoding="ascii")
+    home = _home(tmp_path)
+    (home / "app.next").mkdir()
+    (home / "app.next" / "wh.py").write_bytes(b"new\n")
+    (home / "app.prev" / "workerhost").mkdir(parents=True)
+    _make_junction(home / "app.prev" / "workerhost" / "x", sentinel)
+    ro = home / "app.prev" / "ro.txt"
+    ro.write_text("x", encoding="ascii")
+    os.chmod(ro, 0o444)
+    assert run(f"Switch-App '{home}'; ConvertTo-Json -Compress @('done')", shell) == ["done"]
+    assert (sentinel / "keep.txt").read_text(encoding="ascii") == "system file\n"
+    assert (home / "app" / "wh.py").read_bytes() == b"new\n" and (home / "app.prev" / "wh.py").read_bytes() == b"old\n"
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_an_apply_refuses_a_reparse_point_anywhere_under_app(shell, tmp_path):
+    home = _home(tmp_path)
+    (home / "app" / "workerhost" / "deep").mkdir()
+    _make_junction(home / "app" / "workerhost" / "deep" / "x", tmp_path)
+    here = tmp_path / "engine-update"
+    here.mkdir()
+    body = _apply_body(here, home) + "ConvertTo-Json -Compress @($r.outcome, $r.reason, $script:calls, (Test-Path $Marker))"
+    assert run(body, shell) == ["apply-refused", "reparse-point", [], False]
+    assert not (home / "app.next").exists()
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_the_hosts_task_is_found_exactly_or_not_at_all(shell):
+    """u64-security 34256.2: name, account, the admin-only python and the exact --home; a decoy that only mentions the
+    home, or two that fit, is refused."""
+    py = r"C:\Program Files\Python313\python.exe"
+    home = r"C:\ProgramData\strugglebus\host\sbworker"
+    def task(name, user, exe, args):
+        return (f"[pscustomobject]@{{ TaskName = '{name}'; Principal = [pscustomobject]@{{ UserId = '{user}' }}; "
+                f"Actions = @([pscustomobject]@{{ Execute = '{exe}'; Arguments = '{args}' }}) }}")
+    real_args = f'-I "{home}\\app\\wh.py" --home "{home}" supervise'
+    real = task("StrugglebusWorkerHost", "PC\\sbworker", py, real_args)
+    cases = {
+        "real": [real],
+        "decoy-name": [task("Mine", "PC\\sbworker", py, real_args)],
+        "decoy-user": [task("StrugglebusWorkerHost", "PC\\someone", py, real_args)],
+        "decoy-exe": [task("StrugglebusWorkerHost", "PC\\sbworker", r"C:\Users\x\python.exe", real_args)],
+        "two": [real, task("StrugglebusWorkerHost-sbworker", "sbworker", py, real_args)],
+        "named-for-account": [task("StrugglebusWorkerHost-sbworker", "sbworker", f'"{py}"', real_args)],
+    }
+    out = {}
+    for case, tasks in cases.items():
+        body = (f"function Get-ScheduledTask {{ @({', '.join(tasks)}) }}; $t = Get-HostTask '{home}'; "
+                "ConvertTo-Json -Compress @($(if ($t) { $t.TaskName } else { 'none' }))")
+        out[case] = run(body, shell)[0]
+    assert out == {"real": "StrugglebusWorkerHost", "decoy-name": "none", "decoy-user": "none", "decoy-exe": "none",
+                   "two": "none", "named-for-account": "StrugglebusWorkerHost-sbworker"}
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_a_failed_restore_is_its_own_outcome_and_the_host_is_started_anyway(shell, tmp_path):
+    home = _home(tmp_path)
+    here = tmp_path / "engine-update"
+    here.mkdir()
+    body = (_apply_body(here, home, healthy="$false").replace("$r = Invoke-HostApply",
+            "function Restore-App($h) { throw 'locked' }; $r = Invoke-HostApply")
+            + "ConvertTo-Json -Compress @($r.outcome, $r.reason, $script:calls)")
+    assert run(body, shell) == ["restore-failed", "restore-error", ["stop", "start", "stop", "start"]]
+    rec = run("$x = Get-ApplyRecord $null 'h' @{ serial = 30; commit = 'c' } @{ outcome = 'restore-failed'; reason = 'restore-error' }; "
+              "ConvertTo-Json -Compress @($x.failures)", shell)
+    assert rec == [1]
+
+
+def test_every_stop_is_followed_by_a_start_whatever_happens():
+    fn = _function(TEXT, "Invoke-HostApply")
+    parts = fn.split("Stop-ScheduledTask -InputObject $task")[1:]
+    assert len(parts) == 2
+    for part in parts:
+        after = part[part.index("} finally {"):]
+        assert after.split("\n", 2)[1].strip() == "Start-ScheduledTask -InputObject $task"
+    for name in ("Switch-App", "Restore-App", "New-AppNext"):
+        assert "Remove-Item" not in _function(TEXT, name) and "Remove-TreeNoFollow" in _function(TEXT, name), name

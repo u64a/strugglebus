@@ -1218,6 +1218,372 @@ function Invoke-AppCheck([string]$hostRoot, [long]$now) {
     }
 }
 
+# --- B-104 part 2, P3a: SYSTEM applies a host's release (host-code-integrity.md 4.3; u64-security 34242) -----------
+# The host only ASKS: it writes state\requests\update.json (serial and commit). Nothing else in it is trusted. This task
+# then decides everything itself: it refuses unless the host's home is already admin-owned (P3b's flip), fetches the
+# release into its own admin-only work folder (safe git, as the bootstrap), verifies the signature with touch and PIN
+# against the pinned keys, the serial floor and the tree, and applies only while the host is idle. It stages
+# app.next, STOPS the host's task and waits until no Python runs from that home, swaps by rename (app -> app.prev,
+# app.next -> app), and STARTS the task again, so the new code first runs as the host's own account, never as SYSTEM.
+# Health is its own P1 check of the new files plus the host's fresh heartbeat at the new release; failure or silence
+# swaps back. The floor is never raised by a failure. Every outcome is written to the admin-only apply-record.json, for
+# the host to report, and to the Application log, which the host can't suppress. A second refusal of the same serial
+# is held-by-self: it's not retried until a different release is asked for.
+$GitExe = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Git\cmd\git.exe'
+$ReleaseRepo, $ReleaseFolder = 'https://github.com/u64a/strugglebus', 'worker-host'   # the bootstrap's built-in source
+$ApplyStateFile = Join-Path $Here 'apply-record.json'
+$RequestMax = 1KB
+$StopWaitSeconds, $HealthWaitSeconds, $HealthPollSeconds = 120, 600, 20
+$ApplyFailedId, $ApplyOkId = 4612, 4613
+
+$GitSafeConfig = @('-c', 'protocol.allow=never', '-c', 'protocol.https.allow=always', '-c', 'credential.helper=',
+                   '-c', 'core.askPass=')
+$GitTestAllow = @()
+
+function Invoke-GitBytes([string]$git, [string[]]$arguments, [string]$isolatedHome) {
+    # git's stdout as exact bytes (PowerShell's own capture would decode and re-encode it), with a clean environment
+    # (above): $isolatedHome is the admin-only work folder, holding an empty config file and an empty hooks folder.
+    # Throws on failure.
+    if (-not $isolatedHome) { throw 'git needs the admin-only work folder' }
+    $emptyConfig = Join-Path $isolatedHome 'empty.gitconfig'
+    $noHooks = Join-Path $isolatedHome 'no-hooks'
+    if (-not (Test-Path -LiteralPath $emptyConfig)) { [IO.File]::WriteAllText($emptyConfig, '') }
+    if (-not (Test-Path -LiteralPath $noHooks)) { New-Item -ItemType Directory -Path $noHooks | Out-Null }
+    $psi = New-Object Diagnostics.ProcessStartInfo $git
+    $all = @($GitSafeConfig) + @('-c', "core.hooksPath=$noHooks") + @($GitTestAllow) + @($arguments)
+    $psi.Arguments = ($all | ForEach-Object { if ($_ -match '[\s"]' -or $_ -eq '') { '"' + $_.Replace('"', '\"') + '"' } else { $_ } }) -join ' '
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    foreach ($kv in @{ GIT_CONFIG_NOSYSTEM = '1'; GIT_CONFIG_GLOBAL = $emptyConfig; GIT_TERMINAL_PROMPT = '0'; GIT_ASKPASS = '';
+                        HOME = $isolatedHome; XDG_CONFIG_HOME = $isolatedHome; GCM_INTERACTIVE = 'never' }.GetEnumerator()) {
+        $psi.EnvironmentVariables[$kv.Key] = $kv.Value
+    }
+    foreach ($name in 'GIT_DIR', 'GIT_WORK_TREE', 'GIT_CONFIG', 'GIT_CONFIG_PARAMETERS', 'GIT_CONFIG_COUNT', 'GIT_EXEC_PATH',
+                      'GIT_SSH', 'GIT_SSH_COMMAND', 'GIT_PROXY_COMMAND', 'GIT_TEMPLATE_DIR', 'HTTPS_PROXY', 'HTTP_PROXY', 'ALL_PROXY') {
+        $psi.EnvironmentVariables.Remove($name)
+    }
+    $p = [Diagnostics.Process]::Start($psi)
+    $err = $p.StandardError.ReadToEndAsync()
+    $ms = New-Object IO.MemoryStream
+    $p.StandardOutput.BaseStream.CopyTo($ms)
+    $p.WaitForExit()
+    if ($p.ExitCode -ne 0) { throw "git $($arguments[0]) failed: $($err.Result.Trim())" }
+    return , $ms.ToArray()
+}
+
+function Test-InstalledPath([string]$path) {
+    # Pure: the host's own rule (workerhost/update.py wanted): the files a host runs, which tree_sha256 covers.
+    if ($path -cin 'wh.py', 'config.template.toml', 'README.md') { return $true }
+    return $path -cmatch '^workerhost/[A-Za-z0-9_]+\.py$'
+}
+
+function Read-UpdateRequest([string]$homeDir) {
+    # The host's request, through Read-HomeFile and capped: @{ serial; commit }, or $null. A cycle with no request is
+    # this one small read (u64-security 34242.4).
+    $b = Read-HomeFile $homeDir 'state\requests\update.json' $RequestMax
+    if ($null -eq $b) { return $null }
+    try { $o = [Text.Encoding]::UTF8.GetString($b) | ConvertFrom-Json } catch { return $null }
+    if (-not $o -or "$($o.serial)" -notmatch '^[0-9]{1,9}$' -or "$($o.commit)" -cnotmatch '^[0-9a-f]{40}$') { return $null }
+    return @{ serial = [int]$o.serial; commit = [string]$o.commit }
+}
+
+function Get-FolderAces([string]$path) {
+    # A folder's owner and access rules, as SIDs, in the shape Get-AclProblem reads.
+    $acl = Get-Acl -LiteralPath $path
+    $aces = foreach ($r in $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
+        @{ sid = $r.IdentityReference.Value; rights = [int]$r.FileSystemRights; allow = ($r.AccessControlType -eq 'Allow')
+           inheritOnly = [bool]($r.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly) }
+    }
+    return @{ owner = $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value; aces = @($aces) }
+}
+
+function Get-HomeBoundaryProblem([string]$homeDir) {
+    # Why this task must not write in this home yet, or $null (u64-security 34242.1): the home itself, app\ and its
+    # package must be owned by Administrators, SYSTEM or TrustedInstaller, with no write, delete-child, permission or
+    # ownership right for anyone else (Get-AclProblem). Until P3b's flip they're the account's, so an early request
+    # changes nothing.
+    $app = Join-Path $homeDir 'app'
+    if (-not (Test-ReparseFree $homeDir $app)) { return 'reparse-point' }
+    foreach ($path in @($homeDir, $app, (Join-Path $app 'workerhost'))) {
+        if (-not (Test-Path -LiteralPath $path)) { continue }
+        $a = Get-FolderAces $path
+        if (Get-AclProblem $a.owner $a.aces) { return 'not-admin-owned' }
+    }
+    return $null
+}
+
+function Read-ReleaseFields([string]$text) {
+    # Pure: serial, version, commit and tree_sha256 of a release.toml, each exactly once before the first [table].
+    $h = Read-ReleaseHead $text
+    if (-not $h) { return $null }
+    $head = ($text -split '(?m)^\s*\[', 2)[0]
+    $v = [regex]::Matches($head, '(?m)^version = "([0-9][0-9A-Za-z.+-]{0,31})"\r?$')
+    $c = [regex]::Matches($head, '(?m)^commit = "([0-9a-f]{40})"\r?$')
+    if ($v.Count -ne 1 -or $c.Count -ne 1) { return $null }
+    return @{ serial = $h.serial; tree = $h.tree; version = $v[0].Groups[1].Value; commit = $c[0].Groups[1].Value }
+}
+
+function Get-SystemRelease([string]$work) {
+    # The newest release on main, from a fresh bare clone in this run's admin-only work folder, verified here: the
+    # signature by a pinned release key with touch and PIN, then the host files against tree_sha256. @{ fields; data;
+    # sig; files } or a reason string.
+    $mirror = Join-Path $work 'release.git'
+    Invoke-GitBytes $GitExe @('clone', '--quiet', '--bare', '--filter=blob:none', '--single-branch', '--branch', 'main', $ReleaseRepo, $mirror) $work | Out-Null
+    $g = { param([string[]]$a) Invoke-GitBytes $GitExe (@('--git-dir', $mirror) + $a) $work }
+    $data = [byte[]](& $g @('cat-file', 'blob', "main:$ReleaseFolder/release.toml"))
+    $sig = [Text.Encoding]::ASCII.GetString([byte[]](& $g @('cat-file', 'blob', "main:$ReleaseFolder/release.toml.sig")))
+    $ok, $why = Test-PinnedSignature $data $sig $work $PinnedSigners $ReleaseNs
+    if (-not $ok) { return 'signature-invalid' }
+    $rel = Read-ReleaseFields ([Text.Encoding]::UTF8.GetString($data))
+    if (-not $rel) { return 'release-invalid' }
+    $listing = [Text.Encoding]::UTF8.GetString([byte[]](& $g @('ls-tree', '-r', '-z', '--full-tree', $rel.commit, '--', $ReleaseFolder)))
+    $files = @{}
+    foreach ($entry in ($listing -split "`0")) {
+        if (-not $entry) { continue }
+        $meta, $full = $entry -split "`t", 2
+        if (($meta -split ' ')[1] -ne 'blob' -or -not $full.StartsWith("$ReleaseFolder/")) { continue }
+        $rp = $full.Substring($ReleaseFolder.Length + 1)
+        if (Test-InstalledPath $rp) { $files[$rp] = [byte[]](& $g @('cat-file', 'blob', "$($rel.commit):$full")) }
+    }
+    if ((Get-TreeSha256 $files) -cne $rel.tree) { return 'tree-mismatch' }
+    return @{ fields = $rel; data = $data; sig = [Text.Encoding]::ASCII.GetBytes($sig); files = $files }
+}
+
+function ConvertTo-IsolatedWhCmd([byte[]]$bytes) {
+    # Pure: wh.cmd with -I after its python.exe, exactly as update.isolate_wh_cmd does (bytes kept, CRLF kept).
+    $text = [Text.Encoding]::GetEncoding(28591).GetString($bytes)
+    $fixed = [regex]::Replace($text, '(?im)^("[^"\r\n]*\\python[w]?\.exe")( -I)? (")', '$1 -I $3')
+    return [Text.Encoding]::GetEncoding(28591).GetBytes($fixed)
+}
+
+function Remove-TreeNoFollow([string]$path) {
+    # Delete a folder tree without ever entering a junction or symbolic link (u64-security 34256.1): Windows
+    # PowerShell 5.1's Remove-Item -Recurse can descend into a junction's target. A reparse point is removed AS a link,
+    # its target untouched; anything else depth-first, read-only attributes cleared.
+    $item = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+    if (-not $item) { return }
+    if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+        if ($item.PSIsContainer) { [IO.Directory]::Delete($item.FullName, $false) } else { [IO.File]::Delete($item.FullName) }
+        return
+    }
+    if ($item.PSIsContainer) {
+        foreach ($child in @(Get-ChildItem -LiteralPath $item.FullName -Force)) { Remove-TreeNoFollow $child.FullName }
+        $item.Attributes = [IO.FileAttributes]::Directory
+        [IO.Directory]::Delete($item.FullName, $false)
+    } else {
+        $item.Attributes = [IO.FileAttributes]::Normal
+        [IO.File]::Delete($item.FullName)
+    }
+}
+
+function Test-NoReparseUnder([string]$dir) {
+    # Is there no reparse point anywhere under $dir? It walks the tree itself and never enters one.
+    foreach ($e in @(Get-ChildItem -LiteralPath $dir -Force -ErrorAction Stop)) {
+        if ($e.Attributes -band [IO.FileAttributes]::ReparsePoint) { return $false }
+        if ($e.PSIsContainer -and -not (Test-NoReparseUnder $e.FullName)) { return $false }
+    }
+    return $true
+}
+
+function New-AppNext([string]$homeDir, $rel) {
+    # app.next, made by SYSTEM inside the admin-owned home: the release's files, the signed release it came from, the
+    # installed record the host reads (update.INSTALLED), and wh.cmd carried over from app\ with -I.
+    $next = Join-Path $homeDir 'app.next'
+    Remove-TreeNoFollow $next
+    New-Item -ItemType Directory -Path $next | Out-Null
+    foreach ($rp in $rel.files.Keys) {
+        $to = Join-Path $next ($rp -replace '/', '\')
+        New-Item -ItemType Directory -Force -Path (Split-Path $to) | Out-Null
+        [IO.File]::WriteAllBytes($to, [byte[]]$rel.files[$rp])
+    }
+    [IO.File]::WriteAllBytes((Join-Path $next 'RELEASE.toml'), [byte[]]$rel.data)
+    [IO.File]::WriteAllBytes((Join-Path $next 'RELEASE.toml.sig'), [byte[]]$rel.sig)
+    $record = [ordered]@{ version = $rel.fields.version; serial = $rel.fields.serial; commit = $rel.fields.commit; tree_sha256 = $rel.fields.tree }
+    [IO.File]::WriteAllText((Join-Path $next 'RELEASE.json'), (($record | ConvertTo-Json) + "`n"), [Text.UTF8Encoding]::new($false))
+    $cmd = Join-Path (Join-Path $homeDir 'app') 'wh.cmd'
+    if (Test-Path -LiteralPath $cmd) { [IO.File]::WriteAllBytes((Join-Path $next 'wh.cmd'), (ConvertTo-IsolatedWhCmd ([IO.File]::ReadAllBytes($cmd)))) }
+    return $next
+}
+
+function Get-HostTask([string]$homeDir) {
+    # The host's scheduled task, exactly (u64-security 34256.2), or $null: in the root folder, named as the bootstrap
+    # names it (StrugglebusWorkerHost, or StrugglebusWorkerHost-<account>), run as that home's account, with ONE action
+    # starting the admin-only Program Files python.exe with --home "<this home>". Anything else, or two that fit, is
+    # refused: the account could register a task of its own that merely mentions the home.
+    $account = Split-Path $homeDir -Leaf
+    $pythons = @('Python313', 'Python312') | ForEach-Object { Join-Path ([Environment]::GetFolderPath('ProgramFiles')) "$_\python.exe" }
+    $quoted = '--home "' + $homeDir + '"'
+    $found = @(Get-ScheduledTask -TaskPath '\' -ErrorAction SilentlyContinue | Where-Object {
+        ($_.TaskName -ceq 'StrugglebusWorkerHost' -or $_.TaskName -ceq "StrugglebusWorkerHost-$account") -and
+        ((("$($_.Principal.UserId)") -split '\\')[-1] -ieq $account) -and
+        @($_.Actions).Count -eq 1 -and ($pythons -contains "$(@($_.Actions)[0].Execute)".Trim('"')) -and
+        "$(@($_.Actions)[0].Arguments)".IndexOf($quoted, [StringComparison]::OrdinalIgnoreCase) -ge 0 })
+    if ($found.Count -ne 1) { return $null }
+    return $found[0]
+}
+
+function Test-HostRunning([string]$homeDir) {
+    # Is any Python running from this home (the supervisor, its child, a worker's wh call)? Matched by command line, so
+    # the account can hold an apply off by keeping such a process alive: denial of service only, never a wrong apply,
+    # and it shows as host-wont-stop (accepted, u64-security 34256).
+    $procs = @(Get-CimInstance Win32_Process -Filter "Name='python.exe' OR Name='pythonw.exe'" -ErrorAction SilentlyContinue)
+    return [bool](@($procs | Where-Object { "$($_.CommandLine)".IndexOf($homeDir, [StringComparison]::OrdinalIgnoreCase) -ge 0 }).Count)
+}
+
+function Wait-HostStopped([string]$homeDir, [int]$seconds) {
+    $end = (Get-Date).AddSeconds($seconds)
+    while (Test-HostRunning $homeDir) {
+        if ((Get-Date) -gt $end) { return $false }
+        Start-Sleep -Seconds 3
+    }
+    return $true
+}
+
+function Switch-App([string]$homeDir) {
+    # app -> app.prev, app.next -> app, as a pair: if the second rename fails, the first is undone (never half-swapped).
+    $app, $prev, $next = (Join-Path $homeDir 'app'), (Join-Path $homeDir 'app.prev'), (Join-Path $homeDir 'app.next')
+    Remove-TreeNoFollow $prev
+    Move-Item -LiteralPath $app -Destination $prev
+    try { Move-Item -LiteralPath $next -Destination $app } catch { Move-Item -LiteralPath $prev -Destination $app; throw }
+}
+
+function Restore-App([string]$homeDir) {
+    # Undo a swap: app -> app.failed, app.prev -> app, as a pair.
+    $app, $prev, $failed = (Join-Path $homeDir 'app'), (Join-Path $homeDir 'app.prev'), (Join-Path $homeDir 'app.failed')
+    Remove-TreeNoFollow $failed
+    Move-Item -LiteralPath $app -Destination $failed
+    try { Move-Item -LiteralPath $prev -Destination $app } catch { Move-Item -LiteralPath $failed -Destination $app; throw }
+}
+
+function Test-HostHealthy([string]$homeDir, $fields, [double]$since, [int]$floor, [string]$work) {
+    # The new code's health from what this task can trust: its own P1 check of the new files (admin-only), then the
+    # host's heartbeat after the start, at the new release. The heartbeat is the account's to write, so it can only keep
+    # or undo the swap, never choose what's installed.
+    $c = Test-HostApp $homeDir $floor $work
+    if ($c.state -ne 'ok' -or $c.serial -ne $fields.serial) { return $false }
+    $b = Read-HomeFile $homeDir 'state\status.json' $StatusMax
+    if ($null -eq $b) { return $false }
+    try { $s = [Text.Encoding]::UTF8.GetString($b) | ConvertFrom-Json } catch { return $false }
+    $updated = 0.0
+    [void][double]::TryParse("$($s.updated)", [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$updated)
+    return ($updated -gt $since -and "$($s.release.version)" -ceq $fields.version -and "$($s.release.serial)" -eq "$($fields.serial)")
+}
+
+function Read-ApplyState {
+    try { $s = Get-Content -LiteralPath $ApplyStateFile -Raw -Encoding UTF8 | ConvertFrom-Json } catch { $s = $null }
+    $out = @{}
+    if ($s) { foreach ($p in @($s.hosts.PSObject.Properties)) { $out[$p.Name] = $p.Value } }
+    return $out
+}
+
+function Write-ApplyState($hosts) {
+    $tmp = Join-Path $Here ('apply-record-' + [guid]::NewGuid().ToString('n') + '.tmp')
+    [IO.File]::WriteAllText($tmp, (@{ v = 1; written_at = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds(); hosts = $hosts } | ConvertTo-Json -Depth 4), [Text.UTF8Encoding]::new($false))
+    Move-Item -LiteralPath $tmp -Destination $ApplyStateFile -Force
+}
+
+function Get-ApplyRecord($prev, [string]$name, $req, $result) {
+    # Pure: the host's new record. A refusal or rollback of the same serial a second time running is held-by-self, and
+    # that serial isn't tried again until a different one is asked for (u64-security 34242.3).
+    $same = $prev -and "$($prev.serial)" -eq "$($req.serial)" -and @('apply-refused', 'update-rolled-back', 'update-failed', 'restore-failed', 'held-by-self') -contains $prev.outcome
+    $failed = @('apply-refused', 'update-rolled-back', 'update-failed', 'restore-failed') -contains $result.outcome
+    $failures = if ($same -and $failed) { [int]$prev.failures + 1 } elseif ($failed) { 1 } else { 0 }
+    $outcome = if ($failed -and $failures -ge 2) { 'held-by-self' } else { $result.outcome }
+    return [ordered]@{ serial = $req.serial; commit = $req.commit; outcome = $outcome; reason = $result.reason
+                       failures = $failures; at = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() }
+}
+
+function Get-ApplyEvent([string]$name, $record) {
+    # Pure: the Application log line for an outcome (the second path, which the host can't suppress).
+    if ($record.outcome -eq 'applied') {
+        return @{ id = $ApplyOkId; type = 'Information'; message = "APPLY-OK host=$name serial=$($record.serial)" }
+    }
+    return @{ id = $ApplyFailedId; type = 'Error'; message = "APPLY-FAILED host=$name serial=$($record.serial) outcome=$($record.outcome) reason=$($record.reason)" }
+}
+
+function Invoke-HostApply([string]$homeDir, $req, [string]$hostRoot) {
+    # One request: @{ outcome = applied|apply-refused|update-rolled-back|waiting; reason }. Nothing is written in the
+    # home until the boundary is checked, the release verified, and the host is idle and stopped.
+    $why = Get-HomeBoundaryProblem $homeDir
+    if ($why) { return @{ outcome = 'apply-refused'; reason = $why } }
+    $work = Join-Path $Here ('apply-' + [guid]::NewGuid().ToString('n'))
+    New-Item -ItemType Directory -Path $work | Out-Null
+    $markerSet = $false
+    try {
+        try { $rel = Get-SystemRelease $work } catch { return @{ outcome = 'apply-refused'; reason = 'fetch-failed' } }
+        if ($rel -is [string]) { return @{ outcome = 'apply-refused'; reason = $rel } }
+        $f = $rel.fields
+        if ($f.serial -ne $req.serial -or $f.commit -cne $req.commit) { return @{ outcome = 'apply-refused'; reason = 'not-current' } }
+        $kb = Read-HomeFile $homeDir 'app\RELEASE.toml' $ReleaseMax
+        $installed = if ($kb) { Read-ReleaseHead ([Text.Encoding]::UTF8.GetString($kb)) } else { $null }
+        if ($installed -and $f.serial -le $installed.serial) { return @{ outcome = 'apply-refused'; reason = 'not-newer' } }
+        $name = Split-Path $homeDir -Leaf
+        $floor = [int]((Read-AppCheck).highest[$name])
+        if ($f.serial -lt $floor) { return @{ outcome = 'apply-refused'; reason = 'rolled-back' } }
+        $task = Get-HostTask $homeDir
+        if (-not $task) { return @{ outcome = 'apply-refused'; reason = 'no-task' } }
+        if (-not (Test-NoReparseUnder (Join-Path $homeDir 'app'))) { return @{ outcome = 'apply-refused'; reason = 'reparse-point' } }
+        # Idle, with admission closed first, as for the engines.
+        Set-Marker 'waiting'
+        $markerSet = $true
+        Wait-Beating $SettleSeconds 'waiting'
+        $busy = Get-BusyHosts $hostRoot ([DateTimeOffset]::UtcNow.ToUnixTimeSeconds()) $BusyFreshSeconds @()
+        if ($busy -contains $name) { return @{ outcome = 'waiting'; reason = 'busy' } }
+        New-AppNext $homeDir $rel | Out-Null
+        # From every Stop, the task is started again whatever happens (u64-security 34256.3).
+        $since = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+        Stop-ScheduledTask -InputObject $task
+        try {
+            if (-not (Wait-HostStopped $homeDir $StopWaitSeconds)) { return @{ outcome = 'apply-refused'; reason = 'host-wont-stop' } }
+            try { Switch-App $homeDir } catch { return @{ outcome = 'apply-refused'; reason = 'swap-failed' } }
+            $since = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+        } finally {
+            Start-ScheduledTask -InputObject $task
+        }
+        Remove-Item -LiteralPath $Marker -Force -ErrorAction SilentlyContinue
+        $markerSet = $false
+        $end = (Get-Date).AddSeconds($HealthWaitSeconds)
+        while ((Get-Date) -lt $end) {
+            Start-Sleep -Seconds $HealthPollSeconds
+            if (Test-HostHealthy $homeDir $f $since $floor $work) { return @{ outcome = 'applied'; reason = $null } }
+        }
+        # Failure or silence: the previous code back, as a pair, and the host started on it, whatever happens. A
+        # restore that fails is its own outcome: the host's code is in an unknown state (L12 in the SIEM).
+        Stop-ScheduledTask -InputObject $task
+        try {
+            [void](Wait-HostStopped $homeDir $StopWaitSeconds)
+            try { Restore-App $homeDir } catch { return @{ outcome = 'restore-failed'; reason = 'restore-error' } }
+            return @{ outcome = 'update-rolled-back'; reason = 'unhealthy' }
+        } finally {
+            Start-ScheduledTask -InputObject $task
+        }
+    } finally {
+        if ($markerSet) { Remove-Item -LiteralPath $Marker -Force -ErrorAction SilentlyContinue }
+        Remove-TreeNoFollow $work
+    }
+}
+
+function Invoke-ApplyRequests([string]$hostRoot) {
+    # Every dedicated host's request, if it has one. A host held on a serial, or already done with it, isn't retried.
+    $state = Read-ApplyState
+    $changed = $false
+    foreach ($d in @(Get-ChildItem -LiteralPath $hostRoot -Directory -ErrorAction SilentlyContinue | Sort-Object Name)) {
+        if ($d.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
+        $req = Read-UpdateRequest $d.FullName
+        if (-not $req) { continue }
+        $prev = $state[$d.Name]
+        if ($prev -and "$($prev.serial)" -eq "$($req.serial)" -and @('applied', 'held-by-self') -contains $prev.outcome) { continue }
+        try { $result = Invoke-HostApply $d.FullName $req $hostRoot } catch { $result = @{ outcome = 'apply-refused'; reason = 'apply-error' } }
+        if ($result.outcome -eq 'waiting') { continue }
+        $record = Get-ApplyRecord $prev $d.Name $req $result
+        $state[$d.Name] = $record
+        $changed = $true
+        try { Write-AppCheckEvent (Get-ApplyEvent $d.Name $record) } catch { }
+    }
+    if ($changed) { Write-ApplyState $state }
+}
+
 if ($MyInvocation.InvocationName -eq '.') { return }
 
 # --- 0. One run at a time on this PC (u64-security, #humans 29459): a second start exits at once. A holder that died
@@ -1244,6 +1610,12 @@ if (Test-Path -LiteralPath $Marker) {
 # A failure of the whole check (before any host is reached) is still a line in the Application log, never silent.
 try { [void](Invoke-AppCheck (Join-Path $SbRoot 'host') ([DateTimeOffset]::UtcNow.ToUnixTimeSeconds())) } catch {
     try { Write-AppCheckEvent @{ id = $AppCheckFailedId; type = 'Error'; message = 'APP-CHECK-FAILED host=* reason=check-error serial=0' } } catch { }
+}
+
+# --- 1c. B-104 part 2 (P3a): a dedicated host's request to update its own code, applied by this task. A cycle with no
+#        request is one capped read per host. Never silent: an error is still a line in the Application log.
+try { Invoke-ApplyRequests (Join-Path $SbRoot 'host') } catch {
+    try { Write-AppCheckEvent @{ id = $ApplyFailedId; type = 'Error'; message = 'APPLY-FAILED host=* serial=0 outcome=apply-refused reason=apply-error' } } catch { }
 }
 
 # --- 2. The nightly update: the engines inside the window, once a night; the tool list (B-106) inside the window, or
