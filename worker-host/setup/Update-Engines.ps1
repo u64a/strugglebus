@@ -1424,7 +1424,9 @@ function Get-HostTask([string]$homeDir) {
 }
 
 function Test-HostRunning([string]$homeDir) {
-    # Is any Python running from this home (the supervisor, its child, a worker's wh call)?
+    # Is any Python running from this home (the supervisor, its child, a worker's wh call)? Matched by command line, so
+    # the account can hold an apply off by keeping such a process alive: denial of service only, never a wrong apply,
+    # and it shows as host-wont-stop (accepted, u64-security 34256).
     $procs = @(Get-CimInstance Win32_Process -Filter "Name='python.exe' OR Name='pythonw.exe'" -ErrorAction SilentlyContinue)
     return [bool](@($procs | Where-Object { "$($_.CommandLine)".IndexOf($homeDir, [StringComparison]::OrdinalIgnoreCase) -ge 0 }).Count)
 }
