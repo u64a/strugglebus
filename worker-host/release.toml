@@ -1,16 +1,16 @@
-serial = 29
+serial = 30
 
 # release.toml: the worker-host code hosts install, signed by a pinned key (release.toml.sig, namespace
 # strugglebus-release). Made by tools/make-release.py; signed and merged with tools/sign-config.ps1 -Pr <n>.
 # Hosts announce it at check_at (01:00) and apply it in their maintenance window (03:00): docs/design.md 10a.
 
-version = "2026.12.04"
-commit = "48e6645adb44e12633c8edba8cacfd1af99f057e"
-tree_sha256 = "9b1a8a7a5a22ef91635678a22a75202dcb2280ccb72ed48770b883bd3d3ead9e"
+version = "2026.12.04.2"
+commit = "25a538887fcc7c8236dcd682db1e6e8916a64502"
+tree_sha256 = "9ff11f204395ceff5ac708a3dd4bdf640e5d52cb75a8832e7fc60d6f177713f2"
 needs_install = false
-notes = "Existing hosts get the machine's tool updater with one checked admin command. Release and command signatures must come from a security key with touch and PIN. Safer reads of host folders by the machine's updater."
-installer_sha256 = "87d1161246c3c3033a6fff925291fe2d603c51e7938b8a547f2164761050dbd2"
-bootstrap_sha256 = "596f3956b05a19e9be97a518a634d41a7adb033e2510bc8f2a1043339679f512"
+notes = "Each machine now checks its hosts' code hourly against the signed release, and can apply a host's release itself once its home is made admin-only. Hosts ask instead of updating themselves. Updater polls every 5 minutes."
+installer_sha256 = "c92ae9aed0d1a1192b50bbd59384dc7d7841ed8fd8f0221965805028dc00315d"
+bootstrap_sha256 = "c5a41ea2b47295c0a3580f7f672c5d84643027cd0c954d837eabd6179f67b78c"
 authenticode_thumbprints = ["3FF059FA28ED74ACB229CBA2E670CEA565015238"]
 
 [moved_to]
