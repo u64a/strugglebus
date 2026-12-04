@@ -1,0 +1,36 @@
+# Update pull requests, grouped and weekly, so an agent reviews one PR per ecosystem a week.
+# Each still needs every check green and a reviewer's read before it is merged.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
+    open-pull-requests-limit: 2
+  - package-ecosystem: uv
+    directory: /bus
+    schedule:
+      interval: weekly
+    groups:
+      bus:
+        patterns: ["*"]
+    open-pull-requests-limit: 2
+  - package-ecosystem: nuget
+    directory: /app/windows/StruggleBusMonitor
+    schedule:
+      interval: weekly
+    groups:
+      windows:
+        patterns: ["*"]
+    open-pull-requests-limit: 2
+  - package-ecosystem: gradle
+    directory: /app
+    schedule:
+      interval: weekly
+    groups:
+      android:
+        patterns: ["*"]
+    open-pull-requests-limit: 2
