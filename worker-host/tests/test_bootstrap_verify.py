@@ -753,3 +753,98 @@ def test_same_bytes_means_exactly_the_same(shell, tmp_path):
     body = (f"ConvertTo-Json @((Test-SameBytes '{f}' ([byte[]](97, 98, 99, 13, 10))), "
             f"(Test-SameBytes '{f}' ([byte[]](97, 98, 99, 10))), (Test-SameBytes '{tmp_path / 'none'}' ([byte[]](97))))")
     assert run(body, shell) == [True, False, False]
+
+
+
+# --- -AdminOwnedHome (B-104 part 2, P3b; host-code-integrity.md 4.2) ---------------------------------------------------
+
+def _fn(text, name):
+    start = text.index(f"function {name}(")
+    end = text.find("\nfunction ", start + 1)
+    return text[start:end if end > 0 else len(text)]
+
+
+def test_the_reparse_walk_is_the_same_as_the_system_tasks():
+    text = SCRIPT.read_text(encoding="ascii")
+    engine = (ROOT / "setup" / "Update-Engines.ps1").read_text(encoding="ascii").replace("\r\n", "\n")
+    body = lambda t: "\n".join(ln for ln in _fn(t, "Test-NoReparseUnder").splitlines()[1:]   # noqa: E731
+                                  if not ln.strip().startswith("#"))   # the code itself, without the comments
+    assert body(text) == body(engine)
+
+
+def test_every_folder_the_host_makes_at_its_homes_root_is_one_the_account_keeps():
+    """After the flip the account can't create a folder at its home's root, so each one config.py names is made by the
+    flip with the account's full control (vault-export is the legacy one cleanup removes)."""
+    config = (ROOT / "workerhost" / "config.py").read_text(encoding="utf-8")
+    named = set(re.findall(r'self\.home / "([^"]+)"', config))
+    text = SCRIPT.read_text(encoding="ascii")
+    listed = lambda var: {x.strip().strip("'") for x in re.search(rf"\${var} = @\(([^)]*)\)", text).group(1).split(",")}  # noqa: E731
+    kept, removed = listed("AccountFolders"), listed("RemovedFolders")
+    assert removed == {"vault-export"} and not kept & removed
+    assert named == (named & kept) | removed, named - kept - removed   # each one kept or removed, none left to a reset
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_the_flip_plan_keeps_the_accounts_folders_and_resets_the_rest(shell, tmp_path):
+    home = tmp_path / "sbworker"
+    for d in ("state", "logs", "app/workerhost"):
+        (home / d).mkdir(parents=True)
+    (home / "config.toml").write_text("x = 1\n", encoding="ascii")
+    body = f"$p = Get-HomeFlipPlan '{home}'; ConvertTo-Json -Compress @(\"$($p.problem)\", @($p.reset | Sort-Object), @($p.make).Count)"
+    assert run(body, shell) == ["", ["app", "config.toml"], 10]
+    (home / "vault-export" / "abc").mkdir(parents=True)
+    body = f"$p = Get-HomeFlipPlan '{home}'; ConvertTo-Json -Compress @(@($p.remove), @($p.reset | Sort-Object))"
+    assert run(body, shell) == [["vault-export"], ["app", "config.toml"]]
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_the_flip_is_refused_where_icacls_would_follow_a_link(shell, tmp_path):
+    out = {}
+    for case in ("deep", "named", "file-for-folder"):
+        home = tmp_path / case
+        (home / "app" / "workerhost").mkdir(parents=True)
+        if case == "deep":
+            r = subprocess.run(["cmd", "/d", "/c", "mklink", "/J", str(home / "app" / "workerhost" / "x"), str(tmp_path)],
+                               capture_output=True)
+        elif case == "named":
+            r = subprocess.run(["cmd", "/d", "/c", "mklink", "/J", str(home / "state"), str(tmp_path)], capture_output=True)
+        else:
+            (home / "logs").write_text("not a folder", encoding="ascii")
+            r = subprocess.CompletedProcess([], 0)
+        if r.returncode:
+            pytest.skip("can't make a junction here")
+        out[case] = run(f"ConvertTo-Json -Compress @(\"$((Get-HomeFlipPlan '{home}').problem)\")", shell)[0]
+    assert out == {"deep": "reparse-point under app", "named": "not-a-folder: state", "file-for-folder": "not-a-folder: logs"}
+
+
+def test_the_flip_checks_everything_first_then_owns_resets_and_reads_back():
+    text = SCRIPT.read_text(encoding="ascii")
+    mode = _fn(text, "Invoke-EngineUpdaterMode")
+    assert mode.index("Get-HomeFlipPlan") < mode.index("Read-Host") < mode.index("Invoke-HomeFlip")
+    assert mode.index("Install-EngineUpdateTask") < mode.index("Invoke-HomeFlip")
+    flip = _fn(text, "Set-HomeAdminOwned")
+    assert flip.index("$icacls =") < flip.index("Get-HomeFlipPlan")
+    # every reset folder locked WITHOUT /T, then planned again, and only then the recursive icacls (34275.1)
+    lock = flip[flip.index("foreach ($name in $first.reset)"):flip.index("$plan = Get-HomeFlipPlan")]
+    assert "/T" not in lock and "/inheritance:r" in lock and "/setowner" in lock
+    assert flip.index("$plan = Get-HomeFlipPlan") < flip.index("Remove-TreeNoFollow") < flip.index("/reset /T")
+    outer = _fn(text, "Invoke-HomeFlip")
+    assert outer.index("Get-HostTask") < outer.index("Stop-ScheduledTask") < outer.index("Test-AccountRunning") < outer.index("Set-HomeAdminOwned")
+    assert outer.split("} finally {")[1].split("\n", 2)[1].strip() == "Start-ScheduledTask -InputObject $task"
+    assert "Invoke-HomeFlip $f.home $f.sid" in mode
+    assert "/T" not in flip[flip.index("foreach ($d in $plan.make)"):flip.index("& $icacls $hostHome /setowner")]
+    reset = flip[flip.index("foreach ($name in $plan.reset)"):]
+    assert reset.index("/setowner '*S-1-5-32-544' /T") < reset.index("/reset /T")
+    assert '"*${sid}:(OI)(CI)RX"' in flip and '"*${sid}:(OI)(CI)F"' in flip
+    assert "(Split-Path -Parent $hostHome), $SbRoot" in flip and "Get-HomeAclProblem" in flip
+    install = _fn(text, "Install-EngineUpdateTask")
+    assert "-RepetitionInterval (New-TimeSpan -Minutes 5)" in install and "-RepetitionInterval (New-TimeSpan -Hours 1)" not in install
+    assert "if ($AdminOwnedHome -and -not $EngineUpdater) { throw" in text
+
+
+
+def test_the_flip_uses_the_system_tasks_own_link_safe_delete_and_task_lookup():
+    text = SCRIPT.read_text(encoding="ascii")
+    engine = (ROOT / "setup" / "Update-Engines.ps1").read_text(encoding="ascii").replace("\r\n", "\n")
+    for name in ("Remove-TreeNoFollow", "Get-HostTask"):
+        assert _fn(text, name) == _fn(engine, name), name

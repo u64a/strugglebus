@@ -452,3 +452,79 @@ def test_apply_files_isolates_wh_cmd(tmp_path):
     (app / "wh.cmd").write_bytes(b'@echo off\r\n"C:\\Python313\\python.exe" "C:\\h\\app\\wh.py" %*\r\n')
     update.apply_files(FILES, app, tmp_path / "prev", update.Release(1, "2026.12.04", "a" * 40, "0" * 64))
     assert b'python.exe" -I "' in (app / "wh.cmd").read_bytes()
+
+
+
+# --- B-104 part 2, P3b: the host only asks; the machine's SYSTEM task applies -------------------------------------
+
+def test_a_host_whose_home_is_admin_owned_asks_once_and_applies_nothing_itself(uhost, monkeypatch):
+    import os as _os
+    real_open = _os.open
+
+    def refuse_root(path, *a, **k):
+        if ".write-probe-" in str(path):
+            raise PermissionError("denied")
+        return real_open(path, *a, **k)
+
+    monkeypatch.setattr(_os, "open", refuse_root)
+    logged = []
+    uhost.log = lambda event, **k: logged.append((event, k))
+    uhost.release_source.files = lambda rel: (_ for _ in ()).throw(AssertionError("the host never fetches files itself"))
+    assert uhost.home_admin_owned()
+    uhost.clock("01:05")
+    uhost.update_tick()
+    uhost.clock("03:01")
+    uhost.update_tick()
+    req = json.loads((uhost.cfg.state_dir / "requests" / "update.json").read_text(encoding="utf-8"))
+    assert req == {"serial": 2, "commit": update.parse_release(release_toml()).commit}
+    assert uhost.exit_code is None and not (uhost.cfg.home / "app.new").exists()   # nothing applied, no restart
+    assert update.installed(uhost.app_dir)["serial"] != 2
+    assert [e for e, k in logged if e == "update-requested"] == ["update-requested"]
+    uhost.apply_update()
+    assert [e for e, k in logged if e == "update-requested"] == ["update-requested"]   # asked once per release
+
+
+def test_a_host_whose_home_is_its_own_still_applies_itself(uhost):
+    assert not uhost.home_admin_owned()
+    assert not list(uhost.cfg.home.glob(".write-probe-*"))   # the probe leaves nothing behind
+
+
+def test_the_system_outcome_is_reported_once_per_change(uhost, tmp_path, monkeypatch):
+    from workerhost import engineupdate
+    folder = tmp_path / "engine-update"
+    folder.mkdir()
+    monkeypatch.setattr(engineupdate, "folder", lambda: folder)
+    logged = []
+    uhost.log = lambda event, **k: logged.append((event, k))
+    uhost.ustate.update(requested_version="2026.11.06", from_version="manual")
+    name = uhost.cfg.home.name
+
+    def record(outcome, reason=None, at=1):
+        (folder / "apply-record.json").write_text(json.dumps({"v": 1, "written_at": at, "hosts": {
+            name: {"serial": 2, "commit": "c", "outcome": outcome, "reason": reason, "failures": 1, "at": at}}}), encoding="utf-8")
+
+    record("apply-refused", "not-admin-owned")
+    uhost.apply_record_tick()
+    uhost.apply_record_tick()
+    assert logged == [("update-failed", {"version": "2026.11.06", "reason": "system-not-admin-owned", "detail": "apply-refused"})]
+    record("held-by-self", "unhealthy", at=2)
+    uhost.apply_record_tick()
+    assert logged[-1] == ("update-failed", {"version": "2026.11.06", "reason": "held-by-self", "detail": "held-by-self"})
+    record("update-rolled-back", "unhealthy", at=3)
+    uhost.apply_record_tick()
+    assert logged[-1][0] == "supervisor-rollback" and logged[-1][1]["version"] == "2026.11.06"
+    from workerhost import hostevents
+    assert hostevents.SIMPLE["supervisor-rollback"][0] == "update-rolled-back"
+
+
+def test_the_apply_record_is_read_strictly(tmp_path):
+    from workerhost import engineupdate
+    f = tmp_path / "apply-record.json"
+    f.write_text(json.dumps({"written_at": 5, "hosts": {
+        "sbworker": {"serial": 30, "outcome": "applied", "reason": None, "at": 9},
+        "odd": {"serial": 30, "outcome": "made-up"}, "bad": {"serial": "30", "outcome": "applied"},
+        "../x": {"serial": 30, "outcome": "applied"},
+        "why": {"serial": 30, "outcome": "apply-refused", "reason": "Not Valid; x"}}}), encoding="utf-8")
+    got = engineupdate.read_apply_record(f)
+    assert got == {"written_at": 5, "hosts": {"sbworker": {"serial": 30, "outcome": "applied", "reason": None, "at": 9},
+                                              "why": {"serial": 30, "outcome": "apply-refused", "reason": None, "at": 0}}}

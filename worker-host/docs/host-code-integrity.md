@@ -82,6 +82,9 @@ phase 1 with the stopgap, and when rebuilt it leaves the fleet through B-114.
 - **`<home>\app`, `<home>\config.toml` (and the folder that holds the signed limits, 4.5):** the account reads only.
 - **`<home>\state`, `<home>\logs`, `<home>\briefs` and the account's other working folders:** the account has full
   control **of each of these only**. They're made by the bootstrap and the SYSTEM task, never by the account.
+- **A residual risk, accepted (u64-security 34275.3):** the account keeps full control of its own working folders,
+  which includes deleting them or changing their ACL. It can't replace them (it can't write at the home's root), so
+  the worst it can do there is delete its own state: denial of service to itself.
 - **A test reads the ACLs back** (as `Get-AclProblem` does for the winget root): no ACE for the account on `<home>`
   grants delete, delete-child, write-data, append, write-attributes, change-permissions or take-ownership.
 - **One level up too** (33642.1): the same test reads `C:\ProgramData\strugglebus\host` and
@@ -209,6 +212,39 @@ The trial also covers the rest of phase 2:
   bus;
 - a signed `set-limits` reaching `limits.toml` through the SYSTEM task, and an older or replayed one refused;
 - a release applied by the SYSTEM task, and a self-test failure rolling back.
+
+### 4.9 As built: P3a and P3b, and the steps on each host
+
+- **P3a** (`setup/Update-Engines.ps1`, step 1c): the SYSTEM apply with rollback, inert until a host asks, and
+  refused (`not-admin-owned`) until its home is flipped.
+- **P3b, the host:** a write probe at the home's root tells it whether its home is admin-owned.
+  - If it is, `apply_update` writes `state\requests\update.json` (serial and commit) once per release and applies
+    nothing itself; the supervisor's own rollback never fires, as the host set no `applied` phase.
+  - It reports `apply-record.json` once per change: `update-applied`, `update-rolled-back`, or `update-failed` with
+    the SYSTEM reason prefixed `system-` (or `held-by-self`).
+- **P3b, the bootstrap:**
+  - the SYSTEM task runs every 5 minutes (the request poll) instead of hourly;
+  - `-EngineUpdater -AdminOwnedHome` flips each dedicated home, as described below.
+- **What the flip does to each home:**
+  1. **Checked first, before the Enter prompt:** it refuses if the home, or anything it will reset, holds a reparse
+     point (`icacls /T` would follow it), or if one of the account's folder names is a file or a link. Nothing
+     changes then.
+  2. **The account's working folders,** `$AccountFolders`, each kept or made, with Administrators, SYSTEM and the
+     account having full control (a test keeps the list equal to the folders `config.py` names).
+  3. **The home itself:** owned by Administrators; the account reads and executes only.
+  4. **Everything else at the home's root** (`app\`, `config.toml` and its backups, ...): owned by Administrators
+     all the way down, then reset to inherit the home's ACL.
+  5. **Read back:** the home, everything reset, and the two folders above the home.
+
+**The order on each host** (the VM first; the trial in 4.8 follows; the DevBox in a planned window with its
+re-enrolment):
+1. **The host runs a release that carries P3b** (it can then ask). Until its home is flipped, it still applies its
+   own releases as before.
+2. **An administrator runs `bootstrap.ps1 -EngineUpdater -AdminOwnedHome`** from the release's signed bootstrap,
+   with its hash checked as for 29. This installs the SYSTEM script with P3a, the 5-minute trigger and the flip.
+   u64-security reads it first, and Chris confirms on #humans before it changes anything.
+3. **The next update is applied by SYSTEM.** The VM trial checks a healthy apply, a forced unhealthy one (rolled
+   back), and the four write routes.
 
 ## 5. Bus, App and host
 

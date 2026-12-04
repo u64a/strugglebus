@@ -84,6 +84,33 @@ def read_app_check(path: Path | None = None) -> dict | None:
     return {"written_at": raw["written_at"], "hosts": hosts}
 
 
+APPLY_OUTCOMES = ("applied", "apply-refused", "update-rolled-back", "update-failed", "restore-failed", "held-by-self")
+
+
+def read_apply_record(path: Path | None = None) -> dict | None:
+    """The machine's SYSTEM task's record of applying each dedicated host's release (B-104 part 2, P3a):
+    {"written_at": int, "hosts": {<home folder name>: {"serial", "outcome", "reason", "at"}}}, keeping only what fits,
+    or None. apply-record.json is admin-only; the host only reports it."""
+    p = path or folder() / "apply-record.json"
+    try:
+        raw = json.loads(p.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(raw, dict) or not isinstance(raw.get("hosts"), dict):
+        return None
+    hosts = {}
+    for name, h in raw["hosts"].items():
+        if not isinstance(name, str) or not APP_CHECK_NAME_RE.fullmatch(name) or not isinstance(h, dict):
+            continue
+        serial, outcome, reason, at = h.get("serial"), h.get("outcome"), h.get("reason"), h.get("at")
+        if type(serial) is not int or not 0 < serial < 2 ** 31 or outcome not in APPLY_OUTCOMES:
+            continue
+        hosts[name] = {"serial": serial, "outcome": outcome,
+                       "reason": reason if isinstance(reason, str) and len(reason) <= 64 and REASON_RE.fullmatch(reason) else None,
+                       "at": at if type(at) is int else 0}
+    return {"written_at": raw.get("written_at") if type(raw.get("written_at")) is int else 0, "hosts": hosts}
+
+
 def read_tools(path: Path | None = None) -> dict | None:
     """The `tools` section of the updater's last run (B-106): {"serial": int, "installed": [...], "failed": [...]} as
     the updater wrote it, or None. hoststatus.tools_field keeps only what fits the bus's forms. result.json is
