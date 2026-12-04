@@ -1,14 +1,14 @@
-serial = 33
+serial = 34
 
 # release.toml: the worker-host code hosts install, signed by a pinned key (release.toml.sig, namespace
 # strugglebus-release). Made by tools/make-release.py; signed and merged with tools/sign-config.ps1 -Pr <n>.
 # Hosts announce it at check_at (01:00) and apply it in their maintenance window (03:00): docs/design.md 10a.
 
-version = "2026.12.05"
-commit = "95be7fcbd1d39fcc2fc4abac7aba888657384ea1"
-tree_sha256 = "e6fb1791c700e8573d86e4ed0cfd716440e606c18f5f2bbf8125467f3ae5aa88"
+version = "2026.12.05.2"
+commit = "da5066f062bce82824dfab54e15cebfa2b91eac6"
+tree_sha256 = "c6845a56f7d23f3673a56ff8a62aee03154c29b8bf7d7d091f51cd57965815d9"
 needs_install = false
-notes = "The installer and the machine's updater read security-key signatures more strictly, matching the host."
+notes = "A host updated by the machine no longer reports a missed window; it announces the update like any other."
 installer_sha256 = "94c79184379316fed80c87160ec5d6c95c288f70f1af9303a8dd6a54f5e8c3a7"
 bootstrap_sha256 = "fd6fa8906a4ddb09ec09e1b2460e20d0ced7967e37e19d6bc699044a304d03cb"
 authenticode_thumbprints = ["3FF059FA28ED74ACB229CBA2E670CEA565015238"]
