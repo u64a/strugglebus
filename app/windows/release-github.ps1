@@ -171,13 +171,37 @@ function Assert-ReleaseHolds {
     Write-Host "GitHub holds all $($Files.Count) files, each matching the file here."
 }
 
+function Get-PublishFiles {
+    # Everything the release is made of: each runtime's files, and the
+    # signing log release-signed.ps1 wrote beside them (the record of every
+    # signature in the release). A release is never published without it.
+    param([string]$Staging)
+    $files = @()
+    foreach ($one in $Runtimes) { $files += Get-ReleaseFiles -ForRuntime $one -Staging $Staging }
+    $log = Join-Path $Packages 'signing-log.json'
+    if (-not (Test-Path -LiteralPath $log)) { throw "'signing-log.json' is missing from '$Packages'. release-signed.ps1 writes it; a release is not published without it." }
+    return $files + $log
+}
+
+function Assert-Published {
+    # What GitHub shows once the release is published: published, on the tag,
+    # holding every one of the release's files, the signing log included, and
+    # kept from being changed.
+    param($Published, [string[]]$Files)
+    if ($Published.draft -or $Published.tag_name -ne $Tag -or @($Published.assets).Count -ne $Files.Count) {
+        throw "GitHub does not show $Tag as published with its $($Files.Count) files. Look at the release before doing anything else."
+    }
+    if (-not ($Published.PSObject.Properties['immutable'] -and $Published.immutable)) {
+        throw "$Tag is published, but $Repository is not keeping it from being changed. Turn on immutable releases for the repository."
+    }
+}
+
 function Publish-Release {
     if (-not $Packages) { throw '-Action publish needs -Packages.' }
     $staging = Join-Path $Packages 'release-lists'
     Remove-Item -LiteralPath $staging -Recurse -Force -ErrorAction SilentlyContinue
     New-Item -ItemType Directory -Path $staging | Out-Null
-    $files = @()
-    foreach ($one in $Runtimes) { $files += Get-ReleaseFiles -ForRuntime $one -Staging $staging }
+    $files = Get-PublishFiles -Staging $staging
 
     Remove-EarlierDraft
     $notes = "StruggleBus Monitor $Version for Windows. GitHub built it from the tag $Tag; it was signed and published from the owner's PC. An installed copy updates itself."
@@ -190,13 +214,11 @@ function Publish-Release {
 
     Invoke-Gh @('release', 'edit', $Tag, '-R', $Repository, '--draft=false', '--latest') | Out-Null
     $published = Invoke-Gh @('api', "repos/$Repository/releases/$id") | ConvertFrom-Json
-    if ($published.draft -or $published.tag_name -ne $Tag -or @($published.assets).Count -ne $files.Count) {
-        throw "GitHub does not show $Tag as published with its $($files.Count) files. Look at the release before doing anything else."
-    }
-    if (-not ($published.PSObject.Properties['immutable'] -and $published.immutable)) {
-        throw "$Tag is published, but $Repository is not keeping it from being changed. Turn on immutable releases for the repository."
-    }
+    Assert-Published -Published $published -Files $files
     Write-Host "Published $Tag in ${Repository}: $($files.Count) files, and it can no longer be changed."
 }
+
+# Dot-sourced (as the tests do), only the functions above are wanted.
+if ($MyInvocation.InvocationName -eq '.') { return }
 
 if ($Action -eq 'previous') { Get-PreviousPackage } else { Publish-Release }

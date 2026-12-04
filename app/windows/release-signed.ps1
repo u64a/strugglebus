@@ -16,6 +16,13 @@
 #
 #   pwsh app/windows/release-signed.ps1 -Version 1.7.2
 #
+# Every signature the run makes is recorded in signing-log.json, read back
+# from the signed files: each file's package, path, SHA-256, signer's
+# thumbprint, and timestamp. It is published as one more file of the same
+# release, so that it can be checked against the others. The run refuses to
+# publish if the log leaves out a file it signed or names one the release
+# does not hold.
+#
 # Nothing secret is stored or printed: signing uses the certificate from the
 # Windows store, and publishing uses the GitHub login 'gh' already holds.
 [CmdletBinding()]
@@ -291,6 +298,173 @@ function Publish-AtFormerPlace {
     Write-Host "Published v$Version in $FormerRepository, for copies older than $BridgeVersion."
 }
 
+function Get-EmbeddedSignature {
+    # The signature block a signed file carries, decoded. Windows finds it
+    # whatever the kind of file (a program, or a PowerShell file).
+    param([string]$Path)
+    if (-not ('StruggleBusRelease.EmbeddedSignature' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+namespace StruggleBusRelease {
+    public static class EmbeddedSignature {
+        [DllImport("crypt32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        static extern bool CryptQueryObject(int objectType, string path, int contentTypes, int formatTypes, int flags,
+            IntPtr encoding, IntPtr contentType, IntPtr formatType, IntPtr store, out IntPtr message, IntPtr context);
+        [DllImport("crypt32.dll", SetLastError = true)]
+        static extern bool CryptMsgGetParam(IntPtr message, int parameter, int index, byte[] data, ref int size);
+        [DllImport("crypt32.dll")]
+        static extern bool CryptMsgClose(IntPtr message);
+        // A file (1), holding an embedded PKCS #7 signature (0x400), in binary form (2); the whole message (29).
+        public static byte[] Read(string path) {
+            IntPtr message;
+            if (!CryptQueryObject(1, path, 0x400, 2, 0, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, out message, IntPtr.Zero))
+                throw new Win32Exception(Marshal.GetLastWin32Error());
+            try {
+                int size = 0;
+                if (!CryptMsgGetParam(message, 29, 0, null, ref size)) throw new Win32Exception(Marshal.GetLastWin32Error());
+                byte[] data = new byte[size];
+                if (!CryptMsgGetParam(message, 29, 0, data, ref size)) throw new Win32Exception(Marshal.GetLastWin32Error());
+                return data;
+            } finally { CryptMsgClose(message); }
+        }
+    }
+}
+'@
+    }
+    $cms = [Security.Cryptography.Pkcs.SignedCms]::new()
+    $cms.Decode([StruggleBusRelease.EmbeddedSignature]::Read($Path))
+    return $cms
+}
+
+function Get-TimestampTime {
+    # When the timestamp server countersigned a file's signature, in UTC.
+    # Get-AuthenticodeSignature names the timestamp's certificate but not its
+    # time, so the time is read from the signature itself. signtool (which the
+    # packaging tool runs) makes an RFC 3161 timestamp; Set-AuthenticodeSignature
+    # makes the older Authenticode kind. Both are read.
+    param([string]$Path)
+    $signer = (Get-EmbeddedSignature $Path).SignerInfos[0]
+    foreach ($attribute in $signer.UnsignedAttributes) {
+        if ($attribute.Oid.Value -ne '1.3.6.1.4.1.311.3.3.1') { continue }
+        $token = $null; $read = 0
+        if ([Security.Cryptography.Pkcs.Rfc3161TimestampToken]::TryDecode($attribute.Values[0].RawData, [ref]$token, [ref]$read)) {
+            return $token.TokenInfo.Timestamp.UtcDateTime
+        }
+    }
+    foreach ($counter in $signer.CounterSignerInfos) {
+        foreach ($attribute in $counter.SignedAttributes) {
+            if ($attribute.Oid.Value -ne '1.2.840.113549.1.9.5') { continue }
+            $time = [Security.Cryptography.Pkcs.Pkcs9SigningTime]::new($attribute.Values[0].RawData).SigningTime
+            return [DateTime]::SpecifyKind($time, 'Utc')
+        }
+    }
+    throw "'$Path' has no timestamp whose time could be read."
+}
+
+function Get-SigningLogEntry {
+    # One line of the signing log, read back from the signed file: not what
+    # was asked for, but what the file carries.
+    param([string]$Package, [string]$Path, [string]$File)
+    $signature = Get-AuthenticodeSignature -LiteralPath $File
+    if ($signature.Status -ne 'Valid' -or -not $signature.SignerCertificate -or -not $signature.TimeStamperCertificate) {
+        throw "$Path in the $Package package is not validly signed and timestamped: status $($signature.Status)."
+    }
+    return [ordered]@{
+        path          = $Path
+        package       = $Package
+        sha256        = (Get-FileHash -LiteralPath $File -Algorithm SHA256).Hash.ToLowerInvariant()
+        thumbprint    = $signature.SignerCertificate.Thumbprint
+        timestamp_utc = (Get-TimestampTime $File).ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", [Globalization.CultureInfo]::InvariantCulture)
+        timestamper   = $signature.TimeStamperCertificate.Subject
+    }
+}
+
+function Get-ReleaseContents {
+    # Every file one runtime's release publishes, as the package (x64 or
+    # arm64), the path a reviewer finds it at, and the file here. These are
+    # the files release-github.ps1 uploads: the Setup program, the portable
+    # package, and the full and small update packages. A package that is a zip
+    # is opened, and each file in it is at "<package file>/<path inside>".
+    param([string]$Runtime, [string]$Releases, [string]$Into)
+    $package = $Runtime -replace '^win-', ''
+    $names = @("$PackId-$Runtime-Setup.exe", "$PackId-$Runtime-Portable.zip", "$PackId-$Version-$Runtime-full.nupkg", "$PackId-$Version-$Runtime-delta.nupkg")
+    $contents = @()
+    foreach ($name in $names) {
+        $asset = Join-Path $Releases $name
+        if (-not (Test-Path -LiteralPath $asset)) { continue }
+        $contents += [pscustomobject]@{ Package = $package; Path = $name; File = $asset }
+        if ($name -notmatch '\.(zip|nupkg)$') { continue }
+        $opened = Join-Path $Into $name
+        [IO.Compression.ZipFile]::ExtractToDirectory($asset, $opened)
+        foreach ($file in Get-ChildItem -LiteralPath $opened -Recurse -File) {
+            $inside = $file.FullName.Substring($opened.Length + 1).Replace('\', '/')
+            $contents += [pscustomobject]@{ Package = $package; Path = "$name/$inside"; File = $file.FullName }
+        }
+    }
+    return $contents
+}
+
+function Find-OurSignatures {
+    # The files that carry a signature by one of the allowed certificates.
+    # The build GitHub made is unsigned, so each of them was signed by this
+    # run: by this script, by the packaging tool it runs, or by sign-bootstrap.ps1.
+    param([object[]]$Contents)
+    return @($Contents | Where-Object {
+            $signer = (Get-AuthenticodeSignature -LiteralPath $_.File).SignerCertificate
+            $signer -and $signer.Thumbprint -in $Thumbprints
+        })
+}
+
+function ConvertTo-SigningLog {
+    # The signing log's text: UTF-8 JSON with LF line ends, its entries sorted
+    # by package then path, so the same signatures always give the same file.
+    param([string]$Tag, [object[]]$Entries)
+    $items = [Collections.Generic.List[object]]::new()
+    foreach ($entry in $Entries) { $items.Add($entry) }
+    $items.Sort([Comparison[object]] {
+            param($a, $b)
+            $byPackage = [string]::CompareOrdinal($a.package, $b.package)
+            if ($byPackage -ne 0) { return $byPackage }
+            return [string]::CompareOrdinal($a.path, $b.path)
+        })
+    $text = [ordered]@{ tag = $Tag; entries = $items.ToArray() } | ConvertTo-Json -Depth 4
+    return ($text -replace "`r`n", "`n") + "`n"
+}
+
+function Write-SigningLog {
+    param([string]$Path, [string]$Text)
+    [IO.File]::WriteAllText($Path, $Text, [Text.UTF8Encoding]::new($false))
+}
+
+function Assert-SigningLog {
+    # The log as written, read back and compared with the release: every file
+    # this run signed must be in it, and everything in it must be a file the
+    # release holds, with that file's SHA-256. Otherwise nothing is published.
+    param([string]$Path, [object[]]$Signed, [object[]]$Contents)
+    $held = @{}
+    foreach ($item in $Contents) { $held["$($item.Package): $($item.Path)"] = $item.File }
+    $logged = @{}
+    $problems = @()
+    foreach ($entry in @((Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json).entries)) {
+        $key = "$($entry.package): $($entry.path)"
+        if ($logged.ContainsKey($key)) { $problems += "$key is in the signing log twice"; continue }
+        $logged[$key] = $true
+        if (-not $held.ContainsKey($key)) { $problems += "the signing log names $key, which the package does not hold"; continue }
+        if ($entry.sha256 -ne (Get-FileHash -LiteralPath $held[$key] -Algorithm SHA256).Hash.ToLowerInvariant()) { $problems += "the signing log's hash for $key is not the file's" }
+    }
+    foreach ($item in $Signed) {
+        $key = "$($item.Package): $($item.Path)"
+        if (-not $logged.ContainsKey($key)) { $problems += "$key was signed but is not in the signing log" }
+    }
+    if ($problems.Count -gt 0) { throw "The signing log does not match what was signed:`n  $($problems -join "`n  ")" }
+    Write-Host "the signing log holds all $($logged.Count) signatures this release carries"
+}
+
+# Dot-sourced (as the tests do), only the functions above are wanted.
+if ($MyInvocation.InvocationName -eq '.') { return }
+
 if ($Version -notmatch '^\d+\.\d+\.\d+([-.][0-9A-Za-z.-]+)?$') { throw "'$Version' is not a version like 1.7.2." }
 if ($ArtifactsDir -and -not $SkipUpload) { throw '-ArtifactsDir is for trying the signing step and needs -SkipUpload. A published release is always made from the build GitHub made for the tag.' }
 
@@ -315,6 +489,7 @@ try {
 
     $signParams = "/fd SHA256 /td SHA256 /tr $TimestampServer /sha1 $($certificate.Thumbprint)"
     $outputs = @{}
+    $contents = @()
     foreach ($runtime in $Runtimes) {
         $build = Join-Path $builds "publish-$runtime"
         if (-not (Test-Path (Join-Path $build 'StruggleBusMonitor.exe'))) { throw "The $runtime build is missing from '$builds'." }
@@ -357,7 +532,16 @@ try {
         if (-not $shipped) { throw "The signed installer is missing from the $runtime package." }
         Invoke-Checked pwsh (@('-NoProfile', '-File', $SignInstallerTool) + (Get-HostReleaseArguments) + @('-Out', $shipped.FullName))
         $outputs[$runtime] = $releases
+        $contents += Get-ReleaseContents -Runtime $runtime -Releases $releases -Into (Join-Path $work "contents-$runtime")
     }
+
+    # The record of every signature this run made, uploaded with the release
+    # so that it can be checked against the published files.
+    $signedHere = Find-OurSignatures $contents
+    $entries = @($signedHere | ForEach-Object { Get-SigningLogEntry -Package $_.Package -Path $_.Path -File $_.File })
+    $signingLog = Join-Path $work 'signing-log.json'
+    Write-SigningLog -Path $signingLog -Text (ConvertTo-SigningLog -Tag $tag -Entries $entries)
+    Assert-SigningLog -Path $signingLog -Signed $signedHere -Contents $contents
 
     if ($SkipUpload) {
         Write-Host "Signed and packaged $Version. Nothing was uploaded (-SkipUpload). The packages are in $work."

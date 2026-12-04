@@ -574,6 +574,27 @@ cloud and only works on a PC where the owner is logged in to it. GitHub's runner
    same tag. `release-github.ps1` makes the release as a draft, compares every file GitHub holds
    with the file on the PC by size and SHA-256, and only then publishes it.
 
+Every release also carries `signing-log.json`, the record of every signature the run made (code
+signing procedure SOP-0005: SimplySign keeps no history of its own). It has one entry per signed
+file in each published file, read back from the file after signing:
+
+```json
+{ "path": "NZCypher819.StruggleBusMonitor-win-x64-Portable.zip/current/StruggleBusMonitor.exe",
+  "package": "x64", "sha256": "<SHA-256 of the signed file>", "thumbprint": "<signer's thumbprint>",
+  "timestamp_utc": "2026-12-04T02:54:00Z", "timestamper": "<timestamp certificate's subject>" }
+```
+
+`package` is `x64` or `arm64`. `path` is a published file's name, followed by the path inside it
+when the file is a package (`.zip` or `.nupkg`). Entries are sorted by package then path. The script
+refuses to publish if the log leaves out a file that carries the project's signature, or names a
+file the release does not hold. The log is uploaded with the rest, and counted among the release's
+files. A reviewer can check it by downloading the release, opening its packages and comparing each
+file's SHA-256 and signature with its entry. SimplySign Desktop has no documented way to disconnect
+from the command line, so the session is still ended by hand, from its tray icon, after a release.
+
+The functions in both scripts are tested with made-up files, with the app's tests:
+`dotnet test StruggleBusMonitor.Tests -c Release --filter ReleaseScriptTests`.
+
 The worker host's installer that the app carries must be the one pinned by the signed
 `worker-host/release.toml` at the tagged commit; the script refuses otherwise. Each runtime is its
 own update channel, so an x64 install only ever receives x64 builds. To try the signing step without
