@@ -72,6 +72,36 @@ def test_the_flags_of_the_real_release_signature(shell, tmp_path):
     assert out == [5]  # touch and PIN, as the host's own check reads it (workerhost/signing.py)
 
 
+def _with_tail(sig: bytes, tail: bytes) -> str:
+    """An armoured SSHSIG whose inner signature blob ends in `tail` instead of its flags byte and counter."""
+    import base64
+
+    lines = sig.decode("ascii").splitlines()
+    blob = base64.b64decode("".join(ln for ln in lines if not ln.startswith("-----")))
+    i = 10
+    for _ in range(4):
+        i += 4 + int.from_bytes(blob[i:i + 4], "big")
+    n = int.from_bytes(blob[i:i + 4], "big")
+    inner = blob[i + 4:i + 4 + n][:-5] + tail
+    out = blob[:i] + len(inner).to_bytes(4, "big") + inner
+    b64 = base64.b64encode(out).decode("ascii")
+    return "-----BEGIN SSH SIGNATURE-----\n" + b64 + "\n-----END SSH SIGNATURE-----\n"
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_the_flags_need_exactly_a_counter_after_them(shell):
+    """u64-security 34503: a flags byte without exactly its four-byte counter is malformed, as selfcheck._sk_parts
+    has it, so the PowerShell readers and the Python one agree on every signature."""
+    from sksigner import SkKey
+
+    good = SkKey(b"alice").sign(b"x", "strugglebus-release", 0x05)
+    cases = {"exact": _with_tail(good, b"\x05" + (1).to_bytes(4, "big")), "cut": _with_tail(good, b"\x05"),
+             "short": _with_tail(good, b"\x05\x00\x00\x01"), "extra": _with_tail(good, b"\x05" + (1).to_bytes(4, "big") + b"\x00")}
+    body = "ConvertTo-Json -Compress @(" + ", ".join(
+        f"$(try {{ Get-SkFlags '{v}' }} catch {{ 'threw' }})" for v in cases.values()) + ")"
+    assert run(body, shell) == [5, "threw", "threw", "threw"]
+
+
 @pytest.mark.parametrize("shell", SHELLS)
 def test_a_malformed_signature_throws(shell):
     out = run("try { Get-SkFlags \"-----BEGIN SSH SIGNATURE-----`nAAAA`n-----END SSH SIGNATURE-----\"; "
