@@ -112,8 +112,8 @@ public partial class MainWindow
 
     // ---- Add a host ---------------------------------------------------------------------------
 
-    /// <summary>Every agent the bus lists, retired ones too, read when Add a host opens. Null when the bus could not be read.</summary>
-    private List<ManagedAgent>? _hostNamesTaken;
+    /// <summary>The names the bus has given out, read when Add a host opens.</summary>
+    private BusNames _hostNamesTaken = new(null, null);
     private bool _hostNamesRead;
     private System.Windows.Threading.DispatcherTimer? _hostNameTimer;
 
@@ -151,19 +151,26 @@ public partial class MainWindow
         HostNameOffer.Visibility = VisibleWhen(check.Offer is not null);
     }
 
-    /// <summary>Reads the agents list once; a bus that cannot be read is said so and never stops the operator.</summary>
+    /// <summary>Reads both lists, each on its own; a list that cannot be read is said so and never stops the operator.</summary>
     private async Task LoadHostNamesAsync()
+    {
+        var agents = await ReadOrNullAsync(() => _api.GetManagedAgentsAsync(includeRetired: true, CancellationToken.None));
+        var principals = await ReadOrNullAsync(() => _api.GetManagedServicePrincipalsAsync(CancellationToken.None));
+        _hostNamesTaken = new BusNames(agents, principals);
+        _hostNamesRead = true;
+        ShowHostNameCheck();
+    }
+
+    private static async Task<List<T>?> ReadOrNullAsync<T>(Func<Task<List<T>>> read)
     {
         try
         {
-            _hostNamesTaken = await _api.GetManagedAgentsAsync(includeRetired: true, CancellationToken.None);
+            return await read();
         }
         catch (Exception error) when (error is not OutOfMemoryException)
         {
-            _hostNamesTaken = null;
+            return null;
         }
-        _hostNamesRead = true;
-        ShowHostNameCheck();
     }
 
     internal async void HostNameRecheck_Click(object sender, RoutedEventArgs e) => await LoadHostNamesAsync();

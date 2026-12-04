@@ -433,17 +433,19 @@ public class AdminWindowTests(StaWindowAdminFixture sta)
     [Fact]
     public void AHostNameTheBusCannotCheckIsSaidAndTheFormStillWorks() => sta.Run(() =>
     {
-        using var scene = OpenAdmin(arrange: bus => bus.On("GET /api/mobile/admin/agents", _ => StaWindowAdminBus.Fail(503, "unavailable")));
+        using var scene = OpenAdmin();
+        scene.Bus.On("GET /api/mobile/admin/agents", _ => StaWindowAdminBus.Fail(503, "unavailable"));
+        scene.Bus.On("GET /api/mobile/admin/service-principals", _ => StaWindowAdminBus.Fail(503, "unavailable"));
         var window = scene.Window;
         FillAddHost(window);
         StaWindowAdminScene.Until(() => window.HostNameFeedback.Text.EndsWith(AddHostLogic.CouldNotCheck, StringComparison.Ordinal), "the name check");
 
         Assert.Equal(Visibility.Collapsed, window.HostNameOffer.Visibility);
-        // The name list is read again only when asked.
+        // The names are read again only when asked; a list still unreadable is said so.
         var reads = scene.Bus.RequestsTo("GET /api/mobile/admin/agents").Count;
         scene.Bus.On("GET /api/mobile/admin/agents", _ => StaWindowAdminBus.Ok("[]"));
         window.HostNameRecheck_Click(window.HostNameRecheck, new RoutedEventArgs());
-        StaWindowAdminScene.Until(() => window.HostNameFeedback.Text == "It will join the bus as host-office1", "the name to be checked again");
+        StaWindowAdminScene.Until(() => window.HostNameFeedback.Text.EndsWith(AddHostLogic.CouldNotFullyCheck, StringComparison.Ordinal), "the name to be checked again");
         Assert.Equal(reads + 1, scene.Bus.RequestsTo("GET /api/mobile/admin/agents").Count);
 
         scene.Platform.HostFilePath = null;

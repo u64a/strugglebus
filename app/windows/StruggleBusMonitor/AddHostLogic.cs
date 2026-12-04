@@ -14,6 +14,16 @@ public sealed record AddHostForm(
 /// <summary>What the PC name box says once checked with the bus, and a free name to offer when the name is taken.</summary>
 internal sealed record HostNameCheck(NameFeedback Feedback, string? Offer);
 
+/// <summary>
+/// The names the bus has given out: every agent, retired ones too, and every service principal,
+/// whatever its status. Either list is null when it could not be read.
+/// </summary>
+internal sealed record BusNames(IReadOnlyList<ManagedAgent>? Agents, IReadOnlyList<ManagedServicePrincipal>? Principals)
+{
+    public bool NoneRead => Agents is null && Principals is null;
+    public bool PartlyRead => (Agents is null) != (Principals is null);
+}
+
 /// <summary>Pure decisions for adding a worker host, kept apart from the window so they can be tested.</summary>
 internal static class AddHostLogic
 {
@@ -51,44 +61,73 @@ internal static class AddHostLogic
     public const int MaxPrefixLength = 31;
 
     public const string CouldNotCheck = "Couldn't check the name with the bus.";
+    public const string CouldNotFullyCheck = "Couldn't fully check the name with the bus.";
 
     /// <summary>
-    /// What to show under the PC name box once the name has been checked against the agents the
-    /// bus lists, retired ones included (null when the bus could not be read), and the free name to
-    /// offer when this one is taken. A name stays taken for good once an agent has had it.
+    /// What to show under the PC name box once the name has been checked with the bus, and the
+    /// free name to offer when this one is taken. A name stays taken for good once it has been used.
     /// </summary>
-    public static HostNameCheck Check(string pcName, IReadOnlyList<ManagedAgent>? agents)
+    public static HostNameCheck Check(string pcName, BusNames names)
     {
         var feedback = NameFeedback(pcName);
         if (feedback.IsProblem || feedback.Text.Length == 0) return new(feedback, null);
-        if (agents is null) return new(new NameFeedback($"{feedback.Text}. {CouldNotCheck}", false), null);
+        if (names.NoneRead) return new(Adding(feedback, CouldNotCheck), null);
         var prefix = Prefix(pcName);
-        if (Holder(prefix, agents) is not { } holder) return new(feedback, null);
-        var offer = NextFreeName(prefix, agents);
-        return new(new NameFeedback($"{prefix} {UsedBy(holder)}. {Instead(offer)}", true), offer);
+        if (UsedBy(prefix, names) is not { } used) return new(Free(feedback, names), null);
+        return Taken(prefix, used, names);
     }
+
+    private static NameFeedback Free(NameFeedback feedback, BusNames names) =>
+        names.PartlyRead ? Adding(feedback, CouldNotFullyCheck) : feedback;
+
+    private static HostNameCheck Taken(string prefix, string used, BusNames names)
+    {
+        var offer = NextFreeName(prefix, names);
+        var text = $"{prefix} {used}. {Instead(offer)}";
+        return new(new NameFeedback(names.PartlyRead ? $"{text} {CouldNotFullyCheck}" : text, true), offer);
+    }
+
+    private static NameFeedback Adding(NameFeedback feedback, string note) => feedback with { Text = $"{feedback.Text}. {note}" };
 
     private static string Instead(string? offer) =>
         offer is null ? "Type another name." : $"Names can't be reused, so this host can be {offer}.";
 
     /// <summary>
-    /// The first of prefix-2, prefix-3 and so on that no agent has had, within the length limit:
-    /// the PC part is shortened when the number would not fit. Null when none is free.
+    /// The first of prefix-2, prefix-3 and so on that the bus has not given out, within the length
+    /// limit: the PC part is shortened when the number would not fit. Null when none is free.
     /// </summary>
-    public static string? NextFreeName(string prefix, IReadOnlyList<ManagedAgent> agents)
+    public static string? NextFreeName(string prefix, BusNames names)
     {
         for (var number = 2; number < 1000; number++)
         {
             var suffix = "-" + number.ToString(System.Globalization.CultureInfo.InvariantCulture);
             var start = prefix.Length + suffix.Length > MaxPrefixLength ? prefix[..(MaxPrefixLength - suffix.Length)].TrimEnd('-') : prefix;
             var name = start + suffix;
-            if (Holder(name, agents) is null) return name;
+            if (UsedBy(name, names) is null) return name;
         }
         return null;
     }
 
+    /// <summary>
+    /// How the name was used, or null when it is free as far as the bus says. The bus refuses a host
+    /// name held by a service principal of any status; an agent that had it says when it was retired.
+    /// </summary>
+    private static string? UsedBy(string prefix, BusNames names)
+    {
+        if (AgentHolder(prefix, names.Agents) is { } agent) return AgentUse(agent);
+        return PrincipalHolder(prefix, names.Principals) is { } principal ? PrincipalUse(principal) : null;
+    }
+
+    private static ManagedServicePrincipal? PrincipalHolder(string prefix, IReadOnlyList<ManagedServicePrincipal>? principals) =>
+        (principals ?? []).FirstOrDefault(principal => string.Equals(principal.Name, prefix, StringComparison.OrdinalIgnoreCase));
+
+    private static string PrincipalUse(ManagedServicePrincipal principal) =>
+        string.Equals(principal.Status, "enabled", StringComparison.OrdinalIgnoreCase)
+            ? "is already in use on the bus"
+            : $"was used before ({principal.Status.ToLowerInvariant()})";
+
     /// <summary>The agent that had this host name: the host itself ("...-host") or one named exactly so. An active one comes first.</summary>
-    private static ManagedAgent? Holder(string prefix, IReadOnlyList<ManagedAgent> agents) => agents
+    private static ManagedAgent? AgentHolder(string prefix, IReadOnlyList<ManagedAgent>? agents) => (agents ?? [])
         .Where(agent => string.Equals(agent.Name, prefix, StringComparison.OrdinalIgnoreCase) ||
                         string.Equals(agent.Name, prefix + "-host", StringComparison.OrdinalIgnoreCase))
         .OrderBy(agent => IsRetired(agent) ? 1 : 0)
@@ -96,7 +135,7 @@ internal static class AddHostLogic
 
     private static bool IsRetired(ManagedAgent agent) => string.Equals(agent.State, "retired", StringComparison.OrdinalIgnoreCase);
 
-    private static string UsedBy(ManagedAgent agent)
+    private static string AgentUse(ManagedAgent agent)
     {
         if (!IsRetired(agent)) return "is already in use on the bus";
         return agent.RetiredAt is { } at
