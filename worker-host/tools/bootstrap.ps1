@@ -740,7 +740,7 @@ function Get-HomeFlipPlan([string]$hostHome) {
 function Get-HomeAclProblem([string]$path) {
     # The home or an admin-owned part of it, read back: owned by Administrators, SYSTEM or TrustedInstaller, and no
     # write for anyone else (Get-AclProblem, the winget root's own rule).
-    $acl = Get-Acl -LiteralPath $path
+    $acl = Get-DaclSecurity $path
     $aces = foreach ($r in $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
         @{ sid = $r.IdentityReference.Value; rights = [int]$r.FileSystemRights; allow = ($r.AccessControlType -eq 'Allow')
            inheritOnly = [bool]($r.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly) }
@@ -748,54 +748,191 @@ function Get-HomeAclProblem([string]$path) {
     return Get-AclProblem $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value @($aces)
 }
 
-function Set-HomeAdminOwned([string]$hostHome, [string]$sid) {
-    # The flip, with the account's code stopped (Invoke-HomeFlip). First every top-level entry to be reset is taken out
-    # of the account's hands WITHOUT recursing, so nothing new can appear under it; only then is the plan made again,
-    # walking every tree for reparse points, and only then does icacls recurse (u64-security 34275.1). Each icacls
-    # result is checked; the ACLs are read back at the end.
+$FullMask = 0x1f01ff   # FullControl: every right a working folder's account and Administrators and SYSTEM hold
+
+function Get-FlipGrants([string]$path, [string]$sid, [string]$accountRights) {
+    # The grants for one entry. A folder's carry (OI)(CI); a FILE's must not: icacls drops (OI)(CI) grants on a file
+    # and still exits 0, leaving an empty DACL (the VM, 4 Dec 2026: the host couldn't read its config.toml, 34353).
+    $i = if ((Get-Item -LiteralPath $path -Force).PSIsContainer) { '(OI)(CI)' } else { '' }
+    return @("*S-1-5-32-544:${i}F", "*S-1-5-18:${i}F", "*${sid}:${i}$accountRights")
+}
+
+function Test-SidRight([string]$path, [string]$sid, [int]$mask) {
+    # Does $sid hold every right in $mask on $path itself, read back from its ACL (icacls' exit code isn't enough)?
+    # A deny touching $mask, for anyone, counts against it.
+    $held = 0
+    foreach ($r in (Get-DaclSecurity $path).GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
+        if ($r.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly) { continue }
+        $rights = [int]$r.FileSystemRights
+        if ($r.AccessControlType -ne 'Allow') { if ($rights -band $mask) { return $false }; continue }
+        if ($r.IdentityReference.Value -eq $sid) { $held = $held -bor $rights }
+    }
+    return (($held -band $mask) -eq $mask)
+}
+
+function Test-AccountOnly([string]$path) {
+    # Is $path one that Administrators can't even read (the host's owner_only folders: creds)? Such an entry doesn't
+    # follow the home's ACL, and the flip leaves it exactly as it is (u64-security 34355.2).
+    try { $null = Get-DaclSecurity $path; return $false }
+    catch {
+        if ($_.Exception -is [UnauthorizedAccessException] -or $_.Exception.InnerException -is [UnauthorizedAccessException]) { return $true }
+        throw
+    }
+}
+
+function Get-DaclInfo([string]$path) {
+    $item = Get-Item -LiteralPath $path -Force
+    if ($item.PSIsContainer) { return New-Object IO.DirectoryInfo $item.FullName }
+    return New-Object IO.FileInfo $item.FullName
+}
+
+function Get-DaclSecurity([string]$path) {
+    # The owner and DACL of $path (.NET directly, not Get-Acl: the same in Windows PowerShell 5.1 and PowerShell 7).
+    $info = Get-DaclInfo $path
+    $sections = [Security.AccessControl.AccessControlSections]'Access, Owner'
+    if ($PSVersionTable.PSVersion.Major -ge 6) { return [IO.FileSystemAclExtensions]::GetAccessControl($info, $sections) }
+    return $info.GetAccessControl($sections)
+}
+
+function Get-DaclSddl([string]$path) {
+    # The DACL alone, as SDDL.
+    return (Get-DaclSecurity $path).GetSecurityDescriptorSddlForm('Access')
+}
+
+function Set-DaclSddl([string]$path, [string]$sddl) {
+    # Writes the DACL only: an SDDL set with 'Access' marks only the DACL as changed, so neither the owner nor the
+    # audit ACL is written (that would need SeSecurityPrivilege). Needs only WRITE_DAC, not icacls /restore's
+    # SeRestorePrivilege, so the same code runs as an administrator on a host and as a non-admin in the tests.
+    $info = Get-DaclInfo $path
+    $sec = if ($info -is [IO.DirectoryInfo]) { New-Object Security.AccessControl.DirectorySecurity } else { New-Object Security.AccessControl.FileSecurity }
+    $sec.SetSecurityDescriptorSddlForm($sddl, 'Access')
+    if ($PSVersionTable.PSVersion.Major -ge 6) { [IO.FileSystemAclExtensions]::SetAccessControl($info, $sec) } else { $info.SetAccessControl($sec) }
+}
+
+function Save-FlipAcls([string]$hostHome, [string]$saveDir, $plan) {
+    # Before anything changes: the DACL of the home and of every entry at its root, without recursing, kept in memory
+    # and written to $saveDir, the SYSTEM updater's admin-only folder, never anywhere the account writes (a restore
+    # from such a file would hand it the ACL; u64-security 34355.3). Entries to be removed, and account-only ones
+    # (creds), are left out: the flip never changes the latter.
+    $dacls = [ordered]@{}
+    $dacls[$hostHome] = Get-DaclSddl $hostHome
+    foreach ($e in @(Get-ChildItem -LiteralPath $hostHome -Force)) {
+        if (@($plan.remove) -contains $e.Name -or (Test-AccountOnly $e.FullName)) { continue }
+        $dacls[$e.FullName] = Get-DaclSddl $e.FullName
+    }
+    $file = Join-Path $saveDir ('acl-before-flip-' + (Split-Path -Leaf $hostHome) + '-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.json')
+    [IO.File]::WriteAllText($file, ($dacls | ConvertTo-Json -Compress), (New-Object Text.UTF8Encoding($false)))
+    return @{ file = $file; dacls = $dacls }
+}
+
+function Restore-FlipAcls($saved) {
+    # A failed flip undone: the home's DACL first, then each saved entry's, as they were. A reset entry's contents
+    # inherit from it again, so its top decides. Owners stay with Administrators, which takes nothing from the account.
+    $failed = @()
+    foreach ($p in @($saved.dacls.Keys)) {
+        try { Set-DaclSddl $p $saved.dacls[$p] } catch { $failed += $p }
+    }
+    if ($failed.Count) { Say "COULD NOT restore the ACL of $($failed -join ', '): restore it by hand from $($saved.file)" }
+    else { Say "the flip failed, and every ACL it changed is restored as it was ($($saved.file))" }
+}
+
+function Lock-FlipItem([string]$path, [string]$sid) {
+    # One entry at the home's root taken out of the account's hands WITHOUT recursing (34275.1): inheritance cut,
+    # Administrators and SYSTEM full, the account read and execute; read back.
+    $icacls = Join-Path ([Environment]::GetFolderPath('Windows')) 'System32\icacls.exe'
+    & $icacls $path /inheritance:r /grant:r @(Get-FlipGrants $path $sid 'RX') /Q | Out-Null
+    if ($LASTEXITCODE -ne 0 -or -not (Test-SidRight $path $sid 1)) { throw "could not take $path out of the account's hands" }
+}
+
+function Set-AccountFolder([string]$path, [string]$sid) {
+    # One of the account's working folders (u64-security 34355.2): made if missing (then owned by Administrators, full
+    # control for the account); left exactly as it is if it's the account's alone (creds: Administrators can't even
+    # read it) or already cut from the home's ACL; otherwise its inherited ACEs are copied onto it (/inheritance:d,
+    # not recursing), so the home's change to read-only can't take the account's rights away (vaults inherits them on the VM).
+    $icacls = Join-Path ([Environment]::GetFolderPath('Windows')) 'System32\icacls.exe'
+    if (-not (Test-Path -LiteralPath $path)) {
+        New-Item -ItemType Directory -Path $path | Out-Null
+        & $icacls $path /inheritance:r /grant:r @(Get-FlipGrants $path $sid 'F') /Q | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "could not make $path for the account" }
+        return
+    }
+    if (Test-AccountOnly $path) { return }
+    if ((Get-DaclSecurity $path).AreAccessRulesProtected) { return }
+    & $icacls $path /inheritance:d /Q | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "could not keep the account's rights on $path" }
+}
+
+function Reset-FlipItem([string]$path) {
+    # Ownership to Administrators all the way down first (an owner may always rewrite its own ACL), then reset to
+    # inherit the home's ACL.
+    $icacls = Join-Path ([Environment]::GetFolderPath('Windows')) 'System32\icacls.exe'
+    & $icacls $path /setowner '*S-1-5-32-544' /T /C /Q | Out-Null
+    & $icacls $path /reset /T /C /Q | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "could not reset $path to the home's ACL" }
+}
+
+function Get-FlipAccessProblem([string]$hostHome, [string]$sid, $plan) {
+    # The flip read back as access (u64-security 34355.1): the account reads the home and every reset entry and writes
+    # none of them (Get-HomeAclProblem: Administrators own each, nobody else writes); it reads and writes each working
+    # folder; Administrators and SYSTEM keep full control of all of it but the account-only folders (creds).
+    $why = @()
+    foreach ($p in @($hostHome) + @($plan.reset | ForEach-Object { Join-Path $hostHome $_ })) {
+        if (-not (Test-SidRight $p $sid 1)) { $why += "the account can't read $p" }
+        $problem = Get-HomeAclProblem $p
+        if ($problem) { $why += "$p is not admin-owned ($problem)" }
+        foreach ($s in 'S-1-5-32-544', 'S-1-5-18') { if (-not (Test-SidRight $p $s $FullMask)) { $why += "$s lost full control of $p" } }
+    }
+    foreach ($d in $plan.make) {
+        $p = Join-Path $hostHome $d
+        if (Test-AccountOnly $p) { continue }
+        foreach ($s in $sid, 'S-1-5-32-544', 'S-1-5-18') { if (-not (Test-SidRight $p $s $FullMask)) { $why += "$s lacks full control of $p" } }
+    }
+    return $why
+}
+
+function Set-HomeAdminOwned([string]$hostHome, [string]$sid, [string]$saveDir) {
+    # The flip, with the account's code stopped (Invoke-HomeFlip). Every DACL it may change is saved first; any failure
+    # after that puts them all back and rethrows (34352). Every top-level entry to be reset is taken out of the
+    # account's hands WITHOUT recursing, so nothing new can appear under it; only then is the plan made again, walking
+    # every tree for reparse points, and only then does icacls recurse (u64-security 34275.1). The result is read
+    # back as access, not as exit codes.
     $icacls = Join-Path ([Environment]::GetFolderPath('Windows')) 'System32\icacls.exe'
     $first = Get-HomeFlipPlan $hostHome
     if ($first.problem) { throw "$hostHome can't be made admin-owned ($($first.problem)): nothing changed" }
-    foreach ($name in $first.reset) {
-        $p = Join-Path $hostHome $name
-        if ((Get-Item -LiteralPath $p -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "$p became a reparse point: stopped" }
-        & $icacls $p /setowner '*S-1-5-32-544' /Q | Out-Null
-        & $icacls $p /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' "*${sid}:(OI)(CI)RX" /Q | Out-Null
-        if ($LASTEXITCODE -ne 0) { throw "could not take $p out of the account's hands" }
-    }
-    $plan = Get-HomeFlipPlan $hostHome
-    if ($plan.problem) { throw "$hostHome can't be made admin-owned ($($plan.problem)): stopped after locking its top folders" }
-    foreach ($name in $plan.remove) { Remove-TreeNoFollow (Join-Path $hostHome $name) }
-    foreach ($d in $plan.make) {
-        $p = Join-Path $hostHome $d
-        New-Item -ItemType Directory -Force -Path $p | Out-Null
-        & $icacls $p /setowner '*S-1-5-32-544' /Q | Out-Null
-        & $icacls $p /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' "*${sid}:(OI)(CI)F" /Q | Out-Null
-        if ($LASTEXITCODE -ne 0) { throw "could not set $p for the account" }
-    }
-    & $icacls $hostHome /setowner '*S-1-5-32-544' /Q | Out-Null
-    & $icacls $hostHome /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' "*${sid}:(OI)(CI)RX" /Q | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw "could not make $hostHome admin-owned" }
-    foreach ($name in $plan.reset) {
-        # An owner may always rewrite its own ACL, so ownership goes to Administrators first, all the way down.
-        $p = Join-Path $hostHome $name
-        & $icacls $p /setowner '*S-1-5-32-544' /T /C /Q | Out-Null
-        & $icacls $p /reset /T /C /Q | Out-Null
-        if ($LASTEXITCODE -ne 0) { throw "could not reset $p to the home's ACL" }
-    }
-    foreach ($p in @($hostHome) + @($plan.reset | ForEach-Object { Join-Path $hostHome $_ })) {
-        $why = Get-HomeAclProblem $p
-        if ($why) { throw "$p is not admin-owned after the flip ($why)" }
-    }
-    foreach ($up in @((Split-Path -Parent $hostHome), $SbRoot)) {
-        $why = Get-HomeAclProblem $up
-        if ($why) { throw "$up is not admin-only ($why): the account could rename the home" }
+    $saved = Save-FlipAcls $hostHome $saveDir $first
+    try {
+        foreach ($name in $first.reset) {
+            $p = Join-Path $hostHome $name
+            if ((Get-Item -LiteralPath $p -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "$p became a reparse point: stopped" }
+            & $icacls $p /setowner '*S-1-5-32-544' /Q | Out-Null
+            Lock-FlipItem $p $sid
+        }
+        $plan = Get-HomeFlipPlan $hostHome
+        if ($plan.problem) { throw "$hostHome can't be made admin-owned ($($plan.problem)): stopped after locking its top folders" }
+        foreach ($name in $plan.remove) { Remove-TreeNoFollow (Join-Path $hostHome $name) }
+        foreach ($d in $plan.make) { Set-AccountFolder (Join-Path $hostHome $d) $sid }
+        & $icacls $hostHome /setowner '*S-1-5-32-544' /Q | Out-Null
+        & $icacls $hostHome /inheritance:r /grant:r @(Get-FlipGrants $hostHome $sid 'RX') /Q | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "could not make $hostHome admin-owned" }
+        foreach ($name in $plan.reset) { Reset-FlipItem (Join-Path $hostHome $name) }
+        $why = @(Get-FlipAccessProblem $hostHome $sid $plan)
+        if ($why.Count) { throw "$hostHome didn't read back as flipped: $($why -join '; ')" }
+        foreach ($up in @((Split-Path -Parent $hostHome), $SbRoot)) {
+            $problem = Get-HomeAclProblem $up
+            if ($problem) { throw "$up is not admin-only ($problem): the account could rename the home" }
+        }
+    } catch {
+        Restore-FlipAcls $saved
+        throw
     }
 }
 
 function Invoke-HomeFlip([string]$hostHome, [string]$sid) {
     # One home's flip with the account's code stopped (u64-security 34275.1): its task stopped, then a bounded wait until
     # no process at all runs as the account (else refused), the flip, and the task started again whatever happens.
+    # The DACLs it saves go to the SYSTEM updater's own folder, refused unless only administrators can write there.
+    $saveDir = Join-Path $SbRoot 'engine-update'
+    if (Test-UserWritable $saveDir) { throw "${saveDir}: not admin-only, so the flip's saved ACLs can't go there: nothing changed" }
     $task = Get-HostTask $hostHome
     if (-not $task) { throw "${hostHome}: its scheduled task isn't the bootstrap's (name, account, Program Files python, --home): nothing changed" }
     Stop-ScheduledTask -InputObject $task
@@ -805,7 +942,7 @@ function Invoke-HomeFlip([string]$hostHome, [string]$sid) {
             if ((Get-Date) -gt $end) { throw "${hostHome}: something still runs as its account: nothing changed" }
             Start-Sleep -Seconds 3
         }
-        Set-HomeAdminOwned $hostHome $sid
+        Set-HomeAdminOwned $hostHome $sid $saveDir
     } finally {
         Start-ScheduledTask -InputObject $task
     }
@@ -847,7 +984,7 @@ function Invoke-EngineUpdaterMode([string]$hostHome, [bool]$yes, [bool]$adminOwn
         $installed = Join-Path $SbRoot 'engine-update\Update-Engines.ps1'
         $a = Get-EngineUpdateAction $installed
         $digest = ([BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($signed)) -replace '-', '').ToLowerInvariant()
-        Say "will register task $EngineUpdateTask as SYSTEM (S-1-5-18), 04:00-06:00 every 15 minutes and hourly:"
+        Say "will register task $EngineUpdateTask as SYSTEM (S-1-5-18), every 5 minutes (and 04:00-06:00 every 15 minutes):"
         Say "  program:   $($a.execute)"
         Say "  arguments: $($a.arguments)"
         Say "  script:    $installed, sha256 $digest (release $($verified.release.version), serial $($verified.release.serial))"
@@ -855,7 +992,7 @@ function Invoke-EngineUpdaterMode([string]$hostHome, [bool]$yes, [bool]$adminOwn
         if (-not $pin.added.Count) { Say 'the pinned keys stay as they are (each key that signs the fleet signs tools already)' }
         if ($hostHome) { Say "will serve the owner-account host at $hostHome (its tool list and busy state are read; nothing there runs)" }
         foreach ($f in $flips) {
-            Say "will make $($f.home) admin-owned, with its host stopped meanwhile: its account ($($f.sid)) reads it, with full control of $($f.plan.make -join ', ') only; reset to the home's ACL and owned by Administrators: $($f.plan.reset -join ', '); removed: $(@($f.plan.remove) -join ', ')"
+            Say "will make $($f.home) admin-owned, with its host stopped meanwhile: its account ($($f.sid)) reads it, with full control of $($f.plan.make -join ', ') only (existing ones kept as they are, creds untouched); every ACL it changes saved first and restored if it fails; reset to the home's ACL and owned by Administrators: $($f.plan.reset -join ', '); removed: $(@($f.plan.remove) -join ', ')"
         }
         Say 'compare the fingerprints with the site keys the App shows.'
         if (-not $yes) { Read-Host '[bootstrap] press Enter to continue, or close this window to stop' | Out-Null }

@@ -823,20 +823,22 @@ def test_the_flip_checks_everything_first_then_owns_resets_and_reads_back():
     assert mode.index("Get-HomeFlipPlan") < mode.index("Read-Host") < mode.index("Invoke-HomeFlip")
     assert mode.index("Install-EngineUpdateTask") < mode.index("Invoke-HomeFlip")
     flip = _fn(text, "Set-HomeAdminOwned")
-    assert flip.index("$icacls =") < flip.index("Get-HomeFlipPlan")
+    assert flip.index("$icacls =") < flip.index("Get-HomeFlipPlan") < flip.index("Save-FlipAcls") < flip.index("try {")
     # every reset folder locked WITHOUT /T, then planned again, and only then the recursive icacls (34275.1)
     lock = flip[flip.index("foreach ($name in $first.reset)"):flip.index("$plan = Get-HomeFlipPlan")]
-    assert "/T" not in lock and "/inheritance:r" in lock and "/setowner" in lock
-    assert flip.index("$plan = Get-HomeFlipPlan") < flip.index("Remove-TreeNoFollow") < flip.index("/reset /T")
+    assert "/T" not in lock and "/setowner" in lock and "Lock-FlipItem" in lock
+    assert "/T" not in _fn(text, "Lock-FlipItem") + _fn(text, "Set-AccountFolder")
+    assert flip.index("$plan = Get-HomeFlipPlan") < flip.index("Remove-TreeNoFollow") < flip.index("Set-AccountFolder") < flip.index("Reset-FlipItem")
+    assert flip.index("Reset-FlipItem") < flip.index("Get-FlipAccessProblem") < flip.index("(Split-Path -Parent $hostHome), $SbRoot")
+    assert flip.split("} catch {")[1].split("\n", 2)[1].strip() == "Restore-FlipAcls $saved"
+    reset = _fn(text, "Reset-FlipItem")
+    assert reset.index("/setowner '*S-1-5-32-544' /T") < reset.index("/reset /T")
     outer = _fn(text, "Invoke-HomeFlip")
+    assert outer.index("Test-UserWritable $saveDir") < outer.index("Stop-ScheduledTask")
     assert outer.index("Get-HostTask") < outer.index("Stop-ScheduledTask") < outer.index("Test-AccountRunning") < outer.index("Set-HomeAdminOwned")
     assert outer.split("} finally {")[1].split("\n", 2)[1].strip() == "Start-ScheduledTask -InputObject $task"
+    assert "$saveDir = Join-Path $SbRoot 'engine-update'" in outer
     assert "Invoke-HomeFlip $f.home $f.sid" in mode
-    assert "/T" not in flip[flip.index("foreach ($d in $plan.make)"):flip.index("& $icacls $hostHome /setowner")]
-    reset = flip[flip.index("foreach ($name in $plan.reset)"):]
-    assert reset.index("/setowner '*S-1-5-32-544' /T") < reset.index("/reset /T")
-    assert '"*${sid}:(OI)(CI)RX"' in flip and '"*${sid}:(OI)(CI)F"' in flip
-    assert "(Split-Path -Parent $hostHome), $SbRoot" in flip and "Get-HomeAclProblem" in flip
     install = _fn(text, "Install-EngineUpdateTask")
     assert "-RepetitionInterval (New-TimeSpan -Minutes 5)" in install and "-RepetitionInterval (New-TimeSpan -Hours 1)" not in install
     assert "if ($AdminOwnedHome -and -not $EngineUpdater) { throw" in text
@@ -848,3 +850,129 @@ def test_the_flip_uses_the_system_tasks_own_link_safe_delete_and_task_lookup():
     engine = (ROOT / "setup" / "Update-Engines.ps1").read_text(encoding="ascii").replace("\r\n", "\n")
     for name in ("Remove-TreeNoFollow", "Get-HostTask"):
         assert _fn(text, name) == _fn(engine, name), name
+
+
+
+def _me():
+    import ctypes  # noqa: F401  (Windows only, like the rest of this file's PowerShell tests)
+    r = subprocess.run(["whoami", "/user", "/fo", "csv", "/nh"], capture_output=True, text=True)
+    return r.stdout.strip().split(",")[-1].strip('"')
+
+
+def _dacl(path):
+    r = subprocess.run(["icacls", str(path)], capture_output=True, text=True)
+    return r.stdout.split("Successfully processed")[0]
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_the_lock_step_keeps_files_and_folders_readable_and_the_read_back_catches_an_empty_dacl(shell, tmp_path):
+    """The exact icacls lines the flip runs, on a real file and folder, as whoever runs the tests (no admin needed):
+    a file must not get (OI)(CI) grants, which icacls drops while exiting 0 (the VM, 34353)."""
+    me = _me()
+    _as_installed(tmp_path, me)
+    (tmp_path / "app" / "workerhost").mkdir(parents=True)
+    (tmp_path / "config.toml").write_text("x = 1\n", encoding="ascii")
+    (tmp_path / "old.toml").write_text("x = 1\n", encoding="ascii")
+    try:
+        body = (f"Lock-FlipItem '{tmp_path / 'config.toml'}' '{me}'; Lock-FlipItem '{tmp_path / 'app'}' '{me}'\n"
+                f"$c = [IO.File]::ReadAllText('{tmp_path / 'config.toml'}').Trim(); $a = @(Get-ChildItem -LiteralPath '{tmp_path / 'app'}').Count\n"
+                f"& icacls '{tmp_path / 'old.toml'}' /inheritance:r /grant:r '*{me}:(OI)(CI)RX' /Q | Out-Null\n"
+                f"ConvertTo-Json -Compress @($c, $a, (Test-SidRight '{tmp_path / 'config.toml'}' '{me}' 1), "
+                f"(Test-SidRight '{tmp_path / 'old.toml'}' '{me}' 1), $LASTEXITCODE)")
+        assert run(body, shell) == ["x = 1", 1, True, False, 0]
+        assert "(OI)" not in _dacl(tmp_path / "config.toml") and "(OI)(CI)(RX)" in _dacl(tmp_path / "app")
+    finally:
+        for p in ("config.toml", "old.toml", "app"):
+            subprocess.run(["icacls", str(tmp_path / p), "/reset", "/T", "/C", "/Q"], capture_output=True)
+
+
+def _as_installed(folder, sid):
+    """A home's ACL as install.ps1 makes it: Administrators, SYSTEM and the account by SID, (OI)(CI)F. (pytest's own
+    temp root, made with mode 0o700 by Python 3.13, grants OWNER RIGHTS instead of a SID, which no host has.)"""
+    r = subprocess.run(["icacls", str(folder), "/inheritance:r", "/grant:r", "*S-1-5-32-544:(OI)(CI)F",
+                        "*S-1-5-18:(OI)(CI)F", f"*{sid}:(OI)(CI)F", "/Q"], capture_output=True)
+    assert r.returncode == 0, r.stdout
+
+
+def _flip_home(tmp_path):
+    home = tmp_path / "host" / "sbworker"
+    home.mkdir(parents=True)
+    _as_installed(home, _me())
+    for d in ("app/workerhost", "app.prev", "state", "vaults"):
+        (home / d).mkdir(parents=True)
+    (home / "app" / "wh.py").write_text("print(1)\n", encoding="ascii")
+    (home / "config.toml").write_text("x = 1\n", encoding="ascii")
+    (home / "config.toml.bak-1").write_text("x = 0\n", encoding="ascii")
+    (tmp_path / "save").mkdir()
+    return home
+
+
+_FAULTS = {
+    # where the failure happens: a function the flip calls, replaced by one that throws on its Nth call
+    "after the first lock": ("Lock-FlipItem", 2),
+    "at a working folder": ("Set-AccountFolder", 2),
+    "after the home": ("Reset-FlipItem", 1),
+    "after the first reset": ("Reset-FlipItem", 2),
+    "at the read-back": None,   # as a non-admin the read-back itself fails: the owner isn't Administrators
+}
+
+
+@pytest.mark.parametrize("fault", list(_FAULTS))
+@pytest.mark.parametrize("shell", SHELLS)
+def test_a_flip_that_fails_at_any_step_puts_every_acl_back(shell, tmp_path, fault):
+    """u64-security 34355.3: a throw after the home, after each reset item and so on leaves every DACL equal to the save."""
+    me, home = _me(), _flip_home(tmp_path)
+    entries = [home] + sorted(home.iterdir())
+    hook = ""
+    if _FAULTS[fault]:
+        name, nth = _FAULTS[fault]
+        hook = (f"$global:orig = ${{function:{name}}}; $global:calls = 0\n"
+                f"function {name} {{ $global:calls++; if ($global:calls -ge {nth}) {{ throw 'injected fault' }}; & $global:orig @args }}\n")
+    # the DACLs compared with the AI control flag set aside (writing a DACL through the API marks it auto-inherited,
+    # which grants nothing) and the ACEs as a set (inherited ones come back in the home's order); every ACE here is an
+    # allow, so the set is the access
+    norm = ("ForEach-Object { $x = (Get-DaclSddl $_) -replace '^D:(P?)AI', 'D:$1'; "
+            "($x -replace '[(].*$', '') + ((@([regex]::Matches($x, '[(][^)]*[)]') | ForEach-Object Value) | Sort-Object) -join '') }")
+    body = (hook + f"$before = @({', '.join(repr(str(p)).replace(chr(92) * 2, chr(92)) for p in entries)} | {norm})\n"
+            f"$msg = ''; try {{ Set-HomeAdminOwned '{home}' '{me}' '{tmp_path / 'save'}' 6>$null }} catch {{ $msg = $_.Exception.Message }}\n"
+            f"$after = @({', '.join(repr(str(p)).replace(chr(92) * 2, chr(92)) for p in entries)} | {norm})\n"
+            f"$saved = @(Get-ChildItem -LiteralPath '{tmp_path / 'save'}').Count\n"
+            "ConvertTo-Json -Compress @($msg, (($before -join '|') -eq ($after -join '|')), $saved)")
+    try:
+        msg, same, saved = run(body, shell)
+        assert msg and same and saved == 1, (msg, same)
+        if _FAULTS[fault]:
+            assert msg == "injected fault"
+        assert (home / "config.toml").read_text(encoding="ascii") == "x = 1\n"
+    finally:
+        subprocess.run(["icacls", str(home), "/reset", "/T", "/C", "/Q"], capture_output=True)
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_an_account_only_folder_is_left_alone_and_unsaved(shell, tmp_path):
+    """creds is owner_only: Administrators can't read it. The flip neither saves, changes nor checks it (34355.2)."""
+    home = _flip_home(tmp_path)
+    (home / "creds").mkdir()
+    creds = str(home / "creds")
+    body = (f"$global:real = ${{function:Get-DaclSecurity}}\n"
+            f"function Get-DaclSecurity([string]$path) {{ if ($path -eq '{creds}') {{ throw (New-Object UnauthorizedAccessException 'denied') }}; & $global:real $path }}\n"
+            f"$s = Save-FlipAcls '{home}' '{tmp_path / 'save'}' (Get-HomeFlipPlan '{home}')\n"
+            f"Set-AccountFolder '{creds}' 'S-1-5-18'\n"
+            f"ConvertTo-Json -Compress @((Test-AccountOnly '{creds}'), (Test-AccountOnly '{home / 'state'}'), @($s.dacls.Keys).Count)")
+    before = _dacl(home / "creds")
+    assert run(body, shell) == [True, False, len(list(home.iterdir()))]   # the home and each entry but creds
+    assert _dacl(home / "creds") == before
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_a_working_folder_that_follows_the_home_keeps_its_rights_when_the_home_turns_read_only(shell, tmp_path):
+    """vaults inherited the account's full control from the home on the VM: /inheritance:d copies it onto the folder."""
+    me, home = _me(), _flip_home(tmp_path)
+    try:
+        body = (f"Set-AccountFolder '{home / 'vaults'}' '{me}'; Set-AccountFolder '{home / 'leaf'}' '{me}'\n"
+                f"& icacls '{home}' /inheritance:r /grant:r '*{me}:(OI)(CI)RX' '*S-1-5-18:(OI)(CI)F' /Q | Out-Null\n"
+                f"ConvertTo-Json -Compress @((Test-SidRight '{home / 'vaults'}' '{me}' $FullMask), "
+                f"(Test-SidRight '{home / 'leaf'}' '{me}' $FullMask), (Test-SidRight '{home / 'state'}' '{me}' $FullMask))")
+        assert run(body, shell) == [True, True, False]   # state wasn't kept: it lost its write with the home
+    finally:
+        subprocess.run(["icacls", str(home), "/reset", "/T", "/C", "/Q"], capture_output=True)

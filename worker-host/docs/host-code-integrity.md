@@ -81,7 +81,11 @@ phase 1 with the stopgap, and when rebuilt it leaves the fleet through B-114.
   delete-child and no create.
 - **`<home>\app`, `<home>\config.toml` (and the folder that holds the signed limits, 4.5):** the account reads only.
 - **`<home>\state`, `<home>\logs`, `<home>\briefs` and the account's other working folders:** the account has full
-  control **of each of these only**. They're made by the bootstrap and the SYSTEM task, never by the account.
+  control **of each of these only**. A missing one is made by the bootstrap and the SYSTEM task, never by the account.
+  **An existing one is left as it is** (u64-security 34355.2): `creds` is the account's alone (`owner_only`;
+  Administrators can't even read it), and giving administrators full control of the host's credentials would widen
+  access for nothing. One that inherits from the home gets those rights copied onto it, so the home's change can't
+  take them away. It's safe because the account can't recreate, rename or replace a folder at the home's root.
 - **A residual risk, accepted (u64-security 34275.3):** the account keeps full control of its own working folders,
   which includes deleting them or changing their ACL. It can't replace them (it can't write at the home's root), so
   the worst it can do there is delete its own state: denial of service to itself.
@@ -229,12 +233,19 @@ The trial also covers the rest of phase 2:
   1. **Checked first, before the Enter prompt:** it refuses if the home, or anything it will reset, holds a reparse
      point (`icacls /T` would follow it), or if one of the account's folder names is a file or a link. Nothing
      changes then.
-  2. **The account's working folders,** `$AccountFolders`, each kept or made, with Administrators, SYSTEM and the
-     account having full control (a test keeps the list equal to the folders `config.py` names).
-  3. **The home itself:** owned by Administrators; the account reads and executes only.
-  4. **Everything else at the home's root** (`app\`, `config.toml` and its backups, ...): owned by Administrators
+  2. **Saved first:** the DACL of the home and of every entry at its root, without recursing, into the SYSTEM
+     updater's admin-only folder. **Any failure from here on puts every one back and stops** (34352: the first VM
+     run emptied `config.toml`'s ACL; icacls drops `(OI)(CI)` grants on a file and exits 0).
+  3. **The account's working folders,** `$AccountFolders`: missing ones made with Administrators, SYSTEM and the
+     account having full control; existing ones kept as they are (4.2). A test keeps the list equal to the folders
+     `config.py` names.
+  4. **The home itself:** owned by Administrators; the account reads and executes only.
+  5. **Everything else at the home's root** (`app\`, `config.toml` and its backups, ...): owned by Administrators
      all the way down, then reset to inherit the home's ACL.
-  5. **Read back:** the home, everything reset, and the two folders above the home.
+  6. **Read back as access, not exit codes:** the account reads the home and everything reset and writes none of
+     it; it reads and writes each working folder; Administrators and SYSTEM keep full control of all but `creds`;
+     and the two folders above the home are admin-only. Tests run the same icacls lines on real files and folders
+     without admin rights, and inject a failure at each step to check every ACL comes back.
 
 **The order on each host** (the VM first; the trial in 4.8 follows; the DevBox in a planned window with its
 re-enrolment):
