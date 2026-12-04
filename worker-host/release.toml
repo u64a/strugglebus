@@ -1,16 +1,16 @@
-serial = 31
+serial = 32
 
 # release.toml: the worker-host code hosts install, signed by a pinned key (release.toml.sig, namespace
 # strugglebus-release). Made by tools/make-release.py; signed and merged with tools/sign-config.ps1 -Pr <n>.
 # Hosts announce it at check_at (01:00) and apply it in their maintenance window (03:00): docs/design.md 10a.
 
-version = "2026.12.04.3"
-commit = "4a5c8b76eaf4565c977bd83b4c0d18252b3a7de8"
-tree_sha256 = "9ff11f204395ceff5ac708a3dd4bdf640e5d52cb75a8832e7fc60d6f177713f2"
+version = "2026.12.04.4"
+commit = "06206bef00ddbb1fd73fe7ca022ce6fdb7d1f36b"
+tree_sha256 = "e6fb1791c700e8573d86e4ed0cfd716440e606c18f5f2bbf8125467f3ae5aa88"
 needs_install = false
-notes = "Fixes making a host's home admin-only: correct file permissions, every permission checked after each step, and an automatic undo if any step fails."
+notes = "Signs the installer with a modern timestamp, fixes the final check when making a host's home admin-only, and refuses fleet and command signatures made without the hardware key's touch and PIN."
 installer_sha256 = "c92ae9aed0d1a1192b50bbd59384dc7d7841ed8fd8f0221965805028dc00315d"
-bootstrap_sha256 = "2c265d32925e726cd24609c2aa6644b64e7b9a1eee213fad973b2e2daede00fe"
+bootstrap_sha256 = "85db2256b642cf782e3bf71b795b66a8d375ce4931afe88aee57464c5f599dfe"
 authenticode_thumbprints = ["3FF059FA28ED74ACB229CBA2E670CEA565015238"]
 
 [moved_to]
