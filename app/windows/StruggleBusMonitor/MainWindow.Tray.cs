@@ -17,7 +17,11 @@ public partial class MainWindow
     private void InitializeTray()
     {
         ShowTrayOptions();
-        if (Application.Current is { } app) app.SessionEnding += (_, _) => _quitting = true;
+        if (Application.Current is { } app) app.SessionEnding += (_, _) =>
+        {
+            _quitting = true;
+            LeaveOneTimeSecret(ask: false);
+        };
         if (!_settings.KeepInTray) return;
         _tray = _platform.ShowTrayIcon(RestoreFromTray, QuitFromTray);
         if (TrayLogic.StartsHidden(_platform.StartArguments, _settings.KeepInTray)) StartHidden();

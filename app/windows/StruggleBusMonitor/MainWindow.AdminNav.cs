@@ -44,6 +44,14 @@ public partial class MainWindow
     {
         var item = _adminNavItems.First(candidate => candidate.Place == place);
         var changed = place != _adminPlace;
+        if (changed && !LeaveOneTimeSecret())
+        {
+            // The operator chose to stay: the list and drop-down go back to this section.
+            var stay = _adminNavItems.First(candidate => candidate.Place == _adminPlace);
+            AdminNavList.SelectedItem = stay;
+            AdminNavDrop.SelectedItem = stay;
+            return;
+        }
         _adminPlace = place;
         AdminNavList.SelectedItem = item;
         AdminNavDrop.SelectedItem = item;
