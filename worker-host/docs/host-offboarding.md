@@ -34,7 +34,7 @@ No credentials, ever. Every later step is a bus event under the same record, so 
 | 1 | **Out of the fleet** (signed fleet without the host) | App (B-114a) | the host logs `fleet-loaded` without itself, and stops claiming |
 | 2 | **Drain** (signed `drain`) | App, then the host | `workers=0` in its status |
 | 3 | **Unsaved work** in its worker folders (uncommitted, unpushed, held `git-failed`) | the removal script | listed; **refused** unless `-DiscardUnsaved`, which names each folder in the report |
-| 4 | **The host tidies itself** (signed `offboard` command): retires its agents, then its SPN; deletes its own KV; signs out of gh, Copilot and Claude locally | the host, as its account | its events; checked again centrally in 5 |
+| 4 | **The host tidies itself** (signed `offboard` command): retires its **agents** (one call each, `POST /api/spn/agents/{name}/retire`); deletes its own KV; signs out of gh, Copilot and Claude locally. **Not its SPN:** there is no self-revoke route, by design (bus-dev 35397) | the host, as its account | its events; checked again centrally in 5 |
 | 5 | **Central revocation** (below) | bus-dev, prox-manager | each read back (below) |
 | 6 | **Local removal** (below) | an admin, `offboard.ps1` | the leftovers check (7) |
 | 7 | **The leftovers check** | the removal script | nothing found for the SID |
@@ -42,8 +42,9 @@ No credentials, ever. Every later step is a bus event under the same record, so 
 
 ### 5. Central revocation (also the whole of way B)
 
-- **The bus:** retire every agent of the host, then its SPN. **Read the result back** before anything local that
-  depends on it is deleted (the 30 Nov rule).
+- **The bus:** any agent the host didn't retire itself is retired, then **the SPN is revoked by the App's Remove
+  screen** (operator-only, a human's approved act; there is no route for a host to revoke its own SPN, so a
+  compromised host has one route fewer). **Read the SPN's state back** before step 6 depends on it (the 30 Nov rule).
 - **OpenBao** (prox-manager): disable the host's cert-login role; revoke its tokens and AppRole secret-ids; remove
   its KV paths and policies (a soft delete is not revocation). **Verify** a fresh login and an old token are both
   refused.
@@ -111,7 +112,8 @@ device revoked. **If the PC is found later, it is wiped, never brought back** (i
 
 ## 7. Open questions
 
-1. **bus-dev:** the SPN's self-retire call (an SPN retiring itself after its agents): is it one call, or two?
+1. ~~**bus-dev:** the SPN's self-retire call~~ **Answered (35397):** none, by design. The host retires its agents;
+   the App revokes the SPN in step 5, both ways.
 2. **prox-manager:** can the OpenBao role disable, token revoke and KV removal be one scripted step with a read-back,
    so the App can show it as a single tick?
 3. **u64-security:** `-DiscardUnsaved`: is the report's list of discarded folders enough, or should their last
