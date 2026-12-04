@@ -976,3 +976,30 @@ def test_a_working_folder_that_follows_the_home_keeps_its_rights_when_the_home_t
         assert run(body, shell) == [True, True, False]   # state wasn't kept: it lost its write with the home
     finally:
         subprocess.run(["icacls", str(home), "/reset", "/T", "/C", "/Q"], capture_output=True)
+
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_a_working_folder_left_as_it_was_must_be_exactly_as_saved_even_if_only_the_account_holds_it(shell, tmp_path):
+    """The VM (34464): creds grants only the account, yet an elevated administrator can still read its DACL, so it isn't
+    "account-only" to Test-AccountOnly. The read-back must accept it as it was, not demand Administrators' full
+    control; and a kept folder whose ACL changed is a problem."""
+    me, home = _me(), _flip_home(tmp_path)
+    creds, state = home / "creds", home / "state"
+    creds.mkdir()
+    for folder, grants in ((creds, [f"*{me}:(OI)(CI)F"]),
+                           (state, [f"*{me}:(OI)(CI)F", "*S-1-5-32-544:(OI)(CI)F", "*S-1-5-18:(OI)(CI)F"])):
+        r = subprocess.run(["icacls", str(folder), "/inheritance:r", "/grant:r", *grants, "/Q"], capture_output=True)
+        assert r.returncode == 0
+    try:
+        body = (f"$plan = Get-HomeFlipPlan '{home}'; $saved = Save-FlipAcls '{home}' '{tmp_path / 'save'}' $plan\n"
+                f"foreach ($d in $plan.make) {{ Set-AccountFolder (Join-Path '{home}' $d) '{me}' }}   # as the flip does\n"
+                f"$a = @(Get-FlipAccessProblem '{home}' '{me}' $plan $saved | Where-Object {{ $_ -match 'creds|state' }})\n"
+                f"& icacls '{state}' /grant '*S-1-1-0:(R)' /Q | Out-Null\n"
+                f"$b = @(Get-FlipAccessProblem '{home}' '{me}' $plan $saved | Where-Object {{ $_ -match 'creds|state' }})\n"
+                "ConvertTo-Json -Compress @(@($a).Count, @($b))")
+        count, after = run(body, shell)
+        assert count == 0
+        assert len(after) == 1 and after[0].endswith("state was to be left as it was, and its ACL changed"), after
+    finally:
+        subprocess.run(["icacls", str(home), "/reset", "/T", "/C", "/Q"], capture_output=True)
