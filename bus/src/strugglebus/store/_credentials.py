@@ -238,7 +238,7 @@ class CredentialMixin:
         self,
         *,
         kind: str,
-        credential_id: str | None,
+        credential_id: str,
         candidate_digest: str,
         seen_at_factory: Callable[[], datetime],
         require_access: bool = False,
@@ -270,7 +270,7 @@ class CredentialMixin:
         self,
         *,
         kind: str,
-        credential_id: str | None,
+        credential_id: str,
         candidate_digest: str,
     ) -> sqlite3.Row | None:
         """Look up the presented credential without taking a transaction.
@@ -282,10 +282,7 @@ class CredentialMixin:
 
         with self._connection() as connection:
             matched = _credential_auth_row(
-                connection,
-                kind=kind,
-                credential_id=credential_id,
-                candidate_digest=candidate_digest,
+                connection, kind=kind, credential_id=credential_id,
             )
         stored_digest = _DUMMY_KEY_HASH if matched is None else matched["secret_hash"]
         digest_matches = hmac.compare_digest(candidate_digest, stored_digest)
@@ -316,14 +313,13 @@ class CredentialMixin:
         self,
         *,
         kind: str,
-        credential_id: str | None,
+        credential_id: str,
         candidate_digest: str,
         require_access: bool,
     ) -> AuthenticatedIdentity | None:
         with self._read_transaction() as connection:
             current = _credential_auth_row(
                 connection, kind=kind, credential_id=credential_id,
-                candidate_digest=candidate_digest,
             )
             if not _auth_row_is_usable(current, _ACTIVE_CREDENTIAL_STATUS):
                 return None
@@ -336,7 +332,7 @@ class CredentialMixin:
         matched: sqlite3.Row,
         *,
         kind: str,
-        credential_id: str | None,
+        credential_id: str,
         candidate_digest: str,
         seen_at_factory: Callable[[], datetime],
         require_access: bool,
@@ -344,7 +340,6 @@ class CredentialMixin:
         with self._transaction() as connection:
             current = _credential_auth_row(
                 connection, kind=kind, credential_id=credential_id,
-                candidate_digest=candidate_digest,
             )
             if not _auth_row_is_usable(current, _LIVE_CREDENTIAL_STATUSES):
                 return None
@@ -395,17 +390,14 @@ class CredentialMixin:
         self,
         *,
         kind: str,
-        credential_id: str | None,
+        credential_id: str,
         candidate_digest: str,
         checked_at: datetime,
         require_access: bool = False,
     ) -> AuthenticatedIdentity | None:
         with self._transaction() as connection:
             row = _credential_auth_row(
-                connection,
-                kind=kind,
-                credential_id=credential_id,
-                candidate_digest=candidate_digest,
+                connection, kind=kind, credential_id=credential_id,
             )
             stored_digest = _DUMMY_KEY_HASH if row is None else row["secret_hash"]
             digest_matches = hmac.compare_digest(candidate_digest, stored_digest)

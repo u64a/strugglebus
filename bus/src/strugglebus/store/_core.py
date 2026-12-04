@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import sqlite3
 from contextlib import contextmanager
 from contextvars import ContextVar, Token
@@ -18,6 +19,29 @@ from strugglebus.store._common import (
     _validate_actor,
     utc_now,
 )
+
+LOGGER = logging.getLogger("strugglebus.store")
+
+
+def _warn_about_legacy_credentials(connection: sqlite3.Connection) -> None:
+    """Say so once at startup if any retired-kind credential is still live.
+
+    The bus no longer parses ``legacy-sha256-v1`` credentials, so these rows
+    can never authenticate. The rows are left alone; only the line is logged.
+    """
+
+    count = connection.execute(
+        """
+        SELECT COUNT(*) FROM agent_credentials
+        WHERE kind = 'legacy-sha256-v1' AND status NOT IN ('revoked', 'retired')
+        """
+    ).fetchone()[0]
+    if count:
+        LOGGER.warning(
+            "refusing %d agent credential(s) of the retired legacy-sha256-v1 kind"
+            " that are not revoked or retired; issue those agents sb1 credentials",
+            count,
+        )
 
 
 class CoreMixin:
@@ -195,6 +219,7 @@ class CoreMixin:
                 backup_dir=self.backup_dir,
             )
             _access_freeze_from_connection(connection)
+            _warn_about_legacy_credentials(connection)
             return version
 
     def check_readiness(self) -> None:

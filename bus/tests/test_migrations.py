@@ -1,4 +1,5 @@
 import hashlib
+import logging
 import sqlite3
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -354,7 +355,7 @@ def test_populated_schema_nine_migrates_enrollments_and_preserves_state(
 
 
 def test_populated_schema_eight_migrates_credentials_and_preserves_state(
-    tmp_path: Path,
+    tmp_path: Path, caplog: pytest.LogCaptureFixture,
 ) -> None:
     database_path = tmp_path / "schema-eight.db"
     backup_dir = tmp_path / "backups"
@@ -509,12 +510,16 @@ def test_populated_schema_eight_migrates_credentials_and_preserves_state(
         )
 
     store = SQLiteStore(database_path, backup_dir=backup_dir)
-    assert store.initialize() == LATEST_SCHEMA_VERSION
+    with caplog.at_level(logging.WARNING, logger="strugglebus.store"):
+        assert store.initialize() == LATEST_SCHEMA_VERSION
+    # The migrated rows keep their legacy kind, but that kind is retired: the
+    # live one is named once at startup and neither secret authenticates.
+    assert [record.getMessage() for record in caplog.records] == [
+        "refusing 1 agent credential(s) of the retired legacy-sha256-v1 kind"
+        " that are not revoked or retired; issue those agents sb1 credentials"
+    ]
     service = AgentService(store)
-    authenticated = service.authenticate(active_secret)
-    assert authenticated is not None
-    assert authenticated.agent.id == "agent-active"
-    assert authenticated.credential.id == "legacy-agent:agent-active"
+    assert service.authenticate(active_secret) is None
     assert service.authenticate(revoked_secret) is None
 
     with connect(database_path) as database:
