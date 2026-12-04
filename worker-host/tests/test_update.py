@@ -512,6 +512,83 @@ def test_the_system_outcome_is_reported_once_per_change(uhost, tmp_path, monkeyp
     assert hostevents.SIMPLE["supervisor-rollback"][0] == "update-rolled-back"
 
 
+def _system_record(folder, name, outcome, serial=2, at=1, reason=None):
+    (folder / "apply-record.json").write_text(json.dumps({"v": 1, "written_at": at, "hosts": {
+        name: {"serial": serial, "commit": "c", "outcome": outcome, "reason": reason, "failures": 0, "at": at}}}),
+        encoding="utf-8")
+
+
+def test_a_pending_system_request_is_not_given_up_and_ends_like_a_self_update(uhost, tmp_path, monkeypatch):
+    """The VM, 5 Dec (serial 33): SYSTEM restarted the host outside the window and the new code, still "announced",
+    gave up at once and posted a false "missed". A pending request waits for SYSTEM's outcome instead; "applied" then
+    ends as a self-update does (update-done, "taking tasks again"), under a phase the supervisor never acts on."""
+    from workerhost import engineupdate
+    folder = tmp_path / "engine-update"
+    folder.mkdir()
+    monkeypatch.setattr(engineupdate, "folder", lambda: folder)
+    logged, posts = [], []
+    uhost.log = lambda event, **k: logged.append(event)
+    uhost.announce = lambda text: posts.append(text)
+    uhost.ustate.update(phase="announced", serial=2, version="2026.11.06", requested_serial=2,
+                        requested_version="2026.11.06", from_version="manual", requested_at=__import__("time").time())
+    uhost.clock("14:03")                       # far outside the 03:00 window
+    uhost.update_tick()
+    assert "update-missed" not in logged and uhost.ustate["phase"] == "announced"
+    (uhost.app_dir / update.INSTALLED).write_text(json.dumps({"version": "2026.11.06", "serial": 2, "commit": "c"}),
+                                                  encoding="utf-8")   # SYSTEM swapped the new release in
+    _system_record(folder, uhost.cfg.home.name, "applied")
+    uhost.apply_record_tick()
+    assert "update-applied" in logged and uhost.ustate["phase"] == "system-applied"
+    assert "requested_serial" not in uhost.ustate
+    uhost.started_at -= uhost.HEALTHY_SECONDS
+    uhost.bus_state = "ok"
+    uhost.update_tick()
+    assert logged[-1] == "update-done" and uhost.ustate["phase"] == "done" and "taking tasks" in posts[-1]
+
+
+def test_a_request_nobody_answers_falls_back_to_the_window(uhost):
+    uhost.ustate.update(phase="announced", serial=2, version="2026.11.06", requested_serial=2,
+                        requested_at=__import__("time").time() - uhost.SYSTEM_PATIENCE - 1)
+    logged = []
+    uhost.log = lambda event, **k: logged.append(event)
+    uhost.post = lambda *a, **k: None
+    uhost.clock("14:03")
+    uhost.update_tick()
+    assert "update-missed" in logged
+
+
+@pytest.mark.parametrize("outcome", ["held-by-self", "apply-refused", "restore-failed"])
+def test_a_final_system_failure_stops_the_wait(uhost, tmp_path, monkeypatch, outcome):
+    from workerhost import engineupdate
+    folder = tmp_path / "engine-update"
+    folder.mkdir()
+    monkeypatch.setattr(engineupdate, "folder", lambda: folder)
+    uhost.log = lambda event, **k: None
+    uhost.ustate.update(phase="announced", requested_serial=2, requested_version="2026.11.06", requested_at=1e12)
+    _system_record(folder, uhost.cfg.home.name, outcome)
+    uhost.apply_record_tick()
+    assert uhost.ustate["phase"] == "failed" and "requested_serial" not in uhost.ustate
+
+
+def test_one_system_rollback_keeps_the_wait(uhost, tmp_path, monkeypatch):
+    from workerhost import engineupdate
+    folder = tmp_path / "engine-update"
+    folder.mkdir()
+    monkeypatch.setattr(engineupdate, "folder", lambda: folder)
+    uhost.log = lambda event, **k: None
+    uhost.ustate.update(phase="announced", requested_serial=2, requested_version="2026.11.06", requested_at=1e12)
+    _system_record(folder, uhost.cfg.home.name, "update-rolled-back")
+    uhost.apply_record_tick()
+    assert uhost.ustate["phase"] == "announced" and uhost.ustate["requested_serial"] == 2   # SYSTEM retries once
+
+
+def test_the_supervisor_never_acts_on_a_system_applied_release():
+    import inspect
+    from workerhost import supervisor
+    src = inspect.getsource(supervisor)
+    assert 'st.get("phase") != "applied"' in src and "system-applied" not in src
+
+
 def test_the_apply_record_is_read_strictly(tmp_path):
     from workerhost import engineupdate
     f = tmp_path / "apply-record.json"
