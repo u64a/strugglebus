@@ -871,10 +871,14 @@ function Reset-FlipItem([string]$path) {
     if ($LASTEXITCODE -ne 0) { throw "could not reset $path to the home's ACL" }
 }
 
-function Get-FlipAccessProblem([string]$hostHome, [string]$sid, $plan) {
+function Get-FlipAccessProblem([string]$hostHome, [string]$sid, $plan, $saved) {
     # The flip read back as access (u64-security 34355.1): the account reads the home and every reset entry and writes
-    # none of them (Get-HomeAclProblem: Administrators own each, nobody else writes); it reads and writes each working
-    # folder; Administrators and SYSTEM keep full control of all of it but the account-only folders (creds).
+    # none of them (Get-HomeAclProblem: Administrators own each, nobody else writes). A working folder the flip LEFT AS
+    # IT WAS (cut from the home's ACL before the flip) must still have exactly its saved DACL: creds is the account's
+    # alone, and an elevated administrator may still read it (backup semantics), so "Administrators can't read it"
+    # can't be what tells it apart (the VM's preview, 34464). Every other working folder, made or with its inherited
+    # rights copied on, gives the account, Administrators and SYSTEM full control. One Administrators can't read at
+    # all is skipped: the flip never touches it.
     $why = @()
     foreach ($p in @($hostHome) + @($plan.reset | ForEach-Object { Join-Path $hostHome $_ })) {
         if (-not (Test-SidRight $p $sid 1)) { $why += "the account can't read $p" }
@@ -885,6 +889,11 @@ function Get-FlipAccessProblem([string]$hostHome, [string]$sid, $plan) {
     foreach ($d in $plan.make) {
         $p = Join-Path $hostHome $d
         if (Test-AccountOnly $p) { continue }
+        $before = if ($saved -and $saved.dacls.Contains($p)) { $saved.dacls[$p] } else { $null }
+        if ($before -and $before.StartsWith('D:P')) {
+            if ((Get-DaclSddl $p) -cne $before) { $why += "$p was to be left as it was, and its ACL changed" }
+            continue
+        }
         foreach ($s in $sid, 'S-1-5-32-544', 'S-1-5-18') { if (-not (Test-SidRight $p $s $FullMask)) { $why += "$s lacks full control of $p" } }
     }
     return $why
@@ -915,7 +924,7 @@ function Set-HomeAdminOwned([string]$hostHome, [string]$sid, [string]$saveDir) {
         & $icacls $hostHome /inheritance:r /grant:r @(Get-FlipGrants $hostHome $sid 'RX') /Q | Out-Null
         if ($LASTEXITCODE -ne 0) { throw "could not make $hostHome admin-owned" }
         foreach ($name in $plan.reset) { Reset-FlipItem (Join-Path $hostHome $name) }
-        $why = @(Get-FlipAccessProblem $hostHome $sid $plan)
+        $why = @(Get-FlipAccessProblem $hostHome $sid $plan $saved)
         if ($why.Count) { throw "$hostHome didn't read back as flipped: $($why -join '; ')" }
         foreach ($up in @((Split-Path -Parent $hostHome), $SbRoot)) {
             $problem = Get-HomeAclProblem $up

@@ -243,7 +243,9 @@ The trial also covers the rest of phase 2:
   5. **Everything else at the home's root** (`app\`, `config.toml` and its backups, ...): owned by Administrators
      all the way down, then reset to inherit the home's ACL.
   6. **Read back as access, not exit codes:** the account reads the home and everything reset and writes none of
-     it; it reads and writes each working folder; Administrators and SYSTEM keep full control of all but `creds`;
+     it; a working folder left as it was has exactly its saved ACL (`creds` grants only the account, and an elevated
+     administrator can still read it, so that can't be what tells it apart); every other working folder gives the
+     account, Administrators and SYSTEM full control;
      and the two folders above the home are admin-only. Tests run the same icacls lines on real files and folders
      without admin rights, and inject a failure at each step to check every ACL comes back.
 
