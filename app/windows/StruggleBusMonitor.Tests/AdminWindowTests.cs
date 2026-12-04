@@ -1066,10 +1066,92 @@ public class AdminWindowTests(StaWindowAdminFixture sta)
 
         window.EnrollClear_Click(window, new RoutedEventArgs());
         Assert.Equal(string.Empty, window.EnrollResultSecret.Text);
+        Assert.Equal(string.Empty, window.EnrollResultTitle.Text);
         Assert.Equal(Visibility.Collapsed, window.EnrollResultPanel.Visibility);
 
         window.EnrollCopy_Click(window, new RoutedEventArgs());
         Assert.Single(scene.Platform.Clipboard);
+    });
+
+    [Fact]
+    public void AResultIsSeenOnlyInTheSectionThatMadeIt() => sta.Run(() =>
+    {
+        using var scene = OpenAdmin();
+        var window = scene.Window;
+        AnswerControl(scene.Bus, "POST /api/mobile/admin/agents/a1/control", "prox-manager");
+        window.ActionReason.Text = "incident 12";
+        Press(window, ActionOn(window.AdminAgentList, "prox-manager", "block"));
+        Assert.Equal(Visibility.Visible, window.AdminResultPanel.Visibility);
+
+        window.ShowAdminPlace(AdminPlace.Devices);
+        Assert.Equal(Visibility.Collapsed, window.AdminResultPanel.Visibility);
+
+        window.ShowAdminPlace(AdminPlace.Agents);
+        Assert.Equal(Visibility.Visible, window.AdminResultPanel.Visibility);
+        Assert.Equal("prox-manager: Done.", window.AdminResult.Text);
+    });
+
+    private static void EnrolAnAgent(StaWindowAdminScene scene)
+    {
+        var window = scene.Window;
+        scene.Bus.On("POST /api/mobile/enrollments/agents", _ => StaWindowAdminBus.Ok(
+            """{"enrollment_id":"e1","agent_name":"adlab-cli-win","expires_at":"2099-01-01T00:00:00Z","package":"PACKAGE-TEXT"}"""));
+        window.ShowAdminPlace(AdminPlace.Enroll);
+        window.EnrollName.Text = "adlab-cli-win";
+        window.EnrollReason.Text = "new agent";
+        StaWindowAdminScene.ClickAndWait(window.EnrollCreateButton);
+        Assert.Equal("PACKAGE-TEXT", window.EnrollResultSecret.Text);
+    }
+
+    [Fact]
+    public void ACopiedPackageIsWipedWhenAnotherSectionOpensAndIsNotShownThere() => sta.Run(() =>
+    {
+        using var scene = OpenAdmin();
+        var window = scene.Window;
+        EnrolAnAgent(scene);
+
+        window.EnrollCopy_Click(window, new RoutedEventArgs());
+        Assert.Equal(AdminFlow.OneTimeSecretCopied, window.EnrollCopiedNote.Text);
+        Assert.Equal(Visibility.Visible, window.EnrollCopiedNote.Visibility);
+
+        window.ShowAdminPlace(AdminPlace.Agents);
+        Assert.Empty(scene.Platform.Confirmations);
+        Assert.Equal(AdminPlace.Agents, window.ChosenAdminPlace);
+        Assert.Equal(string.Empty, window.EnrollResultSecret.Text);
+        Assert.Equal(Visibility.Collapsed, window.EnrollResultPanel.Visibility);
+
+        window.ShowAdminPlace(AdminPlace.Enroll);
+        Assert.Equal(Visibility.Collapsed, window.EnrollResultPanel.Visibility);
+    });
+
+    [Fact]
+    public void LeavingAPackageNotYetCopiedAsksFirst() => sta.Run(() =>
+    {
+        using var scene = OpenAdmin();
+        var window = scene.Window;
+        EnrolAnAgent(scene);
+        const string question = "This onboarding package hasn't been copied. Leave anyway? It can't be shown again.";
+
+        scene.Platform.ConfirmAnswers.Enqueue(false);
+        window.AdminNavList.SelectedItem = NavItem(window, AdminPlace.Devices);
+        Assert.Equal((question, AdminFlow.LeaveUncopiedCaption), scene.Platform.Confirmations.Single());
+        Assert.Equal(AdminPlace.Enroll, window.ChosenAdminPlace);
+        Assert.Same(NavItem(window, AdminPlace.Enroll), window.AdminNavList.SelectedItem);
+        Assert.Equal("PACKAGE-TEXT", window.EnrollResultSecret.Text);
+        Assert.Equal(Visibility.Visible, window.EnrollResultPanel.Visibility);
+
+        scene.Platform.ConfirmAnswers.Enqueue(false);
+        window.MonitorNav.IsChecked = true;
+        Assert.Equal(2, scene.Platform.Confirmations.Count);
+        Assert.True(window.AdminNav.IsChecked);
+        Assert.Equal(Visibility.Visible, window.AdminPage.Visibility);
+        Assert.Equal("PACKAGE-TEXT", window.EnrollResultSecret.Text);
+
+        window.MonitorNav.IsChecked = true;
+        Assert.Equal(3, scene.Platform.Confirmations.Count);
+        Assert.Equal(Visibility.Collapsed, window.AdminPage.Visibility);
+        Assert.Equal(string.Empty, window.EnrollResultSecret.Text);
+        Assert.Equal(Visibility.Collapsed, window.EnrollResultPanel.Visibility);
     });
 
     // ---- Export ------------------------------------------------------------------------------

@@ -89,6 +89,15 @@ internal static class AdminFlow
 
     public const string GrantNeeded = "Save operator access on Access and freeze first.";
 
+    // ---- A package or secret the bus shows once ------------------------------------------------
+
+    public const string LeaveUncopiedCaption = "Not copied yet";
+    public const string OneTimeSecretCopied = "Copied. It will be wiped from this screen when you leave this section.";
+
+    /// <summary>Asked before leaving the section that holds a package or secret nobody has copied.</summary>
+    public static string LeaveUncopied(bool package) =>
+        $"This {(package ? "onboarding package" : "secret")} hasn't been copied. Leave anyway? It can't be shown again.";
+
     /// <summary>The trimmed audit reason for a direct action, once it and the operator grant are in place.</summary>
     public static string RequireControl(string reasonText, bool hasGrant)
     {

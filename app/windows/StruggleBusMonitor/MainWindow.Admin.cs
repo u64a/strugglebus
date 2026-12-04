@@ -29,6 +29,14 @@ public partial class MainWindow
     /// <summary>Whether the agents listed say who created each one; when the bus is too old, the summary says so once.</summary>
     private CreatorsKnown _adminCreators = CreatorsKnown.NoOperatorAccess;
 
+    /// <summary>The section the last result was shown in, or null when there is none.</summary>
+    private AdminPlace? _adminResultPlace;
+
+    /// <summary>The section showing a package or secret the bus returns once, or null when none is on screen.</summary>
+    private AdminPlace? _oneTimeSecretPlace;
+    private bool _oneTimeSecretIsPackage;
+    private bool _oneTimeSecretCopied;
+
     private void InitializeAdmin()
     {
         AdminAgentList.ItemsSource = _adminAgents;
@@ -263,6 +271,8 @@ public partial class MainWindow
         AdminAccessPanel.Visibility = VisibleWhen(place == AdminPlace.Access);
         AdminExportPanel.Visibility = VisibleWhen(place == AdminPlace.Export);
         AdminToolsPanel.Visibility = VisibleWhen(place == AdminPlace.Tools);
+        AdminResultPanel.Visibility = VisibleWhen(_adminResultPlace == place);
+        EnrollResultPanel.Visibility = VisibleWhen(_oneTimeSecretPlace == place);
         // Enrollment and export carry their own inputs; everything else shares one audit reason.
         AdminReasonCard.Visibility = VisibleWhen(!AdminNavLogic.HasOwnInputs(place));
         AdminWhere.Text = AdminNavLogic.WhereYouAre(place);
@@ -396,7 +406,7 @@ public partial class MainWindow
         var result = await SendControlAsync(action, reason);
         ShowAdminResult(AdminFlow.ControlResultText(result) + await FleetAfterRetireAsync(leaveFleet, result, action.Row.Name));
         if (result.Secret is not null)
-            ShowOneTimeSecret($"New credential for {result.TargetLabel}", "Shown once and not saved on this PC. The previous secret no longer works.", result.Secret);
+            ShowOneTimeSecret($"New credential for {result.TargetLabel}", "Shown once and not saved on this PC. The previous secret no longer works.", result.Secret, package: false);
         await LoadAdminListsAsync();
         await RefreshAsync();
     }
@@ -570,7 +580,7 @@ public partial class MainWindow
         await RequireHelloAsync(AdminFlow.EnrollmentHelloPrompt(kind, name));
 
         var result = await RequestEnrollmentAsync(kind, name, second, reason);
-        ShowOneTimeSecret(result.Title, result.Detail, result.Secret);
+        ShowOneTimeSecret(result.Title, result.Detail, result.Secret, package: true);
         EnrollName.Clear();
         EnrollSecond.Clear();
     }
@@ -584,33 +594,65 @@ public partial class MainWindow
 
     internal void EnrollCopy_Click(object sender, RoutedEventArgs e)
     {
-        if (EnrollResultSecret.Text.Length > 0) CopyToClipboard(EnrollResultSecret.Text);
+        if (EnrollResultSecret.Text.Length == 0 || !TryCopyToClipboard(EnrollResultSecret.Text)) return;
+        _oneTimeSecretCopied = true;
+        EnrollCopiedNote.Text = AdminFlow.OneTimeSecretCopied;
+        EnrollCopiedNote.Visibility = Visibility.Visible;
     }
 
     /// <summary>The package or secret exists only in this box; clearing it is the only copy leaving the app.</summary>
     internal void EnrollClear_Click(object sender, RoutedEventArgs e) => ClearEnrollmentResult();
 
-    /// <summary>Shows a package or secret the bus returns once. It lives only in this box.</summary>
-    private void ShowOneTimeSecret(string title, string detail, string? secret)
+    /// <summary>
+    /// Shows a package or secret the bus returns once. It lives only in this box, and only while
+    /// the section that made it is open: leaving that section wipes it.
+    /// </summary>
+    private void ShowOneTimeSecret(string title, string detail, string? secret, bool package)
     {
         EnrollResultTitle.Text = title;
         EnrollResultDetail.Text = detail;
         EnrollResultSecret.Text = secret ?? string.Empty;
         EnrollResultSecret.Visibility = VisibleWhen(secret is not null);
         EnrollCopyButton.Visibility = EnrollResultSecret.Visibility;
+        EnrollCopiedNote.Visibility = Visibility.Collapsed;
+        _oneTimeSecretPlace = _adminPlace;
+        _oneTimeSecretIsPackage = package;
+        _oneTimeSecretCopied = false;
         EnrollResultPanel.Visibility = Visibility.Visible;
         AdminScroll.ScrollToTop();
     }
 
+    /// <summary>Wipes the package or secret from the screen: its text is replaced with nothing and the panel hidden.</summary>
     private void ClearEnrollmentResult()
     {
         EnrollResultSecret.Clear();
+        EnrollResultTitle.Text = string.Empty;
+        EnrollResultDetail.Text = string.Empty;
+        EnrollCopiedNote.Text = string.Empty;
+        EnrollCopiedNote.Visibility = Visibility.Collapsed;
         EnrollResultPanel.Visibility = Visibility.Collapsed;
+        _oneTimeSecretPlace = null;
+        _oneTimeSecretCopied = false;
     }
 
+    /// <summary>
+    /// Called before the operator leaves the section holding a package or secret. One not copied
+    /// yet is asked about first, when <paramref name="ask"/>; false means the operator stays. Otherwise it is wiped.
+    /// </summary>
+    private bool LeaveOneTimeSecret(bool ask = true)
+    {
+        if (_oneTimeSecretPlace is null) return true;
+        var uncopied = EnrollResultSecret.Text.Length > 0 && !_oneTimeSecretCopied;
+        if (ask && uncopied && !_platform.Confirm(this, AdminFlow.LeaveUncopied(_oneTimeSecretIsPackage), AdminFlow.LeaveUncopiedCaption)) return false;
+        ClearEnrollmentResult();
+        return true;
+    }
+
+    /// <summary>A result belongs to the section it was shown in, and is seen only there.</summary>
     private void ShowAdminResult(string message)
     {
         AdminResult.Text = message;
+        _adminResultPlace = _adminPlace;
         AdminResultPanel.Visibility = Visibility.Visible;
     }
 

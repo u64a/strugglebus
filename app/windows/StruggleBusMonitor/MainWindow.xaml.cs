@@ -55,6 +55,7 @@ public partial class MainWindow : Window
 
         SourceInitialized += (_, _) => ApplyTitleBarTheme();
         SystemEvents.UserPreferenceChanged += OnWindowsPreferenceChanged;
+        SystemEvents.SessionSwitch += OnSessionSwitch;
 
         if (_api.StartupWarning is { } warning) ShowNotice(NoticeKind.Failure, warning);
         if (_api.Session is { } session)
@@ -142,6 +143,12 @@ public partial class MainWindow : Window
             Dispatcher.BeginInvoke(ApplyTheme);
     }
 
+    /// <summary>Locking Windows wipes a package or secret still on screen; there is nobody there to ask.</summary>
+    internal void OnSessionSwitch(object sender, SessionSwitchEventArgs e)
+    {
+        if (e.Reason == SessionSwitchReason.SessionLock) Dispatcher.BeginInvoke(() => LeaveOneTimeSecret(ask: false));
+    }
+
     // ---- Enrollment and navigation -----------------------------------------------------------
 
     private async void Enroll_Click(object sender, RoutedEventArgs e) => await RunBusy(EnrollAsync, sender);
@@ -190,8 +197,20 @@ public partial class MainWindow : Window
 
     private void Nav_Checked(object sender, RoutedEventArgs e)
     {
-        if (_ready) ShowPage((RadioButton)sender);
+        if (!_ready || _returningToAdmin) return;
+        var nav = (RadioButton)sender;
+        if (PageOf(nav) != NavPage.Admin && !LeaveOneTimeSecret())
+        {
+            _returningToAdmin = true;
+            AdminNav.IsChecked = true;
+            _returningToAdmin = false;
+            return;
+        }
+        ShowPage(nav);
     }
+
+    /// <summary>True while the navigation goes back to Admin because the operator chose to stay there.</summary>
+    private bool _returningToAdmin;
 
     private static Visibility VisibleWhen(bool shown) => shown ? Visibility.Visible : Visibility.Collapsed;
 
@@ -209,6 +228,7 @@ public partial class MainWindow : Window
     private void ShowPage(RadioButton nav)
     {
         var page = PageOf(nav);
+        if (page != NavPage.Admin) LeaveOneTimeSecret(ask: false);
         var layout = NavigationLogic.Layout(page, IsEnrolled);
         SettingsPage.Visibility = VisibleWhen(layout.Settings);
         EnrollmentPanel.Visibility = VisibleWhen(layout.Enrollment);
@@ -300,10 +320,21 @@ public partial class MainWindow : Window
         return null;
     }
 
-    private void CopyToClipboard(string text)
+    private void CopyToClipboard(string text) => TryCopyToClipboard(text);
+
+    /// <summary>False when the clipboard was busy, which the notice bar then says.</summary>
+    private bool TryCopyToClipboard(string text)
     {
-        try { _platform.SetClipboardText(text); }
-        catch (COMException) { ShowNotice(NoticeKind.Failure, "The clipboard is busy. Try copying again."); }
+        try
+        {
+            _platform.SetClipboardText(text);
+            return true;
+        }
+        catch (COMException)
+        {
+            ShowNotice(NoticeKind.Failure, "The clipboard is busy. Try copying again.");
+            return false;
+        }
     }
 
     internal void FlashTaskbar()
@@ -351,9 +382,16 @@ public partial class MainWindow : Window
         }
 
         e.Cancel = true;
+        if (StaysForOneTimeSecret()) return;
         if (HidesInsteadOfClosing()) HideToTray();
         else if (!_shutdownStarted) await ShutDownAsync();
     }
+
+    /// <summary>
+    /// Closing or hiding the window leaves the section too, so a package or secret is wiped first.
+    /// Only a window on screen can ask; true when the operator chose to stay.
+    /// </summary>
+    private bool StaysForOneTimeSecret() => !_shutdownStarted && !LeaveOneTimeSecret(ask: IsVisible);
 
     /// <summary>Stops the background work, then closes the window for real.</summary>
     private async Task ShutDownAsync()
@@ -361,6 +399,7 @@ public partial class MainWindow : Window
         _shutdownStarted = true;
         SaveWindowPlacement();
         SystemEvents.UserPreferenceChanged -= OnWindowsPreferenceChanged;
+        SystemEvents.SessionSwitch -= OnSessionSwitch;
         await StopMonitorAsync();
         if (_settings.AutoUpdate) _platform.ApplyUpdateOnExit();
         _tray?.Dispose();
