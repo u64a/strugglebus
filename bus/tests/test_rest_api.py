@@ -636,6 +636,60 @@ def test_agent_auth_and_source_rate_limits_fail_safely(
     assert "invalid-agent-key" not in limited_source.text
 
 
+def test_non_sb1_credentials_are_refused_on_every_agent_route_without_a_hash_lookup(
+    app_config: AppConfig, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from strugglebus import capabilities
+    from strugglebus.capabilities import ROUTE_CAPABILITIES
+
+    raw_token = "an-old-raw-token-for-testing-" + "x" * 16
+    refused_values = (raw_token, "legacy-style-token", "sb2_" + raw_token)
+    agent_routes = sorted(
+        route for route, capability in ROUTE_CAPABILITIES.items()
+        if capability in {capabilities.AGENT_BOOTSTRAP, capabilities.AGENT_OPERATIONAL}
+    )
+    assert agent_routes
+    roomy = replace(app_config, unauthenticated_requests_per_minute=100_000)
+    with TestClient(_application(roomy)) as client:
+        agent = _register(client)
+        assert client.get("/api/whoami", headers=_agent_headers(agent)).status_code == 200
+        # Even a live legacy row whose hash matches the raw token is not used.
+        with sqlite3.connect(roomy.database_path) as database:
+            database.execute(
+                """
+                INSERT INTO agent_credentials (
+                    id, agent_id, kind, secret_hash, status, creation_method,
+                    creation_reason, issuance_request_id, created_at,
+                    activated_at, identity_verified_at
+                ) VALUES ('legacy-agent:test', ?, 'legacy-sha256-v1', ?, 'active',
+                          'migration', 'test', 'legacy-test', ?, ?, ?)
+                """,
+                (
+                    agent["id"], hashlib.sha256(raw_token.encode()).hexdigest(),
+                    "2026-01-01T00:00:00Z", "2026-01-01T00:00:00Z",
+                    "2026-01-01T00:00:00Z",
+                ),
+            )
+
+        statements: list[str] = []
+        connect = sqlite3.connect
+
+        def traced(*args, **kwargs):
+            connection = connect(*args, **kwargs)
+            connection.set_trace_callback(statements.append)
+            return connection
+
+        monkeypatch.setattr(sqlite3, "connect", traced)
+        for method, path in agent_routes:
+            url = path.replace("{", "").replace("}", "")
+            for value in refused_values:
+                response = client.request(
+                    method, url, headers={"Authorization": f"Bearer {value}"}, json={},
+                )
+                assert response.status_code == 401, (method, path, value)
+    assert not [sql for sql in statements if "agent_credentials" in sql]
+
+
 def test_forwarded_source_is_used_only_for_explicitly_trusted_proxy(
     app_config: AppConfig,
 ) -> None:

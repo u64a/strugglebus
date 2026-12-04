@@ -476,14 +476,11 @@ def test_agent_credential_parser_refuses_non_text_oversized_and_reserved_values(
     assert parse_credential(value) is None
 
 
-def test_agent_credential_parser_separates_current_and_legacy_secrets():
+def test_agent_credential_parser_accepts_only_current_secrets():
     current = f"sb1_{'A' * 22}_{'B' * 43}"
     kind, credential_id, verifier = parse_credential(current)
     assert (kind, credential_id) == ("sb1", "cred_" + "A" * 22)
-    legacy = parse_credential("an-older-opaque-secret")
-    assert legacy is not None and legacy[1] is None
-    assert legacy[2] == hashlib.sha256(b"an-older-opaque-secret").hexdigest()
-    assert legacy[0] != kind and legacy[2] != verifier
+    assert parse_credential("an-older-opaque-secret") is None
 
 
 def test_mobile_write_grant_proves_only_the_device_it_was_minted_for():

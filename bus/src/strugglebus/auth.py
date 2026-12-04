@@ -47,7 +47,6 @@ from strugglebus.service import normalize_name
 from strugglebus.store import SQLiteStore, utc_now, _audit_text
 from strugglebus.operator_auth import OperatorContext
 
-LEGACY_CREDENTIAL_KIND = "legacy-sha256-v1"
 SB1_CREDENTIAL_KIND = "sb1"
 SB1_HASH_DOMAIN = b"strugglebus-agent-credential-v1\0"
 ENROLLMENT_PREFIX = "sbe1_"
@@ -71,20 +70,6 @@ HOST_ENROLLMENT_PREFIX = "sbhe1_"
 HOST_ENROLLMENT_HASH_DOMAIN = b"strugglebus-host-enrollment-v1\0"
 MAX_CREDENTIAL_BYTES = 256
 API_KEY_ENTROPY_BYTES = 32
-#: Every credential-shaped prefix the parser recognises. A value carrying one
-#: of these must parse as that kind or be refused outright: falling through to
-#: the legacy hash would let one principal class be evaluated as another.
-RESERVED_PREFIXES = (
-    "sb1_",
-    ENROLLMENT_PREFIX,
-    RECONNECT_PREFIX,
-    MOBILE_PREFIX,
-    MOBILE_ENROLLMENT_PREFIX,
-    MOBILE_WRITE_PREFIX,
-    SPN_CREDENTIAL_PREFIX,
-    SPN_ENROLLMENT_PREFIX,
-    HOST_ENROLLMENT_PREFIX,
-)
 _SBHE1_PATTERN = re.compile(
     r"^sbhe1_(?P<lookup>[A-Za-z0-9_-]{22})_(?P<secret>[A-Za-z0-9_-]{43})$"
 )
@@ -131,24 +116,19 @@ def _decode_unpadded(
     return decoded
 
 
-def parse_credential(value: str) -> tuple[str, str | None, str] | None:
-    """Return credential kind, public ID, and candidate verifier."""
+def parse_credential(value: str) -> tuple[str, str, str] | None:
+    """Return credential kind, public ID, and candidate verifier.
+
+    Only ``sb1_`` agent credentials parse. Anything else, including a raw
+    token of the retired ``legacy-sha256-v1`` kind, is refused here, before
+    the database is consulted.
+    """
 
     if not isinstance(value, str) or not value or len(value) > MAX_CREDENTIAL_BYTES:
         return None
-    try:
-        encoded = value.encode("ascii")
-    except UnicodeEncodeError:
-        return None
     match = _SB1_PATTERN.fullmatch(value)
     if match is None:
-        if value.startswith(RESERVED_PREFIXES):
-            return None
-        return (
-            LEGACY_CREDENTIAL_KIND,
-            None,
-            hashlib.sha256(encoded).hexdigest(),
-        )
+        return None
     lookup = match.group("lookup")
     secret = _decode_unpadded(match.group("secret"), 32)
     if _decode_unpadded(lookup, 16) is None or secret is None:

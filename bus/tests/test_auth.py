@@ -11,8 +11,8 @@ from pathlib import Path
 import pytest
 
 from strugglebus.auth import (
-    API_KEY_ENTROPY_BYTES, SB1_HASH_DOMAIN, AgentService, parse_credential,
-    parse_enrollment_token, parse_reconnect_token,
+    API_KEY_ENTROPY_BYTES, SB1_HASH_DOMAIN, AgentService, mint_credential,
+    parse_credential, parse_enrollment_token, parse_reconnect_token,
 )
 from strugglebus.errors import DuplicateAgentNameError
 from strugglebus.models import Agent, CreatedAgent
@@ -120,10 +120,12 @@ def test_invalid_authentication_uses_indexed_read_without_write_lock(
     store.statements.clear()
 
     assert service.authenticate("not-the-key") is None
+    assert store.statements == []
+    assert service.authenticate(mint_credential()[2]) is None
 
     statements = tuple(statement.upper() for statement in store.statements)
     assert any(
-        "CREDENTIAL.SECRET_HASH = " in statement for statement in statements
+        "CREDENTIAL.ID = " in statement for statement in statements
     )
     assert all("ORDER BY ID" not in statement for statement in statements)
     assert all("BEGIN IMMEDIATE" not in statement for statement in statements)
