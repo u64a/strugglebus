@@ -11,8 +11,9 @@
     1. verifies release.toml's signature with the pinned release signers, namespace strugglebus-release;
     2. REFUSES unless bootstrap.ps1's SHA-256 equals that release's bootstrap_sha256, so only what the release key
        already approved is ever signed (a doctored file handed over for signing is refused);
-    3. signs a COPY (-Out; the repository file is never touched) with the certificate whose thumbprint is in the
-       release's authenticode_thumbprints, with an RFC 3161 timestamp;
+    3. signs a COPY (-Out; the repository file is never touched) with signtool, by the certificate whose thumbprint
+       is in the release's authenticode_thumbprints, with an RFC 3161 timestamp over SHA-256 (/tr, /td sha256);
+       never Set-AuthenticodeSignature, which makes the legacy kind;
     4. runs the check below on the copy.
 
   Without -Sign: checks a signed copy (-Out) and lists every problem. It passes only if:
@@ -21,7 +22,9 @@
     - Get-AuthenticodeSignature says Valid;
     - the signer's thumbprint is one of the release's authenticode_thumbprints (a name can be shared, a thumbprint
       cannot);
-    - the signature carries a timestamp, so it stays checkable after the certificate expires.
+    - the signature carries a timestamp, so it stays checkable after the certificate expires: exactly one RFC 3161
+      token, over SHA-256, that verifies against this signature, read from the signature block itself; a legacy
+      (countersignature) timestamp, or anything else among the signature's unsigned attributes, is refused.
 
 .EXAMPLE
   pwsh -File tools\sign-bootstrap.ps1 -Release release.toml -Bootstrap tools\bootstrap.ps1 -Out C:\out\bootstrap.ps1 -Sign
@@ -54,6 +57,9 @@ $ReleaseKeyFingerprints = @(
 $BlockStart = "`r`n# SIG # Begin signature block`r`n"
 $BlockEnd = "# SIG # End signature block`r`n"
 $NamespaceRelease = 'strugglebus-release'
+$Rfc3161Oid = '1.3.6.1.4.1.311.3.3.1'       # Authenticode's RFC 3161 timestamp: an unsigned attribute of the signature
+$CounterSignOid = '1.2.840.113549.1.9.6'    # the legacy Authenticode timestamp: a PKCS #9 countersignature
+$Sha256Oid = '2.16.840.1.101.3.4.2.1'
 
 function Get-Sha256Hex([byte[]]$bytes) {
     return -join ([Security.Cryptography.SHA256]::Create().ComputeHash($bytes) | ForEach-Object { $_.ToString('x2') })
@@ -96,12 +102,59 @@ function Test-UnsignedBootstrap([byte[]]$bytes, $facts) {
     return , $bad.ToArray()
 }
 
+function Get-BlockTimestamp([string]$block) {
+    # Pure: the timestamp, read from the signature block's own bytes (Get-AuthenticodeSignature names a timestamp's
+    # certificate but not its kind): @{ attributes = the signature's unsigned attribute OIDs; legacy = a countersigner
+    # is present; tokens = how many RFC 3161 tokens; hash = the token's digest OID; covers = the token verifies over
+    # THIS signature; time = when, UTC }.
+    $b64 = -join (($block -split "`r`n") | Where-Object { $_ -cmatch '^# [A-Za-z0-9+/=]+$' } | ForEach-Object { $_.Substring(2) })
+    $cms = [Security.Cryptography.Pkcs.SignedCms]::new()
+    $cms.Decode([Convert]::FromBase64String($b64))
+    if ($cms.SignerInfos.Count -ne 1) { throw "$($cms.SignerInfos.Count) signers, not one" }
+    $si = $cms.SignerInfos[0]
+    $stamp = @{ attributes = @($si.UnsignedAttributes | ForEach-Object { $_.Oid.Value }); legacy = $si.CounterSignerInfos.Count -gt 0
+                tokens = 0; hash = ''; covers = $false; time = '' }
+    foreach ($a in $si.UnsignedAttributes) {
+        if ($a.Oid.Value -ne $Rfc3161Oid) { continue }
+        foreach ($v in $a.Values) {
+            $stamp.tokens++
+            $token = $null; $read = 0
+            if ([Security.Cryptography.Pkcs.Rfc3161TimestampToken]::TryDecode($v.RawData, [ref]$token, [ref]$read) -and $read -eq $v.RawData.Length) {
+                $tsa = $null
+                $stamp.hash = $token.TokenInfo.HashAlgorithmId.Value
+                $stamp.covers = $token.VerifySignatureForSignerInfo($si, [ref]$tsa)
+                $stamp.time = $token.TokenInfo.Timestamp.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", [Globalization.CultureInfo]::InvariantCulture)
+            }
+        }
+    }
+    return $stamp
+}
+
+function Get-TimestampProblem($stamp) {
+    # Pure: what's wrong with a timestamp from Get-BlockTimestamp (empty = one RFC 3161 token over SHA-256 that covers
+    # this signature, and nothing else among the unsigned attributes: no legacy countersignature, no nested signature).
+    $bad = [Collections.Generic.List[string]]::new()
+    if ($stamp.legacy -or $stamp.attributes -contains $CounterSignOid) { $bad.Add('a legacy (countersignature) timestamp: an RFC 3161 one is required (signtool /tr /td sha256)') }
+    $other = @($stamp.attributes | Where-Object { $_ -ne $Rfc3161Oid -and $_ -ne $CounterSignOid })
+    if ($other.Count) { $bad.Add("unexpected unsigned attributes: $($other -join ', ')") }
+    if ($stamp.tokens -eq 0) { $bad.Add('no RFC 3161 timestamp') }
+    elseif ($stamp.tokens -gt 1) { $bad.Add("$($stamp.tokens) RFC 3161 timestamps, not one") }
+    elseif (-not $stamp.hash) { $bad.Add('the RFC 3161 timestamp could not be read') }
+    else {
+        if ($stamp.hash -ne $Sha256Oid) { $bad.Add("the RFC 3161 timestamp's hash is $($stamp.hash), not SHA-256") }
+        if (-not $stamp.covers) { $bad.Add('the RFC 3161 timestamp is not over this signature') }
+    }
+    return , $bad.ToArray()
+}
+
 function Test-SignedBootstrap([byte[]]$bytes, $facts, $signature) {
     # Pure (the signature is Get-AuthenticodeSignature's result, passed in): every problem with this signed copy.
     $bad = [Collections.Generic.List[string]]::new()
     try {
         $parts = Split-SignedScript $bytes
         if ((Get-Sha256Hex $parts.Content) -ne $facts.bootstrap_sha256) { $bad.Add('the bytes before the signature are not the released bootstrap.ps1') }
+        try { foreach ($p in (Get-TimestampProblem (Get-BlockTimestamp $parts.Block))) { $bad.Add($p) } }
+        catch { $bad.Add("timestamp: unreadable ($($_.Exception.Message))") }
     } catch { $bad.Add("shape: $($_.Exception.Message)") }
     if ($null -eq $signature -or "$($signature.Status)" -ne 'Valid') { $bad.Add("signature status: $(if ($signature) { $signature.Status } else { 'none' })") }
     $thumb = if ($signature -and $signature.SignerCertificate) { "$($signature.SignerCertificate.Thumbprint)".ToUpperInvariant() } else { '' }
@@ -154,6 +207,28 @@ function Test-ReleaseSignature([string]$keygen, [string]$signers, [byte[]]$data,
     return ''
 }
 
+function Test-MicrosoftPublisher($signature) {
+    # Pure (Get-AuthenticodeSignature's result, passed in): Valid, and BOTH the signer's subject and its issuer are
+    # O=Microsoft Corporation, as the App's release checks Microsoft's files. Valid alone only proves some trusted CA
+    # issued the certificate; the issuer makes it Microsoft's own code-signing chain (u64-security 34392).
+    if ($null -eq $signature -or "$($signature.Status)" -ne 'Valid' -or $null -eq $signature.SignerCertificate) { return $false }
+    $o = '(^|,\s*)O=Microsoft Corporation(,|$)'
+    return ("$($signature.SignerCertificate.Subject)" -cmatch $o) -and ("$($signature.SignerCertificate.Issuer)" -cmatch $o)
+}
+
+function Find-Signtool {
+    # signtool.exe, validly signed by Microsoft: the Windows SDK's (newest first), else the copy inside the packaging
+    # tool the App's release already installs (vpk, under %LOCALAPPDATA%\StruggleBus\release-tools). It runs while the
+    # code-signing certificate's session is open, so nothing else is accepted.
+    $found = @(Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe' -ErrorAction SilentlyContinue | Sort-Object FullName -Descending)
+    $tools = Join-Path $env:LOCALAPPDATA 'StruggleBus\release-tools'
+    if (Test-Path -LiteralPath $tools) { $found += @(Get-ChildItem -LiteralPath $tools -Recurse -Filter signtool.exe -ErrorAction SilentlyContinue | Sort-Object FullName -Descending) }
+    foreach ($f in $found) {
+        if (Test-MicrosoftPublisher (Get-AuthenticodeSignature -LiteralPath $f.FullName)) { return $f.FullName }
+    }
+    throw 'no Microsoft-signed signtool.exe: install the Windows SDK signing tools, or run the App release once (it installs vpk, which carries one)'
+}
+
 function Find-SshKeygen {
     foreach ($c in @('C:\Program Files\OpenSSH\ssh-keygen.exe', (Join-Path ([Environment]::GetFolderPath('Windows')) 'System32\OpenSSH\ssh-keygen.exe'))) {
         if (Test-Path $c) { return $c }
@@ -184,12 +259,16 @@ if ($Sign) {
     if ($bad.Count) { throw "refusing to sign: $($bad -join '; ')" }
     $cert = @(Get-ChildItem Cert:\CurrentUser\My -CodeSigningCert | Where-Object { $_.Thumbprint -in $facts.thumbprints })
     if ($cert.Count -ne 1) { throw "need exactly one code-signing certificate named by the release in CurrentUser\My; found $($cert.Count)" }
+    $signtool = Find-Signtool
     [IO.File]::WriteAllBytes($Out, $plain)
-    $r = Set-AuthenticodeSignature -LiteralPath $Out -Certificate $cert[0] -HashAlgorithm SHA256 -TimestampServer $TimestampServer
-    Say "signed: $($r.Status)"
+    # The certificate by thumbprint from CurrentUser\My; SHA-256 for the file and for the RFC 3161 timestamp.
+    $r = Invoke-Native $signtool @('sign', '/fd', 'sha256', '/sha1', $cert[0].Thumbprint, '/s', 'My', '/tr', $TimestampServer, '/td', 'sha256', $Out)
+    if ($r.Code -ne 0) { throw "signtool failed (exit $($r.Code)): $($r.Err.Trim()) $($r.Out.Trim())" }
+    Say "signed with $signtool"
 }
 
 $signed = [IO.File]::ReadAllBytes((Resolve-Path -LiteralPath $Out).Path)
 $bad = Test-SignedBootstrap $signed $facts (Get-AuthenticodeSignature -LiteralPath $Out)
 if ($bad.Count) { throw "the signed bootstrap is not acceptable: $($bad -join '; ')" }
-Say "OK: $Out is bootstrap.ps1 as approved by release key $releaseKey + one timestamped signature by certificate $(((Get-AuthenticodeSignature -LiteralPath $Out).SignerCertificate).Thumbprint)"
+$stamp = Get-BlockTimestamp (Split-SignedScript $signed).Block
+Say "OK: $Out is bootstrap.ps1 as approved by release key $releaseKey + one signature by certificate $(((Get-AuthenticodeSignature -LiteralPath $Out).SignerCertificate).Thumbprint), RFC 3161 timestamp (SHA-256) at $($stamp.time)"
