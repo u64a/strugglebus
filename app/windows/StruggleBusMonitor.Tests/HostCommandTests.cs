@@ -2,6 +2,9 @@ using System.IO;
 using System.Text;
 using System.Text.Json;
 using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Automation.Peers;
+using System.Windows.Automation.Provider;
 using System.Windows.Controls;
 using InputKey = System.Windows.Input.Key;
 using System.Windows.Input;
@@ -703,6 +706,7 @@ public sealed class HostCommandWindowTests(StaWindowAdminFixture sta)
     public void ThePanelAsksWithCancelAsTheDefaultThenWaitsInTheWindowForTheKeyAndHelloThenSaysDone() => sta.Run(() =>
     {
         using var scene = Open();
+        scene.KeepEndedReviews = true;
         var panel = scene.Window.SignReviewPanel;
         var seen = new List<string>();
         scene.Platform.WhileAsking = () => seen.Add(string.Join(" | ",
@@ -727,15 +731,60 @@ public sealed class HostCommandWindowTests(StaWindowAdminFixture sta)
         Assert.StartsWith("Pause host box1 (host-box1-host)?", panel.DetailsBox.Text);
         Assert.Equal((ReviewStage.Done, SignReview.DoneText, Visibility.Visible), (scene.Window.Review.View.Stage, panel.StatusText.Text, panel.CloseButton.Visibility));
         Assert.Single(scene.Bus.RequestsTo(CommandRoute));
+        Assert.False(scene.BehindThePanelWorks);
 
         StaWindowAdminScene.Click(panel.CloseButton);
         Assert.Equal(Visibility.Collapsed, panel.Visibility);
+        Assert.True(scene.BehindThePanelWorks);
+    });
+
+    [Fact]
+    public void WhileThePanelAsksNothingBehindItTakesTheKeyboardOrActsAndAfterCancelTheWindowWorksAgain() => sta.Run(() =>
+    {
+        using var scene = Open();
+        var window = scene.Window;
+        var panel = window.SignReviewPanel;
+        // Keyboard focus needs a window on screen; the scene's own is never shown.
+        (window.WindowStartupLocation, window.Left, window.Top) = (WindowStartupLocation.Manual, -20000, -20000);
+        window.Show();
+        window.Activate();
+        window.UpdateLayout();
+        var reached = new List<IInputElement>();
+        scene.Platform.WhileAsking = () =>
+        {
+            window.UpdateLayout();
+            reached.Add(Keyboard.FocusedElement);
+            foreach (var direction in Enumerable.Repeat(FocusNavigationDirection.Next, 6).Concat(Enumerable.Repeat(FocusNavigationDirection.Previous, 6)))
+            {
+                ((UIElement)Keyboard.FocusedElement).MoveFocus(new TraversalRequest(direction));
+                reached.Add(Keyboard.FocusedElement);
+            }
+            Assert.False(window.HostsReload.IsEnabled);
+            Assert.Throws<ElementNotEnabledException>(() => ((IInvokeProvider)new ButtonAutomationPeer(window.HostsReload)).Invoke());
+            Assert.False(window.RunShortcut(ShortcutAction.OpenQuickFind));
+            StaWindowAdminScene.Click(window.QuickFindButton);
+            Assert.Equal(Visibility.Collapsed, window.QuickFindOverlay.Visibility);
+        };
+        scene.Platform.ConfirmAnswer = false;
+
+        Press(scene, "pause");
+
+        Assert.Same(panel.CancelButton, reached[0]);
+        Assert.All(reached, element => Assert.True(panel.IsAncestorOf((DependencyObject)element), $"{element} is behind the panel"));
+        Assert.Contains(panel.ContinueButton, reached);
+        Assert.Contains(panel.DetailsBox, reached);
+        Assert.Empty(scene.Platform.Signed);
+
+        Assert.True(window.HostsReload.IsEnabled);
+        Assert.True(window.RunShortcut(ShortcutAction.OpenQuickFind));
+        Assert.Equal(Visibility.Visible, window.QuickFindOverlay.Visibility);
     });
 
     [Fact]
     public void EscCancelsTheQuestionAndSignsNothingDoesNothingWhileTheKeyIsAskedAndClosesTheEnd() => sta.Run(() =>
     {
         using var scene = Open();
+        scene.KeepEndedReviews = true;
         scene.Platform.WhileAsking = () => Assert.True(PressKey(scene, InputKey.Escape));
 
         Press(scene, "pause");
@@ -758,6 +807,7 @@ public sealed class HostCommandWindowTests(StaWindowAdminFixture sta)
         Assert.Equal(ReviewStage.Done, scene.Window.Review.View.Stage);
         Assert.True(PressKey(scene, InputKey.Escape));
         Assert.Equal(Visibility.Collapsed, scene.Window.SignReviewPanel.Visibility);
+        Assert.True(scene.BehindThePanelWorks);
     });
 
     [Fact]
@@ -765,6 +815,7 @@ public sealed class HostCommandWindowTests(StaWindowAdminFixture sta)
     {
         using (var cancelled = Open())
         {
+            cancelled.KeepEndedReviews = true;
             cancelled.Platform.SigningFailure = new SshSigningException("The operation was canceled by the user.");
             Press(cancelled, "update");
             Assert.Equal(ReviewStage.Stopped, cancelled.Window.Review.View.Stage);
@@ -775,6 +826,7 @@ public sealed class HostCommandWindowTests(StaWindowAdminFixture sta)
 
         using (var hello = Open())
         {
+            hello.KeepEndedReviews = true;
             hello.Platform.HelloAnswer = false;
             Press(hello, "update");
             Assert.Equal(ReviewStage.Stopped, hello.Window.Review.View.Stage);
@@ -783,6 +835,7 @@ public sealed class HostCommandWindowTests(StaWindowAdminFixture sta)
         }
 
         using var failed = Open();
+        failed.KeepEndedReviews = true;
         failed.Platform.SigningFailure = new SshSigningException("device not found");
         Press(failed, "update");
         Assert.Equal(ReviewStage.Failed, failed.Window.Review.View.Stage);

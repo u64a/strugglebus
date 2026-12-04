@@ -1,3 +1,6 @@
+using System.Windows;
+using System.Windows.Controls;
+
 namespace StruggleBusMonitor;
 
 /// <summary>
@@ -17,6 +20,9 @@ public partial class MainWindow
     /// <summary>Raised once the panel is asking. Tests answer it here as an operator would.</summary>
     internal event EventHandler? ReviewAsked;
 
+    /// <summary>Raised once the panel shows how a change ended, before anyone has closed it.</summary>
+    internal event EventHandler? ReviewEnded;
+
     internal SignReview Review => _review;
 
     private void InitializeSignReview()
@@ -26,6 +32,18 @@ public partial class MainWindow
         SignReviewPanel.CloseButton.Click += (_, _) => CloseReview();
     }
 
+    /// <summary>
+    /// Puts one state of the review on screen. While the panel shows, everything else in the window is
+    /// disabled, as a message box would leave it: nothing behind the panel can take the keyboard or act.
+    /// </summary>
+    private void ShowReview(ReviewView view)
+    {
+        foreach (UIElement behind in ((Panel)SignReviewPanel.Parent).Children)
+            if (behind != SignReviewPanel) behind.IsEnabled = !view.IsOpen;
+        SignReviewPanel.Show(view);
+        if (view.Ended) ReviewEnded?.Invoke(this, EventArgs.Empty);
+    }
+
     /// <summary>Shows the change and waits for Continue or Cancel. True on Continue.</summary>
     private Task<bool> ReviewAsync(SignedChange change)
     {
@@ -33,7 +51,7 @@ public partial class MainWindow
         var answer = _reviewAnswer = new TaskCompletionSource<bool>();
         _reviewRun = _busyRun.Value;
         _reviewResult = null;
-        SignReviewPanel.Show(_review.Ask(change));
+        ShowReview(_review.Ask(change));
         ReviewAsked?.Invoke(this, EventArgs.Empty);
         return answer.Task;
     }
@@ -41,7 +59,7 @@ public partial class MainWindow
     internal void AnswerReview(bool go)
     {
         if (!_review.View.Asks) return;
-        SignReviewPanel.Show(_review.Answer(go));
+        ShowReview(_review.Answer(go));
         var answer = _reviewAnswer;
         _reviewAnswer = null;
         answer?.TrySetResult(go);
@@ -49,7 +67,7 @@ public partial class MainWindow
 
     internal void CloseReview()
     {
-        if (_review.View.Ended) SignReviewPanel.Show(_review.Close());
+        if (_review.View.Ended) ShowReview(_review.Close());
     }
 
     /// <summary>Esc on the panel: Cancel while it asks, Close once it has ended. False when the panel had nothing to do with it.</summary>
@@ -72,7 +90,7 @@ public partial class MainWindow
     /// <summary>Windows Hello is about to ask: the panel says so while it waits.</summary>
     private void ReviewHello()
     {
-        if (_review.IsWaiting) SignReviewPanel.Show(_review.Hello());
+        if (_review.IsWaiting) ShowReview(_review.Hello());
     }
 
     /// <summary>The run that asked has ended, well or not: the panel says how, if it was waiting for it.</summary>
@@ -87,6 +105,6 @@ public partial class MainWindow
     private void FailOrFinishReview(Exception? error)
     {
         if (!_review.IsWaiting) return;
-        SignReviewPanel.Show(error is null ? _review.Finish(_reviewResult) : _review.Fail(error));
+        ShowReview(error is null ? _review.Finish(_reviewResult) : _review.Fail(error));
     }
 }

@@ -287,6 +287,16 @@ internal sealed class StaWindowAdminScene : IDisposable
     public StaWindowAdminPlatform Platform { get; } = new();
     public MainWindow Window => _window ?? throw new InvalidOperationException("Open the window first.");
 
+    /// <summary>Leaves the review panel showing how a change ended, for a test that looks at it, instead of closing it.</summary>
+    public bool KeepEndedReviews { get; set; }
+
+    /// <summary>
+    /// True when everything beside the review panel is enabled. A window never shown has not built every
+    /// part yet, so the test reads the panel's neighbours, the ones the window itself turns off and on.
+    /// </summary>
+    public bool BehindThePanelWorks =>
+        ((Panel)Window.SignReviewPanel.Parent).Children.Cast<UIElement>().Where(child => child != Window.SignReviewPanel).All(child => child.IsEnabled);
+
     /// <summary>Saves this bus as the PC's enrollment, as a previous run of the app would have.</summary>
     public StaWindowAdminScene Enroll(bool withGrant = true)
     {
@@ -313,6 +323,11 @@ internal sealed class StaWindowAdminScene : IDisposable
         {
             var panel = Window.SignReviewPanel;
             Click(Platform.Review(Window.Review.View.Change!) ? panel.ContinueButton : panel.CancelButton);
+        };
+        // ... and closes it once it says how the change ended, unless the test looks at that ending.
+        _window.ReviewEnded += (_, _) =>
+        {
+            if (!KeepEndedReviews) Click(Window.SignReviewPanel.CloseButton);
         };
         // Windows only gives a window its position when it is shown, and this one never is.
         if (double.IsNaN(_window.Left)) (_window.Left, _window.Top) = (40, 40);

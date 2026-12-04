@@ -14,6 +14,7 @@ public partial class MainWindow
 
     private void OpenQuickFind()
     {
+        if (_review.View.IsOpen) return;
         QuickFindList.ItemsSource ??= _findResults;
         CloseMentionPopup();
         QuickFindOverlay.Visibility = Visibility.Visible;

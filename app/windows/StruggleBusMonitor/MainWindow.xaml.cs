@@ -268,10 +268,13 @@ public partial class MainWindow : Window
         if (RunShortcut(NavigationLogic.Shortcut(e.Key, Keyboard.Modifiers, IsEnrolled, quickFindOpen))) e.Handled = true;
     }
 
-    /// <summary>Carries out a keyboard shortcut. False when there was nothing to do, so the key is left alone.</summary>
+    /// <summary>
+    /// Carries out a keyboard shortcut. False when there was nothing to do, so the key is left alone.
+    /// While a signed change is reviewed none acts: only the panel's own keys do.
+    /// </summary>
     internal bool RunShortcut(ShortcutAction action)
     {
-        if (action == ShortcutAction.None) return false;
+        if (action == ShortcutAction.None || _review.View.IsOpen) return false;
         if (action == ShortcutAction.OpenQuickFind) OpenQuickFind();
         else CloseQuickFind();
         return true;

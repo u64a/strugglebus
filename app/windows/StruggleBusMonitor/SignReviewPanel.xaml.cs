@@ -29,6 +29,8 @@ public partial class SignReviewPanel
         StatusBox.Visibility = Shown(view.Status.Length > 0);
         ContinueButton.Visibility = CancelButton.Visibility = Shown(view.Asks);
         CloseButton.Visibility = Shown(view.Ended);
+        // A panel that has just appeared is not laid out yet, and a control not laid out cannot take the keyboard.
+        if (view.IsOpen) UpdateLayout();
         if (view.Asks) CancelButton.Focus();
         else if (view.Ended) CloseButton.Focus();
     }
