@@ -45,12 +45,28 @@ No credentials, ever. Every later step is a bus event under the same record, so 
 - **The bus:** any agent the host didn't retire itself is retired, then **the SPN is revoked by the App's Remove
   screen** (operator-only, a human's approved act; there is no route for a host to revoke its own SPN, so a
   compromised host has one route fewer). **Read the SPN's state back** before step 6 depends on it (the 30 Nov rule).
-- **OpenBao** (prox-manager): disable the host's cert-login role; revoke its tokens and AppRole secret-ids; remove
-  its KV paths and policies (a soft delete is not revocation). **Verify** a fresh login and an old token are both
-  refused. **Read the policy back too:** the host's own KV delete in step 4 is advisory (its account may be the
-  compromised party), so the policy, not the host, must confine it to its own path.
-- **The CA:** block enrolment and renewal for the host's SAN; revoke its serials. OpenBao doesn't check CA
-  revocation, so the deny at OpenBao and the bus (above) is what actually closes the door.
+- **OpenBao: one script, u64-security's** (it owns the cert roles and the `agent-<host>` policies; prox-manager has
+  no OpenBao admin rights, and shouldn't). Keyed by the host name, each step read back, one tick on the Remove screen
+  (prox-manager 35428):
+  1. **The policy first:** `agent-<host>` must grant only `agents/{data,metadata}/<host>/*`, or the script stops.
+     This is what confines step 4's advisory KV delete (its account may be the compromised party).
+  2. **Disable the login** by deleting `auth/cert/certs/<host>` (cert auth has no disabled flag). Read back: 404.
+  3. **Tokens:** list the token accessors and revoke those whose `meta.cert_name` is `<host>`
+     (`revoke-prefix` on the cert login would revoke every host). Read back: none left. Normally empty, since hosts
+     revoke their own token after each use.
+  4. **KV:** recursive delete of `agents/metadata/<host>/...` (destroys every version; a soft delete is not
+     revocation). Read back: `LIST` gives 404.
+  5. **The policy itself** is deleted. Read back: 404.
+  - There's no AppRole: hosts use cert auth only.
+  - **"A fresh login is refused"** needs the host's leaf, so it's checked in way A only, before step 6 deletes it.
+    In way B, the role's 404 is the evidence, and u64-security's audit alert covers any later attempt.
+- **The CA: one script, prox-manager's** (`scripts/lan-ca/offboard-host.py`, a dry run by default), the second tick:
+  remove the host's `jwk-host-<x>` provisioner and its x509-policy name from `ca.json` (keeping a backup), restart
+  step-ca, revoke its current serials. Read back: the provisioner is gone from `/provisioners`, a token mint for
+  `<host>.u64.lan` is refused, `/health` is OK.
+  - **OpenBao doesn't check CA revocation today,** so the deny at OpenBao (the role's deletion) and the bus is what
+    closes the door. **An option for later** (not needed for B-30, u64-security's call): OpenBao's cert auth can
+    check a CRL or OCSP published by step-ca, so a revoked serial would itself be refused at the vault.
 - **The App:** revoke the host's device enrolment.
 - **The SIEM** (u64-security): for a PC that runs a Wazuh agent, remove the agent from the manager and its key from
   `client.keys`, and confirm it shows as removed. Way A does it after local removal; way B at once. On the Remove
@@ -127,6 +143,6 @@ emits its usual events (`identity-retired` and so on).
 
 1. ~~**bus-dev:** the SPN's self-retire call~~ **Answered (35397):** none, by design. The host retires its agents;
    the App revokes the SPN in step 5, both ways.
-2. **prox-manager:** can the OpenBao role disable, token revoke and KV removal be one scripted step with a read-back,
-   so the App can show it as a single tick?
+2. ~~**prox-manager:** OpenBao in one scripted step~~ **Answered (35428):** two scripts, two ticks: OpenBao
+   (u64-security) and the CA (prox-manager), each step read back (§3, step 5).
 3. ~~**u64-security:** `-DiscardUnsaved`'s list~~ **Answered (35408):** more than folder names, never content (step 3).
