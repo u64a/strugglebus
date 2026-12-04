@@ -653,6 +653,56 @@ function Test-SameBytes([string]$file, [byte[]]$want) {
 # first, because it can't create them afterwards. Only after the host runs a release that ASKS the machine's SYSTEM
 # task to apply (P3b), with that task installed (P3a): from then on SYSTEM applies its releases.
 $AccountFolders = @('state', 'logs', 'creds', 'ghcp-backup', 'release-mirrors', 'vaults', 'vault.git', 'fleet.git', 'salvage', 'leaf')
+# Removed by the flip, not kept or reset: B-110's old shared vault exports (u64-security 34275.2).
+$RemovedFolders = @('vault-export')
+$AccountStopSeconds = 120
+
+function Remove-TreeNoFollow([string]$path) {
+    # Delete a folder tree without ever entering a junction or symbolic link (u64-security 34256.1): Windows
+    # PowerShell 5.1's Remove-Item -Recurse can descend into a junction's target. A reparse point is removed AS a link,
+    # its target untouched; anything else depth-first, read-only attributes cleared.
+    $item = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+    if (-not $item) { return }
+    if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+        if ($item.PSIsContainer) { [IO.Directory]::Delete($item.FullName, $false) } else { [IO.File]::Delete($item.FullName) }
+        return
+    }
+    if ($item.PSIsContainer) {
+        foreach ($child in @(Get-ChildItem -LiteralPath $item.FullName -Force)) { Remove-TreeNoFollow $child.FullName }
+        $item.Attributes = [IO.FileAttributes]::Directory
+        [IO.Directory]::Delete($item.FullName, $false)
+    } else {
+        $item.Attributes = [IO.FileAttributes]::Normal
+        [IO.File]::Delete($item.FullName)
+    }
+}
+
+function Get-HostTask([string]$homeDir) {
+    # The host's scheduled task, exactly (u64-security 34256.2), or $null: in the root folder, named as the bootstrap
+    # names it (StrugglebusWorkerHost, or StrugglebusWorkerHost-<account>), run as that home's account, with ONE action
+    # starting the admin-only Program Files python.exe with --home "<this home>". Anything else, or two that fit, is
+    # refused: the account could register a task of its own that merely mentions the home.
+    $account = Split-Path $homeDir -Leaf
+    $pythons = @('Python313', 'Python312') | ForEach-Object { Join-Path ([Environment]::GetFolderPath('ProgramFiles')) "$_\python.exe" }
+    $quoted = '--home "' + $homeDir + '"'
+    $found = @(Get-ScheduledTask -TaskPath '\' -ErrorAction SilentlyContinue | Where-Object {
+        ($_.TaskName -ceq 'StrugglebusWorkerHost' -or $_.TaskName -ceq "StrugglebusWorkerHost-$account") -and
+        ((("$($_.Principal.UserId)") -split '\\')[-1] -ieq $account) -and
+        @($_.Actions).Count -eq 1 -and ($pythons -contains "$(@($_.Actions)[0].Execute)".Trim('"')) -and
+        "$(@($_.Actions)[0].Arguments)".IndexOf($quoted, [StringComparison]::OrdinalIgnoreCase) -ge 0 })
+    if ($found.Count -ne 1) { return $null }
+    return $found[0]
+}
+
+function Test-AccountRunning([string]$sid) {
+    # Is any process, of any image, running as this account?
+    foreach ($p in @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue)) {
+        $o = Invoke-CimMethod -InputObject $p -MethodName GetOwnerSid -ErrorAction SilentlyContinue
+        if ($o -and $o.Sid -eq $sid) { return $true }
+    }
+    return $false
+}
+
 
 function Test-NoReparseUnder([string]$dir) {
     # Is there no reparse point anywhere under $dir? It walks the tree itself and never enters one (the same function
@@ -673,7 +723,9 @@ function Get-HomeFlipPlan([string]$hostHome) {
     if (-not $item -or -not $item.PSIsContainer) { return @{ problem = 'no-home' } }
     if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { return @{ problem = 'reparse-point' } }
     $reset = New-Object System.Collections.Generic.List[string]
+    $remove = New-Object System.Collections.Generic.List[string]
     foreach ($e in @(Get-ChildItem -LiteralPath $hostHome -Force)) {
+        if ($RemovedFolders -contains $e.Name) { $remove.Add($e.Name); continue }   # deleted without following links
         if ($AccountFolders -contains $e.Name) {
             if (($e.Attributes -band [IO.FileAttributes]::ReparsePoint) -or -not $e.PSIsContainer) { return @{ problem = "not-a-folder: $($e.Name)" } }
             continue
@@ -682,7 +734,7 @@ function Get-HomeFlipPlan([string]$hostHome) {
         if ($e.PSIsContainer -and -not (Test-NoReparseUnder $e.FullName)) { return @{ problem = "reparse-point under $($e.Name)" } }
         $reset.Add($e.Name)
     }
-    return @{ make = @($AccountFolders); reset = @($reset); problem = $null }
+    return @{ make = @($AccountFolders); reset = @($reset); remove = @($remove); problem = $null }
 }
 
 function Get-HomeAclProblem([string]$path) {
@@ -697,10 +749,23 @@ function Get-HomeAclProblem([string]$path) {
 }
 
 function Set-HomeAdminOwned([string]$hostHome, [string]$sid) {
-    # The flip, from a plan with no problem. Each icacls result is checked; the ACLs are read back at the end.
-    $plan = Get-HomeFlipPlan $hostHome
-    if ($plan.problem) { throw "$hostHome can't be made admin-owned ($($plan.problem)): nothing changed" }
+    # The flip, with the account's code stopped (Invoke-HomeFlip). First every top-level entry to be reset is taken out
+    # of the account's hands WITHOUT recursing, so nothing new can appear under it; only then is the plan made again,
+    # walking every tree for reparse points, and only then does icacls recurse (u64-security 34275.1). Each icacls
+    # result is checked; the ACLs are read back at the end.
     $icacls = Join-Path ([Environment]::GetFolderPath('Windows')) 'System32\icacls.exe'
+    $first = Get-HomeFlipPlan $hostHome
+    if ($first.problem) { throw "$hostHome can't be made admin-owned ($($first.problem)): nothing changed" }
+    foreach ($name in $first.reset) {
+        $p = Join-Path $hostHome $name
+        if ((Get-Item -LiteralPath $p -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "$p became a reparse point: stopped" }
+        & $icacls $p /setowner '*S-1-5-32-544' /Q | Out-Null
+        & $icacls $p /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' "*${sid}:(OI)(CI)RX" /Q | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "could not take $p out of the account's hands" }
+    }
+    $plan = Get-HomeFlipPlan $hostHome
+    if ($plan.problem) { throw "$hostHome can't be made admin-owned ($($plan.problem)): stopped after locking its top folders" }
+    foreach ($name in $plan.remove) { Remove-TreeNoFollow (Join-Path $hostHome $name) }
     foreach ($d in $plan.make) {
         $p = Join-Path $hostHome $d
         New-Item -ItemType Directory -Force -Path $p | Out-Null
@@ -725,6 +790,24 @@ function Set-HomeAdminOwned([string]$hostHome, [string]$sid) {
     foreach ($up in @((Split-Path -Parent $hostHome), $SbRoot)) {
         $why = Get-HomeAclProblem $up
         if ($why) { throw "$up is not admin-only ($why): the account could rename the home" }
+    }
+}
+
+function Invoke-HomeFlip([string]$hostHome, [string]$sid) {
+    # One home's flip with the account's code stopped (u64-security 34275.1): its task stopped, then a bounded wait until
+    # no process at all runs as the account (else refused), the flip, and the task started again whatever happens.
+    $task = Get-HostTask $hostHome
+    if (-not $task) { throw "${hostHome}: its scheduled task isn't the bootstrap's (name, account, Program Files python, --home): nothing changed" }
+    Stop-ScheduledTask -InputObject $task
+    try {
+        $end = (Get-Date).AddSeconds($AccountStopSeconds)
+        while (Test-AccountRunning $sid) {
+            if ((Get-Date) -gt $end) { throw "${hostHome}: something still runs as its account: nothing changed" }
+            Start-Sleep -Seconds 3
+        }
+        Set-HomeAdminOwned $hostHome $sid
+    } finally {
+        Start-ScheduledTask -InputObject $task
     }
 }
 
@@ -772,7 +855,7 @@ function Invoke-EngineUpdaterMode([string]$hostHome, [bool]$yes, [bool]$adminOwn
         if (-not $pin.added.Count) { Say 'the pinned keys stay as they are (each key that signs the fleet signs tools already)' }
         if ($hostHome) { Say "will serve the owner-account host at $hostHome (its tool list and busy state are read; nothing there runs)" }
         foreach ($f in $flips) {
-            Say "will make $($f.home) admin-owned: its account ($($f.sid)) reads it, with full control of $($f.plan.make -join ', ') only; reset to the home's ACL and owned by Administrators: $($f.plan.reset -join ', ')"
+            Say "will make $($f.home) admin-owned, with its host stopped meanwhile: its account ($($f.sid)) reads it, with full control of $($f.plan.make -join ', ') only; reset to the home's ACL and owned by Administrators: $($f.plan.reset -join ', '); removed: $(@($f.plan.remove) -join ', ')"
         }
         Say 'compare the fingerprints with the site keys the App shows.'
         if (-not $yes) { Read-Host '[bootstrap] press Enter to continue, or close this window to stop' | Out-Null }
@@ -789,7 +872,7 @@ function Invoke-EngineUpdaterMode([string]$hostHome, [bool]$yes, [bool]$adminOwn
             Say "the updater serves $hostHome ($file)"
         }
         foreach ($f in $flips) {
-            Set-HomeAdminOwned $f.home $f.sid
+            Invoke-HomeFlip $f.home $f.sid
             Say "$($f.home) is admin-owned (read back: the home, $($f.plan.reset -join ', '), and the two folders above it)"
         }
         Say 'The tools stay on DRY RUNS until an administrator has read result.json and set "tools_dry_run": false.'

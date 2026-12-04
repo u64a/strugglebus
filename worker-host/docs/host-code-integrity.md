@@ -82,6 +82,9 @@ phase 1 with the stopgap, and when rebuilt it leaves the fleet through B-114.
 - **`<home>\app`, `<home>\config.toml` (and the folder that holds the signed limits, 4.5):** the account reads only.
 - **`<home>\state`, `<home>\logs`, `<home>\briefs` and the account's other working folders:** the account has full
   control **of each of these only**. They're made by the bootstrap and the SYSTEM task, never by the account.
+- **A residual risk, accepted (u64-security 34275.3):** the account keeps full control of its own working folders,
+  which includes deleting them or changing their ACL. It can't replace them (it can't write at the home's root), so
+  the worst it can do there is delete its own state: denial of service to itself.
 - **A test reads the ACLs back** (as `Get-AclProblem` does for the winget root): no ACE for the account on `<home>`
   grants delete, delete-child, write-data, append, write-attributes, change-permissions or take-ownership.
 - **One level up too** (33642.1): the same test reads `C:\ProgramData\strugglebus\host` and

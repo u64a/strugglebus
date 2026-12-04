@@ -777,9 +777,11 @@ def test_every_folder_the_host_makes_at_its_homes_root_is_one_the_account_keeps(
     flip with the account's full control (vault-export is the legacy one cleanup removes)."""
     config = (ROOT / "workerhost" / "config.py").read_text(encoding="utf-8")
     named = set(re.findall(r'self\.home / "([^"]+)"', config))
-    folders = re.search(r"\$AccountFolders = @\(([^)]*)\)", SCRIPT.read_text(encoding="ascii")).group(1)
-    kept = {x.strip().strip("'") for x in folders.split(",")}
-    assert named - {"vault-export"} <= kept, named - kept
+    text = SCRIPT.read_text(encoding="ascii")
+    listed = lambda var: {x.strip().strip("'") for x in re.search(rf"\${var} = @\(([^)]*)\)", text).group(1).split(",")}  # noqa: E731
+    kept, removed = listed("AccountFolders"), listed("RemovedFolders")
+    assert removed == {"vault-export"} and not kept & removed
+    assert named == (named & kept) | removed, named - kept - removed   # each one kept or removed, none left to a reset
 
 
 @pytest.mark.parametrize("shell", SHELLS)
@@ -790,6 +792,9 @@ def test_the_flip_plan_keeps_the_accounts_folders_and_resets_the_rest(shell, tmp
     (home / "config.toml").write_text("x = 1\n", encoding="ascii")
     body = f"$p = Get-HomeFlipPlan '{home}'; ConvertTo-Json -Compress @(\"$($p.problem)\", @($p.reset | Sort-Object), @($p.make).Count)"
     assert run(body, shell) == ["", ["app", "config.toml"], 10]
+    (home / "vault-export" / "abc").mkdir(parents=True)
+    body = f"$p = Get-HomeFlipPlan '{home}'; ConvertTo-Json -Compress @(@($p.remove), @($p.reset | Sort-Object))"
+    assert run(body, shell) == [["vault-export"], ["app", "config.toml"]]
 
 
 @pytest.mark.parametrize("shell", SHELLS)
@@ -815,10 +820,18 @@ def test_the_flip_is_refused_where_icacls_would_follow_a_link(shell, tmp_path):
 def test_the_flip_checks_everything_first_then_owns_resets_and_reads_back():
     text = SCRIPT.read_text(encoding="ascii")
     mode = _fn(text, "Invoke-EngineUpdaterMode")
-    assert mode.index("Get-HomeFlipPlan") < mode.index("Read-Host") < mode.index("Set-HomeAdminOwned")
-    assert mode.index("Install-EngineUpdateTask") < mode.index("Set-HomeAdminOwned")
+    assert mode.index("Get-HomeFlipPlan") < mode.index("Read-Host") < mode.index("Invoke-HomeFlip")
+    assert mode.index("Install-EngineUpdateTask") < mode.index("Invoke-HomeFlip")
     flip = _fn(text, "Set-HomeAdminOwned")
-    assert flip.index("Get-HomeFlipPlan") < flip.index("$icacls =")
+    assert flip.index("$icacls =") < flip.index("Get-HomeFlipPlan")
+    # every reset folder locked WITHOUT /T, then planned again, and only then the recursive icacls (34275.1)
+    lock = flip[flip.index("foreach ($name in $first.reset)"):flip.index("$plan = Get-HomeFlipPlan")]
+    assert "/T" not in lock and "/inheritance:r" in lock and "/setowner" in lock
+    assert flip.index("$plan = Get-HomeFlipPlan") < flip.index("Remove-TreeNoFollow") < flip.index("/reset /T")
+    outer = _fn(text, "Invoke-HomeFlip")
+    assert outer.index("Get-HostTask") < outer.index("Stop-ScheduledTask") < outer.index("Test-AccountRunning") < outer.index("Set-HomeAdminOwned")
+    assert outer.split("} finally {")[1].split("\n", 2)[1].strip() == "Start-ScheduledTask -InputObject $task"
+    assert "Invoke-HomeFlip $f.home $f.sid" in mode
     assert "/T" not in flip[flip.index("foreach ($d in $plan.make)"):flip.index("& $icacls $hostHome /setowner")]
     reset = flip[flip.index("foreach ($name in $plan.reset)"):]
     assert reset.index("/setowner '*S-1-5-32-544' /T") < reset.index("/reset /T")
@@ -827,3 +840,11 @@ def test_the_flip_checks_everything_first_then_owns_resets_and_reads_back():
     install = _fn(text, "Install-EngineUpdateTask")
     assert "-RepetitionInterval (New-TimeSpan -Minutes 5)" in install and "-RepetitionInterval (New-TimeSpan -Hours 1)" not in install
     assert "if ($AdminOwnedHome -and -not $EngineUpdater) { throw" in text
+
+
+
+def test_the_flip_uses_the_system_tasks_own_link_safe_delete_and_task_lookup():
+    text = SCRIPT.read_text(encoding="ascii")
+    engine = (ROOT / "setup" / "Update-Engines.ps1").read_text(encoding="ascii").replace("\r\n", "\n")
+    for name in ("Remove-TreeNoFollow", "Get-HostTask"):
+        assert _fn(text, name) == _fn(engine, name), name
