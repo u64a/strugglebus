@@ -26,17 +26,17 @@ dependencies = [
 dev = [
     "pytest>=8.0",
     "pytest-asyncio>=0.23",
-    "coverage==7.17.0",
+    "coverage==7.18.0",
     "radon==6.0.1",
     "pytest-xdist>=3.8.0",
-    "pytest-cov==7.0.0",
+    "pytest-cov==7.1.0",
 ]
 
 [dependency-groups]
 security = [
     "bandit==1.9.4",
     "pip-audit==2.10.1",
-    "zizmor==1.31.1",
+    "zizmor==1.33.1",
 ]
 
 [project.scripts]
