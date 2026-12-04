@@ -331,10 +331,14 @@ neither one's logic:
     - `-Sign` verifies the release's signature first, and it must be by one of the project release keys **pinned
       in the script itself** (the owner's YubiKeys, by fingerprint). An `allowed_signers` file an agent could edit
       is never enough. It also **refuses** unless the file is exactly the one that release approved. Then it signs
-      a copy, with an RFC 3161 timestamp.
+      a copy with **signtool** (`/fd sha256 /tr <Certum TSA> /td sha256`, the certificate by thumbprint; a
+      signtool that isn't validly Microsoft-signed is refused), never `Set-AuthenticodeSignature`, which makes the
+      legacy timestamp.
     - The check (with or without `-Sign`) passes a signed copy only as: the released bytes, then exactly one
-      signature block, `Valid`, a thumbprint the release names, and timestamped. Signing only appends, so nothing
-      before the block can change.
+      signature block, `Valid`, a thumbprint the release names, and **exactly one RFC 3161 timestamp over SHA-256
+      that verifies against this signature**, read from the signature block itself. A legacy countersignature
+      timestamp, or anything else among the signature's unsigned attributes, is refused. Signing only appends, so
+      nothing before the block can change.
   - **Until then,** the App shows the file's full SHA-256 and the exact command
     `Get-FileHash -Algorithm SHA256 .\bootstrap.ps1`, to run **on the target PC, before running the script**.
     `Get-FileHash` is built into Windows, so it can be trusted there.

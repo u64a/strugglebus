@@ -22,6 +22,7 @@ SHA = hashlib.sha256(PLAIN).hexdigest()
 THUMB = "3FF059FA28ED74ACB229CBA2E670CEA565015238"
 BLOCK = ("\r\n# SIG # Begin signature block\r\n# MIIFpAYJKoZIhvcNAQcCoIIFlTCCBZECAQExDzANBglghkgBZQMEAgEFADB5Bgor\r\n"
          "# BgEEAYI3AgEEoGswaTA0BgorBgEEAYI3AgEeMCYCAwEAAAQQH8w7YFlLCE63JNLG\r\n# SIG # End signature block\r\n")
+AUTH = ROOT / "tests" / "data" / "authenticode"   # PLAIN, signed by signtool with a throwaway certificate (README.md there)
 RELEASE = (f'serial = 7\nversion = "2026.11.27"\nbootstrap_sha256 = "{SHA}"\n'
            f'authenticode_thumbprints = ["{THUMB}", "{"A" * 40}"]\n')
 
@@ -77,8 +78,9 @@ def problems(data: bytes, signature: str, tmp_path, release: str = RELEASE) -> l
 
 
 def test_a_good_signed_copy_passes(tmp_path):
-    assert problems(PLAIN + BLOCK.encode(), sig(), tmp_path) == []
-    assert problems(PLAIN + BLOCK.encode(), sig(thumb="A" * 40), tmp_path) == []  # the next certificate, pinned
+    good = (AUTH / "rfc3161-sha256.ps1").read_bytes()
+    assert problems(good, sig(), tmp_path) == []
+    assert problems(good, sig(thumb="A" * 40), tmp_path) == []  # the next certificate, pinned
 
 
 @pytest.mark.parametrize("data, signature, why", [
@@ -91,6 +93,9 @@ def test_a_good_signed_copy_passes(tmp_path):
     (PLAIN + BLOCK.encode(), sig(status="NotSigned", thumb=""), "thumbprint"),
     (PLAIN + BLOCK.encode(), sig(thumb="B" * 40), "is not one the release names"),  # same name, other certificate
     (PLAIN + BLOCK.encode(), sig(timestamp=False), "no timestamp"),
+    (PLAIN + BLOCK.encode(), sig(), "timestamp: unreadable"),
+    ((AUTH / "legacy.ps1").read_bytes(), sig(), "a legacy (countersignature) timestamp"),
+    ((AUTH / "none.ps1").read_bytes(), sig(), "no RFC 3161 timestamp"),
 ])
 def test_anything_else_is_refused(data, signature, why, tmp_path):
     got = problems(data, signature, tmp_path)
@@ -140,18 +145,58 @@ def test_the_pinned_release_keys_are_the_owners_three_yubikeys(tmp_path):
 
 
 def test_signing_appends_and_changes_nothing_before_the_block(tmp_path):
-    """What the design rests on: a real Set-AuthenticodeSignature keeps the original bytes as an exact prefix (a
-    throwaway self-signed certificate, deleted afterwards; its status is untrusted, which is expected)."""
-    target = tmp_path / "b.ps1"
-    target.write_bytes(PLAIN)
-    body = (f"$c = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=throwaway test' "
-            f"-CertStoreLocation Cert:\\CurrentUser\\My -NotAfter (Get-Date).AddDays(1)\n"
-            f"try {{ $null = Set-AuthenticodeSignature -LiteralPath '{target}' -Certificate $c -HashAlgorithm SHA256\n"
-            f"  $b = [IO.File]::ReadAllBytes('{target}'); $p = Split-SignedScript $b\n"
-            f"  ConvertTo-Json -Compress @{{ sha = (Get-Sha256Hex $p.Content) }} }}\n"
-            f"finally {{ Remove-Item \"Cert:\\CurrentUser\\My\\$($c.Thumbprint)\" -Force }}")
-    try:
-        got = run(body, tmp_path)
-    except AssertionError as e:
-        pytest.skip(f"no certificate store here: {e}")
-    assert got["sha"] == SHA
+    """What the design rests on: signtool keeps the original bytes as an exact prefix, whatever the timestamp (the
+    fixtures are PLAIN signed by a real signtool)."""
+    for name in ("rfc3161-sha256.ps1", "legacy.ps1", "none.ps1"):
+        got = run(f"$p = Split-SignedScript ([IO.File]::ReadAllBytes('{AUTH / name}')); ConvertTo-Json -Compress (Get-Sha256Hex $p.Content)",
+                  tmp_path)
+        assert got == SHA, name
+
+
+def stamp_of(name, tmp_path):
+    return run(f"$s = Get-BlockTimestamp (Split-SignedScript ([IO.File]::ReadAllBytes('{AUTH / name}'))).Block; "
+               "ConvertTo-Json -Compress $s", tmp_path)
+
+
+def test_the_timestamp_is_read_from_the_signature_itself(tmp_path):
+    good = stamp_of("rfc3161-sha256.ps1", tmp_path)
+    assert good["attributes"] == ["1.3.6.1.4.1.311.3.3.1"] and good["tokens"] == 1 and not good["legacy"]
+    assert good["hash"] == "2.16.840.1.101.3.4.2.1" and good["covers"] is True and good["time"].endswith("Z")
+    legacy = stamp_of("legacy.ps1", tmp_path)
+    assert legacy["legacy"] is True and legacy["attributes"] == ["1.2.840.113549.1.9.6"] and legacy["tokens"] == 0
+    assert stamp_of("none.ps1", tmp_path)["attributes"] == []
+
+
+@pytest.mark.parametrize("change, why", [
+    ({}, None),
+    ({"hash": "1.3.14.3.2.26"}, "hash is 1.3.14.3.2.26, not SHA-256"),   # SHA-1: no TSA here will issue one, so built
+    ({"covers": False}, "not over this signature"),                       # a token lifted from another signature
+    ({"tokens": 2}, "2 RFC 3161 timestamps"),
+    ({"hash": ""}, "could not be read"),
+    ({"legacy": True}, "legacy"),
+    ({"attributes": ["1.3.6.1.4.1.311.3.3.1", "1.3.6.1.4.1.311.2.4.1"]}, "unexpected unsigned attributes"),  # nested
+])
+def test_only_one_rfc3161_sha256_token_over_this_signature_passes(change, why, tmp_path):
+    stamp = {"attributes": ["1.3.6.1.4.1.311.3.3.1"], "legacy": False, "tokens": 1, "hash": "2.16.840.1.101.3.4.2.1",
+             "covers": True, "time": "2026-12-04T00:00:00Z"} | change
+    lit = "@{" + "; ".join(f"{k} = {_ps(v)}" for k, v in stamp.items()) + "}"
+    got = run(f"ConvertTo-Json -Compress -InputObject (Get-TimestampProblem {lit})", tmp_path)
+    assert (got == []) if why is None else any(why in p for p in got), got
+
+
+def _ps(v):
+    if isinstance(v, bool):
+        return "$true" if v else "$false"
+    if isinstance(v, int):
+        return str(v)
+    if isinstance(v, list):
+        return "@(" + ", ".join(f"'{x}'" for x in v) + ")"
+    return f"'{v}'"
+
+
+def test_signing_uses_signtool_with_an_rfc3161_sha256_timestamp_and_a_microsoft_signed_signtool():
+    text = SCRIPT.read_text(encoding="ascii")
+    assert "Set-AuthenticodeSignature" not in text.split("if ($Sign) {")[1]
+    assert "'/tr', $TimestampServer, '/td', 'sha256'" in text and "'/fd', 'sha256'" in text and "'/sha1', $cert[0].Thumbprint" in text
+    find = text[text.index("function Find-Signtool"):text.index("function Find-SshKeygen")]
+    assert "'Valid'" in find and "'CN=Microsoft Corporation,*'" in find

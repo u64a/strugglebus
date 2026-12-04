@@ -10,3 +10,4 @@ release.toml -text
 keys/allowed_signers -text
 tests/data/vectors/** -text
 tools/bootstrap.ps1 -text
+tests/data/authenticode/*.ps1 -text
