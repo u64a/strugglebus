@@ -13,7 +13,9 @@ from uuid import UUID, uuid4
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
-from strugglebus.dashboard import dashboard_headers, render_humans, render_operator
+from strugglebus.dashboard import (
+    dashboard_headers, id_value, render_humans, render_operator, short_time,
+)
 from strugglebus.integration import build_server_info
 from strugglebus.ca import load_trust_anchor
 from strugglebus.errors import (
@@ -427,11 +429,12 @@ def add_operator_routes(router: APIRouter) -> None:
             return _failure(error)
         rows = "".join(
             "<tr>"
-            f'<td><a href="/agents/{html.escape(item.agent.id, quote=True)}">'
+            f'<td class="row-title"><a class="cell-title" '
+            f'href="/agents/{html.escape(item.agent.id, quote=True)}">'
             f"{html.escape(item.agent.name)}</a></td>"
-            f"<td>{html.escape(item.agent.state)}</td>"
-            f"<td><code>{html.escape(item.originating_request_id)}</code></td>"
-            f"<td>{html.escape(item.created_at.isoformat())}</td>"
+            f'<td class="fit">{html.escape(item.agent.state)}</td>'
+            f'<td data-label="Creation request">{id_value(item.originating_request_id)}</td>'
+            f'<td class="fit" data-label="Created">{short_time(item.created_at)}</td>'
             "</tr>"
             for item in page.items
         )
@@ -456,8 +459,10 @@ def add_operator_routes(router: APIRouter) -> None:
             f"{html.escape(principal.name)} attributed agents</p>"
             f"<p>Showing {len(page.items)} of {page.total_count} attributed "
             f"agents. More remain: {'yes' if page.has_more else 'no'}.</p>"
-            "<table><thead><tr><th>Agent</th><th>State</th>"
-            "<th>Creation request</th><th>Created</th></tr></thead>"
+            '<table class="card-table"><thead><tr><th scope="col">Agent</th>'
+            '<th class="fit" scope="col">State</th>'
+            '<th scope="col">Creation request</th><th class="fit" scope="col">Created</th>'
+            "</tr></thead>"
             f"<tbody>{rows}</tbody></table>{next_link}"
         )
         return operator_page(
