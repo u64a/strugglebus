@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 
 from conftest import COORD, HOST_A, FakeVault
+from sksigner import SkKey
 from workerhost import resources, signing, supervisor as supervisor_mod, update
 from workerhost.config import Config
 from workerhost.host import Host
@@ -152,19 +153,13 @@ def keygen():
 def mirror(tmp_path, keygen):
     keys = tmp_path / "keys"
     keys.mkdir()
-    for name in ("alice", "stranger"):
-        subprocess.run([keygen, "-q", "-t", "ed25519", "-N", "", "-C", name, "-f", str(keys / name)], check=True,
-                       capture_output=True)
-    pub = (keys / "alice.pub").read_text().split()
+    # Hardware-key-shaped, as the release keys are: a plain key is refused (contracts/README.md).
+    sk = {name: SkKey(name.encode()) for name in ("alice", "stranger")}
     signers = keys / "allowed_signers"
-    signers.write_text(f'alice namespaces="strugglebus-fleet,strugglebus-release" {pub[0]} {pub[1]}\n')
+    signers.write_text(sk["alice"].signer_line("alice", "strugglebus-fleet,strugglebus-release") + "\n")
 
     def sign(data: bytes, key="alice", ns="strugglebus-release") -> bytes:
-        f = tmp_path / "msg"
-        f.write_bytes(data)
-        Path(str(f) + ".sig").unlink(missing_ok=True)
-        subprocess.run([keygen, "-Y", "sign", "-f", str(keys / key), "-n", ns, str(f)], check=True, capture_output=True)
-        return Path(str(f) + ".sig").read_bytes()
+        return sk[key].sign(data, ns)
 
     work = tmp_path / "work"
     subprocess.run(["git", "init", "-q", "-b", "main", str(work)], check=True)

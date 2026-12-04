@@ -169,7 +169,8 @@ internal static partial class FleetPublishLogic
     private static string? KeyProblem(SshSignature signature, SignaturePurpose purpose)
     {
         if (signature.KeyType != HardwareKeyType) return purpose.NotAHardwareKey;
-        return signature.Flags == TouchAndPin ? null : purpose.NoTouchAndPin;
+        // Both the touch and the PIN; other bits are allowed, as every host checks (contracts/README.md).
+        return (signature.Flags & TouchAndPin) == TouchAndPin ? null : purpose.NoTouchAndPin;
     }
 
     /// <summary>Everything checked before <c>ssh-keygen</c> is asked: the bytes, their serial, and the signature's own claims.</summary>

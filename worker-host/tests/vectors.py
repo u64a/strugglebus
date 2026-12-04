@@ -15,7 +15,7 @@ CONTRACTS = ROOT.parent / "contracts"
 NAMES = ("host-command", "fleet", "host-enrol", "host-status", "host-events", "sealed-signin", "repo-urls")
 
 PINNED = {
-    "fleet/allowed_signers": "ce7633fea544aca440d9e3bf8f8e59bacbfc67f3883109af2f9883e4e18a6e84",
+    "fleet/allowed_signers": "5b53de4caa1fbc08f76012e949354afd8aa188eb45bf9d94efea0a87535cb8b0",
     "fleet/compose/add-coordinator-after.toml": "fa5d47f91a4607fe580d2eb9a51f55b4ad5fb660e9ddfba8063735fa2788866d",
     "fleet/compose/add-coordinator-broad-after.toml": "2a92205d16792f8d1fba65e081ed21b4c6d12f2c4a99d150091454089fd71558",
     "fleet/compose/add-coordinator-no-engine-after.toml": "037e9a8d27a20fac831209451cc79fa4c68f8257499392e1c1db124f2986f28e",
@@ -47,38 +47,66 @@ PINNED = {
     "fleet/compose/start-then-host.toml": "ab45a64002c6cda488504e6bd14dd66a6ef21267ee990569a5dbfd4802ad8590",
     "fleet/compose/start.json": "291f95fc70f838f3adf7482e73d2d53185fec0cc125e2e77535d827356f02567",
     "fleet/compose/unknown-table.toml": "e1958803207854461e5d2507f6749ea7056a5518868b5c32da0fe78a0e910219",
-    "fleet/expected.json": "5fd7b05843345af4c6438aba36a8f7ac5db8eb36a457926892c691597665bfc8",
+    "fleet/expected.json": "23847bf391391ed95bc18f54317bfb3a39cb6238127961b3e4f558f93558a5ab",
     "fleet/fleet-changed-byte.toml": "0c8cb19ff53329b19d1cadef4ddfd08453533d16a8573fc006ef905d61d109dc",
-    "fleet/fleet-changed-byte.toml.sig": "c7a16db52385e014545cb3f9a48f660815480f861a21adbaff366960de93c377",
+    "fleet/fleet-changed-byte.toml.sig": "15e8b028f1d1e7a3ae5d1776e62939f3b65d6bc9d43052d9bad75fbfc6621d51",
     "fleet/fleet-wrong-namespace.toml": "bc1ace56aca1c25b0431de9d0a0cc7425b2eb8f76a46acbae24825ee5184fc16",
-    "fleet/fleet-wrong-namespace.toml.sig": "2da7be26bac8f7daa58f965b55afa62550c6fd3e9b5c85e59f397428cc50fe73",
+    "fleet/fleet-wrong-namespace.toml.sig": "6c91fab1a50618e9d786faccafdc80cb12cc75049fb9354d8f02e4cc82fb039a",
     "fleet/fleet.toml": "bc1ace56aca1c25b0431de9d0a0cc7425b2eb8f76a46acbae24825ee5184fc16",
-    "fleet/fleet.toml.sig": "c7a16db52385e014545cb3f9a48f660815480f861a21adbaff366960de93c377",
-    "host-command/allowed_signers": "ce7633fea544aca440d9e3bf8f8e59bacbfc67f3883109af2f9883e4e18a6e84",
+    "fleet/fleet.toml.sig": "15e8b028f1d1e7a3ae5d1776e62939f3b65d6bc9d43052d9bad75fbfc6621d51",
+    "fleet/fleet-webauthn.toml.sig": "fc343a8f9b2cec319140fbd450e654322c4f1b2778044ccbf7dbec2079d1b08f",  # gitleaks:allow
+    "fleet/fleet-webauthn.toml": "bc1ace56aca1c25b0431de9d0a0cc7425b2eb8f76a46acbae24825ee5184fc16",  # gitleaks:allow
+    "fleet/fleet-truncated.toml.sig": "6b748c9275001b26a0701166d5ed0aae08f4368e9a22197763575ce363d682eb",  # gitleaks:allow
+    "fleet/fleet-truncated.toml": "bc1ace56aca1c25b0431de9d0a0cc7425b2eb8f76a46acbae24825ee5184fc16",  # gitleaks:allow
+    "fleet/fleet-touch-only.toml.sig": "16e6878057e43077944c750c4a7427ae0ee1054a9054a1ad43d2e74e03e40b20",  # gitleaks:allow
+    "fleet/fleet-touch-only.toml": "bc1ace56aca1c25b0431de9d0a0cc7425b2eb8f76a46acbae24825ee5184fc16",  # gitleaks:allow
+    "fleet/fleet-sk-ecdsa.toml.sig": "39f5f5d0f3172913591d4177232d1c8d60684f7675e3ff8948c849c0d13635b3",  # gitleaks:allow
+    "fleet/fleet-sk-ecdsa.toml": "bc1ace56aca1c25b0431de9d0a0cc7425b2eb8f76a46acbae24825ee5184fc16",  # gitleaks:allow
+    "fleet/fleet-plain-key.toml.sig": "2c66b650c66e8b39c4d83c4954cbd2c244d73c2eb2e1187066213af1a55a3f8a",  # gitleaks:allow
+    "fleet/fleet-plain-key.toml": "bc1ace56aca1c25b0431de9d0a0cc7425b2eb8f76a46acbae24825ee5184fc16",  # gitleaks:allow
+    "fleet/fleet-pin-only.toml.sig": "512e74cecb8ab6706b6376976c9851b80ca62c4ceec37321377fc4be3e6c1433",  # gitleaks:allow
+    "fleet/fleet-pin-only.toml": "bc1ace56aca1c25b0431de9d0a0cc7425b2eb8f76a46acbae24825ee5184fc16",  # gitleaks:allow
+    "fleet/fleet-extra-flags.toml.sig": "b34add8c4cb19b89923c956afd784896005a2b42e4e588695abd1adf88655d87",  # gitleaks:allow
+    "fleet/fleet-extra-flags.toml": "bc1ace56aca1c25b0431de9d0a0cc7425b2eb8f76a46acbae24825ee5184fc16",  # gitleaks:allow
+    "host-command/allowed_signers": "5b53de4caa1fbc08f76012e949354afd8aa188eb45bf9d94efea0a87535cb8b0",
     "host-command/app-composed.json": "ea5e00962d084aa4c78e5d761c7b31346f67ef197816e5126bd813e0818598af",  # gitleaks:allow
     "host-command/cmd-bad-verb.json": "4903f095e401b6a1a1a227f05f61f1f80363602f536ba2c394664781564888d2",
-    "host-command/cmd-bad-verb.json.sig": "4654a31f15ec8be721eca2fb5256ecac5cec10beb003889a352cef78903819e8",
+    "host-command/cmd-bad-verb.json.sig": "e028ceb8a538518e37edb0c3873167ed9017863f902e24cf3b0ed291129a7d54",
     "host-command/cmd-duplicate-key.json": "6abccbb02715cb52fcbb4acbe8dced669fb30e8487caec1e7639254c806ba894",  # gitleaks:allow
-    "host-command/cmd-duplicate-key.json.sig": "af6929408acf02b03be741be8e1a41b81d3e2193fe6eb5302ddfa0cb70348d86",  # gitleaks:allow
+    "host-command/cmd-duplicate-key.json.sig": "f9125774ab8c27c864265f6a1090603468ccd2da2c64429186cdba023e308302",  # gitleaks:allow
     "host-command/cmd-expired.json": "759d5429adf499cbbef682a7465308d4cc2095e63861df05cddf56725268f818",
-    "host-command/cmd-expired.json.sig": "f0d7fac6fd60e10d8d04ba343c8c52598f6de6175f83d14b6fbfbb6dd90a95eb",
+    "host-command/cmd-expired.json.sig": "ba9e86b39767ec6e3821335ca659b4511ae0fa8cb512ecb9a86e6865537fc6fa",
     "host-command/cmd-fleet-namespace.json": "327da762176918480b67dc11b493458e211c0bb521ee9e5911d9d8071d51db50",
-    "host-command/cmd-fleet-namespace.json.sig": "264a47cc6cf171a9af4d56df0628352d795cad4dfa7103ce2e00a2907b37912d",
+    "host-command/cmd-fleet-namespace.json.sig": "1ed10d5f2819b719518fee28ae432e883a5cd90de2283309347444afb430f7e3",
     "host-command/cmd-from-future.json": "e978caa57cc9c2861665e66954b3978bde63ffba9aac8e51360a9809269537d3",
-    "host-command/cmd-from-future.json.sig": "33564078222b72b9d8297c2134ecdfb525c2fa45e09181183b4eace1e859a9de",
+    "host-command/cmd-from-future.json.sig": "ea28d98991cca60f6755af5ea7a000cbf0ffe70311438963acb263402ad24dda",
     "host-command/cmd-other-host.json": "2d7f8e4615b8373a1f86fea48f75e242c3f69b3d2469ce6acdb98919a06c303b",
-    "host-command/cmd-other-host.json.sig": "d8b48043801af60948fceb46b0f42140e472aa1504f7145360a5b3aa66541623",
+    "host-command/cmd-other-host.json.sig": "22f2b4350325fed239f7ee35b1c818fe2f556c3a974e276eb5ce66324cb573cc",
     "host-command/cmd-pause.json": "0cd70865791f275bf3854ae706510629d1e753a0f903f36d22f2b8636e0e72db",
-    "host-command/cmd-pause.json.sig": "58489e20288b15cdb4763bd10fce9ee5f220d2eba8433206cd6652b33edcfd1a",
+    "host-command/cmd-pause.json.sig": "4b22622881cf720738cc27ae9791e49812ce2abd4cdf52e4aaeaebfc26b519fd",
     "host-command/cmd-replayed.json": "0cd70865791f275bf3854ae706510629d1e753a0f903f36d22f2b8636e0e72db",
-    "host-command/cmd-replayed.json.sig": "58489e20288b15cdb4763bd10fce9ee5f220d2eba8433206cd6652b33edcfd1a",
+    "host-command/cmd-replayed.json.sig": "4b22622881cf720738cc27ae9791e49812ce2abd4cdf52e4aaeaebfc26b519fd",
     "host-command/cmd-too-long.json": "fd42b85bcc5bd68838f47e57d001115760c2dc30a044a1bdfa721dd272108db8",
-    "host-command/cmd-too-long.json.sig": "eddcc546bc07ddec8be27d452fee54efedef926af97f76bec53c37f0d1ee7929",
+    "host-command/cmd-too-long.json.sig": "7dda22a3ebe0e6deb9ccea27760c66215fce211ef77aecb7c3bc49d915889e02",
     "host-command/cmd-unknown-field.json": "1ec4939c20296574c444ecb0fc97fca90738f7b3ed07888bbeae8c8983bfc82e",
-    "host-command/cmd-unknown-field.json.sig": "6e961e61b162f28fa57c248d8432961001ed4b82c4a7bf699209baff7a7a0373",
+    "host-command/cmd-unknown-field.json.sig": "a6865b43c63f2b10fa5b9983cd498db350964447f8c031af255e0f0bd4771e08",
     "host-command/cmd-update.json": "adab7cf91cd43f91c7b1ad48efdc01e2ed6948a96d011f05a47f61debbbe4d18",
-    "host-command/cmd-update.json.sig": "2632b35e593ae3c7ed4e410f2bbc2312bc78e2764f98f444f5de5ded693f33a0",
-    "host-command/expected.json": "b785b0887fe90390d2795d611a884dc1748ddb681c91a002b30d18b571761920",
+    "host-command/cmd-update.json.sig": "a645703718cf6cbafcb05b782da3007b77439ef9886c623358cc2e0ce4bc180c",
+    "host-command/expected.json": "72438b449c4f20c30fe997f030907f4042e7bcccd923b86a2b2b3bbbc9513d43",
+    "host-command/cmd-webauthn.json.sig": "91f43b46ad5a27b5a5adf89a927b1211f4030dcf827aa025c6c662ebadbee4c7",  # gitleaks:allow
+    "host-command/cmd-webauthn.json": "751748f25780ad074026e1a4e23baaad3dd987eaa9e9a8756e7e424dbd869a46",  # gitleaks:allow
+    "host-command/cmd-truncated.json.sig": "ecc23041c8d5afb3e99fde6eaf877d2d367aebb08fc2940d0ef5fafbaa683fc5",  # gitleaks:allow
+    "host-command/cmd-truncated.json": "533d8f6d02af5bdd67173b80441b61a0fe582162534409b65d7463c281815af9",  # gitleaks:allow
+    "host-command/cmd-touch-only.json.sig": "9b5e01b3521a6daf97333369df8890aa8ea642e73df99af54a263d8ee82eb77d",  # gitleaks:allow
+    "host-command/cmd-touch-only.json": "39b42a8dfa92ba36ff1edc45e2ddb879a2e8c1b743ec389105cd311f7864dfb6",  # gitleaks:allow
+    "host-command/cmd-sk-ecdsa.json.sig": "69532b3b12ea51560b0ee8d1b68036d7eb958f34b9cbc639bd413891175399a7",  # gitleaks:allow
+    "host-command/cmd-sk-ecdsa.json": "4cf234d03292518f3bbef4227d21c81a7477d7c91cc6ba55f2f84a884e4cea32",  # gitleaks:allow
+    "host-command/cmd-plain-key.json.sig": "e633c29a981fc375664578bf0f2584714905563b0eccba7dc3b441fa922e22a0",  # gitleaks:allow
+    "host-command/cmd-plain-key.json": "8f24c2880ee67ecf4f0b952b4b87bc39bdae30e695329a03a1c18860497524b0",  # gitleaks:allow
+    "host-command/cmd-pin-only.json.sig": "c11d4dd82bc1ecb79711f321d6f371719a47ac7044a10e70aee37d95590f9568",  # gitleaks:allow
+    "host-command/cmd-pin-only.json": "d4a51ff5b0c718aac513fb031b3bd7dc148a98a45424c3bc93f9b1189b7077b2",  # gitleaks:allow
+    "host-command/cmd-extra-flags.json.sig": "b3cd91c5cdcd2e33d39fcd20998209d714f20867618b341bf3064acb481e1997",  # gitleaks:allow
+    "host-command/cmd-extra-flags.json": "6b596e8f3b2810fa3bf51793cc3844e23606c41dc0f8b7d86983c1996801638a",  # gitleaks:allow
     "host-enrol/sbhost-enrol.json": "42d75e14b586793374addfa1e22f1627bb887fea0eb88af7f16fdb06d61e9782",
     "host-events/batch-21-events.json": "fd6829da23ad0ef0b08dcbe31b3e4892552cbd5098c274392d892e20a8a7dac6",
     "host-events/batch-free-text.json": "57c7d53c20999b248d6bcd54e7c176d02f7e3b6b588d88490201e66a460cf4d7",
