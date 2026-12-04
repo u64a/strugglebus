@@ -33,6 +33,59 @@ public class AddHostLogicTests
         Assert.False(AddHostLogic.NameFeedback(new string('a', 26)).IsProblem);
     }
 
+    private static ManagedAgent Agent(string name, string state = "enabled", DateTimeOffset? retiredAt = null) =>
+        new("id-" + name, name, "", "", state, 1, null, [], RetiredAt: retiredAt);
+
+    [Fact]
+    public void ANameInUseOnTheBusIsSaidAndTheNextFreeOneOffered()
+    {
+        var check = AddHostLogic.Check("Desk1", [Agent("host-desk1-host"), Agent("host-desk1-2-host", "retired")]);
+
+        Assert.Equal(new NameFeedback("host-desk1 is already in use on the bus. Names can't be reused, so this host can be host-desk1-3.", true), check.Feedback);
+        Assert.Equal("host-desk1-3", check.Offer);
+        // The offered name, typed back into the box, is free.
+        Assert.Equal(new HostNameCheck(AddHostLogic.NameFeedback("host-desk1-3"), null), AddHostLogic.Check("host-desk1-3", [Agent("host-desk1-host")]));
+    }
+
+    [Fact]
+    public void ARetiredNameIsTakenTooAndSaysWhenItWasRetired()
+    {
+        var retired = new DateTimeOffset(2026, 12, 2, 12, 0, 0, TimeSpan.Zero);
+        var day = retired.ToLocalTime().ToString("d MMM", System.Globalization.CultureInfo.InvariantCulture);
+
+        var check = AddHostLogic.Check("DESK1", [Agent("host-desk1-host", "retired", retired), Agent("host-desk10-host")]);
+
+        Assert.Equal($"host-desk1 was used before (retired {day}). Names can't be reused, so this host can be host-desk1-2.", check.Feedback.Text);
+        Assert.Equal("host-desk1-2", check.Offer);
+        Assert.Contains("(retired).", AddHostLogic.Check("desk1", [Agent("host-desk1-host", "retired")]).Feedback.Text);
+    }
+
+    [Fact]
+    public void TheNextFreeNameKeepsWithinTheLengthLimit()
+    {
+        var pc = new string('a', 26);
+        var check = AddHostLogic.Check(pc, [Agent($"host-{pc}-host", "retired")]);
+
+        Assert.Equal("host-" + new string('a', 24) + "-2", check.Offer);
+        Assert.Equal(AddHostLogic.MaxPrefixLength, check.Offer!.Length);
+        // A shortened name never ends the PC part with a hyphen.
+        Assert.Equal("host-" + new string('a', 23) + "-2", AddHostLogic.NextFreeName("host-" + new string('a', 23) + "-b-c", []));
+        var everyNumber = Enumerable.Range(2, 998).Select(n => Agent($"host-x-{n}")).Append(Agent("host-x-host")).ToList();
+        Assert.Null(AddHostLogic.NextFreeName("host-x", everyNumber));
+        Assert.Equal(new HostNameCheck(new NameFeedback("host-x is already in use on the bus. Type another name.", true), null), AddHostLogic.Check("x", everyNumber));
+    }
+
+    [Fact]
+    public void ABusThatCannotBeReadIsSaidButNeverStopsTheOperator()
+    {
+        var check = AddHostLogic.Check("Office1", null);
+
+        Assert.Equal(new NameFeedback("It will join the bus as host-office1. Couldn't check the name with the bus.", false), check.Feedback);
+        Assert.Null(check.Offer);
+        Assert.Equal(NameFeedback.None, AddHostLogic.Check(" ", null).Feedback);
+        Assert.True(AddHostLogic.Check("office.1", null).Feedback.IsProblem);
+    }
+
     [Fact]
     public void LinesAndEnginesAreReadFromTheForm()
     {

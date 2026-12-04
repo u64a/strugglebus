@@ -38,7 +38,7 @@ public sealed record SiteDocument(string Name, long Serial, byte[] Body, string 
 /// <summary>An action the bus currently allows on a listed target, with its effect in words.</summary>
 public sealed record AdminActionOption(string Action, string Effect);
 /// <summary><see cref="Creator"/> is set only when the list came from the operator's route; otherwise the app does not know.</summary>
-public sealed record ManagedAgent(string Id, string Name, string Description, string Host, string State, int CredentialEpoch, DateTimeOffset? LastSeenAt, IReadOnlyList<AdminActionOption> Actions, AgentCreator? Creator = null);
+public sealed record ManagedAgent(string Id, string Name, string Description, string Host, string State, int CredentialEpoch, DateTimeOffset? LastSeenAt, IReadOnlyList<AdminActionOption> Actions, AgentCreator? Creator = null, DateTimeOffset? RetiredAt = null);
 
 /// <summary>Who created an agent, as the bus recorded it: a type and an id, both null when the bus holds no record.</summary>
 public sealed record AgentCreator(string? Type, string? Id);

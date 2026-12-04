@@ -11,6 +11,9 @@ public sealed record AddHostForm(
     string FleetSource,
     string Reason);
 
+/// <summary>What the PC name box says once checked with the bus, and a free name to offer when the name is taken.</summary>
+internal sealed record HostNameCheck(NameFeedback Feedback, string? Offer);
+
 /// <summary>Pure decisions for adding a worker host, kept apart from the window so they can be tested.</summary>
 internal static class AddHostLogic
 {
@@ -40,9 +43,65 @@ internal static class AddHostLogic
         if (pcName.Trim().Length == 0) return StruggleBusMonitor.NameFeedback.None;
         if (EnrollmentNames.Problem(NameRule.Device, pcName) is { } problem) return new NameFeedback(problem, true);
         var prefix = Prefix(pcName);
-        return prefix.Length > 31
-            ? new NameFeedback($"That name is too long: {prefix} has {prefix.Length} characters and the limit is 31.", true)
+        return prefix.Length > MaxPrefixLength
+            ? new NameFeedback($"That name is too long: {prefix} has {prefix.Length} characters and the limit is {MaxPrefixLength}.", true)
             : new NameFeedback($"It will join the bus as {prefix}", false);
+    }
+
+    public const int MaxPrefixLength = 31;
+
+    public const string CouldNotCheck = "Couldn't check the name with the bus.";
+
+    /// <summary>
+    /// What to show under the PC name box once the name has been checked against the agents the
+    /// bus lists, retired ones included (null when the bus could not be read), and the free name to
+    /// offer when this one is taken. A name stays taken for good once an agent has had it.
+    /// </summary>
+    public static HostNameCheck Check(string pcName, IReadOnlyList<ManagedAgent>? agents)
+    {
+        var feedback = NameFeedback(pcName);
+        if (feedback.IsProblem || feedback.Text.Length == 0) return new(feedback, null);
+        if (agents is null) return new(new NameFeedback($"{feedback.Text}. {CouldNotCheck}", false), null);
+        var prefix = Prefix(pcName);
+        if (Holder(prefix, agents) is not { } holder) return new(feedback, null);
+        var offer = NextFreeName(prefix, agents);
+        return new(new NameFeedback($"{prefix} {UsedBy(holder)}. {Instead(offer)}", true), offer);
+    }
+
+    private static string Instead(string? offer) =>
+        offer is null ? "Type another name." : $"Names can't be reused, so this host can be {offer}.";
+
+    /// <summary>
+    /// The first of prefix-2, prefix-3 and so on that no agent has had, within the length limit:
+    /// the PC part is shortened when the number would not fit. Null when none is free.
+    /// </summary>
+    public static string? NextFreeName(string prefix, IReadOnlyList<ManagedAgent> agents)
+    {
+        for (var number = 2; number < 1000; number++)
+        {
+            var suffix = "-" + number.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            var start = prefix.Length + suffix.Length > MaxPrefixLength ? prefix[..(MaxPrefixLength - suffix.Length)].TrimEnd('-') : prefix;
+            var name = start + suffix;
+            if (Holder(name, agents) is null) return name;
+        }
+        return null;
+    }
+
+    /// <summary>The agent that had this host name: the host itself ("...-host") or one named exactly so. An active one comes first.</summary>
+    private static ManagedAgent? Holder(string prefix, IReadOnlyList<ManagedAgent> agents) => agents
+        .Where(agent => string.Equals(agent.Name, prefix, StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(agent.Name, prefix + "-host", StringComparison.OrdinalIgnoreCase))
+        .OrderBy(agent => IsRetired(agent) ? 1 : 0)
+        .FirstOrDefault();
+
+    private static bool IsRetired(ManagedAgent agent) => string.Equals(agent.State, "retired", StringComparison.OrdinalIgnoreCase);
+
+    private static string UsedBy(ManagedAgent agent)
+    {
+        if (!IsRetired(agent)) return "is already in use on the bus";
+        return agent.RetiredAt is { } at
+            ? $"was used before (retired {at.ToLocalTime().ToString("d MMM", System.Globalization.CultureInfo.InvariantCulture)})"
+            : "was used before (retired)";
     }
 
     /// <summary>The non-empty lines of a multi-line box, trimmed.</summary>
