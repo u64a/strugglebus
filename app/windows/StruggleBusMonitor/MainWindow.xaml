@@ -597,20 +597,7 @@
                                                     </ItemsControl.ItemTemplate>
                                                 </ItemsControl>
                                             </StackPanel>
-                                            <ItemsControl ItemsSource="{Binding Facts}" Focusable="False" Margin="0,12,0,0">
-                                                <ItemsControl.ItemTemplate>
-                                                    <DataTemplate>
-                                                        <Grid Margin="0,2">
-                                                            <Grid.ColumnDefinitions>
-                                                                <ColumnDefinition Width="104"/>
-                                                                <ColumnDefinition Width="*"/>
-                                                            </Grid.ColumnDefinitions>
-                                                            <TextBlock Text="{Binding Label}" Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,0,8,0"/>
-                                                            <TextBlock Grid.Column="1" Text="{Binding Value}" FontSize="12" TextWrapping="Wrap"/>
-                                                        </Grid>
-                                                    </DataTemplate>
-                                                </ItemsControl.ItemTemplate>
-                                            </ItemsControl>
+                                            <ItemsControl ItemsSource="{Binding Facts}" ItemTemplate="{StaticResource HostFactTemplate}" Focusable="False" Margin="0,12,0,0"/>
                                             <!-- What the host installed from the site's tool list (operators only; B-106c). -->
                                             <TextBlock Text="TOOLS" Style="{StaticResource Label}" Margin="0,14,0,0"/>
                                             <TextBlock x:Name="HostToolsText" Text="{Binding ToolsText}" FontFamily="{StaticResource Mono}" FontSize="12" TextWrapping="Wrap" Margin="0,4,0,0"/>
@@ -757,6 +744,10 @@
                                 <TextBlock x:Name="AdminResult" TextWrapping="Wrap"/>
                             </Border>
 
+                            <Border x:Name="FleetResultPanel" Visibility="Collapsed" Background="{DynamicResource S1}" BorderBrush="{DynamicResource Accent}" BorderThickness="1" CornerRadius="6" Padding="12" Margin="0,0,0,14">
+                                <TextBox x:Name="FleetResult" IsReadOnly="True" BorderThickness="0" Background="Transparent" FontFamily="{StaticResource Mono}" FontSize="12" TextWrapping="Wrap" AcceptsReturn="True"/>
+                            </Border>
+
                             <Border x:Name="EnrollResultPanel" Visibility="Collapsed" Background="{DynamicResource S1}" BorderBrush="{DynamicResource Accent}" BorderThickness="1" CornerRadius="6" Padding="14" Margin="0,0,0,14">
                                 <StackPanel>
                                     <TextBlock x:Name="EnrollResultTitle" FontFamily="{StaticResource Mono}" FontWeight="Bold"/>
@@ -815,64 +806,86 @@
                                 </StackPanel>
                             </Border>
 
-                            <Border x:Name="AdminHostsPanel" Style="{StaticResource Card}">
-                                <StackPanel>
-                                    <DockPanel>
-                                        <Button x:Name="AdminHostsReload" DockPanel.Dock="Right" Content="Reload" Style="{StaticResource BtnGhost}" Click="AdminHostsReload_Click"/>
-                                        <TextBlock Text="WORKER HOSTS" Style="{StaticResource Label}" VerticalAlignment="Center"/>
-                                    </DockPanel>
-                                    <TextBlock x:Name="AdminHostsSummary" Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,8,0,0"/>
-                                    <TextBlock Text="PCs that run agent workers for this bus. Whether a host is responding comes from the bus. Everything else is what the host last reported about itself." Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,4,0,6"/>
-                                    <ItemsControl x:Name="AdminHostList" Focusable="False">
-                                        <ItemsControl.ItemTemplate>
-                                            <DataTemplate>
-                                                <Border BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" Padding="2,10">
-                                                    <StackPanel>
-                                                        <StackPanel Orientation="Horizontal">
-                                                            <TextBlock Text="{Binding Name}" FontFamily="{StaticResource Mono}" FontWeight="SemiBold" VerticalAlignment="Center"/>
-                                                            <Border Style="{StaticResource KindBadge}" Margin="10,0,0,0">
-                                                                <TextBlock Text="{Binding StateLabel}" FontFamily="{StaticResource Mono}" FontSize="11">
-                                                                    <TextBlock.Style>
-                                                                        <Style TargetType="TextBlock">
-                                                                            <Setter Property="Foreground" Value="{DynamicResource Muted}"/>
-                                                                            <Style.Triggers>
-                                                                                <DataTrigger Binding="{Binding Tone}" Value="Ok"><Setter Property="Foreground" Value="{DynamicResource Ok}"/></DataTrigger>
-                                                                                <DataTrigger Binding="{Binding Tone}" Value="Warn"><Setter Property="Foreground" Value="{DynamicResource Warn}"/></DataTrigger>
-                                                                            </Style.Triggers>
-                                                                        </Style>
-                                                                    </TextBlock.Style>
-                                                                </TextBlock>
+                            <!-- Admin > Hosts: a line per host, those that need a look first, and the chosen one's details and actions beside the list (below it on a narrow window), as on the Hosts page. -->
+                            <StackPanel x:Name="AdminHostsPanel">
+                                <Border Style="{StaticResource Card}">
+                                    <StackPanel>
+                                        <DockPanel>
+                                            <Button x:Name="AdminHostsReload" DockPanel.Dock="Right" Content="Reload" Style="{StaticResource BtnGhost}" Click="AdminHostsReload_Click"/>
+                                            <TextBlock Text="WORKER HOSTS" Style="{StaticResource Label}" VerticalAlignment="Center"/>
+                                        </DockPanel>
+                                        <TextBlock x:Name="AdminHostsSummary" Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,8,0,0"/>
+                                        <TextBlock Text="PCs that run agent workers for this bus. Whether a host is responding comes from the bus. Everything else is what the host last reported about itself. Choose a host to see its details and what you can do." Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,4,0,10"/>
+                                        <TextBox x:Name="AdminHostsFind" Tag="Find a host by name, state or anything it reported" AutomationProperties.Name="Find a host" TextChanged="AdminHostsFind_TextChanged"/>
+                                    </StackPanel>
+                                </Border>
+                                <Grid x:Name="AdminHostsBody" SizeChanged="AdminHostsBody_SizeChanged">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition x:Name="AdminHostsDetailColumn" Width="340"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="Auto"/>
+                                    </Grid.RowDefinitions>
+                                    <Border x:Name="AdminHostsListCard" Style="{StaticResource Card}" Padding="0" VerticalAlignment="Top">
+                                        <StackPanel Margin="0,0,0,8">
+                                            <TextBlock x:Name="AdminHostsNoMatch" Style="{StaticResource MutedUnlessEmpty}" TextWrapping="Wrap" Margin="16,12,16,4"/>
+                                            <!-- The page scrolls as a whole, so the list shows every line and leaves the mouse wheel to the page. -->
+                                            <ListBox x:Name="AdminHostList" SelectionMode="Single" ItemContainerStyle="{StaticResource HostRowItem}" AutomationProperties.Name="Worker hosts" SelectionChanged="AdminHostList_SelectionChanged">
+                                                <ListBox.Template>
+                                                    <ControlTemplate TargetType="ListBox">
+                                                        <ItemsPresenter/>
+                                                    </ControlTemplate>
+                                                </ListBox.Template>
+                                                <ListBox.GroupStyle>
+                                                    <GroupStyle HeaderTemplate="{StaticResource AdminNavGroupHeader}"/>
+                                                </ListBox.GroupStyle>
+                                                <ListBox.ItemTemplate>
+                                                    <DataTemplate>
+                                                        <Grid Margin="14,7,16,7">
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="*" MaxWidth="220"/>
+                                                                <ColumnDefinition Width="Auto"/>
+                                                                <ColumnDefinition Width="2*"/>
+                                                            </Grid.ColumnDefinitions>
+                                                            <TextBlock Text="{Binding Name}" Style="{StaticResource HostNameCell}"/>
+                                                            <Border Grid.Column="1" Style="{StaticResource KindBadge}" VerticalAlignment="Center" Margin="0,0,16,0">
+                                                                <TextBlock Text="{Binding StateLabel}" Style="{StaticResource HostStateText}"/>
                                                             </Border>
-                                                        </StackPanel>
-                                                        <TextBlock Text="{Binding Meta}" Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,3,0,0"/>
-                                                        <Button Content="{Binding MarkLabel}" Tag="{Binding}" Style="{StaticResource BtnOutline}" HorizontalAlignment="Left" Margin="0,6,0,0" Click="HostMark_Click" Visibility="{Binding CanMark, Converter={StaticResource BoolToVisibility}}"/>
-                                                        <Button Content="Check the code and add to the fleet" Tag="{Binding}" Style="{StaticResource BtnOutline}" HorizontalAlignment="Left" Margin="0,6,0,0" Click="HostJoin_Click" Visibility="{Binding CanJoinFleet, Converter={StaticResource BoolToVisibility}}"/>
-                                                        <TextBlock Text="{Binding Joined}" FontFamily="{StaticResource Mono}" FontSize="12" TextWrapping="Wrap" Margin="0,4,0,0">
-                                                            <TextBlock.Style>
-                                                                <Style TargetType="TextBlock">
-                                                                    <Setter Property="Foreground" Value="{DynamicResource Fg}"/>
-                                                                    <Style.Triggers>
-                                                                        <DataTrigger Binding="{Binding HasJoined}" Value="False"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
-                                                                    </Style.Triggers>
-                                                                </Style>
-                                                            </TextBlock.Style>
-                                                        </TextBlock>
-                                                        <TextBlock Text="{Binding Alerts}" Foreground="{DynamicResource Warn}" FontSize="12" TextWrapping="Wrap" Margin="0,4,0,0">
-                                                            <TextBlock.Style>
-                                                                <Style TargetType="TextBlock">
-                                                                    <Style.Triggers>
-                                                                        <DataTrigger Binding="{Binding HasAlerts}" Value="False"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
-                                                                    </Style.Triggers>
-                                                                </Style>
-                                                            </TextBlock.Style>
-                                                        </TextBlock>
-                                                    </StackPanel>
+                                                            <TextBlock Grid.Column="2" Text="{Binding Brief}" Style="{StaticResource MutedText}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" ToolTip="{Binding Brief}"/>
+                                                        </Grid>
+                                                    </DataTemplate>
+                                                </ListBox.ItemTemplate>
+                                            </ListBox>
+                                        </StackPanel>
+                                    </Border>
+                                    <!-- The chosen host: every fact it reported, its alerts, and only the actions that apply to it. -->
+                                    <Border x:Name="AdminHostDetail" Grid.Column="1" Style="{StaticResource Card}" Padding="18" Margin="14,0,0,14" VerticalAlignment="Top" Visibility="Collapsed" AutomationProperties.Name="Details of the chosen host">
+                                        <StackPanel>
+                                            <WrapPanel>
+                                                <TextBlock Text="{Binding Name}" FontFamily="{StaticResource Mono}" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                                <Border Style="{StaticResource KindBadge}">
+                                                    <TextBlock Text="{Binding StateLabel}" Style="{StaticResource HostStateText}"/>
                                                 </Border>
-                                            </DataTemplate>
-                                        </ItemsControl.ItemTemplate>
-                                    </ItemsControl>
-                                </StackPanel>
-                            </Border>
+                                            </WrapPanel>
+                                            <ItemsControl ItemsSource="{Binding Facts}" ItemTemplate="{StaticResource HostFactTemplate}" Focusable="False" Margin="0,12,0,0"/>
+                                            <TextBlock Text="{Binding Alerts}" Style="{StaticResource TextUnlessEmpty}" Foreground="{DynamicResource Warn}" FontSize="12" TextWrapping="Wrap" Margin="0,10,0,0"/>
+                                            <StackPanel Margin="0,14,0,0" Visibility="{Binding HasActions, Converter={StaticResource BoolToVisibility}}">
+                                                <TextBlock Text="ACTIONS" Style="{StaticResource Label}"/>
+                                                <StackPanel Margin="0,8,0,0" Visibility="{Binding CanMark, Converter={StaticResource BoolToVisibility}}">
+                                                    <Button x:Name="AdminHostMarkButton" Content="{Binding MarkLabel}" Tag="{Binding}" Style="{StaticResource Btn}" HorizontalAlignment="Left" Click="HostMark_Click"/>
+                                                    <TextBlock Text="{Binding MarkHelp}" Style="{StaticResource MutedUnlessEmpty}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                                                </StackPanel>
+                                                <StackPanel Margin="0,10,0,0" Visibility="{Binding CanJoinFleet, Converter={StaticResource BoolToVisibility}}">
+                                                    <Button x:Name="AdminHostJoinButton" Content="Check the code and add to the fleet" Tag="{Binding}" Style="{StaticResource Btn}" HorizontalAlignment="Left" Click="HostJoin_Click"/>
+                                                    <TextBlock Text="{Binding Joined}" Style="{StaticResource TextUnlessEmpty}" FontFamily="{StaticResource Mono}" FontSize="12" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                                                </StackPanel>
+                                            </StackPanel>
+                                        </StackPanel>
+                                    </Border>
+                                </Grid>
+                            </StackPanel>
 
                             <Border x:Name="AdminAddHostPanel" Style="{StaticResource Card}">
                                 <StackPanel>
@@ -970,16 +983,17 @@
                                         <Button x:Name="AccessAuthoriseButton" Content="Authorise this agent to task the hosts" Style="{StaticResource Btn}" Click="AccessAuthorise_Click"/>
                                         <Button x:Name="AccessChangeCancelButton" Content="Cancel the change" Style="{StaticResource BtnOutline}" Click="AccessChangeCancel_Click" Visibility="Collapsed" Margin="8,0,0,0"/>
                                     </StackPanel>
-                                </StackPanel>
-                            </Border>
 
-                            <Border x:Name="AdminFleetPanel" Style="{StaticResource Card}">
-                                <StackPanel>
-                                    <TextBlock Text="FLEET" Style="{StaticResource Label}"/>
-                                    <TextBlock Text="Publishes a fleet document that was signed with one of the site's hardware keys. The app does not sign. Before anything is sent it checks the signature against the signer lines above, that the key recorded a touch and its PIN, and that Windows' own ssh-keygen verifies it for the exact bytes. Windows Hello confirms last." Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,8,0,0"/>
-                                    <Button x:Name="FleetPublishButton" Content="Publish a signed fleet document" Style="{StaticResource BtnOutline}" Click="FleetPublish_Click" HorizontalAlignment="Left" Margin="0,12,0,0"/>
-                                    <Border x:Name="FleetResultPanel" Visibility="Collapsed" Background="{DynamicResource S1}" BorderBrush="{DynamicResource Accent}" BorderThickness="1" CornerRadius="6" Padding="12" Margin="0,12,0,0">
-                                        <TextBox x:Name="FleetResult" IsReadOnly="True" BorderThickness="0" Background="Transparent" FontFamily="{StaticResource Mono}" FontSize="12" TextWrapping="Wrap" AcceptsReturn="True"/>
+                                    <!-- The recovery path: a fleet document signed on another PC. Every usual change has its own flow above, so it stays closed until wanted. -->
+                                    <Border BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0" Margin="0,20,0,0" Padding="0,12,0,0">
+                                        <StackPanel>
+                                            <Button x:Name="FleetAdvancedToggle" Style="{StaticResource BtnGhost}" HorizontalAlignment="Left" Click="FleetAdvanced_Click"/>
+                                            <StackPanel x:Name="AdminFleetPanel" Visibility="Collapsed" Margin="0,8,0,0">
+                                                <TextBlock Text="{x:Static local:FleetPublishLogic.AdvancedWhen}" FontSize="12" TextWrapping="Wrap"/>
+                                                <TextBlock Text="Publishes a fleet document that was signed with one of the site's hardware keys. The app does not sign. Before anything is sent it checks the signature against the site's signer lines, that the key recorded a touch and its PIN, and that Windows' own ssh-keygen verifies it for the exact bytes. Windows Hello confirms last." Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,8,0,0"/>
+                                                <Button x:Name="FleetPublishButton" Content="Publish a signed fleet document" Style="{StaticResource BtnOutline}" Click="FleetPublish_Click" HorizontalAlignment="Left" Margin="0,12,0,0"/>
+                                            </StackPanel>
+                                        </StackPanel>
                                     </Border>
                                 </StackPanel>
                             </Border>

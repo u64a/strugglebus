@@ -29,7 +29,7 @@ internal static class FleetJoinLogic
     public const string RetireAction = "retire";
 
     public const string NoFleetYet =
-        "The bus holds no fleet document yet. Publish today's signed fleet first, with Publish a signed fleet document below; a host can then be added to it.";
+        "The bus holds no fleet document yet. Start one on Admin > Who may task the hosts, or publish today's signed fleet with " + FleetPublishLogic.AdvancedWhere + "; a host can then be added to it.";
 
     public const string NothingChanged = "Nothing was changed and nothing was saved. The host stays out of the fleet.";
 
@@ -198,7 +198,7 @@ internal static class FleetJoinLogic
         "1. Sign it with the site's hardware key (touch and PIN). From a checkout of the project:",
         $"   pwsh -File worker-host\\tools\\sign-config.ps1 -File \"{path}\" -Signers \"{SignersPath(path)}\" -KeyFile $HOME\\.ssh\\<your hardware key file>",
         $"   It checks the result against those signer lines, the same ones this app checks against, and writes {System.IO.Path.GetFileName(path)}.sig beside the document.",
-        "2. Then choose Publish a signed fleet document below and pick the saved file.",
+        "2. Then open " + FleetPublishLogic.AdvancedWhere + ", choose Publish a signed fleet document and pick the saved file.",
         "",
         "The file is not secret. Nothing has been sent to the bus yet."
     ]);

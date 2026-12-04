@@ -23,6 +23,7 @@ public partial class MainWindow
     {
         FleetEntriesList.ItemsSource = _fleetEntries;
         AccessAgentsList.ItemsSource = _accessChoices;
+        ShowFleetAdvanced(false);
     }
 
     internal async void FleetAccessReload_Click(object sender, RoutedEventArgs e) => await RunBusy(LoadFleetAccessAsync, sender);

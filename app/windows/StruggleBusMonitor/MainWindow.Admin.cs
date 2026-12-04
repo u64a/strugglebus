@@ -6,6 +6,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Data;
 
 namespace StruggleBusMonitor;
 
@@ -16,6 +17,15 @@ public partial class MainWindow
     private readonly ObservableCollection<AdminRow> _adminDevices = [];
     private readonly ObservableCollection<AdminRow> _adminServicePrincipals = [];
     private readonly ObservableCollection<HostRow> _adminHosts = [];
+
+    /// <summary>The hosts listed on Admin, Hosts: those matching the find box, those that need a look first.</summary>
+    private readonly ObservableCollection<HostRow> _adminHostsShown = [];
+
+    /// <summary>The host the owner chose on Admin, Hosts, by agent id. Null until the owner chooses one.</summary>
+    private string? _adminHostChosenId;
+
+    /// <summary>Set while the page itself changes the list or the choice, so that is not taken as the owner's choice.</summary>
+    private bool _adminHostsArranging;
     private bool _adminHostsLoaded;
     private List<AdminRow> _adminAgentRows = [];
 
@@ -36,7 +46,8 @@ public partial class MainWindow
         AdminCreatorFilter.SelectedIndex = 0;
         AdminDeviceList.ItemsSource = _adminDevices;
         AdminSpnList.ItemsSource = _adminServicePrincipals;
-        AdminHostList.ItemsSource = _adminHosts;
+        AdminHostList.ItemsSource = _adminHostsShown;
+        CollectionViewSource.GetDefaultView(_adminHostsShown).GroupDescriptions.Add(new PropertyGroupDescription(nameof(HostRow.Group)));
         HostSigners.Text = SiteSignersStore.Load();
         ShowEarlierSigners();
         SignersSummary.Text = SiteSignersLogic.Summary(HostSigners.Text);
@@ -74,7 +85,7 @@ public partial class MainWindow
         ShowAdminTab();
         if (!_ready) return;
         if (!_adminLoaded) _ = RunBusy(LoadAdminListsAsync);
-        if (AdminNavLogic.ShowsHostsOrFleet(_adminPlace) && !_adminHostsLoaded) _ = RunBusy(LoadHostsAsync);
+        if (AdminNavLogic.ReadsHosts(_adminPlace) && !_adminHostsLoaded) _ = RunBusy(LoadHostsAsync);
         LoadToolsWhenChosen();
     }
 
@@ -243,8 +254,51 @@ public partial class MainWindow
         _adminHosts.Clear();
         foreach (var row in rows) _adminHosts.Add(row);
         AdminHostsSummary.Text = HostsLogic.Summary(rows);
+        ArrangeAdminHosts();
         ShowAdminFigures();
         await LoadFleetAccessAsync();
+    }
+
+    /// <summary>Lists the hosts that match the find box, those that need a look first, and chooses one.</summary>
+    private void ArrangeAdminHosts()
+    {
+        var shown = HostsLogic.Arrange(_adminHosts, AdminHostsFind.Text);
+        _adminHostsArranging = true;
+        _adminHostsShown.Clear();
+        foreach (var row in shown) _adminHostsShown.Add(row);
+        AdminHostList.SelectedItem = HostsLogic.Choose(shown, _adminHostChosenId);
+        _adminHostsArranging = false;
+        AdminHostsNoMatch.Text = HostsListLogic.NoMatch(_adminHosts.Count, shown.Count, AdminHostsFind.Text);
+        AdminHostsListCard.Visibility = VisibleWhen(_adminHosts.Count > 0);
+        ShowChosenAdminHost();
+    }
+
+    /// <summary>The details show the chosen host, its facts, alerts and only the actions that apply to it.</summary>
+    private void ShowChosenAdminHost()
+    {
+        AdminHostDetail.DataContext = AdminHostList.SelectedItem;
+        AdminHostDetail.Visibility = VisibleWhen(AdminHostList.SelectedItem is not null);
+    }
+
+    internal void AdminHostList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_adminHostsArranging) return;
+        if (AdminHostList.SelectedItem is HostRow row) _adminHostChosenId = row.AgentId;
+        ShowChosenAdminHost();
+    }
+
+    internal void AdminHostsFind_TextChanged(object sender, TextChangedEventArgs e) => ArrangeAdminHosts();
+
+    internal void AdminHostsBody_SizeChanged(object sender, SizeChangedEventArgs e) => LayOutAdminHosts(e.NewSize.Width);
+
+    /// <summary>Wide enough, the details sit beside the list, as on the Hosts page. Narrower, they go under it.</summary>
+    internal void LayOutAdminHosts(double width)
+    {
+        var stacked = HostsLogic.Stacked(width);
+        AdminHostsDetailColumn.Width = new GridLength(stacked ? 0 : HostsListLogic.DetailWidth);
+        Grid.SetColumn(AdminHostDetail, stacked ? 0 : 1);
+        Grid.SetRow(AdminHostDetail, stacked ? 1 : 0);
+        AdminHostDetail.Margin = stacked ? new Thickness(0, 0, 0, 14) : new Thickness(14, 0, 0, 14);
     }
 
     private void ShowAdminTab()
@@ -256,7 +310,6 @@ public partial class MainWindow
         AdminHostsPanel.Visibility = VisibleWhen(place == AdminPlace.Hosts);
         AdminAddHostPanel.Visibility = VisibleWhen(place == AdminPlace.AddHost);
         AdminFleetAccessPanel.Visibility = VisibleWhen(place == AdminPlace.WhoMayTask);
-        AdminFleetPanel.Visibility = VisibleWhen(AdminNavLogic.ShowsHostsOrFleet(place));
         AdminSecurityPanel.Visibility = VisibleWhen(place == AdminPlace.SigningKeys);
         if (place == AdminPlace.SigningKeys) ShowFoundKeys();
         AdminEnrollPanel.Visibility = VisibleWhen(place == AdminPlace.Enroll);

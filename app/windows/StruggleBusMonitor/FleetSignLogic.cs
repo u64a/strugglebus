@@ -26,7 +26,7 @@ internal static class FleetSignLogic
         "This PC has no key file for any of its site signers, so the app cannot ask a hardware key to sign. " + SiteSignersLogic.RestoreWhere;
 
     public const string NoTool =
-        @"The app cannot ask the hardware key to sign on this PC: it found no ssh-keygen validly signed by Microsoft in C:\Program Files\OpenSSH or in Windows' own System32\OpenSSH. Add it in Windows Settings > System > Optional features > OpenSSH Client. Until then a fleet change is saved for signing with sign-config.ps1 and published with Publish a signed fleet document.";
+        @"The app cannot ask the hardware key to sign on this PC: it found no ssh-keygen validly signed by Microsoft in C:\Program Files\OpenSSH or in Windows' own System32\OpenSSH. Add it in Windows Settings > System > Optional features > OpenSSH Client. Until then a fleet change is saved for signing with sign-config.ps1 and published from " + FleetPublishLogic.AdvancedWhere + ".";
 
     public const string NotSigned =
         "The hardware key did not sign. Nothing was published. If no prompt appeared, check that the right key is plugged in: the app asked for";
