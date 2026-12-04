@@ -78,6 +78,7 @@ def validate_trust_anchor(pem: bytes, expected_sha256: str) -> bytes:
         if hashlib.sha256(der).hexdigest() == expected:
             anchor = ssl.DER_cert_to_PEM_cert(der)
             context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+            context.minimum_version = ssl.TLSVersion.TLSv1_2
             try:
                 context.load_verify_locations(cadata=anchor)
                 certificates = context.get_ca_certs()

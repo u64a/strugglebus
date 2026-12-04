@@ -73,6 +73,7 @@ def render_config(args: argparse.Namespace) -> None:
 
 def tls_health(args: argparse.Namespace) -> None:
     context = ssl.create_default_context(cafile=args.root)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
     context.check_hostname = True
     with socket.create_connection(("127.0.0.1", args.port), timeout=2) as raw:
         with context.wrap_socket(raw, server_hostname=args.sni) as tls:

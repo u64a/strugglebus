@@ -175,6 +175,7 @@ def test_open_ignores_proxies_and_never_follows_redirects(monkeypatch):
 
     monkeypatch.setattr(cli, "build_opener", build)
     context = ssl.create_default_context()
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
 
     assert cli._open("request", timeout=3.5, context=context) == ("opened", "request", 3.5)
 

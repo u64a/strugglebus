@@ -110,6 +110,7 @@ def trusted_https_server(application_factory, directory: Path):
                         pytest.fail("TLS server failed to start")
                     time.sleep(0.01)
                 trust = ssl.create_default_context(cafile=str(certificate))
+                trust.minimum_version = ssl.TLSVersion.TLSv1_2
                 assert trust.verify_mode == ssl.CERT_REQUIRED and trust.check_hostname
                 yield application, base_url, trust, server, thread
             finally:

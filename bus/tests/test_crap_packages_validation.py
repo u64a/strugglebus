@@ -528,9 +528,10 @@ def exchange(monkeypatch, outcome):
         return Opener()
 
     monkeypatch.setattr(reconnect, "build_opener", build)
+    context = ssl.create_default_context()
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
     return reconnect._exchange(
-        reconnect.Request("https://bus.test/api/reconnect/redeem"),
-        ssl.create_default_context(),
+        reconnect.Request("https://bus.test/api/reconnect/redeem"), context,
     ), seen
 
 

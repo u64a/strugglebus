@@ -258,7 +258,9 @@ def _ca_context(path: Path, digest: str):
     raw = _ca_bytes(path)
     if hashlib.sha256(raw).hexdigest() != digest:
         raise SmokeError("authentication")
-    return ssl.create_default_context(cadata=raw.decode("ascii"))
+    context = ssl.create_default_context(cadata=raw.decode("ascii"))
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    return context
 
 
 class _Form(HTMLParser):

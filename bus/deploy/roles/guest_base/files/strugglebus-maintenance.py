@@ -1027,6 +1027,7 @@ class Host:
         from urllib.error import HTTPError, URLError
 
         context = ssl.create_default_context(cafile=self.request["ca_path"])
+        context.minimum_version = ssl.TLSVersion.TLSv1_2
         class NoRedirect(urllib.request.HTTPRedirectHandler):
             def redirect_request(self, req, fp, code, msg, headers, newurl):
                 raise MaintenanceError("candidate readiness redirects are forbidden")

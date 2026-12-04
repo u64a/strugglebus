@@ -481,6 +481,7 @@ try:
             # Match the candidate trust-anchor loader without reopening the
             # protected path; older candidates only check the DER digest.
             context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+            context.minimum_version = ssl.TLSVersion.TLSv1_2
             context.load_verify_locations(cadata=ssl.DER_cert_to_PEM_cert(der))
             certificates = context.get_ca_certs()
             if len(certificates) != 1:
