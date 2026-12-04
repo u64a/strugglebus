@@ -2413,6 +2413,7 @@ class Host:
         if self.dedicated():
             self.engine_update_tick()
             self.app_check_tick()
+            self.apply_record_tick()
             return
         today = datetime.now().strftime("%Y-%m-%d")
         if not self.in_window() or self.st.data.get("last_ghcp_day") == today:
@@ -2830,11 +2831,69 @@ class Host:
                 pass
         self.st.save()
 
+    def home_admin_owned(self) -> bool:
+        """B-104 part 2, P3b: is this host's home admin-owned, so the machine's SYSTEM task applies its releases? A
+        write probe at the home's root (never inside app\\, which the SYSTEM check reads) is refused."""
+        probe = self.cfg.home / f".write-probe-{os.getpid()}"
+        try:
+            fd = os.open(probe, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        except PermissionError:
+            return True
+        except OSError:
+            return False
+        os.close(fd)
+        probe.unlink(missing_ok=True)
+        return False
+
+    def request_system_apply(self, rel, inst: dict) -> None:
+        """The host only ASKS (u64-security 34242): state\\requests\\update.json names the release; the machine's
+        SYSTEM task verifies, stages, stops this host, swaps and starts it again. Asked once per release."""
+        if self.ustate.get("requested_serial") == rel.serial:
+            return
+        for task_id, p in list(self.pending.items()):
+            if p.session.claim_seq is not None:
+                p.session.yield_("update")
+            self.drop_pending(task_id, "yielded")
+        atomic_write_json(self.cfg.state_dir / "requests" / "update.json", {"serial": rel.serial, "commit": rel.commit})
+        self.ustate.update(requested_serial=rel.serial, requested_version=rel.version, from_version=inst["version"],
+                           requested_at=time.time())
+        self.save_update_state()
+        self.log("update-requested", version=rel.version, serial=rel.serial)
+
+    def apply_record_tick(self) -> None:
+        """Report the SYSTEM task's outcome for this host once per change, as the host events the bus already takes:
+        update-applied, update-rolled-back, or update-failed with the SYSTEM reason prefixed system-."""
+        mine = ((engineupdate.read_apply_record() or {}).get("hosts") or {}).get(Path(self.cfg.home).name)
+        if mine is None:
+            return
+        seen = [mine["serial"], mine["outcome"], mine["at"]]
+        if self.st.data.get("apply_record_seen") == seen:
+            return
+        self.st.data["apply_record_seen"] = seen
+        self.st.save()
+        version = self.ustate.get("requested_version") or "?"
+        if mine["outcome"] == "applied":
+            inst = update_mod.installed(self.app_dir)
+            if inst.get("serial") == mine["serial"]:
+                self.log("update-applied", version=inst["version"], previous=self.ustate.get("from_version") or "?")
+                (self.cfg.state_dir / "requests" / "update.json").unlink(missing_ok=True)
+                self.ustate.pop("requested_serial", None)
+                self.save_update_state()
+        elif mine["outcome"] == "update-rolled-back":
+            self.log("supervisor-rollback", version=version, restored=True, failures=0, by="system",
+                     reason=mine["reason"] or "-")
+        else:
+            reason = "held-by-self" if mine["outcome"] == "held-by-self" else f"system-{mine['reason'] or mine['outcome']}"
+            self.log("update-failed", version=version, reason=reason[:64], detail=mine["outcome"])
+
     def apply_update(self) -> None:
         rel, status = self.release_source.read()  # read and verified again, now
         inst = update_mod.installed(self.app_dir)
         if rel is None or not update_mod.is_newer(rel, inst) or rel.needs_install:
             self.update_failed(rel, status if rel is None else "not-newer")
+            return
+        if self.home_admin_owned():
+            self.request_system_apply(rel, inst)
             return
         try:
             files = self.release_source.files(rel)

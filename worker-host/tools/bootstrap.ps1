@@ -29,7 +29,8 @@ param(
     [switch]$SingleSigner,
     [ValidateSet('', 'device', 'browser')][string]$SignIn = '',  # how the sign-ins are approved; asked if not given
     [switch]$EngineUpdater,   # only the machine's updater and its tools key, on a PC that has a host (see .EXAMPLE)
-    [string]$HostHome = ''    # with -EngineUpdater: an owner-account host's home for the updater to serve (the Surface)
+    [string]$HostHome = '',   # with -EngineUpdater: an owner-account host's home for the updater to serve (the Surface)
+    [switch]$AdminOwnedHome   # with -EngineUpdater: make each dedicated host's home admin-owned (B-104 part 2, P3b)
 )
 
 Set-StrictMode -Version Latest
@@ -460,14 +461,15 @@ function Install-EngineUpdateTask([string]$stage) {
     Copy-Item -LiteralPath (Join-Path $stage 'setup\Update-Engines.ps1') -Destination $script -Force
     $a = Get-EngineUpdateAction $script
     $action = New-ScheduledTaskAction -Execute $a.execute -Argument $a.arguments
-    # The window (every 15 min, 04:00-06:00) and recovery (hourly, all day: it acts only on an interrupted marker).
+    # The window (every 15 min, 04:00-06:00), and every 5 minutes all day: recovery (only on an interrupted marker), the
+    # about-hourly check of each host's code, and a host's request to update (B-104 part 2, P3; u64-security 34242.4).
     # No one else may start it: its security descriptor is SET, administrators and SYSTEM only, never left to
     # Windows' default (u64-security, #humans 29459, 29540).
     $trigger = New-ScheduledTaskTrigger -Daily -At '04:00'
     $trigger.Repetition = (New-ScheduledTaskTrigger -Once -At '04:00' -RepetitionInterval (New-TimeSpan -Minutes 15) -RepetitionDuration (New-TimeSpan -Hours 2)).Repetition
-    $hourly = New-ScheduledTaskTrigger -Daily -At '00:05'
-    $hourly.Repetition = (New-ScheduledTaskTrigger -Once -At '00:05' -RepetitionInterval (New-TimeSpan -Hours 1) -RepetitionDuration (New-TimeSpan -Hours 24)).Repetition
-    $trigger = @($trigger, $hourly)
+    $poll = New-ScheduledTaskTrigger -Daily -At '00:02'
+    $poll.Repetition = (New-ScheduledTaskTrigger -Once -At '00:02' -RepetitionInterval (New-TimeSpan -Minutes 5) -RepetitionDuration (New-TimeSpan -Hours 24)).Repetition
+    $trigger = @($trigger, $poll)
     $principal = New-ScheduledTaskPrincipal -UserId 'S-1-5-18' -LogonType ServiceAccount -RunLevel Highest
     $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Hours 1) -MultipleInstances IgnoreNew -StartWhenAvailable
     Register-ScheduledTask -TaskName $EngineUpdateTask -Action $action -Trigger $trigger -Principal $principal `
@@ -645,7 +647,93 @@ function Test-SameBytes([string]$file, [byte[]]$want) {
     return [Linq.Enumerable]::SequenceEqual([byte[]][IO.File]::ReadAllBytes($file), $want)
 }
 
-function Invoke-EngineUpdaterMode([string]$hostHome, [bool]$yes) {
+# --- -AdminOwnedHome: B-104 part 2, P3b (host-code-integrity.md 4.2) ------------------------------------------------
+# A dedicated host's home becomes admin-owned: the account may read and run it, nothing else, so it can't rename app\
+# or config.toml away and put its own in place. It keeps full control of its own working folders only, made here
+# first, because it can't create them afterwards. Only after the host runs a release that ASKS the machine's SYSTEM
+# task to apply (P3b), with that task installed (P3a): from then on SYSTEM applies its releases.
+$AccountFolders = @('state', 'logs', 'creds', 'ghcp-backup', 'release-mirrors', 'vaults', 'vault.git', 'fleet.git', 'salvage', 'leaf')
+
+function Test-NoReparseUnder([string]$dir) {
+    # Is there no reparse point anywhere under $dir? It walks the tree itself and never enters one (the same function
+    # as setup\Update-Engines.ps1's; a test keeps them identical).
+    foreach ($e in @(Get-ChildItem -LiteralPath $dir -Force -ErrorAction Stop)) {
+        if ($e.Attributes -band [IO.FileAttributes]::ReparsePoint) { return $false }
+        if ($e.PSIsContainer -and -not (Test-NoReparseUnder $e.FullName)) { return $false }
+    }
+    return $true
+}
+
+function Get-HomeFlipPlan([string]$hostHome) {
+    # Pure but for reading the folder: @{ make; reset; problem }. make: the account's working folders (each kept or
+    # made, never recursed into); reset: everything else at the home's root, which is reset to inherit the home's ACL
+    # and handed to Administrators recursively. Refused if the home, or anything to be reset, holds a reparse point:
+    # icacls /T would follow it.
+    $item = Get-Item -LiteralPath $hostHome -Force -ErrorAction SilentlyContinue
+    if (-not $item -or -not $item.PSIsContainer) { return @{ problem = 'no-home' } }
+    if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { return @{ problem = 'reparse-point' } }
+    $reset = New-Object System.Collections.Generic.List[string]
+    foreach ($e in @(Get-ChildItem -LiteralPath $hostHome -Force)) {
+        if ($AccountFolders -contains $e.Name) {
+            if (($e.Attributes -band [IO.FileAttributes]::ReparsePoint) -or -not $e.PSIsContainer) { return @{ problem = "not-a-folder: $($e.Name)" } }
+            continue
+        }
+        if ($e.Attributes -band [IO.FileAttributes]::ReparsePoint) { return @{ problem = "reparse-point: $($e.Name)" } }
+        if ($e.PSIsContainer -and -not (Test-NoReparseUnder $e.FullName)) { return @{ problem = "reparse-point under $($e.Name)" } }
+        $reset.Add($e.Name)
+    }
+    return @{ make = @($AccountFolders); reset = @($reset); problem = $null }
+}
+
+function Get-HomeAclProblem([string]$path) {
+    # The home or an admin-owned part of it, read back: owned by Administrators, SYSTEM or TrustedInstaller, and no
+    # write for anyone else (Get-AclProblem, the winget root's own rule).
+    $acl = Get-Acl -LiteralPath $path
+    $aces = foreach ($r in $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
+        @{ sid = $r.IdentityReference.Value; rights = [int]$r.FileSystemRights; allow = ($r.AccessControlType -eq 'Allow')
+           inheritOnly = [bool]($r.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly) }
+    }
+    return Get-AclProblem $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value @($aces)
+}
+
+function Set-HomeAdminOwned([string]$hostHome, [string]$sid) {
+    # The flip, from a plan with no problem. Each icacls result is checked; the ACLs are read back at the end.
+    $plan = Get-HomeFlipPlan $hostHome
+    if ($plan.problem) { throw "$hostHome can't be made admin-owned ($($plan.problem)): nothing changed" }
+    $icacls = Join-Path ([Environment]::GetFolderPath('Windows')) 'System32\icacls.exe'
+    foreach ($d in $plan.make) {
+        $p = Join-Path $hostHome $d
+        New-Item -ItemType Directory -Force -Path $p | Out-Null
+        & $icacls $p /setowner '*S-1-5-32-544' /Q | Out-Null
+        & $icacls $p /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' "*${sid}:(OI)(CI)F" /Q | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "could not set $p for the account" }
+    }
+    & $icacls $hostHome /setowner '*S-1-5-32-544' /Q | Out-Null
+    & $icacls $hostHome /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' "*${sid}:(OI)(CI)RX" /Q | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "could not make $hostHome admin-owned" }
+    foreach ($name in $plan.reset) {
+        # An owner may always rewrite its own ACL, so ownership goes to Administrators first, all the way down.
+        $p = Join-Path $hostHome $name
+        & $icacls $p /setowner '*S-1-5-32-544' /T /C /Q | Out-Null
+        & $icacls $p /reset /T /C /Q | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "could not reset $p to the home's ACL" }
+    }
+    foreach ($p in @($hostHome) + @($plan.reset | ForEach-Object { Join-Path $hostHome $_ })) {
+        $why = Get-HomeAclProblem $p
+        if ($why) { throw "$p is not admin-owned after the flip ($why)" }
+    }
+    foreach ($up in @((Split-Path -Parent $hostHome), $SbRoot)) {
+        $why = Get-HomeAclProblem $up
+        if ($why) { throw "$up is not admin-only ($why): the account could rename the home" }
+    }
+}
+
+function Get-AccountSid([string]$account) {
+    # The local account a dedicated home is named for (the bootstrap names the home after its account).
+    return (New-Object Security.Principal.NTAccount([Environment]::MachineName, $account)).Translate([Security.Principal.SecurityIdentifier]).Value
+}
+
+function Invoke-EngineUpdaterMode([string]$hostHome, [bool]$yes, [bool]$adminOwnedHome = $false) {
     # Everything is checked and shown before anything changes; the operator compares the fingerprints with the App's.
     if (Test-UserWritable $SbRoot) { throw "$SbRoot can be written by users: refused" }
     if (-not (Test-Path -LiteralPath $PinnedSigners -PathType Leaf)) { throw "this PC has no pinned signers ($PinnedSigners): install a host with the App's data file instead" }
@@ -655,6 +743,16 @@ function Invoke-EngineUpdaterMode([string]$hostHome, [bool]$yes) {
     $text = [IO.File]::ReadAllText($PinnedSigners)
     if ($text -match '[^\x00-\x7f]') { throw "$PinnedSigners is not plain ASCII: refused, nothing changed" }
     $pin = Add-ToolsNamespace $text
+    # -AdminOwnedHome: every dedicated home's plan, checked before anything changes; any problem stops the whole run.
+    $flips = @()
+    if ($adminOwnedHome) {
+        foreach ($d in @(Get-ChildItem -LiteralPath (Join-Path $SbRoot 'host') -Directory -ErrorAction SilentlyContinue)) {
+            $plan = Get-HomeFlipPlan $d.FullName
+            if ($plan.problem) { throw "$($d.FullName) can't be made admin-owned ($($plan.problem)): nothing changed" }
+            $flips += @{ home = $d.FullName; sid = (Get-AccountSid $d.Name); plan = $plan }
+        }
+        if (-not $flips.Count) { throw '-AdminOwnedHome: no dedicated host home on this PC' }
+    }
     $work = New-AdminOnlyFolder (Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) ('strugglebus\bootstrap-' + [guid]::NewGuid().ToString('n')))
     try {
         $verified = Get-VerifiedRelease $git $work
@@ -673,6 +771,9 @@ function Invoke-EngineUpdaterMode([string]$hostHome, [bool]$yes) {
         foreach ($l in $pin.added) { Say "will let this key sign the tool list: $(($l -split ' ')[0]) $(Get-SignerFingerprint $l)" }
         if (-not $pin.added.Count) { Say 'the pinned keys stay as they are (each key that signs the fleet signs tools already)' }
         if ($hostHome) { Say "will serve the owner-account host at $hostHome (its tool list and busy state are read; nothing there runs)" }
+        foreach ($f in $flips) {
+            Say "will make $($f.home) admin-owned: its account ($($f.sid)) reads it, with full control of $($f.plan.make -join ', ') only; reset to the home's ACL and owned by Administrators: $($f.plan.reset -join ', ')"
+        }
         Say 'compare the fingerprints with the site keys the App shows.'
         if (-not $yes) { Read-Host '[bootstrap] press Enter to continue, or close this window to stop' | Out-Null }
         Install-EngineUpdateTask $verified.stage
@@ -686,6 +787,10 @@ function Invoke-EngineUpdaterMode([string]$hostHome, [bool]$yes) {
             $current = if (Test-Path -LiteralPath $file) { [IO.File]::ReadAllText($file) } else { '' }
             [IO.File]::WriteAllText($file, (Get-UpdaterSettingsText $current $hostHome), (New-Object Text.UTF8Encoding($false)))
             Say "the updater serves $hostHome ($file)"
+        }
+        foreach ($f in $flips) {
+            Set-HomeAdminOwned $f.home $f.sid
+            Say "$($f.home) is admin-owned (read back: the home, $($f.plan.reset -join ', '), and the two folders above it)"
         }
         Say 'The tools stay on DRY RUNS until an administrator has read result.json and set "tools_dry_run": false.'
     } finally {
@@ -1246,11 +1351,12 @@ if ($MyInvocation.InvocationName -eq '.') { return }
 
 if ($EngineUpdater -and $DataFile) { throw '-EngineUpdater takes no data file: it changes only the machine''s updater and its tools key' }
 if ($HostHome -and -not $EngineUpdater) { throw '-HostHome goes with -EngineUpdater' }
+if ($AdminOwnedHome -and -not $EngineUpdater) { throw '-AdminOwnedHome goes with -EngineUpdater' }
 if (-not $EngineUpdater -and -not $DataFile) { throw 'give the App''s data file: bootstrap.ps1 -DataFile .\sbhost-enrol.json' }
 if (-not (Test-Windows11)) { throw 'this needs Windows 11' }
 if (-not (Test-Elevated)) { throw 'run this as administrator (right-click PowerShell, Run as administrator)' }
 if (-not (Test-Path -LiteralPath $Keygen -PathType Leaf)) { throw "Windows' own ssh-keygen is missing ($Keygen): add the optional feature OpenSSH Client" }
-if ($EngineUpdater) { Invoke-EngineUpdaterMode $HostHome ([bool]$Yes); return }
+if ($EngineUpdater) { Invoke-EngineUpdaterMode $HostHome ([bool]$Yes) ([bool]$AdminOwnedHome); return }
 $bytes = [IO.File]::ReadAllBytes((Resolve-Path -LiteralPath $DataFile).Path)
 $SB = Read-SbData $bytes -SingleSigner:$SingleSigner
 Say "data file from device $($SB.device), $($SB.written_at), for host $($SB.host_prefix) on $($SB.bus_url)"
