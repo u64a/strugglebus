@@ -1357,11 +1357,40 @@ function ConvertTo-IsolatedWhCmd([byte[]]$bytes) {
     return [Text.Encoding]::GetEncoding(28591).GetBytes($fixed)
 }
 
+function Remove-TreeNoFollow([string]$path) {
+    # Delete a folder tree without ever entering a junction or symbolic link (u64-security 34256.1): Windows
+    # PowerShell 5.1's Remove-Item -Recurse can descend into a junction's target. A reparse point is removed AS a link,
+    # its target untouched; anything else depth-first, read-only attributes cleared.
+    $item = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+    if (-not $item) { return }
+    if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+        if ($item.PSIsContainer) { [IO.Directory]::Delete($item.FullName, $false) } else { [IO.File]::Delete($item.FullName) }
+        return
+    }
+    if ($item.PSIsContainer) {
+        foreach ($child in @(Get-ChildItem -LiteralPath $item.FullName -Force)) { Remove-TreeNoFollow $child.FullName }
+        $item.Attributes = [IO.FileAttributes]::Directory
+        [IO.Directory]::Delete($item.FullName, $false)
+    } else {
+        $item.Attributes = [IO.FileAttributes]::Normal
+        [IO.File]::Delete($item.FullName)
+    }
+}
+
+function Test-NoReparseUnder([string]$dir) {
+    # Is there no reparse point anywhere under $dir? It walks the tree itself and never enters one.
+    foreach ($e in @(Get-ChildItem -LiteralPath $dir -Force -ErrorAction Stop)) {
+        if ($e.Attributes -band [IO.FileAttributes]::ReparsePoint) { return $false }
+        if ($e.PSIsContainer -and -not (Test-NoReparseUnder $e.FullName)) { return $false }
+    }
+    return $true
+}
+
 function New-AppNext([string]$homeDir, $rel) {
     # app.next, made by SYSTEM inside the admin-owned home: the release's files, the signed release it came from, the
     # installed record the host reads (update.INSTALLED), and wh.cmd carried over from app\ with -I.
     $next = Join-Path $homeDir 'app.next'
-    if (Test-Path -LiteralPath $next) { Remove-Item -LiteralPath $next -Recurse -Force }
+    Remove-TreeNoFollow $next
     New-Item -ItemType Directory -Path $next | Out-Null
     foreach ($rp in $rel.files.Keys) {
         $to = Join-Path $next ($rp -replace '/', '\')
@@ -1378,10 +1407,20 @@ function New-AppNext([string]$homeDir, $rel) {
 }
 
 function Get-HostTask([string]$homeDir) {
-    # The host's scheduled task: the one whose action starts wh.py with --home "<this home>".
+    # The host's scheduled task, exactly (u64-security 34256.2), or $null: in the root folder, named as the bootstrap
+    # names it (StrugglebusWorkerHost, or StrugglebusWorkerHost-<account>), run as that home's account, with ONE action
+    # starting the admin-only Program Files python.exe with --home "<this home>". Anything else, or two that fit, is
+    # refused: the account could register a task of its own that merely mentions the home.
+    $account = Split-Path $homeDir -Leaf
+    $pythons = @('Python313', 'Python312') | ForEach-Object { Join-Path ([Environment]::GetFolderPath('ProgramFiles')) "$_\python.exe" }
     $quoted = '--home "' + $homeDir + '"'
-    return @(Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object {
-        @($_.Actions | Where-Object { "$($_.Arguments)".IndexOf($quoted, [StringComparison]::OrdinalIgnoreCase) -ge 0 }).Count }) | Select-Object -First 1
+    $found = @(Get-ScheduledTask -TaskPath '\' -ErrorAction SilentlyContinue | Where-Object {
+        ($_.TaskName -ceq 'StrugglebusWorkerHost' -or $_.TaskName -ceq "StrugglebusWorkerHost-$account") -and
+        ((("$($_.Principal.UserId)") -split '\\')[-1] -ieq $account) -and
+        @($_.Actions).Count -eq 1 -and ($pythons -contains "$(@($_.Actions)[0].Execute)".Trim('"')) -and
+        "$(@($_.Actions)[0].Arguments)".IndexOf($quoted, [StringComparison]::OrdinalIgnoreCase) -ge 0 })
+    if ($found.Count -ne 1) { return $null }
+    return $found[0]
 }
 
 function Test-HostRunning([string]$homeDir) {
@@ -1402,7 +1441,7 @@ function Wait-HostStopped([string]$homeDir, [int]$seconds) {
 function Switch-App([string]$homeDir) {
     # app -> app.prev, app.next -> app, as a pair: if the second rename fails, the first is undone (never half-swapped).
     $app, $prev, $next = (Join-Path $homeDir 'app'), (Join-Path $homeDir 'app.prev'), (Join-Path $homeDir 'app.next')
-    if (Test-Path -LiteralPath $prev) { Remove-Item -LiteralPath $prev -Recurse -Force }
+    Remove-TreeNoFollow $prev
     Move-Item -LiteralPath $app -Destination $prev
     try { Move-Item -LiteralPath $next -Destination $app } catch { Move-Item -LiteralPath $prev -Destination $app; throw }
 }
@@ -1410,7 +1449,7 @@ function Switch-App([string]$homeDir) {
 function Restore-App([string]$homeDir) {
     # Undo a swap: app -> app.failed, app.prev -> app, as a pair.
     $app, $prev, $failed = (Join-Path $homeDir 'app'), (Join-Path $homeDir 'app.prev'), (Join-Path $homeDir 'app.failed')
-    if (Test-Path -LiteralPath $failed) { Remove-Item -LiteralPath $failed -Recurse -Force }
+    Remove-TreeNoFollow $failed
     Move-Item -LiteralPath $app -Destination $failed
     try { Move-Item -LiteralPath $prev -Destination $app } catch { Move-Item -LiteralPath $failed -Destination $app; throw }
 }
@@ -1445,8 +1484,8 @@ function Write-ApplyState($hosts) {
 function Get-ApplyRecord($prev, [string]$name, $req, $result) {
     # Pure: the host's new record. A refusal or rollback of the same serial a second time running is held-by-self, and
     # that serial isn't tried again until a different one is asked for (u64-security 34242.3).
-    $same = $prev -and "$($prev.serial)" -eq "$($req.serial)" -and @('apply-refused', 'update-rolled-back', 'update-failed', 'held-by-self') -contains $prev.outcome
-    $failed = @('apply-refused', 'update-rolled-back', 'update-failed') -contains $result.outcome
+    $same = $prev -and "$($prev.serial)" -eq "$($req.serial)" -and @('apply-refused', 'update-rolled-back', 'update-failed', 'restore-failed', 'held-by-self') -contains $prev.outcome
+    $failed = @('apply-refused', 'update-rolled-back', 'update-failed', 'restore-failed') -contains $result.outcome
     $failures = if ($same -and $failed) { [int]$prev.failures + 1 } elseif ($failed) { 1 } else { 0 }
     $outcome = if ($failed -and $failures -ge 2) { 'held-by-self' } else { $result.outcome }
     return [ordered]@{ serial = $req.serial; commit = $req.commit; outcome = $outcome; reason = $result.reason
@@ -1482,6 +1521,7 @@ function Invoke-HostApply([string]$homeDir, $req, [string]$hostRoot) {
         if ($f.serial -lt $floor) { return @{ outcome = 'apply-refused'; reason = 'rolled-back' } }
         $task = Get-HostTask $homeDir
         if (-not $task) { return @{ outcome = 'apply-refused'; reason = 'no-task' } }
+        if (-not (Test-NoReparseUnder (Join-Path $homeDir 'app'))) { return @{ outcome = 'apply-refused'; reason = 'reparse-point' } }
         # Idle, with admission closed first, as for the engines.
         Set-Marker 'waiting'
         $markerSet = $true
@@ -1489,14 +1529,16 @@ function Invoke-HostApply([string]$homeDir, $req, [string]$hostRoot) {
         $busy = Get-BusyHosts $hostRoot ([DateTimeOffset]::UtcNow.ToUnixTimeSeconds()) $BusyFreshSeconds @()
         if ($busy -contains $name) { return @{ outcome = 'waiting'; reason = 'busy' } }
         New-AppNext $homeDir $rel | Out-Null
-        Stop-ScheduledTask -InputObject $task
-        if (-not (Wait-HostStopped $homeDir $StopWaitSeconds)) {
-            Start-ScheduledTask -InputObject $task
-            return @{ outcome = 'apply-refused'; reason = 'host-wont-stop' }
-        }
-        try { Switch-App $homeDir } catch { Start-ScheduledTask -InputObject $task; return @{ outcome = 'apply-refused'; reason = 'swap-failed' } }
+        # From every Stop, the task is started again whatever happens (u64-security 34256.3).
         $since = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
-        Start-ScheduledTask -InputObject $task
+        Stop-ScheduledTask -InputObject $task
+        try {
+            if (-not (Wait-HostStopped $homeDir $StopWaitSeconds)) { return @{ outcome = 'apply-refused'; reason = 'host-wont-stop' } }
+            try { Switch-App $homeDir } catch { return @{ outcome = 'apply-refused'; reason = 'swap-failed' } }
+            $since = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+        } finally {
+            Start-ScheduledTask -InputObject $task
+        }
         Remove-Item -LiteralPath $Marker -Force -ErrorAction SilentlyContinue
         $markerSet = $false
         $end = (Get-Date).AddSeconds($HealthWaitSeconds)
@@ -1504,15 +1546,19 @@ function Invoke-HostApply([string]$homeDir, $req, [string]$hostRoot) {
             Start-Sleep -Seconds $HealthPollSeconds
             if (Test-HostHealthy $homeDir $f $since $floor $work) { return @{ outcome = 'applied'; reason = $null } }
         }
-        # Failure or silence: the previous code back, as a pair, and the host started on it.
+        # Failure or silence: the previous code back, as a pair, and the host started on it, whatever happens. A
+        # restore that fails is its own outcome: the host's code is in an unknown state (L12 in the SIEM).
         Stop-ScheduledTask -InputObject $task
-        [void](Wait-HostStopped $homeDir $StopWaitSeconds)
-        Restore-App $homeDir
-        Start-ScheduledTask -InputObject $task
-        return @{ outcome = 'update-rolled-back'; reason = 'unhealthy' }
+        try {
+            [void](Wait-HostStopped $homeDir $StopWaitSeconds)
+            try { Restore-App $homeDir } catch { return @{ outcome = 'restore-failed'; reason = 'restore-error' } }
+            return @{ outcome = 'update-rolled-back'; reason = 'unhealthy' }
+        } finally {
+            Start-ScheduledTask -InputObject $task
+        }
     } finally {
         if ($markerSet) { Remove-Item -LiteralPath $Marker -Force -ErrorAction SilentlyContinue }
-        Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
+        Remove-TreeNoFollow $work
     }
 }
 

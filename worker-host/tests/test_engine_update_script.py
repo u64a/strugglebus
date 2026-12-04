@@ -1113,7 +1113,7 @@ def test_the_apply_step_is_never_silent_and_checks_before_it_writes():
     first_write = min(fn.index(s) for s in ("New-AppNext", "Set-Marker", "Stop-ScheduledTask", "Switch-App"))
     for before in ("Get-HomeBoundaryProblem", "Get-SystemRelease", "not-current", "not-newer", "Get-HostTask"):
         assert fn.index(before) < first_write, before
-    assert fn.index("Stop-ScheduledTask") < fn.index("Wait-HostStopped") < fn.index("Switch-App") < fn.index("$since =")
+    assert fn.index("Stop-ScheduledTask") < fn.index("Wait-HostStopped") < fn.index("Switch-App") < fn.index("} finally {")
     assert "Restore-App" in fn
     for name in ("Read-UpdateRequest", "Test-HostHealthy"):
         f = _function(TEXT, name)
@@ -1130,3 +1130,95 @@ def test_the_b104_code_sits_after_the_tools_code_and_reads_no_account_environmen
                      if not ln.strip().startswith("#")).replace("'GIT_TEMPLATE_DIR'", "")
     for word in ("$env:", "HKCU", "USERPROFILE", "LOCALAPPDATA", "APPDATA", "AppData", "COMPUTERNAME", "TEMP"):
         assert word not in code, word
+
+
+
+def _make_junction(link, target):
+    r = subprocess.run(["cmd", "/d", "/c", "mklink", "/J", str(link), str(target)], capture_output=True, text=True)
+    if r.returncode:
+        pytest.skip("can't make a junction here")
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_a_junction_left_in_the_old_app_never_takes_system_into_its_target(shell, tmp_path):
+    """u64-security 34256.1: the swap deletes the previous app.prev as SYSTEM. A junction the account left inside it,
+    pointing at a sentinel, is removed as a link; the sentinel survives. The same delete handles read-only files."""
+    sentinel = tmp_path / "sentinel"
+    sentinel.mkdir()
+    (sentinel / "keep.txt").write_text("system file\n", encoding="ascii")
+    home = _home(tmp_path)
+    (home / "app.next").mkdir()
+    (home / "app.next" / "wh.py").write_bytes(b"new\n")
+    (home / "app.prev" / "workerhost").mkdir(parents=True)
+    _make_junction(home / "app.prev" / "workerhost" / "x", sentinel)
+    ro = home / "app.prev" / "ro.txt"
+    ro.write_text("x", encoding="ascii")
+    os.chmod(ro, 0o444)
+    assert run(f"Switch-App '{home}'; ConvertTo-Json -Compress @('done')", shell) == ["done"]
+    assert (sentinel / "keep.txt").read_text(encoding="ascii") == "system file\n"
+    assert (home / "app" / "wh.py").read_bytes() == b"new\n" and (home / "app.prev" / "wh.py").read_bytes() == b"old\n"
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_an_apply_refuses_a_reparse_point_anywhere_under_app(shell, tmp_path):
+    home = _home(tmp_path)
+    (home / "app" / "workerhost" / "deep").mkdir()
+    _make_junction(home / "app" / "workerhost" / "deep" / "x", tmp_path)
+    here = tmp_path / "engine-update"
+    here.mkdir()
+    body = _apply_body(here, home) + "ConvertTo-Json -Compress @($r.outcome, $r.reason, $script:calls, (Test-Path $Marker))"
+    assert run(body, shell) == ["apply-refused", "reparse-point", [], False]
+    assert not (home / "app.next").exists()
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_the_hosts_task_is_found_exactly_or_not_at_all(shell):
+    """u64-security 34256.2: name, account, the admin-only python and the exact --home; a decoy that only mentions the
+    home, or two that fit, is refused."""
+    py = r"C:\Program Files\Python313\python.exe"
+    home = r"C:\ProgramData\strugglebus\host\sbworker"
+    def task(name, user, exe, args):
+        return (f"[pscustomobject]@{{ TaskName = '{name}'; Principal = [pscustomobject]@{{ UserId = '{user}' }}; "
+                f"Actions = @([pscustomobject]@{{ Execute = '{exe}'; Arguments = '{args}' }}) }}")
+    real_args = f'-I "{home}\\app\\wh.py" --home "{home}" supervise'
+    real = task("StrugglebusWorkerHost", "PC\\sbworker", py, real_args)
+    cases = {
+        "real": [real],
+        "decoy-name": [task("Mine", "PC\\sbworker", py, real_args)],
+        "decoy-user": [task("StrugglebusWorkerHost", "PC\\someone", py, real_args)],
+        "decoy-exe": [task("StrugglebusWorkerHost", "PC\\sbworker", r"C:\Users\x\python.exe", real_args)],
+        "two": [real, task("StrugglebusWorkerHost-sbworker", "sbworker", py, real_args)],
+        "named-for-account": [task("StrugglebusWorkerHost-sbworker", "sbworker", f'"{py}"', real_args)],
+    }
+    out = {}
+    for case, tasks in cases.items():
+        body = (f"function Get-ScheduledTask {{ @({', '.join(tasks)}) }}; $t = Get-HostTask '{home}'; "
+                "ConvertTo-Json -Compress @($(if ($t) { $t.TaskName } else { 'none' }))")
+        out[case] = run(body, shell)[0]
+    assert out == {"real": "StrugglebusWorkerHost", "decoy-name": "none", "decoy-user": "none", "decoy-exe": "none",
+                   "two": "none", "named-for-account": "StrugglebusWorkerHost-sbworker"}
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_a_failed_restore_is_its_own_outcome_and_the_host_is_started_anyway(shell, tmp_path):
+    home = _home(tmp_path)
+    here = tmp_path / "engine-update"
+    here.mkdir()
+    body = (_apply_body(here, home, healthy="$false").replace("$r = Invoke-HostApply",
+            "function Restore-App($h) { throw 'locked' }; $r = Invoke-HostApply")
+            + "ConvertTo-Json -Compress @($r.outcome, $r.reason, $script:calls)")
+    assert run(body, shell) == ["restore-failed", "restore-error", ["stop", "start", "stop", "start"]]
+    rec = run("$x = Get-ApplyRecord $null 'h' @{ serial = 30; commit = 'c' } @{ outcome = 'restore-failed'; reason = 'restore-error' }; "
+              "ConvertTo-Json -Compress @($x.failures)", shell)
+    assert rec == [1]
+
+
+def test_every_stop_is_followed_by_a_start_whatever_happens():
+    fn = _function(TEXT, "Invoke-HostApply")
+    parts = fn.split("Stop-ScheduledTask -InputObject $task")[1:]
+    assert len(parts) == 2
+    for part in parts:
+        after = part[part.index("} finally {"):]
+        assert after.split("\n", 2)[1].strip() == "Start-ScheduledTask -InputObject $task"
+    for name in ("Switch-App", "Restore-App", "New-AppNext"):
+        assert "Remove-Item" not in _function(TEXT, name) and "Remove-TreeNoFollow" in _function(TEXT, name), name
