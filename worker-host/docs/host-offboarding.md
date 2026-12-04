@@ -33,7 +33,7 @@ No credentials, ever. Every later step is a bus event under the same record, so 
 |---|---|---|---|
 | 1 | **Out of the fleet** (signed fleet without the host) | App (B-114a) | the host logs `fleet-loaded` without itself, and stops claiming |
 | 2 | **Drain** (signed `drain`) | App, then the host | `workers=0` in its status |
-| 3 | **Unsaved work** in its worker folders (uncommitted, unpushed, held `git-failed`) | the removal script | listed; **refused** unless `-DiscardUnsaved`, which names each folder in the report |
+| 3 | **Unsaved work** in its worker folders (uncommitted, unpushed, held `git-failed`) | the removal script | listed; **refused** unless `-DiscardUnsaved`. Then, for each discarded folder, the report and the bus get the repo's remote URL, the branch, the HEAD commit id, the unpushed commits' count and ids, and the **count** of uncommitted files: never names, diffs or content (u64-security 35408) |
 | 4 | **The host tidies itself** (signed `offboard` command): retires its **agents** (one call each, `POST /api/spn/agents/{name}/retire`); deletes its own KV; signs out of gh, Copilot and Claude locally. **Not its SPN:** there is no self-revoke route, by design (bus-dev 35397) | the host, as its account | its events; checked again centrally in 5 |
 | 5 | **Central revocation** (below) | bus-dev, prox-manager | each read back (below) |
 | 6 | **Local removal** (below) | an admin, `offboard.ps1` | the leftovers check (7) |
@@ -47,10 +47,17 @@ No credentials, ever. Every later step is a bus event under the same record, so 
   compromised host has one route fewer). **Read the SPN's state back** before step 6 depends on it (the 30 Nov rule).
 - **OpenBao** (prox-manager): disable the host's cert-login role; revoke its tokens and AppRole secret-ids; remove
   its KV paths and policies (a soft delete is not revocation). **Verify** a fresh login and an old token are both
-  refused.
+  refused. **Read the policy back too:** the host's own KV delete in step 4 is advisory (its account may be the
+  compromised party), so the policy, not the host, must confine it to its own path.
 - **The CA:** block enrolment and renewal for the host's SAN; revoke its serials. OpenBao doesn't check CA
   revocation, so the deny at OpenBao and the bus (above) is what actually closes the door.
 - **The App:** revoke the host's device enrolment.
+- **The SIEM** (u64-security): for a PC that runs a Wazuh agent, remove the agent from the manager and its key from
+  `client.keys`, and confirm it shows as removed. Way A does it after local removal; way B at once. On the Remove
+  screen's checklist as "SIEM agent removed (u64-security)".
+- **A removed identity trying again is loud:** the bus logs `retired-identity-used` (the name and the source
+  address) whenever a retired SPN or agent tries to authenticate, and OpenBao's audit shows the disabled role's
+  refusals. u64-security alerts both at L12; in way B that's the signal the lost PC is in use.
 - **Outside services** (a checklist on the Remove screen, ticked by the human): GitHub (the host's token and any
   deploy keys), Copilot, Claude (its OAuth token at claude.ai), Forgejo.
 
@@ -93,13 +100,19 @@ runs once more for the SID. Any hit is reported, never silently fixed.
 ## 4. The lost way (B)
 
 Steps 1 and 5 only, plus the report. Without the PC, local removal is impossible, so the central revocation is what
-makes the host harmless: its SPN retired, its OpenBao login and tokens refused, its leaf revoked and denied, its App
-device revoked. **If the PC is found later, it is wiped, never brought back** (its name isn't reused).
+makes the host harmless: its SPN revoked, its OpenBao login and tokens refused, its leaf revoked and denied, its App
+device revoked, its SIEM agent removed. **If the PC is found later, it is wiped, never brought back** (its name
+isn't reused).
+
+**The leaf's private key stays on the lost PC**, and OpenBao doesn't check CA revocation, so a revoked serial alone
+stops nothing. The real control is the deny at OpenBao and the bus, and it is **a step with its own read-back:** a
+login attempt with the old leaf is refused at both (u64-security 35408).
 
 ## 5. Events (bus first, bus-dev)
 
 `offboarding-started`, `offboarding-step` (`{step, outcome, detail}`, no secrets), `offboarding-finished`
-(`{confirmation, left: [...]}`). The host's own tidy step emits its usual events (`identity-retired` and so on).
+(`{confirmation, left: [...]}`), and `retired-identity-used` (`{name, source}`, §3 step 5). The host's own tidy step
+emits its usual events (`identity-retired` and so on).
 
 ## 6. Tests and the trial
 
@@ -116,5 +129,4 @@ device revoked. **If the PC is found later, it is wiped, never brought back** (i
    the App revokes the SPN in step 5, both ways.
 2. **prox-manager:** can the OpenBao role disable, token revoke and KV removal be one scripted step with a read-back,
    so the App can show it as a single tick?
-3. **u64-security:** `-DiscardUnsaved`: is the report's list of discarded folders enough, or should their last
-   commit ids also be posted (no content)?
+3. ~~**u64-security:** `-DiscardUnsaved`'s list~~ **Answered (35408):** more than folder names, never content (step 3).
