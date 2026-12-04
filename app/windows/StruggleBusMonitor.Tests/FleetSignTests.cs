@@ -375,6 +375,7 @@ public sealed class FleetSignWindowTests(StaWindowAdminFixture sta)
         Assert.Empty(scene.Platform.Signed);
         Assert.Empty(scene.Bus.RequestsTo(PublishRoute));
         Assert.Equal(FleetJoinLogic.NothingChanged, scene.Window.FleetResult.Text);
+        SignReviewAssert.CancelSignedNothing(scene, "Sign the fleet");
     });
 
     [Fact]

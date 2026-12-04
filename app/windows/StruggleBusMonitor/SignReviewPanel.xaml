@@ -1,0 +1,43 @@
+<UserControl x:Class="StruggleBusMonitor.SignReviewPanel"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Visibility="Collapsed">
+    <!-- The review of one signed change, over the whole window. Its words and states come from SignReview. -->
+    <Grid>
+        <Border Background="{DynamicResource Scrim}"/>
+        <Border Style="{DynamicResource Card}" Width="760" MaxHeight="{Binding ActualHeight, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,24">
+            <DockPanel>
+                <TextBlock x:Name="CaptionText" DockPanel.Dock="Top" FontSize="18" FontWeight="Bold" TextWrapping="Wrap" Margin="0,0,0,14"/>
+                <Grid DockPanel.Dock="Top">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+                    <TextBlock Text="TARGET" Style="{DynamicResource Label}" Margin="0,0,16,8"/>
+                    <TextBlock x:Name="TargetText" Grid.Column="1" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                    <TextBlock Grid.Row="1" Text="ACTION" Style="{DynamicResource Label}" Margin="0,0,16,8"/>
+                    <TextBlock x:Name="ActionText" Grid.Row="1" Grid.Column="1" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                    <TextBlock Grid.Row="2" Text="EFFECT" Style="{DynamicResource Label}" Margin="0,0,16,8"/>
+                    <TextBlock x:Name="EffectText" Grid.Row="2" Grid.Column="1" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                </Grid>
+                <DockPanel DockPanel.Dock="Bottom" Margin="0,14,0,0" LastChildFill="False">
+                    <Button x:Name="ContinueButton" DockPanel.Dock="Right" Style="{DynamicResource Btn}" Margin="8,0,0,0"/>
+                    <Button x:Name="CancelButton" DockPanel.Dock="Right" Style="{DynamicResource BtnOutline}" IsDefault="True"/>
+                    <Button x:Name="CloseButton" DockPanel.Dock="Right" Style="{DynamicResource Btn}"/>
+                </DockPanel>
+                <Border x:Name="StatusBox" DockPanel.Dock="Bottom" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="4" Padding="12" Margin="0,14,0,0">
+                    <TextBlock x:Name="StatusText" TextWrapping="Wrap" FontWeight="Bold"/>
+                </Border>
+                <TextBox x:Name="DetailsBox" IsReadOnly="True" IsReadOnlyCaretVisible="False" TextWrapping="Wrap" AcceptsReturn="True"
+                         FontFamily="{DynamicResource Mono}" MinHeight="120" Padding="8"
+                         VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Margin="0,6,0,0"/>
+            </DockPanel>
+        </Border>
+    </Grid>
+</UserControl>

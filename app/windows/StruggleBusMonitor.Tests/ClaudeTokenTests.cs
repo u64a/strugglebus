@@ -447,6 +447,7 @@ public sealed class ClaudeTokenWindowTests(StaWindowAdminFixture sta)
         Send(scene);
 
         Assert.Single(scene.Platform.Confirmations);
+        SignReviewAssert.CancelSignedNothing(scene, ClaudeTokenLogic.Caption);
         Assert.Empty(scene.Platform.Signed);
         Assert.Empty(scene.Bus.RequestsTo(CommandRoute));
         Assert.Equal(string.Empty, scene.Window.ClaudeTokenBox.Password);

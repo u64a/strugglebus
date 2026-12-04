@@ -48,7 +48,7 @@ public partial class MainWindow
     {
         var tool = _platform.HardwareSigningTool ?? throw new InvalidOperationException(HostCommandLogic.NoSigningTool);
         var key = KeyToUseHere() ?? throw new InvalidOperationException(HostCommandLogic.NoSigningKey);
-        if (!_platform.Confirm(this, HostCommandLogic.Question(verb, card.Name, card.Agent, card.Channel, key), HostCommandLogic.Caption(verb))) return;
+        if (!await ReviewAsync(SignReview.HostCommand(verb, card.Name, card.Agent, card.Channel, key))) return;
 
         // Composed after the Yes, so the five minutes start when the operator has decided.
         var command = HostCommandLogic.Compose(card.AgentId, card.Agent, verb, card.Channel, DateTimeOffset.UtcNow, HostCommandLogic.NewNonce());
@@ -60,7 +60,7 @@ public partial class MainWindow
 
     private async Task ResendHostCommandAsync(SignedHostCommand signed)
     {
-        if (!_platform.Confirm(this, HostCommandLogic.ResendQuestion(signed.Command), HostCommandLogic.Caption(signed.Command.Verb))) return;
+        if (!await ReviewAsync(SignReview.ResendHostCommand(signed.Command))) return;
         await RequireHelloAsync(HostCommandLogic.HelloPrompt(signed.Command));
         await PostHostCommandAsync(signed);
     }

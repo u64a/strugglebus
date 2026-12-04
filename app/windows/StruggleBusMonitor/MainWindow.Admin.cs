@@ -504,13 +504,15 @@ public partial class MainWindow
         }
         catch (Exception error) when (error is InvalidOperationException or HttpRequestException or IOException)
         {
+            FailOrFinishReview(error);
             return "\n\n" + AdminFlow.RetiredStillListed(agentName, error.Message);
         }
     }
 
     private async Task RequireHelloAsync(string prompt)
     {
-        if (!await _platform.VerifyHelloAsync(prompt)) throw new InvalidOperationException(AdminFlow.HelloNotCompleted);
+        ReviewHello();
+        if (!await _platform.VerifyHelloAsync(prompt)) throw new StepCancelledException(AdminFlow.HelloNotCompleted);
     }
 
     private async Task<ControlResult> SendControlAsync(AdminRowAction action, string reason)

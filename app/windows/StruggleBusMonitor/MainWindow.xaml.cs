@@ -51,6 +51,7 @@ public partial class MainWindow : Window
         InitializeFleetAccess();
         InitializeSettings();
         InitializeTray();
+        InitializeSignReview();
         _ready = true;
 
         SourceInitialized += (_, _) => ApplyTitleBarTheme();
@@ -258,6 +259,11 @@ public partial class MainWindow : Window
 
     private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
+        if (e.Key == Key.Escape && EscapeReview())
+        {
+            e.Handled = true;
+            return;
+        }
         var quickFindOpen = QuickFindOverlay.Visibility == Visibility.Visible;
         if (RunShortcut(NavigationLogic.Shortcut(e.Key, Keyboard.Modifiers, IsEnrolled, quickFindOpen))) e.Handled = true;
     }
@@ -299,8 +305,17 @@ public partial class MainWindow : Window
         var button = source as Button;
         if (button is { IsEnabled: false }) return;
         SetEnabled(button, false);
-        try { await operation(); }
-        catch (Exception error) { ShowNotice(NoticeKind.Failure, WindowLogic.FailureText(error)); }
+        var run = _busyRun.Value = new object();
+        try
+        {
+            await operation();
+            EndReview(run, null);
+        }
+        catch (Exception error)
+        {
+            EndReview(run, error);
+            ShowNotice(NoticeKind.Failure, WindowLogic.FailureText(error));
+        }
         finally { SetEnabled(button, true); }
     }
 
