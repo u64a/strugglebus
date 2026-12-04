@@ -193,7 +193,8 @@ function Get-SkFlags([string]$armoured) {
     $type, $j = Read-SshField $inner[0] 0
     if (-not [Text.Encoding]::ASCII.GetString($type[0]).StartsWith('sk-')) { return -1 }
     $sig, $j = Read-SshField $inner[0] $j
-    if ($j -ge $inner[0].Length) { throw 'no flags in the signature' }
+    # exactly one flags byte and a four-byte counter, and nothing after them (as selfcheck._sk_parts; u64-security 34503)
+    if ($inner[0].Length -ne $j + 5) { throw 'not a flags byte and a counter' }
     return [int]$inner[0][$j]
 }
 
