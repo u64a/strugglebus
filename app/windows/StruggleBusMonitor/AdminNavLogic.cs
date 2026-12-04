@@ -131,8 +131,8 @@ internal static class AdminNavLogic
         foreach (var item in items) item.Show(Figure(item.Place, facts));
     }
 
-    /// <summary>A host needs a look when it is not responding, is in a warning state, or reported a problem.</summary>
-    public static bool NeedsALook(HostRow row) => row.Tone is "Off" or "Warn" || row.HasAlerts;
+    /// <summary>A host needs a look when it is not marked, not responding, in a warning state, or reported a problem: as Admin, Hosts groups it.</summary>
+    public static bool NeedsALook(HostRow row) => row.NeedsAttention;
 
     /// <summary>Hosts listed, and how many need a look; both unknown until the hosts were loaded.</summary>
     public static (int? Hosts, int? NeedingALook) HostCounts(bool loaded, IReadOnlyCollection<HostRow> rows) =>
@@ -158,12 +158,16 @@ internal static class AdminNavLogic
     /// <summary>True when the page is too narrow for the list down the side. A width of zero means not laid out yet.</summary>
     public static bool UsesDropDown(double pageWidth) => pageWidth > 0 && pageWidth < DropDownBelow;
 
-    /// <summary>The places whose panels carry their own inputs and reasons, so the shared audit reason is not shown on them.</summary>
+    /// <summary>
+    /// The places whose panels carry their own inputs and reasons, so the shared audit reason is not
+    /// shown on them. On Hosts neither action takes a typed reason: marking records its own, and
+    /// adding to the fleet is a signed change.
+    /// </summary>
     public static bool HasOwnInputs(AdminPlace place) =>
         place is AdminPlace.Enroll or AdminPlace.Export or AdminPlace.Hosts or AdminPlace.AddHost or AdminPlace.WhoMayTask or AdminPlace.SigningKeys or AdminPlace.Tools;
 
-    /// <summary>The places that show the worker hosts or the fleet, which are loaded together.</summary>
-    public static bool ShowsHostsOrFleet(AdminPlace place) => place is AdminPlace.Hosts or AdminPlace.WhoMayTask;
+    /// <summary>The places that read the worker hosts: Hosts lists them, and Who may task the hosts compares their fleet serials with the fleet on the bus.</summary>
+    public static bool ReadsHosts(AdminPlace place) => place is AdminPlace.Hosts or AdminPlace.WhoMayTask;
 
     /// <summary>The place a step of the setup checklist opens.</summary>
     public static AdminPlace ForSetupStep(string step) => step switch

@@ -8,6 +8,15 @@ public partial class MainWindow
 {
     internal async void FleetPublish_Click(object sender, RoutedEventArgs e) => await RunBusy(PublishSignedFleetAsync, sender);
 
+    /// <summary>Opens or closes the recovery path at the foot of Who may task the hosts.</summary>
+    internal void FleetAdvanced_Click(object sender, RoutedEventArgs e) => ShowFleetAdvanced(AdminFleetPanel.Visibility != Visibility.Visible);
+
+    private void ShowFleetAdvanced(bool open)
+    {
+        AdminFleetPanel.Visibility = VisibleWhen(open);
+        FleetAdvancedToggle.Content = FleetPublishLogic.AdvancedHeading(open);
+    }
+
     internal async void SignerAdd_Click(object sender, RoutedEventArgs e) => await RunBusy(AddSignerAsync, sender);
 
     /// <summary>

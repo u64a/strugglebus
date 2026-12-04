@@ -270,7 +270,16 @@ public sealed class FleetAccessWindowTests(StaWindowAdminFixture sta)
 
         window.ShowAdminPlace(AdminPlace.WhoMayTask);
         Assert.Equal(Visibility.Visible, window.AdminFleetAccessPanel.Visibility);
+        // Publishing a fleet signed elsewhere is a recovery path: closed at the foot of this place until opened.
+        Assert.True(window.AdminFleetAccessPanel.IsAncestorOf(window.FleetPublishButton));
+        Assert.False(window.AdminHostsPanel.IsAncestorOf(window.FleetPublishButton));
+        Assert.Equal(Visibility.Collapsed, window.AdminFleetPanel.Visibility);
+        Assert.Equal("▸ " + FleetPublishLogic.Advanced, window.FleetAdvancedToggle.Content);
+        window.FleetAdvancedToggle.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
         Assert.Equal(Visibility.Visible, window.AdminFleetPanel.Visibility);
+        Assert.Equal("▾ " + FleetPublishLogic.Advanced, window.FleetAdvancedToggle.Content);
+        window.FleetAdvancedToggle.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        Assert.Equal(Visibility.Collapsed, window.AdminFleetPanel.Visibility);
         Assert.Equal(Visibility.Collapsed, window.AdminAddHostPanel.Visibility);
         Assert.Equal(["coord-main", "host-office1-host"], ((IEnumerable<FleetEntryRow>)window.FleetEntriesList.ItemsSource).Select(row => row.Name));
         Assert.Equal("The fleet on the bus lists 1 agent(s) that may task the hosts and 1 worker host(s).", window.FleetAccessSummary.Text);

@@ -325,7 +325,7 @@ internal static class FleetAccessLogic
         "",
         "1. Sign it with the site's hardware key (touch and PIN). From a checkout of the project:",
         $"   pwsh -File worker-host\\tools\\sign-config.ps1 -File \"{path}\" -Signers \"{FleetJoinLogic.SignersPath(path)}\" -KeyFile $HOME\\.ssh\\<your hardware key file>",
-        "2. Then choose Publish a signed fleet document and pick the saved file.",
+        "2. Then open " + FleetPublishLogic.AdvancedWhere + ", choose Publish a signed fleet document and pick the saved file.",
         "",
         "Nothing has been sent to the bus yet."
     ]);

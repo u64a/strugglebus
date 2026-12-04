@@ -138,13 +138,14 @@ public class AdminNavLogicTests
         Assert.Equal(dropDown, AdminNavLogic.UsesDropDown(width));
 
     [Fact]
-    public void WhichPanelsShareTheAuditReasonAndWhichLoadTheHosts()
-    {
+    public void OnlyThePanelsWhoseActionsTakeTheTypedReasonShareTheAuditReason() =>
         Assert.Equal(
             [AdminPlace.Agents, AdminPlace.Devices, AdminPlace.ServicePrincipals, AdminPlace.Access],
             Enum.GetValues<AdminPlace>().Where(place => !AdminNavLogic.HasOwnInputs(place)));
-        Assert.Equal([AdminPlace.Hosts, AdminPlace.WhoMayTask], Enum.GetValues<AdminPlace>().Where(AdminNavLogic.ShowsHostsOrFleet));
-    }
+
+    [Fact]
+    public void HostsAndWhoMayTaskTheHostsBothReadTheHosts() =>
+        Assert.Equal([AdminPlace.Hosts, AdminPlace.WhoMayTask], Enum.GetValues<AdminPlace>().Where(AdminNavLogic.ReadsHosts));
 
     [Fact]
     public void ASetupStepOpensTheSamePanelAsBefore()

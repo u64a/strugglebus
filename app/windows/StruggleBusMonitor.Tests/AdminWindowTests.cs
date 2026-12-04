@@ -205,6 +205,124 @@ public class AdminWindowTests(StaWindowAdminFixture sta)
         Assert.Equal(("office1", false), (row.Name, row.HasJoined));
     });
 
+    /// <summary>
+    /// Three hosts: office1 is well and in the fleet; lab2 is marked but silent; new3 answers, is not
+    /// marked yet and joined with a host code, so it waits to be added to the fleet.
+    /// </summary>
+    private static StaWindowAdminScene OpenThreeHosts()
+    {
+        var seen = DateTimeOffset.UtcNow.ToString("O");
+        var scene = OpenAdmin(arrange: bus =>
+        {
+            bus.AgentsJson = $$"""
+                [{"id":"a1","name":"host-office1-host","description":"","host":"office1","last_seen_at":"{{seen}}"},
+                 {"id":"a2","name":"host-lab2-host","description":"","host":"lab2","last_seen_at":null},
+                 {"id":"a3","name":"host-new3-host","description":"","host":"new3","last_seen_at":"{{seen}}"}]
+                """;
+            bus.On("GET /api/mobile/hosts/status", _ => StaWindowAdminBus.Ok("""
+                {"now":"2026-12-04T10:00:00Z","hosts":[
+                  {"agent_id":"a1","agent":"host-office1-host","marked_at":"x","received_at":null,"snapshot":null},
+                  {"agent_id":"a2","agent":"host-lab2-host","marked_at":"x","received_at":null,"snapshot":null}]}
+                """));
+            bus.On("GET /api/mobile/admin/service-principals", _ => StaWindowAdminBus.Ok(
+                """[{"id":"s3","name":"host-new3","agent_name_prefix":"host-new3","status":"enabled","version":1,"actions":[],"host_redeem_request_id":"11111111-2222-4333-8444-555555555555","host_redeemed_from":"10.0.0.7","host_redeemed_at":"2026-12-04T09:00:00Z"}]"""));
+            bus.On("GET /api/mobile/snapshot", request => StaWindowAdminBus.Ok(
+                request.Query.Contains("agent=host-office1-host") ? HostStatusMessage("host-office1-host", "office1", "online", ""","fleet":{"serial":5}""")
+                : request.Query.Contains("agent=host-new3-host") ? HostStatusMessage("host-new3-host", "new3", "needs-fleet", string.Empty)
+                : "[]"));
+        });
+        scene.Window.ShowAdminPlace(AdminPlace.Hosts);
+        StaWindowAdminScene.Until(() => scene.Window.AdminHostsSummary.Text.Length > 0, "the worker hosts");
+        return scene;
+    }
+
+    private static string HostStatusMessage(string agent, string host, string state, string more) =>
+        $$"""[{"seq":7,"channel":"worker-hosts","agent_name":"{{agent}}","body":"host={{host}}","kind":"status","created_at":"2026-12-04T10:00:00Z","reply_to":null,"metadata":{"sb_host_status":{"v":1,"host":"{{host}}","agent":"{{agent}}","version":"1.4.0","state":"{{state}}","account":"sbworker","engines":[{"name":"claude","signed_in":true}],"workers":{"busy":1,"max":2}"""
+        + more + "}}}]";
+
+    private static List<HostRow> ShownHosts(MainWindow window) => ((IEnumerable<HostRow>)window.AdminHostList.ItemsSource).ToList();
+
+    private static HostRow ChosenHost(MainWindow window) => Assert.IsType<HostRow>(window.AdminHostDetail.DataContext);
+
+    private static Visibility Shown(FrameworkElement action) => ((FrameworkElement)action.Parent).Visibility;
+
+    [Fact]
+    public void TheHostsThatNeedALookComeFirstEachOnOneLine() => sta.Run(() =>
+    {
+        using var scene = OpenThreeHosts();
+        var window = scene.Window;
+
+        Assert.Equal(["lab2", "new3", "office1"], ShownHosts(window).Select(row => row.Name));
+        var groups = CollectionViewSource.GetDefaultView(window.AdminHostList.ItemsSource).Groups.Cast<CollectionViewGroup>();
+        Assert.Equal([("Needs a look", 2), ("All well", 1)], groups.Select(group => ((string)group.Name, group.ItemCount)));
+        Assert.Equal("1 of 2 workers busy  ·  in the fleet, serial 5", ShownHosts(window)[2].Brief);
+        Assert.Equal("not marked as a host  ·  waiting to join the fleet", ShownHosts(window)[1].Brief);
+        Assert.Equal("office1, ONLINE, 1 of 2 workers busy  ·  in the fleet, serial 5", ShownHosts(window)[2].AutomationName);
+        Assert.Equal(("2 need a look", true), (NavItem(window, AdminPlace.Hosts).Figure, NavItem(window, AdminPlace.Hosts).IsWarning));
+
+        // The find box keeps a host while every word typed is somewhere in what it reported.
+        window.AdminHostsFind.Text = "SERIAL 5";
+        Assert.Equal(["office1"], ShownHosts(window).Select(row => row.Name));
+        Assert.Equal(string.Empty, window.AdminHostsNoMatch.Text);
+        window.AdminHostsFind.Text = "nowhere";
+        Assert.Empty(ShownHosts(window));
+        Assert.Equal(HostsListLogic.NoMatch(3, 0, "nowhere"), window.AdminHostsNoMatch.Text);
+        Assert.Equal(Visibility.Collapsed, window.AdminHostDetail.Visibility);
+        window.AdminHostsFind.Text = string.Empty;
+        Assert.Equal(3, ShownHosts(window).Count);
+    });
+
+    [Fact]
+    public void ChoosingAHostShowsItsDetailsAndOnlyTheActionsThatApply() => sta.Run(() =>
+    {
+        using var scene = OpenThreeHosts();
+        var window = scene.Window;
+
+        // The first that needs a look is chosen to begin with: lab2 is marked and joined no other way.
+        Assert.Equal(Visibility.Visible, window.AdminHostDetail.Visibility);
+        Assert.Equal("lab2", ChosenHost(window).Name);
+        StaWindowAdminScene.Until(() => Shown(window.AdminHostJoinButton) == Visibility.Collapsed, "lab2's actions");
+        Assert.Equal((Visibility.Visible, "No longer a host"), (Shown(window.AdminHostMarkButton), window.AdminHostMarkButton.Content));
+
+        window.AdminHostList.SelectedItem = ShownHosts(window).Single(row => row.Name == "new3");
+        Assert.Equal("new3", ChosenHost(window).Name);
+        StaWindowAdminScene.Until(() => Shown(window.AdminHostJoinButton) == Visibility.Visible, "new3's actions");
+        Assert.Equal((Visibility.Visible, "Mark as host"), (Shown(window.AdminHostMarkButton), window.AdminHostMarkButton.Content));
+        Assert.Same(ChosenHost(window), window.AdminHostJoinButton.Tag);
+        Assert.StartsWith("Confirmation code ", ChosenHost(window).Joined);
+        Assert.Contains(new HostFact("Marked as host", "no"), ChosenHost(window).Facts);
+
+        window.AdminHostList.SelectedItem = ShownHosts(window).Single(row => row.Name == "office1");
+        Assert.Equal(
+            [new("Bus name", "host-office1-host"), new("Marked as host", "yes"), new("Workers", "1 of 2 busy"), new("Version", "1.4.0"),
+             new("Agent programs", "claude signed in"), new("Runs as", "sbworker"), new("Fleet serial", "5")],
+            ChosenHost(window).Facts);
+        StaWindowAdminScene.Until(() => Shown(window.AdminHostJoinButton) == Visibility.Collapsed, "office1's actions");
+        Assert.Equal(Visibility.Visible, Shown(window.AdminHostMarkButton));
+        // Neither action takes the typed audit reason, so the shared reason card stays away from Hosts.
+        Assert.Equal(Visibility.Collapsed, window.AdminReasonCard.Visibility);
+
+        // The owner's choice survives a reload.
+        StaWindowAdminScene.ClickAndWait(window.AdminHostsReload);
+        Assert.Equal("office1", ChosenHost(window).Name);
+
+        window.ShowAdminPlace(AdminPlace.Agents);
+        Assert.Equal(Visibility.Visible, window.AdminReasonCard.Visibility);
+    });
+
+    [Fact]
+    public void TheDetailsSitBesideTheListWhenThereIsRoomAndUnderItWhenNot() => sta.Run(() =>
+    {
+        using var scene = OpenThreeHosts();
+        var window = scene.Window;
+
+        window.LayOutAdminHosts(HostsLogic.SideBySideFrom - 1);
+        Assert.Equal((0, 1, 0d), (Grid.GetColumn(window.AdminHostDetail), Grid.GetRow(window.AdminHostDetail), window.AdminHostsDetailColumn.Width.Value));
+
+        window.LayOutAdminHosts(HostsLogic.SideBySideFrom);
+        Assert.Equal((1, 0, HostsListLogic.DetailWidth), (Grid.GetColumn(window.AdminHostDetail), Grid.GetRow(window.AdminHostDetail), window.AdminHostsDetailColumn.Width.Value));
+    });
+
     private const string HostSignerLines =
         "owner namespaces=\"strugglebus-fleet,strugglebus-host-command\" sk-ssh-ed25519@openssh.com AAAAC3NzaC1lZDI1NTE5AAAAIGtleWtleWtleWtleWtleWtleWtleWtleWtleWtleWtleWtleWtl key-a\n" +
         "backup namespaces=\"strugglebus-fleet,strugglebus-host-command\" sk-ssh-ed25519@openssh.com AAAAC3NzaC1lZDI1NTE5AAAAIGtleWtleWtleWtleWtleWtleWtleWtleWtleWtleWtleWtleWtl key-b";

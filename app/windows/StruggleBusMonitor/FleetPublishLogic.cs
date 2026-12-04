@@ -63,6 +63,17 @@ internal static partial class FleetPublishLogic
     public const string Namespace = "strugglebus-fleet";
     public const string HardwareKeyType = "sk-ssh-ed25519@openssh.com";
 
+    /// <summary>The recovery path's heading, at the foot of Who may task the hosts; closed until opened.</summary>
+    public const string Advanced = "Advanced: publish a fleet document signed elsewhere";
+
+    /// <summary>Where the recovery path is, for the words that send the operator there.</summary>
+    public const string AdvancedWhere = "\"" + Advanced + "\", at the foot of Admin > Who may task the hosts";
+
+    public const string AdvancedWhen =
+        "Every fleet change is made in its own flow above. You need this only to publish a fleet document that was signed on another PC, such as one this app saved for signing elsewhere.";
+
+    public static string AdvancedHeading(bool open) => (open ? "▾ " : "▸ ") + Advanced;
+
     /// <summary>Touched (bit 0) and verified with the PIN (bit 2), and nothing else: what the hosts require.</summary>
     public const byte TouchAndPin = 0x05;
 

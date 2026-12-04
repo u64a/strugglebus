@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -339,6 +340,27 @@ public sealed class HostRow
     public bool? Marked { get; init; }
     public bool CanMark => Marked is not null;
     public string MarkLabel => HostsPageLogic.MarkLabel(Marked == true);
+
+    /// <summary>What the Mark button does, in one line beside it.</summary>
+    public string MarkHelp => HostsLogic.MarkHelp(Marked == true);
+
+    /// <summary>Every fact the <see cref="Meta"/> line holds, and the bus name, as labelled rows for the details.</summary>
+    public IReadOnlyList<HostFact> Facts { get; init; } = [];
+
+    /// <summary>One or two short facts for the host's line in the list.</summary>
+    public string Brief { get; init; } = string.Empty;
+
+    /// <summary>Not marked, not responding, not in the fleet yet or otherwise not online, or with a problem or warning.</summary>
+    public bool NeedsAttention => Marked == false || Tone is "Off" or "Warn" || HasAlerts;
+
+    /// <summary>The list's group: hosts that need the owner's attention come first, under their own heading.</summary>
+    public string Group => NeedsAttention ? HostsLogic.NeedsALookGroup : HostsLogic.AllWellGroup;
+    public string GroupHeading => Group.ToUpperInvariant();
+
+    public bool HasActions => CanMark || CanJoinFleet;
+
+    /// <summary>What a screen reader says for the host's line: its name, its state and the short facts.</summary>
+    public string AutomationName => Brief.Length == 0 ? $"{Name}, {StateLabel}" : $"{Name}, {StateLabel}, {Brief}";
 }
 
 /// <summary>Pure helpers for the Hosts tab, kept apart from the window so they can be tested.</summary>
@@ -400,6 +422,8 @@ internal static class HostsLogic
     {
         var alive = IsAlive(agent.LastSeenAt, now);
         var (label, tone) = Badge(alive, status?.State);
+        var parts = Parts(agent, status, alive, now).ToList();
+        var alerts = Alerts(status).ToList();
         return new HostRow
         {
             Name = DisplayName(agent, status),
@@ -408,13 +432,92 @@ internal static class HostsLogic
             Marked = marked,
             StateLabel = label,
             Tone = tone,
-            Meta = string.Join("  ·  ", MetaParts(agent, status, alive, now).Where(part => part.Length > 0)),
+            Meta = string.Join("  ·  ", parts.Select(part => part.Meta)),
+            Facts = Facts(agent, marked, parts, status),
+            Brief = Brief(marked, alive, status, parts, alerts),
             Joined = JoinedText(agent.Id, principal?.HostRedeemRequestId, principal?.HostRedeemedFrom),
             Join = JoinOf(agent, status, principal),
             FleetSerial = status?.FleetSerial,
-            Alerts = string.Join(Environment.NewLine, Alerts(status))
+            Alerts = string.Join(Environment.NewLine, alerts)
         };
     }
+
+    public const string NeedsALookGroup = "Needs a look";
+    public const string AllWellGroup = "All well";
+
+    public static string MarkHelp(bool marked) => marked
+        ? "Takes the mark away: it can no longer report as a host, and the status the bus holds for it is removed."
+        : "Lets it report its status to the bus, for the Hosts page. It gives it no other access.";
+
+    /// <summary>The bus name, whether it is marked, every part of the <see cref="HostRow.Meta"/> line, and the fleet serial it runs.</summary>
+    private static List<HostFact> Facts(BusAgent agent, bool? marked, IEnumerable<HostPart> parts, HostStatus? status)
+    {
+        var facts = new List<HostFact> { new("Bus name", agent.Name) };
+        if (marked is { } isMarked) facts.Add(new("Marked as host", isMarked ? "yes" : "no"));
+        facts.AddRange(parts.Select(part => new HostFact(part.Label, part.Value)));
+        if (status?.FleetSerial is { } serial) facts.Add(new("Fleet serial", serial.ToString(CultureInfo.InvariantCulture)));
+        return facts;
+    }
+
+    /// <summary>
+    /// The host's line in the list says at most two things, what needs the owner first: not marked,
+    /// what is wrong, how long it has been silent, waiting for the fleet. A host that is well says
+    /// how busy it is and which fleet it runs.
+    /// </summary>
+    internal static string Brief(bool? marked, bool alive, HostStatus? status, IReadOnlyList<HostPart> parts, IReadOnlyList<string> alerts) =>
+        string.Join("  ·  ", Owed(marked, alerts).Concat(Doing(alive, status, parts)).Take(2));
+
+    private static IEnumerable<string> Owed(bool? marked, IReadOnlyList<string> alerts)
+    {
+        if (marked == false) yield return "not marked as a host";
+        if (alerts.Count > 0) yield return $"needs a look: {Why(alerts[0])}";
+    }
+
+    private static IEnumerable<string> Doing(bool alive, HostStatus? status, IReadOnlyList<HostPart> parts)
+    {
+        if (!alive) yield return parts[0].Value;
+        if (status is null) yield break;
+        if (status.State == "needs-fleet") yield return "waiting to join the fleet";
+        yield return $"{status.Busy} of {status.Max} workers busy";
+        if (status.FleetSerial is { } serial) yield return $"in the fleet, serial {serial}";
+    }
+
+    private static string Why(string alert)
+    {
+        foreach (var start in (string[])["Problem: ", "Warning: "])
+            if (alert.StartsWith(start, StringComparison.Ordinal)) return alert[start.Length..];
+        return alert;
+    }
+
+    /// <summary>
+    /// The hosts whose name, bus name, state, facts or alerts hold every word typed: those that need
+    /// the owner's attention first, then by name.
+    /// </summary>
+    public static IReadOnlyList<HostRow> Arrange(IEnumerable<HostRow> rows, string? find)
+    {
+        var words = (find ?? string.Empty).Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        return rows
+            .Where(row => words.All(word => Mentions(row, word)))
+            .OrderBy(row => row.NeedsAttention ? 0 : 1)
+            .ThenBy(row => row.Name, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(row => row.AgentName, StringComparer.Ordinal)
+            .ToList();
+    }
+
+    private static bool Mentions(HostRow row, string word) =>
+        new[] { row.Name, row.AgentName, row.StateLabel, row.Meta, row.Brief, row.Alerts }
+            .Any(text => text.Contains(word, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>The host the owner chose while it is still listed; otherwise the first that needs a look, else the first.</summary>
+    public static HostRow? Choose(IReadOnlyList<HostRow> shown, string? ownersChoice) =>
+        shown.FirstOrDefault(row => row.AgentId == ownersChoice)
+        ?? shown.FirstOrDefault(row => row.NeedsAttention)
+        ?? shown.FirstOrDefault();
+
+    /// <summary>Admin's panel this wide or wider has the details beside the list; narrower, under it.</summary>
+    public const double SideBySideFrom = 720;
+
+    public static bool Stacked(double panelWidth) => panelWidth < SideBySideFrom;
 
     /// <summary>What the operator compares before adding the host to the fleet; null unless it joined with a host code.</summary>
     private static HostJoin? JoinOf(BusAgent agent, HostStatus? status, ManagedServicePrincipal? principal) =>
@@ -453,22 +556,31 @@ internal static class HostsLogic
             : (StateLabels.GetValueOrDefault(state, state.ToUpperInvariant()), "Warn");
     }
 
-    private static IEnumerable<string> MetaParts(BusAgent agent, HostStatus? status, bool alive, DateTimeOffset now)
+    /// <summary>One fact about a host: its label and value for the details, and its words on the <see cref="HostRow.Meta"/> line.</summary>
+    internal sealed record HostPart(string Label, string Value, string Meta);
+
+    private static IEnumerable<HostPart> Parts(BusAgent agent, HostStatus? status, bool alive, DateTimeOffset now)
     {
-        var silent = alive ? [] : new[] { FeedLogic.PresenceLabel(agent.LastSeenAt, now) };
-        return status is null ? silent : silent.Concat(Details(status));
+        var seen = FeedLogic.PresenceLabel(agent.LastSeenAt, now);
+        var silent = alive ? [] : new[] { new HostPart("Seen", seen, seen) };
+        return status is null ? silent : silent.Concat(Details(status).Where(part => part.Value.Length > 0));
     }
 
-    private static IEnumerable<string> Details(HostStatus status) =>
-    [
-        $"{status.Busy} of {status.Max} workers busy",
-        When(status.Version.Length > 0, $"version {status.Version}"),
-        string.Join(", ", status.Engines.Select(EngineLabel)),
-        When(status.Account.Length > 0, $"runs as {status.Account}"),
-        When(status.HeldClones > 0, $"{status.HeldClones} kept for unsaved work"),
-        When(status.Outbox > 0, $"{status.Outbox} replies waiting to post"),
-        ReleaseSourceLabel(status.ReleaseSource)
-    ];
+    private static IEnumerable<HostPart> Details(HostStatus status)
+    {
+        var engines = string.Join(", ", status.Engines.Select(EngineLabel));
+        var source = ReleaseSourceLabel(status.ReleaseSource);
+        return
+        [
+            new("Workers", $"{status.Busy} of {status.Max} busy", $"{status.Busy} of {status.Max} workers busy"),
+            new("Version", status.Version, $"version {status.Version}"),
+            new("Agent programs", engines, engines),
+            new("Runs as", status.Account, $"runs as {status.Account}"),
+            new("Unsaved work", When(status.HeldClones > 0, $"{status.HeldClones} kept"), $"{status.HeldClones} kept for unsaved work"),
+            new("Replies", When(status.Outbox > 0, $"{status.Outbox} waiting to post"), $"{status.Outbox} replies waiting to post"),
+            new("Updates from", When(source.Length > 0, status.ReleaseSource), source)
+        ];
+    }
 
     /// <summary>
     /// Where the host takes its own updates from. "fleet" is the long-standing default and is not
