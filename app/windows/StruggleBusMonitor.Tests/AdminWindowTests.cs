@@ -409,6 +409,51 @@ public class AdminWindowTests(StaWindowAdminFixture sta)
     });
 
     [Fact]
+    public void ATakenHostNameIsCheckedWithTheBusAndTheFreeNameAcceptedWithOneClick() => sta.Run(() =>
+    {
+        using var scene = OpenAdmin(arrange: bus => bus.On("GET /api/mobile/admin/agents", _ => StaWindowAdminBus.Ok("""
+            [{"id":"h1","name":"host-office1-host","description":"","host":"","state":"retired","credential_epoch":2,
+              "last_seen_at":null,"retired_at":"2026-12-02T12:00:00Z","actions":[]}]
+            """)));
+        var window = scene.Window;
+        FillAddHost(window);
+        StaWindowAdminScene.Until(() => window.HostNameOffer.Visibility == Visibility.Visible, "the free name to be offered");
+
+        Assert.StartsWith("host-office1 was used before (retired ", window.HostNameFeedback.Text);
+        Assert.EndsWith("Names can't be reused, so this host can be host-office1-2.", window.HostNameFeedback.Text);
+        Assert.Equal("Use host-office1-2", window.HostNameOffer.Content);
+
+        window.HostNameOffer_Click(window.HostNameOffer, new RoutedEventArgs());
+
+        Assert.Equal("host-office1-2", window.HostName.Text);
+        StaWindowAdminScene.Until(() => window.HostNameOffer.Visibility == Visibility.Collapsed, "the offer to go");
+        Assert.Equal("It will join the bus as host-office1-2", window.HostNameFeedback.Text);
+    });
+
+    [Fact]
+    public void AHostNameTheBusCannotCheckIsSaidAndTheFormStillWorks() => sta.Run(() =>
+    {
+        using var scene = OpenAdmin();
+        scene.Bus.On("GET /api/mobile/admin/agents", _ => StaWindowAdminBus.Fail(503, "unavailable"));
+        scene.Bus.On("GET /api/mobile/admin/service-principals", _ => StaWindowAdminBus.Fail(503, "unavailable"));
+        var window = scene.Window;
+        FillAddHost(window);
+        StaWindowAdminScene.Until(() => window.HostNameFeedback.Text.EndsWith(AddHostLogic.CouldNotCheck, StringComparison.Ordinal), "the name check");
+
+        Assert.Equal(Visibility.Collapsed, window.HostNameOffer.Visibility);
+        // The names are read again only when asked; a list still unreadable is said so.
+        var reads = scene.Bus.RequestsTo("GET /api/mobile/admin/agents").Count;
+        scene.Bus.On("GET /api/mobile/admin/agents", _ => StaWindowAdminBus.Ok("[]"));
+        window.HostNameRecheck_Click(window.HostNameRecheck, new RoutedEventArgs());
+        StaWindowAdminScene.Until(() => window.HostNameFeedback.Text.EndsWith(AddHostLogic.CouldNotFullyCheck, StringComparison.Ordinal), "the name to be checked again");
+        Assert.Equal(reads + 1, scene.Bus.RequestsTo("GET /api/mobile/admin/agents").Count);
+
+        scene.Platform.HostFilePath = null;
+        StaWindowAdminScene.ClickAndWait(window.HostCreateButton);
+        Assert.Equal([HostEnrolFile.FileName], scene.Platform.SuggestedHostFileNames);
+    });
+
+    [Fact]
     public void CancellingTheSaveOrABusWithoutHostCodesLeavesNothingBehind() => sta.Run(() =>
     {
         using var scene = OpenAdmin();

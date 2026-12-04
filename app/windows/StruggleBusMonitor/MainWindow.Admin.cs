@@ -95,6 +95,12 @@ public partial class MainWindow
         if (!_adminLoaded) _ = RunBusy(LoadAdminListsAsync);
         if (AdminNavLogic.ReadsHosts(_adminPlace) && !_adminHostsLoaded) _ = RunBusy(LoadHostsAsync);
         LoadToolsWhenChosen();
+        LoadHostNamesWhenChosen();
+    }
+
+    private void LoadHostNamesWhenChosen()
+    {
+        if (_adminPlace == AdminPlace.AddHost && !_hostNamesRead) _ = LoadHostNamesAsync();
     }
 
     private void LoadToolsWhenChosen()
@@ -106,9 +112,72 @@ public partial class MainWindow
 
     // ---- Add a host ---------------------------------------------------------------------------
 
+    /// <summary>The names the bus has given out, read when Add a host opens.</summary>
+    private BusNames _hostNamesTaken = new(null, null);
+    private bool _hostNamesRead;
+    private System.Windows.Threading.DispatcherTimer? _hostNameTimer;
+
+    internal static readonly TimeSpan HostNameCheckDelay = TimeSpan.FromMilliseconds(400);
+
     private void HostName_TextChanged(object sender, TextChangedEventArgs e)
     {
-        if (_ready) ShowNameFeedback(HostNameFeedback, AddHostLogic.NameFeedback(HostName.Text));
+        if (!_ready) return;
+        ShowNameFeedback(HostNameFeedback, AddHostLogic.NameFeedback(HostName.Text));
+        HostNameOffer.Visibility = Visibility.Collapsed;
+        _hostNameTimer ??= NewHostNameTimer();
+        _hostNameTimer.Stop();
+        _hostNameTimer.Start();
+    }
+
+    private System.Windows.Threading.DispatcherTimer NewHostNameTimer()
+    {
+        var timer = new System.Windows.Threading.DispatcherTimer { Interval = HostNameCheckDelay };
+        timer.Tick += (_, _) =>
+        {
+            timer.Stop();
+            ShowHostNameCheck();
+        };
+        return timer;
+    }
+
+    /// <summary>Checks the typed name against the names the bus has already given out, once they are known.</summary>
+    private void ShowHostNameCheck()
+    {
+        if (!_hostNamesRead) return;
+        var check = AddHostLogic.Check(HostName.Text, _hostNamesTaken);
+        ShowNameFeedback(HostNameFeedback, check.Feedback);
+        HostNameOffer.Content = check.Offer is null ? string.Empty : $"Use {check.Offer}";
+        HostNameOffer.Tag = check.Offer;
+        HostNameOffer.Visibility = VisibleWhen(check.Offer is not null);
+    }
+
+    /// <summary>Reads both lists, each on its own; a list that cannot be read is said so and never stops the operator.</summary>
+    private async Task LoadHostNamesAsync()
+    {
+        var agents = await ReadOrNullAsync(() => _api.GetManagedAgentsAsync(includeRetired: true, CancellationToken.None));
+        var principals = await ReadOrNullAsync(() => _api.GetManagedServicePrincipalsAsync(CancellationToken.None));
+        _hostNamesTaken = new BusNames(agents, principals);
+        _hostNamesRead = true;
+        ShowHostNameCheck();
+    }
+
+    private static async Task<List<T>?> ReadOrNullAsync<T>(Func<Task<List<T>>> read)
+    {
+        try
+        {
+            return await read();
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            return null;
+        }
+    }
+
+    internal async void HostNameRecheck_Click(object sender, RoutedEventArgs e) => await LoadHostNamesAsync();
+
+    internal void HostNameOffer_Click(object sender, RoutedEventArgs e)
+    {
+        if (HostNameOffer.Tag is string offer) HostName.Text = offer;
     }
 
     private string SelectedFleetSource
