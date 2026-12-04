@@ -52,19 +52,24 @@ def state_dir() -> Path:
     return base / "strugglebus" / "satellite"
 
 
-def _write_private(path: Path, data: bytes) -> None:
-    """Write a 0600 file atomically. The per-user directory is 0700."""
+def _write_private(path: Path, data: bytes, *, replace: bool = True) -> None:
+    """Write a 0600 file. The per-user directory is 0700.
+
+    With ``replace`` the file is swapped in atomically; without it the file is
+    created in place and an existing file raises ``FileExistsError``.
+    """
 
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    temporary = path.with_name(f".{path.name}.{uuid.uuid4().hex}")
+    target = path.with_name(f".{path.name}.{uuid.uuid4().hex}") if replace else path
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
-    descriptor = os.open(temporary, flags, 0o600)
+    descriptor = os.open(target, flags, 0o600)
     try:
         with os.fdopen(descriptor, "wb") as stream:
             stream.write(data)
-        os.replace(temporary, path)
+        if replace:
+            os.replace(target, path)
     except BaseException:
-        temporary.unlink(missing_ok=True)
+        target.unlink(missing_ok=True)
         raise
 
 
@@ -318,8 +323,17 @@ def link_agent(
     description: str = "",
     write: Path | None = None,
 ) -> dict[str, object]:
-    """Redeem an exact-name enrollment through the local proxy; emit MCP config."""
+    """Redeem an exact-name enrollment through the local proxy.
 
+    The MCP configuration holds the agent's secret, so it is only ever written
+    to a new private file, never printed.
+    """
+
+    target = write if write is not None else _default_config_path(name)
+    if target.exists():
+        raise ConfigurationError(
+            f"{target} already exists; choose a new file with --write"
+        )
     token = token or getpass.getpass("Enrollment token from the bus's /register page: ")
     base = f"http://127.0.0.1:{port}"
     response = httpx.post(
@@ -348,15 +362,25 @@ def link_agent(
             }
         }
     }
-    text = json.dumps(config, indent=2)
-    if write is not None:
-        _write_private(write, text.encode("utf-8"))
-        print(f"Wrote the MCP configuration for {name} to {write}.")
-    else:
-        print(text)
+    try:
+        _write_private(target, json.dumps(config, indent=2).encode("utf-8"), replace=False)
+    except FileExistsError as error:
+        raise ConfigurationError(
+            f"{target} appeared while enrolling, so it was not overwritten; "
+            f"{name}'s credential was not saved. Revoke it on the bus and enroll again."
+        ) from error
+    print(f"Wrote the MCP configuration for {name} to {target}.")
     print(
         f"\n{name} has a pending credential (agent id {redeemed['agent']['id']}). "
-        "Its first session must follow the bus orientation: prove the credential "
-        "and acknowledge the rules of engagement."
+        "Add that file's server to the agent's MCP settings; the file holds the "
+        "agent's secret, so keep it private. Its first session must follow the bus "
+        "orientation: prove the credential and acknowledge the rules of engagement."
     )
     return config
+
+
+def _default_config_path(name: str) -> Path:
+    filename = f"strugglebus-mcp-{name}.json"
+    if Path(filename).name != filename:
+        raise ConfigurationError("the agent name cannot be used in a file name")
+    return Path.cwd() / filename

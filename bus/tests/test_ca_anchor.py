@@ -5,6 +5,7 @@ import hashlib
 import html
 import io
 import json
+import logging
 import re
 import shutil
 import socket
@@ -274,7 +275,7 @@ def test_unconfigured_anchor_explicitly_supports_manual_handoff(app_config: AppC
 @pytest.mark.parametrize("failure", ["missing", "mismatch", "invalid", "invalid-date"])
 def test_configured_failure_is_visible_before_any_token_is_minted(
     app_config: AppConfig, bundle: Path, chain: Path,
-    monkeypatch: pytest.MonkeyPatch, failure: str,
+    monkeypatch: pytest.MonkeyPatch, failure: str, caplog: pytest.LogCaptureFixture,
 ):
     configured = _configured(app_config, bundle, chain)
     if failure == "missing":
@@ -298,16 +299,21 @@ def test_configured_failure_is_visible_before_any_token_is_minted(
         pytest.fail("configured trust must be validated before token generation")
 
     monkeypatch.setattr("strugglebus.auth.mint_enrollment_token", must_not_mint)
-    with _client(configured) as client:
-        for response in (
-            client.get("/ca-root.crt"),
-            client.register("review-reader"),
-        ):
-            assert response.status_code == 503
-            assert "Configured LAN CA publication is unavailable" in response.text
-            assert str(bundle) not in response.text
-            assert "sbe1_" not in response.text
-        assert not client.app.state.agent_service.list_enrollments()
+    with caplog.at_level(logging.ERROR, logger="uvicorn.error"):
+        with _client(configured) as client:
+            for response in (
+                client.get("/ca-root.crt"),
+                client.register("review-reader"),
+            ):
+                assert response.status_code == 503
+                assert "certificate authority isn" in response.text
+                assert "The details are in the bus" in response.text
+                assert "Configured LAN CA publication is unavailable" not in response.text
+                assert str(bundle) not in response.text
+                assert "sbe1_" not in response.text
+            assert not client.app.state.agent_service.list_enrollments()
+    logged = [r.getMessage() for r in caplog.records if r.name == "uvicorn.error"]
+    assert any("Configured LAN CA publication is unavailable" in line for line in logged)
 
 
 def test_anchor_download_survives_a_freeze(
@@ -357,8 +363,10 @@ def test_package_root_verifies_real_tls_chain_and_hostname(
         + (b"" if case == "missing-intermediate" else (chain / "intermediate.crt").read_bytes())
     )
     server_context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    server_context.minimum_version = ssl.TLSVersion.TLSv1_2
     server_context.load_cert_chain(server_chain, chain / "leaf.key")
     client_context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    client_context.minimum_version = ssl.TLSVersion.TLSv1_2
     client_context.load_verify_locations(
         cafile=(chain / "other-root.crt") if case == "wrong-root" else published
     )

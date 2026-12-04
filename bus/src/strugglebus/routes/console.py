@@ -37,7 +37,14 @@ from strugglebus.operator_web import (
     operator_form,
     managed_agents_view,
 )
+from strugglebus.routes.streams import LOGGER
 from strugglebus.service import normalize_name
+
+#: Shown instead of the error, which can name files on the bus.
+CA_UNAVAILABLE = (
+    "The bus's certificate authority isn't available right now. "
+    "The details are in the bus's log."
+)
 
 
 def add_console_routes(router: APIRouter) -> None:
@@ -195,7 +202,8 @@ def add_console_routes(router: APIRouter) -> None:
                 load_trust_anchor, config.ca_bundle_path, config.ca_root_sha256
             )
         except TrustAnchorError as error:
-            raise HTTPException(status_code=503, detail=str(error)) from None
+            LOGGER.error("CA root download: the trust anchor is unavailable: %s", error)
+            raise HTTPException(status_code=503, detail=CA_UNAVAILABLE) from None
         if anchor is None:
             raise HTTPException(status_code=404, detail="not found")
         return Response(
@@ -269,7 +277,8 @@ def add_console_routes(router: APIRouter) -> None:
                 load_trust_anchor, config.ca_bundle_path, config.ca_root_sha256
             )
         except TrustAnchorError as error:
-            return problem(str(error), 503)
+            LOGGER.error("agent registration: the trust anchor is unavailable: %s", error)
+            return problem(CA_UNAVAILABLE, 503)
         try:
             issued = await asyncio.to_thread(
                 request.app.state.agent_service.create_dashboard_enrollment,
@@ -281,7 +290,13 @@ def add_console_routes(router: APIRouter) -> None:
                 ),
             )
         except ConfigurationError as error:
-            return problem(str(error), 422)
+            LOGGER.error("agent registration: the enrollment was refused: %s", error)
+            return problem(
+                "The bus could not create an enrollment for that name and "
+                "description. Check the description is plain text of at most "
+                "1,024 characters. The details are in the bus's log.",
+                422,
+            )
         except AgentAccessFrozenError:
             return problem("Agent access is frozen.", 503)
         except StorageError:

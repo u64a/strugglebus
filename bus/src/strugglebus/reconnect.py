@@ -334,6 +334,7 @@ def redeem_package(
 ) -> ReconnectPackage:
     package = decode_package(read_private_file(package_file, maximum=MAX_PACKAGE_BYTES))
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
     context.load_verify_locations(cadata=package.ca_root.decode("ascii"))
     request = _redemption_request(package)
     descriptor = open_private_output(credential_output)

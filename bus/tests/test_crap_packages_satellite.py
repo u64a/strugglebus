@@ -174,11 +174,12 @@ class Redemption:
         return json.loads(self.content)
 
 
-def test_link_agent_redeems_through_the_local_proxy_and_prints_configuration(
-    monkeypatch, capsys,
+def test_link_agent_redeems_through_the_local_proxy_and_never_prints_the_secret(
+    tmp_path, monkeypatch, capsys,
 ):
     answer = Redemption(monkeypatch)
     monkeypatch.setattr(satellite_client.platform, "node", lambda: "h" * 300)
+    monkeypatch.chdir(tmp_path)
     config = satellite_client.link_agent(
         "build-cli-win", port=8765, token="  sbe1_token\n", description="worker",
     )
@@ -192,9 +193,61 @@ def test_link_agent_redeems_through_the_local_proxy_and_prints_configuration(
         "type": "http", "url": "http://127.0.0.1:8765/mcp",
         "headers": {"Authorization": f"Bearer {SYNTHETIC_KEY}"},
     }}}
-    printed = capsys.readouterr().out
-    assert json.loads(printed[:printed.index("\n\n")]) == config
-    assert "build-cli-win has a pending credential (agent id agent-7)" in printed
+    target = tmp_path / "strugglebus-mcp-build-cli-win.json"
+    assert json.loads(target.read_text(encoding="utf-8")) == config
+    if os.name == "posix":
+        assert stat.S_IMODE(target.stat().st_mode) == 0o600
+    printed = capsys.readouterr()
+    assert f"Wrote the MCP configuration for build-cli-win to {target}." in printed.out
+    assert "build-cli-win has a pending credential (agent id agent-7)" in printed.out
+    for part in ("synthetic", SYNTHETIC_KEY):
+        assert part not in printed.out and part not in printed.err
+
+
+@pytest.mark.parametrize("write", [None, "chosen.json"])
+def test_link_agent_refuses_an_existing_file_before_redeeming(
+    tmp_path, monkeypatch, capsys, write,
+):
+    answer = Redemption(monkeypatch)
+    monkeypatch.chdir(tmp_path)
+    existing = tmp_path / (write or "strugglebus-mcp-build-cli-win.json")
+    existing.write_text("keep me", encoding="utf-8")
+    with pytest.raises(ConfigurationError, match="already exists"):
+        satellite_client.link_agent(
+            "build-cli-win", port=8765, token="sbe1_token",
+            write=None if write is None else existing,
+        )
+    assert answer.requests == []
+    assert existing.read_text(encoding="utf-8") == "keep me"
+    printed = capsys.readouterr()
+    assert "synthetic" not in printed.out + printed.err
+
+
+def test_link_agent_does_not_overwrite_a_file_that_appears_while_enrolling(
+    tmp_path, monkeypatch, capsys,
+):
+    target = tmp_path / "mcp.json"
+    answer = Redemption(monkeypatch)
+    redeem = answer.post
+
+    def post_then_create(url, **options):
+        target.write_text("keep me", encoding="utf-8")
+        return redeem(url, **options)
+
+    monkeypatch.setattr(satellite_client.httpx, "post", post_then_create)
+    with pytest.raises(ConfigurationError, match="was not overwritten") as raised:
+        satellite_client.link_agent("build-cli-win", port=8765, token="sbe1_token", write=target)
+    assert "synthetic" not in str(raised.value)
+    assert target.read_text(encoding="utf-8") == "keep me"
+    printed = capsys.readouterr()
+    assert "synthetic" not in printed.out + printed.err
+
+
+def test_link_agent_refuses_a_name_that_is_not_a_plain_file_name(monkeypatch):
+    answer = Redemption(monkeypatch)
+    with pytest.raises(ConfigurationError, match="file name"):
+        satellite_client.link_agent("../escape/x", port=8765, token="sbe1_token")
+    assert answer.requests == []
 
 
 def test_link_agent_prompts_for_a_token_and_keeps_a_written_secret_off_the_terminal(

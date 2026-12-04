@@ -245,6 +245,7 @@ def test_proxy_pipes_bytes_over_mutual_tls(tmp_path: Path) -> None:
     for name, value in (("server.pem", server), ("server.key", server_key)):
         (tmp_path / name).write_bytes(_pem(value))
     server_context = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH, cadata=_pem(ca).decode())
+    server_context.minimum_version = ssl.TLSVersion.TLSv1_2
     server_context.load_cert_chain(tmp_path / "server.pem", tmp_path / "server.key")
     server_context.verify_mode = ssl.CERT_REQUIRED
 

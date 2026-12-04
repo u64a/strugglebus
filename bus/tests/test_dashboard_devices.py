@@ -238,6 +238,8 @@ def test_enrollment_requires_a_published_trust_anchor(
     with operator_client(_application(app_config)) as client:
         response = _enroll(client)
         assert response.status_code == 503
+        assert "certificate authority isn" in response.text
+        assert "A published LAN CA root is required" not in response.text
         assert _enrollments(client) == 0
 
 
@@ -431,7 +433,10 @@ def test_replacement_needs_a_trust_anchor_before_it_revokes(
     monkeypatch.setattr(
         "strugglebus.routes.devices.load_trust_anchor", lambda path, digest: None
     )
-    assert _replace(console, device_id, label="owner-phone").status_code == 503
+    replaced = _replace(console, device_id, label="owner-phone")
+    assert replaced.status_code == 503
+    assert "certificate authority isn" in replaced.text
+    assert "A published LAN CA root is required" not in replaced.text
     # A deployment without a published root must not retire a working device
     # and then fail to issue its successor.
     assert console.app.state.mobile_service.authorize(secret) is not None

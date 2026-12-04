@@ -201,7 +201,9 @@ def test_unavailable_access_observation_is_explicit_and_disables_enrollment(
 
 @pytest.mark.parametrize("description", ["x" * 1025, "bad\x00description"])
 def test_invalid_description_never_mints(console: TestClient, description: str) -> None:
-    assert _register(console, "review-reader", description).status_code == 422
+    response = _register(console, "review-reader", description)
+    assert response.status_code == 422
+    assert "plain text of at most 1,024 characters" in response.text
     assert not console.app.state.agent_service.list_enrollments()
 
 

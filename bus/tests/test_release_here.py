@@ -6,6 +6,7 @@ import hashlib
 import json
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import pytest
 
@@ -23,6 +24,18 @@ NAMES = (
     "SHA256SUMS", "requirements.lock", f"strugglebus-{VERSION}-py3-none-any.whl",
     f"strugglebus-deployment-support-{VERSION}.tar.gz", "strugglebus-release-manifest-v1.json",
 )
+
+
+def uploads_asset(call: tuple[str, ...]) -> bool:
+    """Whether any argument of the command is a URL on GitHub's upload host."""
+
+    def host(argument: str) -> str | None:
+        try:
+            return urlsplit(argument).hostname
+        except ValueError:
+            return None
+
+    return any(host(argument) == "uploads.github.com" for argument in call)
 
 
 def fill(directory: Path, changed: str | None = None) -> dict[str, str]:
@@ -283,7 +296,7 @@ def test_publish_makes_the_signed_tag_then_the_release_and_checks_it(commands, t
     }
     # A bus release never takes the repository's "Latest release": that is the Windows app's.
     assert published == {"draft": False, "make_latest": "false"}
-    uploads = [call for call in commands.calls if "uploads.github.com" in " ".join(call)]
+    uploads = [call for call in commands.calls if uploads_asset(call)]
     assert [(call[5], call[6].rsplit("?name=", 1)[1], Path(call[8]).name) for call in uploads] == [
         (f"Content-Type: {TYPES[name]}", name, name) for name in sorted(NAMES)
     ]
@@ -345,7 +358,7 @@ def test_a_draft_that_does_not_say_what_this_release_says_is_never_published(com
         here.publish(commands, COMMIT, work, signature, here.REPOSITORY, NOW)
 
     assert commands.sent == []
-    assert not any("uploads.github.com" in " ".join(call) for call in commands.calls)
+    assert not any(uploads_asset(call) for call in commands.calls)
 
 
 def test_a_trial_may_go_to_a_scratch_repository_and_nowhere_else(commands, tmp_path):
@@ -369,7 +382,7 @@ def test_files_a_stopped_run_left_on_the_draft_are_removed_before_uploading(comm
 
     calls = [" ".join(call) for call in commands.calls]
     removed = [index for index, call in enumerate(calls) if "--method DELETE" in call]
-    first_upload = next(index for index, call in enumerate(calls) if "uploads.github.com" in call)
+    first_upload = next(index for index, call in enumerate(commands.calls) if uploads_asset(call))
     assert [calls[index].rsplit("/", 1)[1] for index in removed] == ["501", "502"]
     assert max(removed) < first_upload
 
@@ -471,7 +484,7 @@ def test_a_run_that_stopped_after_the_tag_is_finished_by_running_it_again(comman
     # Nothing is made twice: only the release is published.
     assert commands.sent == [{"draft": False, "make_latest": "false"}]
     # Four uploads were never tried by the run that stopped at its first; the rerun does all five.
-    assert sum("uploads.github.com" in " ".join(call) for call in commands.calls) == 1 + 5
+    assert sum(uploads_asset(call) for call in commands.calls) == 1 + 5
 
 
 def test_a_run_that_stopped_before_the_draft_makes_only_the_draft(commands, tmp_path):
@@ -491,7 +504,7 @@ def test_a_release_already_published_is_only_checked(commands, tmp_path):
     here.publish(commands, COMMIT, work, signature, here.REPOSITORY, NOW)
 
     assert commands.sent == []
-    assert not any("uploads.github.com" in " ".join(call) for call in commands.calls)
+    assert not any(uploads_asset(call) for call in commands.calls)
 
 
 @pytest.mark.parametrize("changed", [
