@@ -121,7 +121,7 @@ _PLANE_CONSOLE_ASSET = "console-asset"
 _PLANE_PUBLIC = "public"
 
 _SAFE_METHODS = frozenset({"GET", "HEAD"})
-_OPERATOR_SESSION_ROUTES = frozenset({"/login", "/logout", "/setup"})
+_OPERATOR_SESSION_ROUTES = frozenset({"/login", "/logout", "/setup", "/invite"})
 _FORM_CONTENT_TYPES = frozenset({
     b"application/x-www-form-urlencoded",
     b"application/x-www-form-urlencoded;charset=utf-8",
@@ -699,7 +699,7 @@ class RequestBodyLimitMiddleware:
         )
         request.request_state["operator_source"] = request.source
         scope["state"]["operator_context"] = context
-        if route not in {"/login", "/setup"} and context is None:
+        if route not in {"/login", "/setup", "/invite"} and context is None:
             await self._demand_operator_login(request)
             return
         if request.is_safe_method:
@@ -753,7 +753,9 @@ class RequestBodyLimitMiddleware:
         then is any body read, against a size cap and a deadline.
         """
 
-        if route == "/login" and not await self._admit_login_post(request, authority):
+        if route in {"/login", "/invite"} and not await self._admit_login_post(
+            request, authority, f"{route[1:]}-body",
+        ):
             return None
         if not self._operator_origin_approved(request):
             await self._error(request.send, 403, "operator origin rejected")
@@ -768,13 +770,13 @@ class RequestBodyLimitMiddleware:
         )
 
     async def _admit_login_post(
-        self, request: _RequestContext, authority: Any,
+        self, request: _RequestContext, authority: Any, kind: str,
     ) -> bool:
         try:
             authority.require_challenge(
                 operator_cookie(request.scope.get("headers", []), CHALLENGE_COOKIE)
             )
-            authority.admit("login-body", request.source)
+            authority.admit(kind, request.source)
         except OperatorCapacityError:
             await self._error(request.send, 429, "operator request limit reached")
             return False

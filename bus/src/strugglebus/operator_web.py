@@ -16,6 +16,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from strugglebus.dashboard import (
     dashboard_headers, id_value, render_humans, render_operator, short_time,
 )
+from strugglebus.auth import parse_human_invite
 from strugglebus.integration import build_server_info
 from strugglebus.ca import load_trust_anchor
 from strugglebus.errors import (
@@ -733,6 +734,51 @@ def add_operator_routes(router: APIRouter) -> None:
             return _login_failure(code=401)
         response = RedirectResponse("/", status_code=303, headers=dashboard_headers())
         _cookie(response, SESSION_COOKIE, token, authority.config.operator_session_seconds)
+        _clear_cookie(response, CHALLENGE_COOKIE)
+        return response
+
+    # An invite is pasted into this form and POSTed, never put in a URL: a URL sits in
+    # browser history and can reach a log. A query string is refused, unread.
+    @router.get("/invite", include_in_schema=False)
+    async def invite_view(request: Request) -> Response:
+        _require_plain_login(request)
+        token, csrf = authority_for(request).challenge(request.state.operator_source)
+        response = operator_page("Accept an invite", ui.invite_form(csrf))
+        _cookie(response, CHALLENGE_COOKIE, token, 300)
+        return response
+
+    @router.post("/invite", include_in_schema=False)
+    async def invite_submit(request: Request) -> Response:
+        _require_plain_login(request)
+        authority = authority_for(request)
+        store = request.app.state.agent_service.store
+        try:
+            fields = parse_form(
+                await request.body(), allowed={"csrf", "invite", "password", "confirmation"},
+                required={"csrf", "invite", "password", "confirmation"},
+                maximum=request.app.state.config.operator_form_bytes,
+            )
+            invite_id, digest = parse_human_invite(fields["invite"].strip()) or (None, "f" * 64)
+
+            def redeem(verifier: str) -> bool:
+                return store.redeem_human_invite(
+                    invite_id=invite_id, candidate_digest=digest, verifier=verifier,
+                    human_id=str(uuid4()), author_agent_id=str(uuid4()), at=datetime.now(UTC),
+                )
+
+            await authority.redeem_invite(
+                source=request.state.operator_source,
+                challenge=operator_cookie(request.scope["headers"], CHALLENGE_COOKIE),
+                csrf=fields["csrf"], password=fields["password"],
+                confirmation=fields["confirmation"], redeem=redeem,
+            )
+        except OperatorCapacityError:
+            raise
+        except OperatorAuthError:
+            response = operator_page("Invite not accepted", ui.invite_failed(), code=401)
+            _clear_cookie(response, CHALLENGE_COOKIE)
+            return response
+        response = RedirectResponse("/login", status_code=303, headers=dashboard_headers())
         _clear_cookie(response, CHALLENGE_COOKIE)
         return response
 

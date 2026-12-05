@@ -712,7 +712,7 @@ def test_no_console_or_api_response_carries_the_verifier(app_config, monkeypatch
 @pytest.mark.parametrize("event_type", [
     "human-invited", "human-invite-redeemed", "human-added", "human-removed", "human-password-set",
     "human-removed-key-still-trusted", "human-login-failed", "human-locked", "last-human-refused",
-    "human-updated",
+    "human-updated", "human-invite-revoked", "human-removal-confirm-needed",
 ])
 def test_the_human_events_carry_who_and_how(event_type):
     assert event_type in bus_events.BUS_TYPES["security"]

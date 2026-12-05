@@ -34,9 +34,11 @@ from strugglebus.errors import (
     CredentialLimitError,
     CredentialNotFoundError,
     DomainValidationError,
+    DuplicateAgentNameError,
     ServicePrincipalNotFoundError,
     StorageError,
 )
+from strugglebus.auth import mint_human_invite
 from strugglebus.models import Agent, LifecycleActor, MobileIdentity, ServicePrincipal
 from strugglebus.offboarding import OffboardingRecordClosedError, OffboardingRecordNotFoundError
 from strugglebus.site_documents import decode_document
@@ -57,6 +59,12 @@ from strugglebus.routes.schemas import (
     MobileHostStatus,
     MobileHuman,
     MobileHumansResponse,
+    MobileInvite,
+    MobileInviteCreated,
+    MobileInviteRequest,
+    MobileInvitesResponse,
+    MobileRemoveHumanRequest,
+    MobileRemoveHumanResponse,
     MobileLogEntry,
     MobileLogResponse,
     MobileManagedAgentResponse,
@@ -775,6 +783,169 @@ def add_mobile_admin_routes(router: APIRouter) -> None:
             raise HTTPException(status_code=503, detail=str(error)) from None
         _secret_response_headers(response)
         return _mobile_human(human)
+
+    _INVITE_ERRORS = (
+        AgentAccessFrozenError, CredentialLimitError, CredentialNotFoundError,
+        DomainValidationError, StorageError,
+    )
+
+    async def _humans_write(request: Request, identity: MobileIdentity, function):
+        """Run one humans write as the device, mapping the store's refusals to answers."""
+        try:
+            return await _operator_operation(request, _device_actor(request, identity), function)
+        except DuplicateAgentNameError as error:
+            raise HTTPException(status_code=409, detail=str(error)) from None
+        except _INVITE_ERRORS as error:
+            raise _failure(error) from None
+
+    @router.post(
+        "/api/mobile/humans/invite",
+        response_model=MobileInviteCreated,
+        status_code=status.HTTP_201_CREATED,
+        responses={
+            401: {"description": "Write grant or device is not valid"},
+            409: {"description": "The name is taken, or three invites are already waiting"},
+            422: {"description": "Not a valid name or lifetime"},
+            503: {"description": "Agent access is frozen"},
+        },
+    )
+    async def mobile_humans_invite(
+        request: Request, payload: MobileInviteRequest, response: Response,
+    ) -> MobileInviteCreated:
+        """Invite a person by the name they will have, from this device's human.
+
+        The invite is in this response and nowhere else: never on the bus, in a log or
+        in the database, which keeps only its hash. It works once, on the console's
+        ``/invite`` page, for an hour unless ``lifetime_seconds`` asks otherwise (at
+        most a day). A person may have at most three invites waiting.
+        """
+
+        identity = _identity(request)
+        await _require_write_grant(request, identity, payload.grant_secret)
+        _secret_response_headers(response)
+        store = request.app.state.agent_service.store
+        invite_id, secret_hash, invite = mint_human_invite()
+
+        def run():
+            return store.create_human_invite(
+                creator_id=identity.human_id, name=payload.name, invite_id=invite_id,
+                secret_hash=secret_hash, lifetime_seconds=payload.lifetime_seconds,
+                at=datetime.now(UTC),
+            )
+
+        created = await _humans_write(request, identity, run)
+        return MobileInviteCreated(
+            id=created.id, name=created.name, created_at=created.created_at,
+            expires_at=created.expires_at, invite=invite,
+        )
+
+    @router.post(
+        "/api/mobile/humans/invites",
+        response_model=MobileInvitesResponse,
+        responses={401: {"description": "Write grant is not valid"}},
+    )
+    async def mobile_humans_invites(
+        request: Request, payload: MobileGrantRequest, response: Response,
+    ) -> MobileInvitesResponse:
+        """This device's human's invites still waiting, oldest first. Never an invite itself."""
+
+        identity = _identity(request)
+        await _require_write_grant(request, identity, payload.grant_secret)
+        _secret_response_headers(response)
+        store = request.app.state.agent_service.store
+        try:
+            invites = await asyncio.to_thread(
+                store.pending_human_invites, identity.human_id, at=datetime.now(UTC),
+            )
+        except StorageError as error:
+            raise HTTPException(status_code=503, detail=str(error)) from None
+        return MobileInvitesResponse(invites=[
+            MobileInvite(
+                id=invite.id, name=invite.name, created_at=invite.created_at,
+                expires_at=invite.expires_at,
+            )
+            for invite in invites
+        ])
+
+    @router.post(
+        "/api/mobile/humans/invites/{invite_id}/revoke",
+        status_code=status.HTTP_204_NO_CONTENT,
+        responses={
+            401: {"description": "Write grant or device is not valid"},
+            404: {"description": "No such invite waiting from this person"},
+        },
+    )
+    async def mobile_humans_invite_revoke(
+        request: Request, invite_id: str, payload: MobileGrantRequest,
+    ) -> Response:
+        """Revoke an unused invite. Only the person who made it may."""
+
+        identity = _identity(request)
+        await _require_write_grant(request, identity, payload.grant_secret)
+        store = request.app.state.agent_service.store
+
+        def run():
+            return store.revoke_human_invite(identity.human_id, invite_id, at=datetime.now(UTC))
+
+        if not await _humans_write(request, identity, run):
+            raise HTTPException(status_code=404, detail="no such invite is waiting")
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+    @router.post(
+        "/api/mobile/humans/{human_id}/remove",
+        response_model=MobileRemoveHumanResponse,
+        responses={
+            401: {"description": "Write grant or device is not valid"},
+            202: {"description": "confirm-needed: call again with the confirmation_id"},
+            404: {"description": "No such active person"},
+            409: {"description": "The last active person cannot be removed"},
+            422: {"description": "Not a valid reason"},
+        },
+    )
+    async def mobile_humans_remove(
+        request: Request, human_id: str, payload: MobileRemoveHumanRequest, response: Response,
+    ) -> MobileRemoveHumanResponse:
+        """Remove a person: their devices are revoked and their sessions end before this answers.
+
+        Refused when it would leave no active person, yourself included. A second removal
+        by the same person within ten minutes answers ``confirm-needed`` with a single-use
+        ``confirmation_id``; only a second call carrying it removes. A removed person's
+        name stays theirs and is never given to anyone else.
+        """
+
+        identity = _identity(request)
+        await _require_write_grant(request, identity, payload.grant_secret)
+        _secret_response_headers(response)
+        store = request.app.state.agent_service.store
+        actor = _device_actor(request, identity)
+
+        def run():
+            return store.remove_human(
+                remover_id=identity.human_id, target_id=human_id, reason=payload.reason,
+                confirmation_id=payload.confirmation_id, actor_type=actor.actor_type,
+                actor_id=actor.actor_id, at=datetime.now(UTC),
+            )
+
+        removal = await _humans_write(request, identity, run)
+        if removal.outcome == "not-found":
+            raise HTTPException(status_code=404, detail="no such active person")
+        if removal.outcome == "last-human":
+            raise HTTPException(status_code=409, detail="the last active person cannot be removed")
+        if removal.outcome == "removed":
+            await _end_sessions(request)
+        else:
+            response.status_code = status.HTTP_202_ACCEPTED
+        return MobileRemoveHumanResponse(
+            outcome=removal.outcome, devices_revoked=removal.devices_revoked,
+            confirmation_id=removal.confirmation_id,
+            human=None if removal.human is None else _mobile_human(removal.human),
+        )
+
+    async def _end_sessions(request: Request) -> None:
+        """The console follows the removal before the response is sent."""
+        authority = getattr(request.app.state, "operator_auth", None)
+        if authority is not None:
+            await asyncio.to_thread(authority.refresh)
 
     # ---- Agent control ---------------------------------------------------
 
