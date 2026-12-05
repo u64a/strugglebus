@@ -214,7 +214,7 @@ def test_a_device_with_its_write_grant_records_a_removal_in_order(surface) -> No
     first = body["trail"][0]
     assert first["fields"]["record"] == record
     assert (first["fields"]["by"], first["fields"]["via"]) == ("operator", "app")
-    assert first["actor"] == "device:phone-one"
+    assert first["actor"] == f"device:phone-one;human:{HUMAN_ONE_ID}"
     assert body["trail"][2]["fields"]["detail"]["unpushed_count"] == 2
 
     # Each is a security event as well, for the SIEM feed, and an admin read only.

@@ -161,6 +161,9 @@ ROUTE_CAPABILITIES: dict[tuple[str, str], str] = {
     ("POST", "/api/mobile/confirmations"): MOBILE_WRITE,
     ("POST", "/api/mobile/actions"): MOBILE_WRITE,
     ("POST", "/api/mobile/humans/messages"): MOBILE_WRITE,
+    # B-121b: the bus's humans, never a verifier, and a human's own display name.
+    ("POST", "/api/mobile/humans/list"): MOBILE_WRITE,
+    ("POST", "/api/mobile/humans/self/display-name"): MOBILE_WRITE,
     ("POST", "/api/mobile/enrollments/agents"): MOBILE_WRITE,
     ("POST", "/api/mobile/enrollments/service-principals"): MOBILE_WRITE,
     ("POST", "/api/mobile/enrollments/devices"): MOBILE_WRITE,

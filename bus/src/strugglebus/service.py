@@ -431,8 +431,9 @@ class BoardService:
         kind: str,
         reply_to: int | None,
         request_id: str,
+        human_id: str,
     ) -> Message:
-        """Operator-plane post to #humans; callers must hold an operator session."""
+        """Post to #humans as ``human_id``; callers must hold that human's session or device."""
         _validate_message_body(body, self.max_message_bytes)
         require_free_space(self.store.database_path)
         if kind not in HUMAN_MESSAGE_KINDS:
@@ -447,6 +448,7 @@ class BoardService:
             created_at=self._clock(),
             mentioned_names=parse_mentions(body),
             request_id=request_id,
+            human_id=human_id,
         )
 
     def create_host_command(

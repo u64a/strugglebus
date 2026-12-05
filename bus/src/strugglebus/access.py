@@ -13,7 +13,7 @@ import time
 from typing import TYPE_CHECKING
 
 from strugglebus.errors import DomainValidationError, StorageError
-from strugglebus.models import AccessFreezeState
+from strugglebus.models import AccessFreezeState, device_actor_id
 
 if TYPE_CHECKING:
     from strugglebus.store import SQLiteStore
@@ -254,6 +254,7 @@ class AccessFreezeService:
         reason: str,
         *,
         device_id: str,
+        human_id: str | None = None,
     ) -> tuple[AccessFreezeState, bool]:
         normalized_reason = normalize_access_freeze_reason(reason)
         with access_freeze_transition_lock(self.transition_lock_directory):
@@ -262,7 +263,7 @@ class AccessFreezeService:
                 frozen=True,
                 reason=normalized_reason,
                 actor_type="remote-admin",
-                actor_id=f"device:{device_id}",
+                actor_id=device_actor_id(device_id, human_id),
             )
 
     def operator_unfreeze_mobile(

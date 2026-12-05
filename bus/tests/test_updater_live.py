@@ -62,7 +62,7 @@ class DelayedWorker(Worker):
 async def _prepare(operator, origin):
     challenge = csrf(await operator.get("/login"))
     signed_in = await operator.post(
-        "/login", data={"csrf": challenge, "password": PASSWORD}, headers={"Origin": origin},
+        "/login", data={"csrf": challenge, "name": "operator", "password": PASSWORD}, headers={"Origin": origin},
     )
     assert signed_in.status_code == 303
     page = await operator.get(ROOT + "/review/" + "a" * 32)

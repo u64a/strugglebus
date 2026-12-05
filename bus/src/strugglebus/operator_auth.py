@@ -26,10 +26,13 @@ from strugglebus.config import (
 )
 from strugglebus.errors import ConfigurationError, StrugglebusError
 from strugglebus.rate_limit import SlidingWindowRateLimiter
+from strugglebus.store._humans import HUMAN_ONE_ID
 
 if TYPE_CHECKING:
     import sqlite3
     from datetime import datetime
+
+    from strugglebus.store._humans import StoredVerifier
 
 SESSION_COOKIE = "__Host-strugglebus-operator"
 CHALLENGE_COOKIE = "__Host-strugglebus-login"
@@ -268,22 +271,110 @@ def retired_password_files(config: AppConfig) -> list[Path]:
 
 
 class HumanPasswords(Protocol):
-    """Where human 1's password lives after schema 26: the store."""
+    """Where each human's password lives after schema 26: the store."""
 
-    def human_version(self) -> int: ...
+    def human_states(self) -> dict[str, tuple[int, bool]]: ...
 
-    def human_password_verifier(self) -> tuple[int, str | None]: ...
+    def human_password_verifier(
+        self, human_id: str | None = None, *, name: str | None = None,
+    ) -> StoredVerifier | None: ...
 
     def set_human_password(
         self, verifier: str, *, by: str, via: str, at: datetime, only_if_unset: bool,
     ) -> bool: ...
 
 
-def _stored_verifier(humans: HumanPasswords) -> tuple[int, PasswordVerifier | None]:
-    version, text = humans.human_password_verifier()
-    if text is None:
-        return version, None
-    return version, PasswordVerifier.parse(text.encode("ascii"))
+@dataclass(frozen=True, slots=True, repr=False)
+class _Credential:
+    """One active human's password check, as read for one sign-in."""
+
+    human_id: str
+    name: str
+    version: int
+    verifier: PasswordVerifier | None
+
+
+def _credential(stored: StoredVerifier | None) -> _Credential | None:
+    if stored is None:
+        return None
+    verifier = None if stored.verifier is None else PasswordVerifier.parse(
+        stored.verifier.encode("ascii"),
+    )
+    return _Credential(stored.id, stored.name, stored.version, verifier)
+
+
+#: Sign-in lockout, per (human, client address), on top of the global and per-address
+#: login limits. After LOCK_FAILURES wrong passwords for one pair within
+#: LOCK_WINDOW_SECONDS, that pair is refused for LOCK_SECONDS. The address is part of the
+#: key so that nobody can lock a human out from somewhere else: an attacker who guesses at
+#: ``operator`` locks only their own address. Spraying from many addresses still shows,
+#: because every failure records ``human-login-failed`` with the name.
+LOCK_FAILURES = 5
+LOCK_WINDOW_SECONDS = 10 * 60
+LOCK_SECONDS = 15 * 60
+#: A name nobody has is recorded too, so guessing shows, but never more than once a
+#: minute for one typed name, and never more than this many a minute from one address,
+#: so a script trying names cannot push real security events out of the log.
+UNKNOWN_NAME_EVENTS_PER_ADDRESS = 5
+_NAME_RULES = re.compile(r"[0-9a-z]+(?:-[0-9a-z]+)*")
+_MAX_NAME = 64
+
+
+def typed_name_subject(typed: str) -> str:
+    """A typed name as an event may carry it: cut to the name rules' length, and escaped
+    unless it already fits the rules."""
+    cut = typed[:_MAX_NAME]
+    if _NAME_RULES.fullmatch(cut):
+        return cut
+    escaped = "".join(
+        char if char.isascii() and (char.isalnum() or char == "-") else f"%{ord(char):02X}"
+        for char in cut
+    )
+    return escaped[:_MAX_NAME]
+
+
+def _address_field(source: str) -> str:
+    """The client address as an event field, cut to the field's length. A value that does not
+    fit the address kind is left out of the event by ``bus_event``."""
+    return source[:64]
+
+
+class _Lockout:
+    """Failed passwords per (human id, address), and the pairs locked for now."""
+
+    def __init__(self, clock: Callable[[], float]) -> None:
+        self._clock = clock
+        self._failures: dict[tuple[str, str], list[float]] = {}
+        self._until: dict[tuple[str, str], float] = {}
+        self._lock = threading.Lock()
+
+    def _prune(self, now: float) -> None:
+        self._until = {key: until for key, until in self._until.items() if until > now}
+        cutoff = now - LOCK_WINDOW_SECONDS
+        self._failures = {
+            key: kept for key, times in self._failures.items()
+            if (kept := [at for at in times if at > cutoff])
+        }
+
+    def locked(self, key: tuple[str, str]) -> bool:
+        with self._lock:
+            self._prune(self._clock())
+            return key in self._until
+
+    def fail(self, key: tuple[str, str]) -> bool:
+        """Counts a failure. True when it locks the pair."""
+        with self._lock:
+            now = self._clock()
+            self._prune(now)
+            if key in self._until:
+                return False
+            times = self._failures.setdefault(key, [])
+            times.append(now)
+            if len(times) < LOCK_FAILURES:
+                return False
+            del self._failures[key]
+            self._until[key] = now + LOCK_SECONDS
+            return True
 
 
 def _https_origin(config: AppConfig) -> bool:
@@ -306,6 +397,9 @@ class OperatorContext:
     expires_at: float
     session_id: str = field(repr=False)
     csrf_token: str = field(repr=False)
+    #: The human who signed in. Their name never changes; their display name may.
+    human_id: str = HUMAN_ONE_ID
+    human_name: str = "operator"
 
     @property
     def principal(self) -> str:
@@ -387,72 +481,91 @@ class OperatorAuth:
         *, clock: Callable[[], float] = time.monotonic,
         setup_directory: Path | None = None,
         humans: HumanPasswords | None = None,
+        events: Callable[..., object] | None = None,
     ) -> None:
-        # After schema 26 human 1's verifier in the database is the only authority; the
-        # verifier argument is then unused.
+        # After schema 26 each human's verifier in the database is the only authority; the
+        # verifier argument is then unused. Without a store (the local tools and some
+        # tests) the verifier given is human 1's, named ``operator``.
         self._humans = humans
-        self._human_version: int | None = None
-        if humans is not None:
-            self._human_version, verifier = _stored_verifier(humans)
+        self._legacy = verifier if humans is None else None
+        self._states = self._read_states()
         if not _https_origin(config):
-            if verifier is not None:
+            if self._any_password():
                 raise ConfigurationError("operator origin must be HTTPS without user information")
             # The console needs HTTPS; without it, first-use setup stays off.
             setup_directory = None
         self.config = config
-        self._verifier = verifier
         self._clock = clock
+        self._events = events
         self._sessions: dict[str, OperatorContext] = {}
         self._idle_deadlines: dict[str, float] = {}
         self._challenges: dict[str, LoginChallenge] = {}
         self._lock = threading.Lock()
         self._limiter = SlidingWindowRateLimiter(clock=clock)
+        self._lockout = _Lockout(clock)
+        self._unknown_names = SlidingWindowRateLimiter(clock=clock)
+        # Checked when the name is unknown, removed or locked, so every refusal costs one
+        # KDF run, the same as a wrong password. Random: no password matches it.
+        self._dummy = PasswordVerifier(secrets.token_bytes(16), secrets.token_bytes(32))
         self._slots = threading.BoundedSemaphore(config.operator_password_workers)
         self._executor = ThreadPoolExecutor(
             max_workers=config.operator_password_workers,
             thread_name_prefix="operator-password",
         )
         self._closed = False
-        self._setup_directory = setup_directory if verifier is None else None
+        self._setup_directory = None if self._any_password() else setup_directory
         self._setup_digest: bytes | None = None
         self._setup_deadline = 0.0
 
+    def _read_states(self) -> dict[str, tuple[int, bool]]:
+        if self._humans is None:
+            return {HUMAN_ONE_ID: (0, self._legacy is not None)}
+        return self._humans.human_states()
+
+    def _any_password(self) -> bool:
+        return any(has_password for _version, has_password in self._states.values())
+
     @property
     def configured(self) -> bool:
-        return self._verifier is not None and not self._closed
+        return self._any_password() and not self._closed
 
     def refresh(self) -> None:
         """
-        Follows a password set elsewhere, by root on the server, without a restart: when
-        human 1's record changed, its new verifier takes effect and every session ends.
+        Follows a change to a human's record made elsewhere (a password set by root on the
+        server, a person removed) without a restart. Only the sessions of a human whose
+        record changed, or who is no longer active, end; everyone else stays signed in.
         """
         if self._humans is None or self._closed:
             return
-        if self._humans.human_version() == self._human_version:
+        states = self._humans.human_states()
+        if states == self._states:
             return
-        version, verifier = _stored_verifier(self._humans)
         with self._lock:
-            if version == self._human_version:
-                return
-            self._human_version = version
-            self._verifier = verifier
-            self._sessions.clear()
-            self._idle_deadlines.clear()
-            self._challenges.clear()
-            if verifier is not None:
+            changed = {
+                human_id for human_id, state in self._states.items()
+                if states.get(human_id) != state
+            }
+            self._states = states
+            self._end_sessions_of(changed)
+            if self._any_password():
                 self._setup_digest = None
                 self._setup_directory = None
+
+    def _end_sessions_of(self, human_ids: set[str]) -> None:
+        for key in [k for k, v in self._sessions.items() if v.human_id in human_ids]:
+            del self._sessions[key]
+            self._idle_deadlines.pop(key, None)
 
     @property
     def setup_pending(self) -> bool:
         return (
-            self._verifier is None and self._setup_digest is not None
+            not self._any_password() and self._setup_digest is not None
             and not self._closed
         )
 
     def prepare_setup(self) -> None:
         """Issue the one-time setup code; called once at startup, off the loop."""
-        if self._setup_directory is None or self._verifier is not None:
+        if self._setup_directory is None or self._any_password():
             return
         digest = prepare_setup_code(self._setup_directory)
         with self._lock:
@@ -559,8 +672,10 @@ class OperatorAuth:
         if not self._limiter.allow(f"{kind}:source:{source}", source_limit)[0]:
             raise OperatorCapacityError("operator request limit reached")
 
-    async def verify_device_password(self, password: str, *, source: str) -> bool:
-        """Prove the operator password for a device, minting no session.
+    async def verify_device_password(
+        self, password: str, *, source: str, human_id: str = HUMAN_ONE_ID,
+    ) -> bool:
+        """Prove the password of the device's human, minting no session.
 
         Used once per device, to trade the password for a revocable per-device
         grant. There is no session and no remembered window: this proves
@@ -571,7 +686,7 @@ class OperatorAuth:
         if not self.configured:
             raise OperatorAuthError("operator access is unavailable")
         self.admit("device-write-grant", source)
-        return await self._verify_password(password)
+        return await self._verify_password(password, human_id)
 
     def challenge(self, source: str) -> tuple[str, str]:
         self.refresh()
@@ -613,11 +728,31 @@ class OperatorAuth:
             and hmac.compare_digest(supplied, expected)
         )
 
-    async def _verify_password(self, password: str) -> bool:
+    def _credential_for(
+        self, *, name: str | None = None, human_id: str | None = None,
+    ) -> _Credential | None:
+        """An active human's password check, by name or id; None for anyone else."""
+        if self._humans is not None:
+            return _credential(self._humans.human_password_verifier(human_id, name=name))
+        if name == "operator" or (name is None and human_id == HUMAN_ONE_ID):
+            return _Credential(HUMAN_ONE_ID, "operator", 0, self._legacy)
+        return None
+
+    async def _check_password(
+        self, credential: _Credential | None, password: str, *, locked: bool = False,
+    ) -> bool:
+        """Exactly one KDF run whoever is asked about, so the time tells nothing."""
+        real = credential is not None and credential.verifier is not None and not locked
+        verifier = credential.verifier if real else self._dummy  # type: ignore[union-attr]
+        valid = await self._password_work(verifier.verify, password)
+        return real and valid
+
+    async def _verify_password(self, password: str, human_id: str) -> bool:
         await asyncio.to_thread(self.refresh)
-        if not self.configured or self._verifier is None:
+        if not self.configured:
             raise OperatorAuthError("operator access is unavailable")
-        return await self._password_work(self._verifier.verify, password)
+        credential = await asyncio.to_thread(self._credential_for, human_id=human_id)
+        return await self._check_password(credential, password)
 
     async def _password_work(self, function: Callable[[str], T], password: str) -> T:
         password_bytes(password)
@@ -636,7 +771,7 @@ class OperatorAuth:
         self, context: OperatorContext, password: str, *, source: str,
         family: Literal["device-enroll", "updater-confirm"] = "device-enroll",
     ) -> None:
-        """Prove the operator password again without minting a session.
+        """Prove the session's human's password again without minting a session.
 
         Nothing is remembered: there is no window during which a later request
         counts as recently reauthenticated. Update confirmation has a budget
@@ -651,7 +786,7 @@ class OperatorAuth:
             self._admit_confirmation(context.session_id, source, family)
         else:
             raise ValueError("unsupported operator reauthentication family")
-        if not await self._verify_password(password):
+        if not await self._verify_password(password, context.human_id):
             raise OperatorAuthError("operator reauthentication failed")
         self.require_active(context)
 
@@ -671,20 +806,68 @@ class OperatorAuth:
 
     async def login(
         self, *, source: str, challenge: str | None, csrf: str,
-        password: str, guard: Callable[[], None],
+        name: str, password: str, guard: Callable[[], None],
     ) -> tuple[str, OperatorContext]:
-        if not self.configured or self._verifier is None:
+        """Sign a human in by name and password.
+
+        An unknown name, a removed human, a locked (name, address) pair and a wrong
+        password all give the same error after the same single KDF run.
+        """
+        if not self.configured:
             raise OperatorAuthError("operator access is unavailable")
         self.admit("login", source)
         self.consume_challenge(challenge, csrf)
-        valid = await self._verify_password(password)
-        if not valid:
+        typed = name.strip().lower()
+        credential = await asyncio.to_thread(self._credential_named, typed)
+        locked = credential is not None and self._lockout.locked((credential.human_id, source))
+        if not await self._check_password(credential, password, locked=locked):
+            await asyncio.to_thread(self._record_failure, typed, credential, source, locked)
             raise OperatorAuthError("invalid operator login")
         await asyncio.to_thread(guard)
+        await asyncio.to_thread(self.refresh)
+        return self._open_session(credential)  # type: ignore[arg-type]
+
+    def _credential_named(self, typed: str) -> _Credential | None:
+        if not typed or len(typed) > _MAX_NAME or _NAME_RULES.fullmatch(typed) is None:
+            return None
+        return self._credential_for(name=typed)
+
+    def _record_failure(
+        self, typed: str, credential: _Credential | None, source: str, locked: bool,
+    ) -> None:
+        """Every failed sign-in is a ``human-login-failed`` event; locks the pair at the limit."""
+        if credential is None:
+            self._record_unknown_name(typed, source)
+            return
+        self._event("human-login-failed", credential.name, source, "locked" if locked else "password")
+        if not locked and self._lockout.fail((credential.human_id, source)):
+            self._event("human-locked", credential.name, source, "password")
+
+    def _record_unknown_name(self, typed: str, source: str) -> None:
+        # Never a lock entry for a name nobody has, so the lock table stays bounded.
+        subject = typed_name_subject(typed) or "-"
+        if not self._unknown_names.allow(f"name:{subject}", 1)[0]:
+            return
+        if not self._unknown_names.allow(f"address:{source}", UNKNOWN_NAME_EVENTS_PER_ADDRESS)[0]:
+            return
+        self._event("human-login-failed", subject, source, "unknown-name")
+
+    def _event(self, kind: str, subject: str, source: str, reason: str) -> None:
+        if self._events is None:
+            return
+        self._events(
+            "security", kind, subject,
+            via="console", address=_address_field(source), reason=reason,
+        )
+
+    def _open_session(self, credential: _Credential) -> tuple[str, OperatorContext]:
         with self._lock:
             self._prune()
-            if not self.configured:
+            if not self.configured or credential.human_id not in self._states:
                 raise OperatorAuthError("operator access is unavailable")
+            if self._humans is not None and self._states[credential.human_id][0] != credential.version:
+                # The password changed while it was being checked.
+                raise OperatorAuthError("invalid operator login")
             if len(self._sessions) >= self.config.operator_max_sessions:
                 raise OperatorCapacityError("operator session capacity reached")
             token = secrets.token_urlsafe(32)
@@ -696,6 +879,7 @@ class OperatorAuth:
                 actor_id=f"operator:owner:{uuid4().hex}",
                 expires_at=self._clock() + self.config.operator_session_seconds,
                 session_id=lookup, csrf_token=csrf,
+                human_id=credential.human_id, human_name=credential.name,
             )
             self._sessions[lookup] = context
             self._idle_deadlines[lookup] = min(

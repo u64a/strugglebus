@@ -253,6 +253,7 @@ def add_mobile_routes(router: APIRouter) -> None:
         try:
             proved = await authority.verify_device_password(
                 payload.operator_password, source=f"device:{identity.device_id}",
+                human_id=identity.human_id,
             )
         except OperatorCapacityError as error:
             raise HTTPException(status_code=429, detail=str(error)) from None
@@ -266,7 +267,7 @@ def add_mobile_routes(router: APIRouter) -> None:
                 device_id=identity.device_id,
                 request_id=payload.request_id,
                 reason=payload.reason,
-                actor_id=f"device:{identity.device_label}",
+                actor_id=identity.actor_id,
             )
         except AgentAccessFrozenError:
             raise HTTPException(
@@ -391,9 +392,10 @@ def add_mobile_routes(router: APIRouter) -> None:
                 detail="confirmation is missing, expired, spent, or bound to a "
                 "different action or target",
             )
-        actor = f"device:{identity.device_label}"
+        actor = identity.actor_id
         bound["device_id"] = identity.device_id
         bound["credential_id"] = identity.credential_id
+        bound["human_id"] = identity.human_id
         applied, detail = await _execute_mobile_action(
             request, bound, reason=payload.reason, actor=actor,
             request_id=payload.request_id, grant_secret=payload.grant_secret,
@@ -423,6 +425,7 @@ def add_mobile_routes(router: APIRouter) -> None:
                 request.app.state.access_freeze_service.operator_freeze_mobile,
                 reason,
                 device_id=str(bound["device_id"]),
+                human_id=str(bound["human_id"]),
             )
             return changed, (
                 "Agent access is frozen. Agents are denied; monitors and the "
@@ -509,9 +512,11 @@ def add_mobile_routes(router: APIRouter) -> None:
         request: Request,
         payload: MobileHumanPostRequest,
     ) -> MessageResponse:
-        """Post to #humans as human:operator, the same as the console.
+        """Post to #humans as the device's human, the same as the console.
 
-        The device credential alone is a read capability, so the per-device
+        The author is that human's own row, chosen by the server from the
+        device's record: nothing the client sends chooses it. The device
+        credential alone is a read capability, so the per-device
         write grant is required as well. No confirmation is needed: a post
         targets nothing and grants agents nothing. Like the console, this is
         an operator-plane write and continues while agent access is frozen.
@@ -533,6 +538,7 @@ def add_mobile_routes(router: APIRouter) -> None:
                 kind=payload.kind,
                 reply_to=payload.reply_to,
                 request_id=payload.request_id,
+                human_id=identity.human_id,
             )
         except PostRequestConflictError as error:
             raise HTTPException(status_code=409, detail=str(error)) from None
@@ -600,7 +606,7 @@ def add_mobile_routes(router: APIRouter) -> None:
     # user presence, is the authorisation, exactly as it is for a #humans
     # post. There is no confirmation step because there is no existing target
     # to bind to. Like their console equivalents they are refused while agent
-    # access is frozen, and each is audited as ``device:<label>``.
+    # access is frozen, and each is audited as ``device:<label>;human:<id>``.
 
     async def _require_write_grant(
         request: Request, identity: MobileIdentity, grant_secret: str
@@ -639,7 +645,7 @@ def add_mobile_routes(router: APIRouter) -> None:
 
         return LifecycleActor(
             actor_type="remote-admin",
-            actor_id=f"device:{identity.device_label}",
+            actor_id=identity.actor_id,
             revalidate=still_live,
         )
 
@@ -820,6 +826,7 @@ def add_mobile_routes(router: APIRouter) -> None:
                 device_label=canonical,
                 ttl_seconds=config.mobile_enrollment_seconds,
                 actor_id=actor.actor_id,
+                human_id=identity.human_id,
             )
         except CredentialNotFoundError as error:
             raise HTTPException(status_code=401, detail=str(error)) from None

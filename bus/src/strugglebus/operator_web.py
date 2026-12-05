@@ -227,8 +227,8 @@ def _require_plain_login(request: Request) -> None:
 
 async def _login_fields(request: Request) -> dict[str, str]:
     return parse_form(
-        await request.body(), allowed={"csrf", "password"},
-        required={"csrf", "password"},
+        await request.body(), allowed={"csrf", "name", "password"},
+        required={"csrf", "name", "password"},
         maximum=request.app.state.config.operator_form_bytes,
     )
 
@@ -238,7 +238,7 @@ def _login_failure(*, code: int) -> Response:
         "Sign in unsuccessful",
         '<div class="notice" role="alert"><div>Sign in failed. No new session was created.</div></div>'
         '<a class="button secondary" href="/login">Try again</a>'
-        '<p class="helper section-gap">Use the operator password. No password or token is displayed here.</p>',
+        '<p class="helper section-gap">Use your name and your password. No password or token is displayed here.</p>',
         code=code,
     )
     _clear_cookie(response, CHALLENGE_COOKIE)
@@ -271,6 +271,7 @@ def add_operator_routes(router: APIRouter) -> None:
                 generated_at=datetime.now(UTC),
                 csrf_token=context_for(request).csrf_token,
                 request_id=str(uuid4()), notice=notice, reply_to=reply_to,
+                author=context_for(request).human_name,
             ),
             status_code=code, headers=dashboard_headers(),
         )
@@ -297,6 +298,8 @@ def add_operator_routes(router: APIRouter) -> None:
                 body=fields["body"].replace("\r\n", "\n"), kind=fields["kind"],
                 reply_to=_integer(reply, minimum=1) if reply else None,
                 request_id=fields["request_id"],
+                # The session's human is the author; nothing in the form chooses it.
+                human_id=context_for(request).human_id,
             )
         except (DomainValidationError, ReplyNotFoundError, PostRequestConflictError) as error:
             detail = (
@@ -721,7 +724,8 @@ def add_operator_routes(router: APIRouter) -> None:
             token, _context = await authority.login(
                 source=request.state.operator_source,
                 challenge=operator_cookie(request.scope["headers"], CHALLENGE_COOKIE),
-                csrf=fields["csrf"], password=fields["password"], guard=unfrozen,
+                csrf=fields["csrf"], name=fields["name"], password=fields["password"],
+                guard=unfrozen,
             )
         except OperatorCapacityError:
             raise
@@ -769,17 +773,49 @@ def add_operator_routes(router: APIRouter) -> None:
             return operator_page("Setup unsuccessful", ui.setup_failed(), code=401)
         return RedirectResponse("/login", status_code=303, headers=dashboard_headers())
 
-    @router.get("/operator/session", include_in_schema=False)
-    async def session_view(request: Request) -> Response:
+    async def session_page(
+        request: Request, *, notice: str | None = None, code: int = 200,
+    ) -> Response:
         context = context_for(request)
+        try:
+            human = await operator_operation(
+                request, request.app.state.agent_service.store.human, context.human_id,
+            )
+        except StorageError as error:
+            return _failure(error)
         return operator_page(
             "Your session",
             ui.session(
                 context, lifetime=request.app.state.config.operator_session_seconds,
                 idle=request.app.state.config.operator_session_idle_seconds,
+                display_name=None if human is None else human.display_name, notice=notice,
             ),
-            request=request, active="operator",
+            request=request, active="operator", code=code,
         )
+
+    @router.get("/operator/session", include_in_schema=False)
+    async def session_view(request: Request) -> Response:
+        return await session_page(request)
+
+    @router.post("/operator/session/display-name", include_in_schema=False)
+    async def display_name_submit(request: Request) -> Response:
+        """The signed-in human changes their own display name, and only their own."""
+        fields = await operator_form(request, fields={"display_name"}, required={"display_name"})
+        context = context_for(request)
+        try:
+            await operator_operation(
+                request, request.app.state.agent_service.store.set_human_display_name,
+                context.human_id, fields["display_name"],
+                by=context.human_name, via="console", at=datetime.now(UTC),
+            )
+        except DomainValidationError:
+            return await session_page(
+                request, code=422,
+                notice="The display name was not saved: use 1 to 128 characters of plain text.",
+            )
+        except StorageError as error:
+            return _failure(error)
+        return RedirectResponse("/operator/session#your-name", status_code=303)
 
     @router.post("/logout", include_in_schema=False)
     async def logout_submit(request: Request) -> Response:

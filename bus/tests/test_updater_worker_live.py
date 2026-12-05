@@ -246,7 +246,7 @@ async def _terminal(client, operation_id):
 async def _login(operator, origin):
     challenge = csrf(await operator.get("/login"))
     result = await operator.post(
-        "/login", data={"csrf": challenge, "password": PASSWORD}, headers={"Origin": origin},
+        "/login", data={"csrf": challenge, "name": "operator", "password": PASSWORD}, headers={"Origin": origin},
     )
     assert result.status_code == 303, result.text
 

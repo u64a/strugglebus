@@ -48,7 +48,7 @@ def login(client):
     assert page.headers["referrer-policy"] == "same-origin"
     assert "script-src 'none'" in page.headers["content-security-policy"]
     response = client.post(
-        "/login", data={"csrf": csrf(page), "password": PASSWORD},
+        "/login", data={"csrf": csrf(page), "name": "operator", "password": PASSWORD},
         headers={"Origin": "https://bus.lan"},
     )
     assert response.status_code == 303
@@ -74,7 +74,7 @@ def test_unconfigured_console_offers_only_first_use_setup(app_config):
             assert response.headers["location"] == "/setup"
         assert client.get("/setup").status_code == 200
         assert client.post(
-            "/login", data={"password": PASSWORD}, headers={"Origin": "https://bus.lan"},
+            "/login", data={"name": "operator", "password": PASSWORD}, headers={"Origin": "https://bus.lan"},
         ).status_code == 503
         assert client.get("/healthz").status_code == 200
         assert client.get(DASHBOARD_STYLESHEET_PATH).status_code == 200
@@ -166,7 +166,7 @@ def test_session_navigation_is_current_in_desktop_and_mobile_menus(browser, froz
 def test_wrong_origin_cannot_login(browser, origin):
     page = browser.get("/login")
     response = browser.post(
-        "/login", data={"csrf": csrf(page), "password": PASSWORD},
+        "/login", data={"csrf": csrf(page), "name": "operator", "password": PASSWORD},
         headers={"Referer": "https://bus.lan/login"} | (
             {} if origin is None else {"Origin": origin}
         ),
@@ -196,7 +196,7 @@ def test_wrong_origin_cannot_mutate_even_with_same_origin_referer(browser, origi
 def test_csrf_and_duplicate_form_fields_are_rejected(browser):
     page = browser.get("/login")
     response = browser.post(
-        "/login", data={"csrf": "forged", "password": PASSWORD},
+        "/login", data={"csrf": "forged", "name": "operator", "password": PASSWORD},
         headers={"Origin": "https://bus.lan"},
     )
     assert response.status_code == 401

@@ -24,7 +24,7 @@ from strugglebus.auth import (
 from strugglebus.errors import EnrollmentInvalidError
 from strugglebus.models import MobileIdentity
 from strugglebus.service import normalize_name
-from strugglebus.store import SQLiteStore
+from strugglebus.store import HUMAN_ONE_ID, SQLiteStore
 
 
 def _utc_now() -> datetime:
@@ -78,13 +78,15 @@ class MobileService:
         actor_id: str,
         actor_type: str = "remote-admin",
         reason: str = "operator device enrollment",
+        human_id: str = HUMAN_ONE_ID,
     ) -> tuple[str, datetime]:
         """Mint a single-use, label-bound allowance and return its one-time token.
 
         The token is short lived on purpose. It is displayed on a screen rather
         than handed over a private channel, and it grants an operator-class
         read surface, so its window is deliberately much smaller than an
-        agent's.
+        agent's. The device it makes belongs to ``human_id``: the human whose
+        session or device minted it (human 1 for root on the server).
         """
 
         label = normalize_name(device_label)
@@ -100,6 +102,7 @@ class MobileService:
             actor_type=actor_type,
             actor_id=actor_id,
             creation_reason=reason,
+            human_id=human_id,
         )
         return token, expires_at
 
