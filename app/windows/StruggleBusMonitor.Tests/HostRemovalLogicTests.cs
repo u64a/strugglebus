@@ -458,6 +458,7 @@ public class HostRemovalLogicTests
             Offboarded("host-box1-host", $"{Counts} record=five sign_outs=5 signed_out=5"),
             Offboarded("host-box1-host", $"{Counts} record=four-of-five sign_outs=5 signed_out=4 sign_out_failed=codex"),
             Offboarded("host-box1-host", $"{Counts} record=zero sign_outs=0 signed_out=0"),
+            Offboarded("host-box1-host", $"{Counts} record=one sign_outs=1 signed_out=1"),
             Offboarded("host-box1-host", $"{Counts} record=too-many sign_outs=99 signed_out=99"),
             Offboarded("host-box1-host", $"{Counts} record=old signed_out=4")
         ]);
@@ -470,8 +471,10 @@ public class HostRemovalLogicTests
         Assert.Equal("failed", HostOffboardLogic.Outcome(fourOfFive));
         Assert.Equal("Codex sign-out didn't take (4 of 5 signed out).", HostOffboardLogic.Note(fourOfFive));
 
-        // A count of none, or more than any host makes, isn't believed: the event can't be read.
+        // Fewer than the four every host tries, or more than any host makes, isn't believed: the
+        // event can't be read, so a host claiming "1 of 1" is never taken as clean.
         Assert.Null(HostOffboardLogic.Find(log, "host-box1-host", "zero"));
+        Assert.Null(HostOffboardLogic.Find(log, "host-box1-host", "one"));
         Assert.Null(HostOffboardLogic.Find(log, "host-box1-host", "too-many"));
 
         // A host that doesn't say keeps the four it always made.

@@ -24,6 +24,12 @@ internal static class HostOffboardLogic
     /// </summary>
     public const int DefaultSignOuts = 4;
 
+    /// <summary>
+    /// The fewest sign-outs an event may claim: every host tries at least gh, Copilot, Claude and its
+    /// GitHub token, so fewer would let a host call itself clean having tried less (u64-security 35964).
+    /// </summary>
+    public const int MinSignOuts = DefaultSignOuts;
+
     /// <summary>The most sign-outs an event may claim; a larger <c>sign_outs</c> is not believed.</summary>
     public const int MaxSignOuts = 32;
 
@@ -98,9 +104,9 @@ internal static class HostOffboardLogic
             fields.GetValueOrDefault("sign_out_failed") ?? string.Empty, tried.Value);
     }
 
-    /// <summary>The event's <c>sign_outs</c>: the default when absent, null (unreadable) when it isn't 1 to <see cref="MaxSignOuts"/>.</summary>
+    /// <summary>The event's <c>sign_outs</c>: the default when absent, null (unreadable) when it isn't <see cref="MinSignOuts"/> to <see cref="MaxSignOuts"/>.</summary>
     private static int? SignOutsTried(string? text) =>
-        text is null ? DefaultSignOuts : Count(text) is { } count && count is >= 1 and <= MaxSignOuts ? count : null;
+        text is null ? DefaultSignOuts : Count(text) is { } count && count is >= MinSignOuts and <= MaxSignOuts ? count : null;
 
     private static int? Count(string? text) =>
         int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out var count) && count <= 1_000_000 ? count : null;
