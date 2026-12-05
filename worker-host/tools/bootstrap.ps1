@@ -2410,6 +2410,22 @@ function Get-OffboardLeftovers([string]$account, [string]$sid, [string]$homeDir,
     return $l
 }
 
+$OffboardFindingCodes = @('in-sync', 'differs', 'no-remote-ref', 'detached', 'possibly-unsaved:no-git',
+    'possibly-unsaved:git-file', 'possibly-unsaved:head-unreadable', 'possibly-unsaved:no-local-tip',
+    'refused:folder-is-a-link', 'refused:git-is-a-link', 'refused:refs-is-a-link', 'refused:a-link', 'refused:too-big',
+    'refused:too-many-refs')
+
+function ConvertTo-OffboardFindingCode([string]$finding) {
+    # Pure: a finding as one of a fixed set of codes, for the report and the bus. Get-OffboardGitRefs's own refusals
+    # carry a detail after them (a-link:refs/heads, too-big:HEAD), and an unexpected exception's message can name a
+    # path, so only the first two words are kept, and anything not in the set is refused:other (sbworkerhost-project
+    # 35811). The full text is shown on the admin's console only.
+    $parts = $finding.Split(':')
+    $code = if ($parts.Count -ge 2) { "$($parts[0]):$($parts[1])" } else { $finding }
+    if ($OffboardFindingCodes -ccontains $code) { return $code }
+    return 'refused:other'   # the one catch-all, as the bus takes it (bus PR 300's FINDINGS)
+}
+
 function Get-OffboardUnsavedSummaries($unsaved) {
     # Pure: each folder whose work is discarded, for the report and the bus's unsaved-work steps: B-30a's fields and
     # their source, never file names, diffs or content (u64-security 35408). The admin's file-only read can't know the
@@ -2420,7 +2436,7 @@ function Get-OffboardUnsavedSummaries($unsaved) {
         $finding = Get-JsonField $u 'finding'
         if ($null -ne $finding) {
             $s['source'] = 'admin-checked'
-            $s['finding'] = "$finding"
+            $s['finding'] = ConvertTo-OffboardFindingCode "$finding"   # a fixed code, never the reader's text
             if ("$(Get-JsonField $u 'branch')") { $s['branch'] = "$(Get-JsonField $u 'branch')" }
             if ("$(Get-JsonField $u 'local')") { $s['head'] = "$(Get-JsonField $u 'local')" }
         } elseif ((Get-JsonField $u 'unchecked') -eq $true) {
