@@ -805,7 +805,7 @@ def _operator_password(
             return EXIT_OK
         if args.credential_file is None:
             raise ConfigurationError(
-                "start the service first, which upgrades the database to schema 26"
+                "start the service first, which upgrades the database to the current schema"
             )
         setup_password(
             args.credential_file, reset=args.reset, stdin=sys.stdin, stderr=stderr,

@@ -37,7 +37,7 @@ from test_rest_api import _agent_headers, _register, rest_client  # noqa: F401 -
 PASSWORD = "synthetic schema twenty-six operator password"
 OTHER_PASSWORD = "a different synthetic operator password"
 OPERATOR_AUTHOR = "00000000-0000-4000-8000-000000000019"
-REFUSAL = "start the service first, which upgrades the database to schema 26"
+REFUSAL = "start the service first, which upgrades the database to the current schema"
 SECOND_AUTHOR = "00000000-0000-4000-8000-0000000000aa"
 NOW = "2026-12-01T00:00:00Z"
 

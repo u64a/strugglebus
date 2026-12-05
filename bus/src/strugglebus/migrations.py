@@ -61,7 +61,7 @@ MigrationStep = Callable[[sqlite3.Connection], None]
 #: only the service can read it, so every other process refuses and leaves the
 #: database where it is.
 SERVICE_ONLY_VERSIONS = {
-    26: "start the service first, which upgrades the database to schema 26",
+    26: "start the service first, which upgrades the database to the current schema",
 }
 
 #: Row counts a version must keep: the tables it rebuilds.

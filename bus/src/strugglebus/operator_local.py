@@ -462,7 +462,8 @@ def setup_human_password(
     ):
         raise ConfigurationError("the operator's password changed meanwhile; run the reset again")
     stderr.write(
-        "Operator password set in the database. The running service ends the operator's "
-        "browser sessions and accepts only the new password from now on. No freeze or agent "
-        "state was changed.\n"
+        "Operator password set in the database. From now on the service accepts only the new "
+        "password: if it is running, it ends the operator's browser sessions now; if it is "
+        "stopped, it uses the new password when it starts. No freeze or agent state was "
+        "changed.\n"
     )
