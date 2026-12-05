@@ -3,6 +3,7 @@ import hashlib
 import io
 import os
 import runpy
+import sqlite3
 import subprocess
 import sys
 from contextlib import nullcontext
@@ -242,6 +243,49 @@ def test_operator_support_contains_reviewed_inputs_not_an_executable_template(mo
         assert entry.archive == entry.destination == source
         assert entry.mode == 0o644
     assert not any(entry.source.endswith(".ps1") for entry in support)
+
+
+def _projection_guard_script() -> str:
+    contract = runpy.run_path(str(ROOT / "deploy/tests/contract.py"))
+    body = contract["task_body"](
+        (ROOT / "deploy/roles/systemd/tasks/operator_credential.yml").read_text(),
+        "Refuse to drop the operator projection before the database owns the verifier",
+    ).splitlines()
+    start = next(index for index, line in enumerate(body) if line.strip() == "- |") + 1
+    indentation = len(body[start]) - len(body[start].lstrip())
+    script = []
+    for line in body[start:]:
+        if line.strip() and len(line) - len(line.lstrip()) < indentation:
+            break
+        script.append(line[indentation:])
+    return "\n".join(script)
+
+
+@pytest.mark.parametrize("unit,schema,refused", [
+    (None, 25, False),
+    ("LoadCredential=admin-token:/etc/strugglebus/credentials/admin-token\n", 25, False),
+    ("LoadCredential=operator-password:/etc/strugglebus/credentials/operator-password\n", None, True),
+    ("LoadCredential=operator-password:/etc/strugglebus/credentials/operator-password\n", 25, True),
+    ("LoadCredential=operator-password:/etc/strugglebus/credentials/operator-password\n", 26, False),
+])
+def test_operator_projection_is_only_dropped_once_the_database_owns_the_verifier(
+    tmp_path, unit, schema, refused,
+):
+    unit_path = tmp_path / "strugglebus.service"
+    database = tmp_path / "strugglebus.db"
+    if unit is not None:
+        unit_path.write_text("[Service]\n" + unit, encoding="utf-8")
+    if schema is not None:
+        with sqlite3.connect(database) as connection:
+            connection.execute(f"PRAGMA user_version={schema}")
+        connection.close()
+    result = subprocess.run(
+        [sys.executable, "-I", "-c", _projection_guard_script(), str(unit_path), str(database), "26"],
+        capture_output=True, text=True, check=False,
+    )
+    assert (result.returncode != 0) is refused
+    if refused:
+        assert "Keep strugglebus_operator_password_source set" in result.stderr
 
 
 @pytest.mark.parametrize("root,terminal,arguments", [
