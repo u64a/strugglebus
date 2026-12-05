@@ -102,17 +102,36 @@ Authenticode-signed by the App, so there's no new pin or download path. It runs 
 folder**, and changes nothing until it has printed the whole plan and the operator has confirmed it. `-PlanOnly` prints
 the plan and changes nothing (B-30 part 1); `-DiscardUnsaved` and `-LastHost` are as below. In way A, its report file
 (no secrets) goes to the App's "import the host's report", which checks the schema and the confirmation code (the
-first 8 hex of the SHA-256 of the file's bytes) before posting the steps.
+first 8 hex digits, in capitals, of the SHA-256 of the file's bytes) before posting the steps. The operator confirms by
+typing the account's name; each step's outcome is printed and recorded, and after a failure the rest are skipped.
+
+**The report** (`C:\ProgramData\strugglebus\offboard-reports\offboard-report-<account>-<UTC stamp>.json`, written
+whatever happened): `v`, `account`, `sid`, `home`, `workers_root`, `mode`, `host_reported` (`present` or `missing`),
+`unsaved` (one summary per discarded folder: `folder`, `source`, and B-30a's fields as far as that source knows them;
+an `admin-checked` one has no remote address and no uncommitted count, and says so by leaving them out), `local_removal`
+(`detail`, `outcome`, `note` per step), `leftovers` (step 7's findings), `left`, `written_at`.
+
+**Where the worker folders are** comes from an admin-owned source (u64-security 35631.2): the account record's
+`workers_root` (written at install from now on), or for a host installed before that, `C:\sb-workers`, the folder the
+bootstrap gives every host. An admin can say otherwise with `-WorkersRoot`. The host's `config.toml` is only a
+cross-check: a different path there, a link, or anything but a full path refuses the plan.
+
+**Taking over what administrators are kept out of** (the account's `creds`, or a worker's own ACLs): the walk deletes
+whatever it can, and only an entry it can't list or delete is taken over: owner Administrators, DACL Administrators
+and SYSTEM, set on **that entry alone** (`SetFileSecurity`, with SeRestorePrivilege), never with `icacls /T` or
+`SetNamedSecurityInfo`, which walk the tree below to propagate inheritance and could walk through a worker's link. A
+link is never taken over or entered: it's removed as a link.
 
 1. **Stop the host:** `Stop-ScheduledTask`, then stop **every** process of the SID (any image), with a bounded wait.
    `Unregister-ScheduledTask` alone does **not** stop a running host (VM, 28 Nov), and a live process keeps the
    profile's hive loaded.
 2. **Unregister the host's task** (found exactly, as `Get-HostTask` finds it: name, account, Program Files
    Python, `--home`).
-3. **Worker folders:** delete them (after step 3's check), with a link-safe delete (`Remove-TreeNoFollow`: a
-   junction a worker made must never lead the delete outside its folder).
+3. **Worker folders:** the folders under the workers root that the account owns, found again at this point; delete
+   them (after step 4's check), link-safe (a junction a worker made must never lead the delete outside its folder).
+   A folder whose owner can't be read refuses the plan: whose it is can't be told.
 4. **The home:** delete it, link-safe, **logs included** (Chris). On an admin-owned home this needs no ownership
-   change; `creds` is the account's alone, so the script takes ownership of that folder first (it's being destroyed).
+   change; `creds` is the account's alone, so it's taken over as above (it's being destroyed).
 5. **The machine-wide records of this host only:** its entries in the SYSTEM updater's `apply-record.json`,
    `app-check.json` and `settings.json` (`host_homes`), and its `acl-before-flip-<name>-*.json` saves.
 6. **The account** (only if `created_by_bootstrap`), in this order, which the VM taught us:
@@ -126,7 +145,10 @@ first 8 hex of the SHA-256 of the file's bytes) before posting the steps.
 7. **Left as they are, and listed in the report:** the tools installed machine-wide (Python, Git, PowerShell 7, gh,
    Copilot CLI, Claude Code), the machine policy from `setup\`, and, **unless this was the last host on the PC**, the
    SYSTEM updater's task and folder, the pinned `allowed_signers` and `bus-ca.crt`. With `-LastHost` (refused if any
-   other host's home remains under `host\`), those go too, with the same link-safe delete.
+   other host's home remains under `host\`), those go too, with the same link-safe delete. **(B-30 part 2a runs the
+   removal without `-LastHost`; with it, only the plan, until a later part.)** The workers root itself stays, with the
+   account's grant on it: a SID that's never reused, and changing that ACL would propagate through every other host's
+   folders.
 
 ### 7. The leftovers check
 
