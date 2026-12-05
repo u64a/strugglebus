@@ -308,7 +308,8 @@ def _credential(stored: StoredVerifier | None) -> _Credential | None:
 #: LOCK_WINDOW_SECONDS, that pair is refused for LOCK_SECONDS. The address is part of the
 #: key so that nobody can lock a human out from somewhere else: an attacker who guesses at
 #: ``operator`` locks only their own address. Spraying from many addresses still shows,
-#: because every failure records ``human-login-failed`` with the name.
+#: because every failure records ``human-login-failed`` with the name. The key also holds the
+#: human's record version, so a new password (set by root on the server, say) ends a lockout.
 LOCK_FAILURES = 5
 LOCK_WINDOW_SECONDS = 10 * 60
 LOCK_SECONDS = 15 * 60
@@ -339,13 +340,17 @@ def _address_field(source: str) -> str:
     return source[:64]
 
 
+def _lock_key(credential: _Credential, source: str) -> tuple[str, str, int]:
+    return credential.human_id, source, credential.version
+
+
 class _Lockout:
-    """Failed passwords per (human id, address), and the pairs locked for now."""
+    """Failed passwords per (human id, address, record version), and the keys locked for now."""
 
     def __init__(self, clock: Callable[[], float]) -> None:
         self._clock = clock
-        self._failures: dict[tuple[str, str], list[float]] = {}
-        self._until: dict[tuple[str, str], float] = {}
+        self._failures: dict[tuple[str, str, int], list[float]] = {}
+        self._until: dict[tuple[str, str, int], float] = {}
         self._lock = threading.Lock()
 
     def _prune(self, now: float) -> None:
@@ -356,12 +361,12 @@ class _Lockout:
             if (kept := [at for at in times if at > cutoff])
         }
 
-    def locked(self, key: tuple[str, str]) -> bool:
+    def locked(self, key: tuple[str, str, int]) -> bool:
         with self._lock:
             self._prune(self._clock())
             return key in self._until
 
-    def fail(self, key: tuple[str, str]) -> bool:
+    def fail(self, key: tuple[str, str, int]) -> bool:
         """Counts a failure. True when it locks the pair."""
         with self._lock:
             now = self._clock()
@@ -820,7 +825,7 @@ class OperatorAuth:
         self.consume_challenge(challenge, csrf)
         typed = name.strip().lower()
         credential = await asyncio.to_thread(self._credential_named, typed)
-        locked = credential is not None and self._lockout.locked((credential.human_id, source))
+        locked = credential is not None and self._lockout.locked(_lock_key(credential, source))
         if not await self._check_password(credential, password, locked=locked):
             await asyncio.to_thread(self._record_failure, typed, credential, source, locked)
             raise OperatorAuthError("invalid operator login")
@@ -861,7 +866,7 @@ class OperatorAuth:
             self._record_unknown_name(typed, source)
             return
         self._event("human-login-failed", credential.name, source, "locked" if locked else "password")
-        if not locked and self._lockout.fail((credential.human_id, source)):
+        if not locked and self._lockout.fail(_lock_key(credential, source)):
             self._event("human-locked", credential.name, source, "password")
 
     def _record_unknown_name(self, typed: str, source: str) -> None:
