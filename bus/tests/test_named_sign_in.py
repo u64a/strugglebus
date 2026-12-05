@@ -429,6 +429,9 @@ def test_the_app_lists_humans_without_a_verifier_and_names_only_its_own(second_d
     ]
     for human in humans:
         assert set(human) == {"id", "name", "display_name", "status", "created_at"}
+    # "you" is the human this device belongs to: the second person, never the first.
+    assert set(listed.json()) == {"humans", "you"}
+    assert listed.json()["you"] == SECOND_ID
     assert "sbop1" not in listed.text and "verifier" not in listed.text
     assert listed.headers["cache-control"] == "no-store"
     assert client.post(

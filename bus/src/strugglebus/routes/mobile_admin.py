@@ -740,7 +740,9 @@ def add_mobile_admin_routes(router: APIRouter) -> None:
             humans = await asyncio.to_thread(request.app.state.agent_service.store.list_humans)
         except StorageError as error:
             raise HTTPException(status_code=503, detail=str(error)) from None
-        return MobileHumansResponse(humans=[_mobile_human(human) for human in humans])
+        return MobileHumansResponse(
+            humans=[_mobile_human(human) for human in humans], you=identity.human_id,
+        )
 
     @router.post(
         "/api/mobile/humans/self/display-name",
