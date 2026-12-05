@@ -14,14 +14,17 @@ import subprocess  # nosec B404
 import warnings
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Iterator, TextIO
+from typing import TYPE_CHECKING, Iterator, TextIO
 from uuid import uuid4
 
 from strugglebus.errors import ConfigurationError
-from strugglebus.operator_auth import create_password_verifier, password_bytes
+from strugglebus.operator_auth import PasswordVerifier, create_password_verifier, password_bytes
 from strugglebus.private_files import (
     open_private_output, read_private_file, require_private_path,
 )
+
+if TYPE_CHECKING:
+    from strugglebus.store import SQLiteStore
 
 # Stable state filenames, not password material or authentication values.
 PASSWORD_CONTROL_FILE = ".operator-password.control"  # nosec B105
@@ -381,3 +384,85 @@ def setup_password(
             "login password are invalidated only after the documented controlled "
             "service restart. No freeze or agent state was changed.\n"
         )
+
+def _running_as_root() -> bool:
+    return os.name == "posix" and os.geteuid() == 0
+
+
+def _database_owner(database_path: Path) -> tuple[int, int]:
+    metadata = database_path.stat()
+    return metadata.st_uid, metadata.st_gid
+
+
+@contextmanager
+def as_database_owner(database_path: Path) -> Iterator[None]:
+    """
+    Root reads the service's database with the owner's effective ids, so any file SQLite
+    creates beside it (``-wal``, ``-shm``) belongs to the service account, never to root.
+    Only the effective ids change, and they are restored afterwards.
+    """
+    uid, gid = _database_owner(database_path)
+    if not _running_as_root() or uid == 0:
+        yield
+        return
+    saved_uid, saved_gid = os.geteuid(), os.getegid()
+    os.setegid(gid)
+    os.seteuid(uid)
+    try:
+        yield
+    finally:
+        os.seteuid(saved_uid)
+        os.setegid(saved_gid)
+
+
+def drop_to_database_owner(database_path: Path) -> None:
+    """
+    Root becomes the database file's owner for good before writing it, so the recovery
+    tool never leaves root-owned files the service then cannot open. A root-owned database
+    is refused rather than written as root.
+    """
+    if not _running_as_root():
+        return
+    uid, gid = _database_owner(database_path)
+    if uid == 0:
+        raise ConfigurationError(
+            "the database is owned by root, not by the service account; "
+            "refusing to change the operator password as root"
+        )
+    os.setgroups([])
+    os.setgid(gid)
+    os.setuid(uid)
+
+
+def setup_human_password(
+    store: SQLiteStore, *, reset: bool, stdin: TextIO, stderr: TextIO,
+) -> None:
+    """
+    Root recovery after schema 26: sets human 1's password in the database. The same
+    terminal-only, no-echo prompt, refusal of environment values, 15-character rule and
+    maintenance fence as the file it replaces. The running service follows the change at
+    once and ends human 1's sessions.
+    """
+    from strugglebus.store import utc_now
+
+    require_root_terminal(stdin)
+    _refuse_environment_passwords()
+    maintenance = require_resolved_maintenance()
+    verifier = _prompt_new_verifier(stderr)
+    # Recheck after human input: a maintenance operation must not begin in the gap.
+    if require_resolved_maintenance() != maintenance:
+        raise ConfigurationError("maintenance changed during password authorization")
+    # The fence reads root-only state, so it runs before this; every store access runs after.
+    drop_to_database_owner(store.database_path)
+    if store.human_has_password() and not reset:
+        raise ConfigurationError("the operator already has a password; use explicit reset")
+    if not store.set_human_password(
+        PasswordVerifier.parse(verifier).text(), by="root", via="root", at=utc_now(),
+        only_if_unset=not reset,
+    ):
+        raise ConfigurationError("the operator's password changed meanwhile; run the reset again")
+    stderr.write(
+        "Operator password set in the database. The running service ends the operator's "
+        "browser sessions and accepts only the new password from now on. No freeze or agent "
+        "state was changed.\n"
+    )

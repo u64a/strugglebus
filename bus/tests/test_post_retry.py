@@ -38,6 +38,7 @@ from strugglebus.errors import (
 from strugglebus.service import BoardService, DEFAULT_CHANNELS, MAX_SEQUENCE
 from strugglebus.store import SQLiteStore
 from strugglebus.roe import RoeService
+from upgrade_support import SERVICE_STEPS
 
 
 NOW = datetime(2026, 9, 17, tzinfo=UTC)
@@ -617,7 +618,7 @@ def test_schema15_migration_preserves_every_historical_table_and_backup(tmp_path
     store = _legacy_database(tmp_path, frozen)
     with sqlite3.connect(store.database_path) as database:
         before = _historical_state(database)
-    assert store.initialize() == 25
+    assert store.initialize(migration_steps=SERVICE_STEPS) == 26
     with sqlite3.connect(store.database_path) as database:
         after = _historical_state(database)
         assert set(before) <= set(after)
@@ -649,22 +650,22 @@ def test_schema16_failure_rolls_back_and_unknown_or_missing_guards_fail_startup(
     with monkeypatch.context() as patch:
         patch.setattr(migrations, "load_packaged_migrations", lambda: broken)
         with pytest.raises(MigrationError):
-            store.initialize()
+            store.initialize(migration_steps=SERVICE_STEPS)
     with sqlite3.connect(store.database_path) as database:
         assert database.execute("PRAGMA user_version").fetchone() == (15,)
         assert "post_request_id" not in {
             row[1] for row in database.execute("PRAGMA table_info(messages)")
         }
-    assert store.initialize() == 25
+    assert store.initialize(migration_steps=SERVICE_STEPS) == 26
     with sqlite3.connect(store.database_path) as database:
-        database.execute("PRAGMA user_version = 26")
+        database.execute("PRAGMA user_version = 27")
     with pytest.raises(MigrationError):
-        store.initialize()
+        store.initialize(migration_steps=SERVICE_STEPS)
     with sqlite3.connect(store.database_path) as database:
         database.execute("PRAGMA user_version = 17")
         database.execute("DROP TRIGGER messages_keyed_immutable")
     with pytest.raises(MigrationError, match="migration starting at version 18 failed"):
-        store.initialize()
+        store.initialize(migration_steps=SERVICE_STEPS)
 
 
 def test_retry_guide_enforces_its_exact_serialized_response_limit(app_config, monkeypatch):

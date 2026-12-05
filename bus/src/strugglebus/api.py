@@ -715,6 +715,10 @@ class RequestBodyLimitMiddleware:
     ) -> bool:
         """Operator sign-in must exist, or be in the middle of first setup."""
 
+        refresh = getattr(authority, "refresh", None)
+        if refresh is not None:
+            # Follow a password set elsewhere (first-use setup, the root reset).
+            refresh()
         if authority is not None and authority.setup_pending:
             # First use: only the setup page exists until a password is set.
             if route == "/setup":

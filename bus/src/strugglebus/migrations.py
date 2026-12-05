@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 from importlib.resources import files
 from functools import lru_cache
 from pathlib import Path
+from typing import Callable, Mapping
 
 from strugglebus.backup import create_verified_backup
 from strugglebus.errors import (
@@ -16,6 +17,7 @@ from strugglebus.errors import (
     DatabaseVersionError,
     MigrationError,
     MissingMigrationError,
+    ServiceUpgradeRequiredError,
 )
 
 MIGRATION_FILES = (
@@ -44,8 +46,26 @@ MIGRATION_FILES = (
     "0023_retention.sql",
     "0024_worker_hosts.sql",
     "0025_hosts_and_events.sql",
+    "0026_humans.sql",
 )
 LATEST_SCHEMA_VERSION = len(MIGRATION_FILES)
+
+#: A step that runs inside the migration transaction, after one version's SQL and
+#: before ``user_version`` is set to it. SQL cannot read a file; a step can. A step
+#: that raises rolls the whole upgrade back.
+MigrationStep = Callable[[sqlite3.Connection], None]
+
+#: Versions an existing database may reach only in a process that brings the step
+#: for that version. Schema 26 copies the operator password into the database, and
+#: only the service can read it, so every other process refuses and leaves the
+#: database where it is.
+SERVICE_ONLY_VERSIONS = {
+    26: "start the service first, which upgrades the database to schema 26",
+}
+
+#: Row counts a version must keep: the tables it rebuilds.
+PRESERVED_ROW_COUNTS = {26: ("SELECT COUNT(*) FROM mobile_devices",)}
+
 _MIGRATION_NAME = re.compile(r"^(?P<version>[0-9]{4})_[a-z0-9_]+\.sql$")
 _FORBIDDEN_STATEMENT = re.compile(
     r"^(?:BEGIN|COMMIT|ROLLBACK|SAVEPOINT|RELEASE)\b|"
@@ -261,14 +281,83 @@ def _prepare_pending_migration(
         )
 
 
+def _row_counts(connection: sqlite3.Connection, version: int) -> dict[str, int]:
+    return {
+        query: int(connection.execute(query).fetchone()[0])
+        for query in PRESERVED_ROW_COUNTS.get(version, ())
+    }
+
+
+def _run_step(
+    connection: sqlite3.Connection, version: int, step: MigrationStep | None,
+) -> None:
+    if step is None:
+        return
+    try:
+        step(connection)
+    except (sqlite3.Error, MigrationError):
+        raise
+    except Exception as error:
+        raise MigrationError(f"migration {version} failed: {error}") from error
+
+
 def _execute_migrations(
     connection: sqlite3.Connection,
     pending: tuple[Migration, ...],
+    steps: Mapping[int, MigrationStep],
 ) -> None:
     for migration in pending:
+        before = _row_counts(connection, migration.version)
         for statement in _split_sql_script(migration.sql):
             connection.execute(statement)
+        if _row_counts(connection, migration.version) != before:
+            raise MigrationError(
+                f"migration {migration.version} changed the number of rows it rebuilt"
+            )
+        _run_step(connection, migration.version, steps.get(migration.version))
         connection.execute(f"PRAGMA user_version = {migration.version}")
+
+
+def _refuse_service_only(
+    current_version: int, latest_version: int, steps: Mapping[int, MigrationStep],
+) -> None:
+    """An existing database below a service-only version stays where it is."""
+    if current_version == 0:
+        return
+    for version, message in SERVICE_ONLY_VERSIONS.items():
+        if current_version < version <= latest_version and version not in steps:
+            raise ServiceUpgradeRequiredError(message)
+
+
+def _check_foreign_keys(connection: sqlite3.Connection) -> None:
+    """Fail the upgrade on any broken reference, before it commits."""
+    problem = connection.execute("PRAGMA foreign_key_check").fetchone()
+    if problem is not None:
+        raise MigrationError(
+            f"migration left a broken reference in table {problem[0]}"
+        )
+
+
+def _apply_pending(
+    connection: sqlite3.Connection,
+    migrations: tuple[Migration, ...],
+    current_version: int,
+    *,
+    database_path: Path | None,
+    backup_dir: Path | None,
+    steps: Mapping[int, MigrationStep],
+) -> None:
+    latest_version = len(migrations)
+    _refuse_service_only(current_version, latest_version, steps)
+    _prepare_pending_migration(
+        connection,
+        current_version,
+        database_path=database_path,
+        backup_dir=backup_dir,
+    )
+    _execute_migrations(connection, migrations[current_version:], steps)
+    _check_foreign_keys(connection)
+    _validate_packaged_schema(connection, latest_version)
 
 
 def apply_migrations(
@@ -277,28 +366,37 @@ def apply_migrations(
     *,
     database_path: Path | None = None,
     backup_dir: Path | None = None,
+    steps: Mapping[int, MigrationStep] | None = None,
 ) -> int:
-    """Apply all pending migrations atomically and return the resulting version."""
+    """Apply all pending migrations atomically and return the resulting version.
+
+    Foreign key enforcement is off for the migration transaction, because SQLite
+    can only rebuild a table that others refer to that way, and
+    ``PRAGMA foreign_key_check`` must find nothing before it commits. The
+    connection's own setting is restored afterwards.
+    """
 
     _validate_migrations(migrations)
     latest_version = len(migrations)
     current_version = 0
     pending = migrations
+    enforced = int(connection.execute("PRAGMA foreign_keys").fetchone()[0])
+    connection.execute("PRAGMA foreign_keys = OFF")
     try:
         current_version = _begin_and_read_version(connection, latest_version)
         if current_version == latest_version:
             _validate_packaged_schema(connection, latest_version)
             connection.execute("COMMIT")
             return current_version
-        _prepare_pending_migration(
+        pending = migrations[current_version:]
+        _apply_pending(
             connection,
+            migrations,
             current_version,
             database_path=database_path,
             backup_dir=backup_dir,
+            steps=steps or {},
         )
-        pending = migrations[current_version:]
-        _execute_migrations(connection, pending)
-        _validate_packaged_schema(connection, latest_version)
         connection.execute("COMMIT")
     except (sqlite3.Error, MigrationError) as error:
         if connection.in_transaction:
@@ -309,6 +407,8 @@ def apply_migrations(
         raise MigrationError(
             f"migration starting at version {failed_version} failed"
         ) from error
+    finally:
+        connection.execute(f"PRAGMA foreign_keys = {'ON' if enforced else 'OFF'}")
     return latest_version
 
 
@@ -317,10 +417,12 @@ def migrate_database(
     *,
     database_path: Path,
     backup_dir: Path,
+    steps: Mapping[int, MigrationStep] | None = None,
 ) -> int:
     return apply_migrations(
         connection,
         load_packaged_migrations(),
         database_path=database_path,
         backup_dir=backup_dir,
+        steps=steps,
     )

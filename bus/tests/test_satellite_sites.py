@@ -39,6 +39,7 @@ from strugglebus.satellite import (
     parse_join_request,
 )
 from strugglebus.store import SQLiteStore
+from upgrade_support import SERVICE_STEPS
 
 HOSTNAME = "sb-gw.example.cloudapp.azure.com"
 GATEWAY = "10.99.0.1"
@@ -151,7 +152,7 @@ def test_schema_twenty_one_upgrades_an_existing_database(tmp_path) -> None:
         )
     store = SQLiteStore(database_path, backup_dir=tmp_path / "backups")
 
-    assert store.initialize() == LATEST_SCHEMA_VERSION == 25
+    assert store.initialize(migration_steps=SERVICE_STEPS) == LATEST_SCHEMA_VERSION == 26
     assert list((tmp_path / "backups").iterdir())
     assert store.list_satellite_sites() == ()
     with sqlite3.connect(database_path) as database:

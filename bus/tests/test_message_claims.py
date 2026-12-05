@@ -14,6 +14,7 @@ from strugglebus.migrations import (
 )
 from strugglebus.store import SQLiteStore
 from test_rest_api import _agent_headers, _register, rest_client  # noqa: F401
+from upgrade_support import SERVICE_STEPS
 
 TASK = {"task": {"schema": "example.task/1", "action": "build"}}
 
@@ -38,7 +39,7 @@ def test_schema_twenty_upgrades_an_existing_database(tmp_path) -> None:
             )
     store = SQLiteStore(database_path, backup_dir=tmp_path / "backups")
 
-    assert store.initialize() == LATEST_SCHEMA_VERSION == 25
+    assert store.initialize(migration_steps=SERVICE_STEPS) == LATEST_SCHEMA_VERSION == 26
     assert list((tmp_path / "backups").iterdir())
     claim, created = store.claim_message(
         message_seq=1, agent_id="host", claimed_at=datetime(2026, 1, 2, tzinfo=UTC)

@@ -17,6 +17,7 @@ from strugglebus.migrations import (
 )
 from strugglebus.roe import INITIAL_GLOBAL_CONTENT, INITIAL_GLOBAL_CONTENT_SHA256, INITIAL_GLOBAL_REVISION_ID
 from strugglebus.store import SQLiteStore
+from upgrade_support import SERVICE_STEPS
 
 
 TABLES = (
@@ -154,7 +155,7 @@ def assert_preserved(connection, original):
 
 def test_populated_eleven_upgrade_preserves_every_old_byte_and_verified_backup(existing):
     store, original, secret = existing
-    assert store.initialize() == LATEST_SCHEMA_VERSION
+    assert store.initialize(migration_steps=SERVICE_STEPS) == LATEST_SCHEMA_VERSION
     with sqlite3.connect(store.database_path) as connection:
         assert_preserved(connection, original)
         assert connection.execute(
@@ -179,7 +180,7 @@ def test_schema_twelve_upgrade_is_serialized_with_one_backup(existing):
 
     def initialize():
         barrier.wait(timeout=5)
-        return store.initialize()
+        return store.initialize(migration_steps=SERVICE_STEPS)
 
     with ThreadPoolExecutor(max_workers=3) as executor:
         assert list(executor.map(lambda _: initialize(), range(3))) == [
@@ -224,7 +225,7 @@ def test_migration_twelve_failure_restores_complete_eleven_transaction(existing)
     "DROP TRIGGER mobile_action_confirmations_bindings_are_immutable",
     "DROP INDEX idx_mobile_write_grants_one_active",
     "DROP TABLE mobile_action_confirmations",
-    "PRAGMA user_version=26",
+    "PRAGMA user_version=27",
 ])
 def test_missing_or_forged_schema_guards_and_future_versions_are_refused(agent_service, statement):
     with sqlite3.connect(agent_service.store.database_path) as connection:

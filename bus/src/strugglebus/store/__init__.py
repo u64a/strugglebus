@@ -18,6 +18,7 @@ from strugglebus.store._enrollment import EnrollmentMixin
 from strugglebus.store._bus_events import BusEventsMixin
 from strugglebus.store._host_enrollment import HostEnrollmentMixin
 from strugglebus.store._hosts import HostsMixin
+from strugglebus.store._humans import HUMAN_ONE_ID, Human, HumansMixin
 from strugglebus.store._lifecycle import LifecycleMixin
 from strugglebus.store._messages import MessagesMixin
 from strugglebus.store._mobile import MobileMixin
@@ -43,6 +44,7 @@ class SQLiteStore(
     MessagesMixin,
     TaskClaimsMixin,
     MobileMixin,
+    HumansMixin,
     RetentionMixin,
     SatelliteSiteMixin,
     SiteDocumentMixin,
@@ -53,6 +55,8 @@ class SQLiteStore(
 
 __all__ = [
     "HUMAN_CHANNEL",
+    "HUMAN_ONE_ID",
+    "Human",
     "HUMAN_OPERATOR_AGENT_ID",
     "MAINTENANCE_SYSTEM_AGENT_ID",
     "SQLiteStore",

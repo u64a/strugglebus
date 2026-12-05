@@ -20,7 +20,7 @@ from strugglebus.app import create_app
 from strugglebus.auth import AgentService, mint_mobile_credential
 from strugglebus.config import AppConfig
 from strugglebus.mobile import MobileService
-from strugglebus.operator_auth import create_password_verifier
+from strugglebus.operator_auth import create_password_verifier, operator_password_import
 from strugglebus.service import BoardService
 from strugglebus.store import SQLiteStore
 
@@ -53,7 +53,8 @@ def surface(tmp_path, app_config: AppConfig, monkeypatch):
         backup_dir=config.backup_dir,
         busy_timeout_ms=config.sqlite_busy_timeout_ms,
     )
-    store.initialize()
+    # As the service does: the new database takes the configured password.
+    store.initialize(migration_steps={26: operator_password_import(config)})
     agents = AgentService(store)
     board = BoardService(
         store,
@@ -67,8 +68,8 @@ def surface(tmp_path, app_config: AppConfig, monkeypatch):
     now = datetime.now(UTC)
     with sqlite3.connect(store.database_path) as connection:
         connection.execute(
-            "INSERT INTO mobile_devices (id, label, status, created_at) "
-            "VALUES ('dev-1', 'phone-one', 'enabled', ?)",
+            "INSERT INTO mobile_devices (id, label, status, created_at, human_id) "
+            "VALUES ('dev-1', 'phone-one', 'enabled', ?, '00000000-0000-4000-8000-000000000026')",
             (now.isoformat().replace("+00:00", "Z"),),
         )
         connection.execute(

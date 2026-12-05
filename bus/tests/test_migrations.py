@@ -22,6 +22,7 @@ from strugglebus.migrations import (
 )
 from strugglebus.roe import INITIAL_GLOBAL_REVISION_ID, RoeService
 from strugglebus.store import SQLiteStore
+from upgrade_support import SERVICE_STEPS
 
 
 def connect(path: Path) -> sqlite3.Connection:
@@ -106,7 +107,7 @@ def test_schema_fourteen_freeze_audit_gains_actor_identity_with_backup(
         )
 
     store = SQLiteStore(database_path, backup_dir=backup_dir)
-    assert store.initialize() == LATEST_SCHEMA_VERSION
+    assert store.initialize(migration_steps=SERVICE_STEPS) == LATEST_SCHEMA_VERSION
 
     with connect(database_path) as database:
         columns = {
@@ -190,7 +191,7 @@ def test_schema_eighteen_preserves_existing_maintenance_named_agent(
         )
 
     store = SQLiteStore(database_path, backup_dir=tmp_path / "backups")
-    assert store.initialize() == LATEST_SCHEMA_VERSION
+    assert store.initialize(migration_steps=SERVICE_STEPS) == LATEST_SCHEMA_VERSION
 
     with connect(database_path) as database:
         assert database.execute(
@@ -319,7 +320,7 @@ def test_populated_schema_nine_migrates_enrollments_and_preserves_state(
         )
 
     store = SQLiteStore(database_path, backup_dir=backup_dir)
-    assert store.initialize() == LATEST_SCHEMA_VERSION
+    assert store.initialize(migration_steps=SERVICE_STEPS) == LATEST_SCHEMA_VERSION
 
     # Pre-existing identities and credentials survive untouched.
     with connect(database_path) as database:
@@ -511,7 +512,7 @@ def test_populated_schema_eight_migrates_credentials_and_preserves_state(
 
     store = SQLiteStore(database_path, backup_dir=backup_dir)
     with caplog.at_level(logging.WARNING, logger="strugglebus.store"):
-        assert store.initialize() == LATEST_SCHEMA_VERSION
+        assert store.initialize(migration_steps=SERVICE_STEPS) == LATEST_SCHEMA_VERSION
     # The migrated rows keep their legacy kind, but that kind is retired: the
     # live one is named once at startup and neither secret authenticates.
     assert [record.getMessage() for record in caplog.records] == [
@@ -617,7 +618,7 @@ def test_existing_version_one_database_is_upgraded_and_backed_up(
         )
 
     store = SQLiteStore(database_path, backup_dir=backup_dir)
-    assert store.initialize() == LATEST_SCHEMA_VERSION
+    assert store.initialize(migration_steps=SERVICE_STEPS) == LATEST_SCHEMA_VERSION
 
     backups = list(backup_dir.glob("*.backup"))
     assert len(backups) == 1
@@ -664,7 +665,7 @@ def test_version_three_cursor_is_preserved_in_default_scope(
         )
 
     store = SQLiteStore(database_path, backup_dir=backup_dir)
-    assert store.initialize() == LATEST_SCHEMA_VERSION
+    assert store.initialize(migration_steps=SERVICE_STEPS) == LATEST_SCHEMA_VERSION
 
     with connect(database_path) as database:
         assert database.execute(
@@ -694,7 +695,7 @@ def test_version_four_database_adds_reply_index_after_verified_backup(
         assert apply_migrations(database, migrations[:4]) == 4
 
     store = SQLiteStore(database_path, backup_dir=backup_dir)
-    assert store.initialize() == LATEST_SCHEMA_VERSION
+    assert store.initialize(migration_steps=SERVICE_STEPS) == LATEST_SCHEMA_VERSION
 
     with connect(database_path) as database:
         indexes = database.execute("PRAGMA index_list(messages)").fetchall()
@@ -723,7 +724,7 @@ def test_version_five_database_adds_inactive_freeze_with_verified_backup(
         )
 
     store = SQLiteStore(database_path, backup_dir=backup_dir)
-    assert store.initialize() == LATEST_SCHEMA_VERSION
+    assert store.initialize(migration_steps=SERVICE_STEPS) == LATEST_SCHEMA_VERSION
     assert store.get_access_freeze().frozen is False
 
     backups = list(backup_dir.glob("*.backup"))
@@ -745,7 +746,7 @@ def test_version_six_database_adds_dashboard_index_after_verified_backup(
         assert apply_migrations(database, migrations[:6]) == 6
 
     store = SQLiteStore(database_path, backup_dir=backup_dir)
-    assert store.initialize() == LATEST_SCHEMA_VERSION
+    assert store.initialize(migration_steps=SERVICE_STEPS) == LATEST_SCHEMA_VERSION
 
     with connect(database_path) as database:
         indexes = database.execute("PRAGMA index_list(messages)").fetchall()
@@ -835,6 +836,7 @@ def test_production_schema_seven_migrates_to_roe_with_all_state_preserved(
 
     store = SQLiteStore(database_path, backup_dir=backup_dir)
     roe = RoeService(store, enforcement_mode="observe")
+    assert store.initialize(migration_steps=SERVICE_STEPS) == LATEST_SCHEMA_VERSION
     assert roe.initialize() == LATEST_SCHEMA_VERSION
 
     with connect(database_path) as database:

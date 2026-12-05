@@ -42,12 +42,28 @@ _PROVENANCE_CREATOR_TYPES = frozenset({"system", "local-admin", "remote-admin", 
 
 
 def _is_duplicate_agent_name(error: StorageError) -> bool:
-    """Whether a failed write lost the race for a unique agent name."""
+    """Whether a failed write lost the race for a unique agent name, or met a human's."""
 
-    return (
-        isinstance(error.__cause__, sqlite3.IntegrityError)
-        and "agents.name" in str(error.__cause__)
+    return isinstance(error.__cause__, sqlite3.IntegrityError) and (
+        "agents.name" in str(error.__cause__)
+        or "that name belongs to a human" in str(error.__cause__)
     )
+
+
+def _require_name_not_human(connection: sqlite3.Connection, name: str) -> None:
+    """Humans and agents share one namespace: an agent never takes a human's name.
+
+    A database below schema 26 has no humans yet, so there is nothing to clash with.
+    """
+
+    if connection.execute(
+        "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'humans'"
+    ).fetchone() is None:
+        return
+    if connection.execute(
+        "SELECT 1 FROM humans WHERE name = ?", (name,)
+    ).fetchone() is not None:
+        raise DuplicateAgentNameError("that name belongs to a human")
 
 
 def _validate_direct_creator(creator_type: str, creator_id: str) -> None:
@@ -112,6 +128,7 @@ def _insert_direct_registration(
 ) -> None:
     """Write a directly registered agent, its pending credential and its audit trail."""
 
+    _require_name_not_human(connection, name)
     connection.execute(
         """
         INSERT INTO agents (
@@ -267,6 +284,7 @@ def _require_claimable_name(
         raise DuplicateAgentNameError(
             "claimed agent name is already registered"
         )
+    _require_name_not_human(connection, claimed_name)
 
 
 def _consume_enrollment_use(

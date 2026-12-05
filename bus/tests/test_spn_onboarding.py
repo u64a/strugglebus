@@ -28,6 +28,7 @@ from strugglebus.errors import CredentialConflictError
 from strugglebus.migrations import LATEST_SCHEMA_VERSION, apply_migrations, load_packaged_migrations
 from strugglebus.models import LifecycleActor
 from strugglebus.store import SQLiteStore
+from upgrade_support import SERVICE_STEPS
 
 _ROOT_DER = b"synthetic-spn-root-certificate" * 12
 _ROOT_PEM = (
@@ -539,7 +540,7 @@ def test_schema_sixteen_upgrades_with_backup_and_preserves_existing_data(
             ("legacy-agent", "legacy-agent", datetime.now(UTC).isoformat()),
         )
     store = SQLiteStore(path, backup_dir=backups)
-    assert store.initialize() == LATEST_SCHEMA_VERSION == 25
+    assert store.initialize(migration_steps=SERVICE_STEPS) == LATEST_SCHEMA_VERSION == 26
     with sqlite3.connect(path) as database:
         assert database.execute(
             "SELECT name FROM agents WHERE id = 'legacy-agent'"

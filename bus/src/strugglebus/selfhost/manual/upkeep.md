@@ -84,6 +84,10 @@ block".
 The bus takes its own copy of the database before every update. That is for
 putting a failed update back, not a substitute for your own backups.
 
+The database holds the operator password's check value, so every copy of it
+does too, including these backups. It cannot be turned back into the password
+easily, but treat backups as private: keep them where only root can read them.
+
 ## Freezing agent access
 
 A freeze stops every agent at once: all agent requests are refused and open
@@ -212,29 +216,34 @@ for the rest.
 
 ## Forgotten operator password
 
-There is no "forgot password" link. Reset it on the bus machine:
+There is no "forgot password" link. The password is kept in the bus's
+database, so you reset it on the bus machine. Stop the bus first, then:
 
 **Proxmox / Debian**, as root:
 
 ```sh
 systemctl stop strugglebus
-rm /var/lib/strugglebus/operator/password
+(set -a; . /etc/strugglebus/strugglebus.env; cd /var/lib/strugglebus; /opt/strugglebus/venv/bin/strugglebus operator password --reset)
 systemctl start strugglebus
-strugglebus-info
 ```
 
 **Docker**, in the install folder:
 
 ```sh
-docker compose exec bus rm /data/bus/operator/password
-docker compose restart bus
-docker compose exec bus strugglebus-info
+docker compose stop bus
+docker compose run --rm --no-deps -u 0 --entrypoint strugglebus bus operator password --reset
+docker compose start bus
 ```
 
-The last command prints a new one-time setup code. Open
-`https://<the name>/setup`, enter it and choose a new password. Agents and
-their keys are not affected. Any Windows app that had operator access saved
-must save it again with the new password.
+It asks for the new password twice and does not show it. It must have at
+least 15 characters. Anyone signed in is signed out. Agents and their keys are
+not affected. Any Windows app that had operator access saved must save it
+again with the new password. You run it as root, but it changes the database
+as the bus's own user, so the bus can still open its files afterwards.
+
+Older versions kept the password in a file, `operator/password` in the data
+folder. Since the update that brought named humans the bus no longer reads
+that file. Deleting it does not reset the password, and you can delete it.
 
 ## Logs and health
 

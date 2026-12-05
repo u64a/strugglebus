@@ -29,7 +29,7 @@ def _migrated() -> sqlite3.Connection:
 
 
 def test_schema_thirteen_adds_only_mobile_tables() -> None:
-    assert LATEST_SCHEMA_VERSION == 25
+    assert LATEST_SCHEMA_VERSION == 26
     connection = _migrated()
     names = {
         row[0]
@@ -56,8 +56,8 @@ def test_schema_thirteen_adds_only_mobile_tables() -> None:
 def test_mobile_credential_kind_is_constrained() -> None:
     connection = _migrated()
     connection.execute(
-        "INSERT INTO mobile_devices (id, label, status, created_at) "
-        "VALUES ('dev-1', 'phone-one', 'enabled', '2026-01-01T00:00:00Z')"
+        "INSERT INTO mobile_devices (id, label, status, created_at, human_id) "
+        "VALUES ('dev-1', 'phone-one', 'enabled', '2026-01-01T00:00:00Z', '00000000-0000-4000-8000-000000000026')"
     )
     with pytest.raises(sqlite3.IntegrityError):
         connection.execute(
@@ -73,13 +73,13 @@ def test_mobile_credential_kind_is_constrained() -> None:
 def test_mobile_device_labels_are_immutable_and_unique() -> None:
     connection = _migrated()
     connection.execute(
-        "INSERT INTO mobile_devices (id, label, status, created_at) "
-        "VALUES ('dev-1', 'phone-one', 'enabled', '2026-01-01T00:00:00Z')"
+        "INSERT INTO mobile_devices (id, label, status, created_at, human_id) "
+        "VALUES ('dev-1', 'phone-one', 'enabled', '2026-01-01T00:00:00Z', '00000000-0000-4000-8000-000000000026')"
     )
     with pytest.raises(sqlite3.IntegrityError):
         connection.execute(
-            "INSERT INTO mobile_devices (id, label, status, created_at) "
-            "VALUES ('dev-2', 'phone-one', 'enabled', '2026-01-01T00:00:00Z')"
+            "INSERT INTO mobile_devices (id, label, status, created_at, human_id) "
+            "VALUES ('dev-2', 'phone-one', 'enabled', '2026-01-01T00:00:00Z', '00000000-0000-4000-8000-000000000026')"
         )
     # A revoked handset's label stays reserved, so history cannot be silently
     # reattributed by reusing it.

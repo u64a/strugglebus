@@ -41,8 +41,8 @@ def _enrol_device(store: SQLiteStore, label: str = "phone-one") -> str:
     credential_id, verifier, secret = mint_mobile_credential()
     with sqlite3.connect(store.database_path) as connection:
         connection.execute(
-            "INSERT INTO mobile_devices (id, label, status, created_at) "
-            "VALUES (?, ?, 'enabled', '2026-01-01T00:00:00Z')",
+            "INSERT INTO mobile_devices (id, label, status, created_at, human_id) "
+            "VALUES (?, ?, 'enabled', '2026-01-01T00:00:00Z', '00000000-0000-4000-8000-000000000026')",
             (f"dev-{label}", label),
         )
         connection.execute(

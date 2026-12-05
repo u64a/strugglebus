@@ -9,6 +9,7 @@ from strugglebus.auth import AgentService, mint_credential, mint_enrollment_toke
 from strugglebus.errors import AgentAccessFrozenError, MigrationError
 from strugglebus.migrations import LATEST_SCHEMA_VERSION, Migration, apply_migrations, load_packaged_migrations
 from strugglebus.store import SQLiteStore
+from upgrade_support import SERVICE_STEPS
 
 
 @pytest.fixture
@@ -123,7 +124,7 @@ def schema_ten(tmp_path: Path):
 
 def test_schema_ten_preserves_all_old_allowances_and_frozen_history(schema_ten) -> None:
     store, token, snapshot, old_allowances = schema_ten
-    assert store.initialize() == LATEST_SCHEMA_VERSION
+    assert store.initialize(migration_steps=SERVICE_STEPS) == LATEST_SCHEMA_VERSION
     with sqlite3.connect(store.database_path) as database:
         assert database.execute("PRAGMA user_version").fetchone() == (LATEST_SCHEMA_VERSION,)
         for table, rows in snapshot.items():

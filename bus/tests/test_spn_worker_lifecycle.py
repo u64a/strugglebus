@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 from strugglebus.migrations import apply_migrations, load_packaged_migrations
 from strugglebus.store import SQLiteStore
 from test_spn_onboarding import _actor, _create_spn, spn_client  # noqa: F401
+from upgrade_support import SERVICE_STEPS
 
 
 def _package(client: TestClient, secret: str, name: str, ttl: int | None = None):
@@ -166,7 +167,7 @@ def test_schema_twenty_one_upgrades_with_durable_identities(tmp_path) -> None:
             "INSERT INTO agents (id, name, created_at) VALUES (?, ?, ?)",
             ("legacy-agent", "legacy-agent", datetime.now(UTC).isoformat()),
         )
-    assert SQLiteStore(path, backup_dir=tmp_path / "backups").initialize() == 25
+    assert SQLiteStore(path, backup_dir=tmp_path / "backups").initialize(migration_steps=SERVICE_STEPS) == 26
     with sqlite3.connect(path) as database:
         assert database.execute(
             "SELECT expires_at FROM agents WHERE id = 'legacy-agent'"

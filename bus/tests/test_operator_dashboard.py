@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 from strugglebus.app import create_app
 from strugglebus.config import AppConfig
 from strugglebus.dashboard import DASHBOARD_STYLESHEET_PATH
-from strugglebus.errors import ConfigurationError
+from strugglebus.errors import ConfigurationError, MigrationError
 from strugglebus.operator_auth import (
     SESSION_COOKIE,
     PasswordVerifier,
@@ -251,7 +251,7 @@ async def test_unauthorized_and_cross_origin_posts_never_read_body(browser):
 def test_configured_bad_password_file_fails_startup_not_common_config(app_config, tmp_path):
     config = replace(app_config, operator_credential_path=tmp_path / "missing")
     assert config.load_admin_secret() == b"test-only-admin-secret"
-    with pytest.raises(ConfigurationError, match="operator credential file is unavailable"):
+    with pytest.raises(MigrationError, match="operator credential file is unavailable"):
         with TestClient(create_app(config=config)):
             pass
 
@@ -333,13 +333,16 @@ def test_first_use_setup_sets_the_password_once_and_survives_restart(app_config)
         response = _setup(client, code)
         assert (response.status_code, response.headers["location"]) == (303, "/login")
         assert not (directory / "setup-code").exists()
-        stored = (directory / "password").read_bytes()
-        assert PASSWORD.encode() not in stored
+        # The password lives in the database now, never in a file.
+        assert not (directory / "password").exists()
+        store = client.app.state.agent_service.store
+        stored = store.human_password_verifier()
+        assert stored[1] is not None and PASSWORD not in stored[1]
         login(client)
         assert client.get("/").status_code == 200
         # The code is spent and setup is gone; the password is unchanged.
         assert _setup(client, code, "a different operator password").headers["location"] == "/login"
-        assert (directory / "password").read_bytes() == stored
+        assert store.human_password_verifier() == stored
     with TestClient(
         create_app(config=app_config), base_url="https://bus.lan", follow_redirects=False,
     ) as client:

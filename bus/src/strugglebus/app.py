@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import sys
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -986,6 +987,64 @@ def _supplied_stores(*services: Any) -> list[Any]:
     return [service.store for service in services if service is not None]
 
 
+_LOGGER = logging.getLogger("uvicorn.error")
+
+
+def _upgrade_and_setup_directory(config: AppConfig, store: Any) -> Path | None:
+    """
+    Brings the database to the current schema as only the service may: schema 26 copies the
+    operator password into human 1. Returns where first-use setup may write its code, or None.
+
+    After schema 26 the database is the only authority for the password. A setup code is
+    offered only while human 1 has none, and never while an old password file is still
+    configured or present: on a configured bus, whoever reads that code becomes the
+    administrator.
+
+    A database made at schema 26 before any password existed (a clean install whose
+    service started first) gives human 1 the configured password once, at the next
+    start, exactly as the upgrade would have. Once human 1 has one, the files are never
+    read again.
+    """
+    from strugglebus.operator_auth import (
+        SETUP_DIRECTORY, operator_password_import, retired_password_files,
+    )
+
+    store.initialize(migration_steps={26: operator_password_import(config)})
+    adopted = _adopt_first_password(config, store)
+    retired = retired_password_files(config)
+    for path in retired:
+        _LOGGER.warning(
+            "the operator password now lives in the database; this file is no longer read: %s",
+            path,
+        )
+    if adopted:
+        _LOGGER.warning("human 1 had no password; it was taken once from the configured source")
+    if retired or config.operator_credential_path is not None:
+        return None
+    return config.data_dir / SETUP_DIRECTORY
+
+
+def _adopt_first_password(config: AppConfig, store: Any) -> bool:
+    """
+    Gives human 1 the configured password when it has none: the same sources, in the same
+    order, as the schema 26 upgrade. A configured source that cannot be read stops the start.
+    """
+    from strugglebus.operator_auth import verifier_in_effect
+    from strugglebus.store import utc_now
+
+    if store.human_has_password():
+        return False
+    verifier = verifier_in_effect(config)
+    if verifier is None:
+        return False
+    root = config.operator_credential_path is not None
+    return store.set_human_password(
+        verifier.text(),
+        by="root" if root else "operator", via="root" if root else "console",
+        at=utc_now(), only_if_unset=True,
+    )
+
+
 def _lifespan(
     resolved_config: AppConfig,
     resolved_agent_service: AgentService,
@@ -997,23 +1056,15 @@ def _lifespan(
 
     @asynccontextmanager
     async def lifespan(application: FastAPI) -> AsyncIterator[None]:
-        from strugglebus.operator_auth import (
-            SETUP_DIRECTORY, OperatorAuth, load_managed_verifier, load_password_verifier,
-        )
+        from strugglebus.operator_auth import OperatorAuth
         from strugglebus.operator_updates import UpdateConsole
 
         admin_secret = await asyncio.to_thread(resolved_config.load_admin_secret)
         application.state.admin_verifier = AdminVerifier(admin_secret)
-        operator_verifier = await asyncio.to_thread(
-            load_password_verifier, resolved_config.operator_credential_path,
-        )
-        setup_directory = None
-        if operator_verifier is None:
-            # No root-provisioned credential: use the one set at first use.
-            setup_directory = resolved_config.data_dir / SETUP_DIRECTORY
-            operator_verifier = await asyncio.to_thread(load_managed_verifier, setup_directory)
+        store = resolved_agent_service.store
+        setup_directory = await asyncio.to_thread(_upgrade_and_setup_directory, resolved_config, store)
         authority = OperatorAuth(
-            resolved_config, operator_verifier, setup_directory=setup_directory,
+            resolved_config, None, setup_directory=setup_directory, humans=store,
         )
         application.state.operator_auth = authority
         audit_feed = None

@@ -1130,6 +1130,10 @@ configuration disables the human UI without disabling agents; an explicitly
 configured invalid source fails app startup. Common configuration and the
 local freeze/recovery CLI never load this verifier.
 
+From schema 26 the verifier lives in the database as human 1's password, and
+the systemd credential and first-use file are no longer read; see
+[section 27](#27-decision-named-humans-schema-26).
+
 First-time password setup accepts absent or empty maintenance state without
 requiring an older helper or inventing a completed receipt. Existing retained
 contents without an operation journal fail closed, including evidence appearing
@@ -3417,3 +3421,92 @@ One offer a minute per host (429 `too-soon` with `Retry-After`). Refusals are fi
 `not-a-host`, `too-large`, `bad-json`, `bad-offer`, `missing-field:<name>`, `unknown-field`. Every
 post, kept or refused, writes one request line to the audit feed with the agent, the outcome and
 the declared size, as a status report does; the offer's contents are never logged.
+
+## 27. Decision: named humans (schema 26)
+
+B-121 lets a bus have more than one human, each with a name. Schema 26 is the
+first piece: the data model, with today's operator moved into it as human 1.
+On a bus with one human nothing a person sees or does changes.
+
+### The humans model
+
+`humans` holds one row per person: `id`, `name`, `display_name`, `status`
+(`active` or `removed`), `author_agent_id`, `verifier`, `created_at`,
+`created_by`, `removed_at`, `removed_by` and `version`.
+
+- `name` is lower case and follows the agent-name rules except that it needs no
+  hyphen. It is unique and, like `mobile_devices.label`, never changes, even
+  after removal. A trigger keeps `id`, `name`, `created_at` and
+  `author_agent_id` fixed, and rows are never deleted.
+- `display_name` can change. The migration runs on every site, so human 1 starts
+  as `Operator`; each site's operator sets their own later (B-121b).
+- CHECKs keep the removal fields consistent with `status`: an active human has
+  neither, a removed one has both.
+- `author_agent_id` is the human's `agents` row, `human:<name>`, which is how
+  they post. The rules schema 19 gave `human:operator` now apply to every
+  human's author row: no credential, no reconnect, posts only in `#humans`, and
+  the row itself is immutable. The server sets the author of a `#humans` post
+  from the session; no route takes an author from the client.
+- `mobile_devices.human_id` names the device's human. Every existing device,
+  revoked ones included, belongs to human 1.
+
+Humans and agents share one namespace, enforced both ways. Agent enrolment and
+direct registration refuse a name that belongs to a human, active or removed
+(today only `operator`). A human cannot take a name any agent has ever had.
+Agent names always contain a hyphen, so `operator` was never an agent name.
+
+The human security events (`human-invited`, `human-invite-redeemed`,
+`human-added`, `human-removed`, `human-password-set`,
+`human-removed-key-still-trusted`, `human-login-failed`, `human-locked` and
+`last-human-refused`) are defined now so later pieces only use them. Each
+carries `by` and `via` (`app`, `console` or `root`). The design's levels map to
+this module's as the other security events do: L5 is `info`, L8 and L10 are
+`warning`, and a password set through `root` (L12) is `error`.
+
+### The migration hook
+
+SQL migrations cannot read a file, so `migrations.py` accepts an optional
+step per schema version. A step is a Python function that runs on the same
+connection, inside the same transaction, after that version's SQL and before
+`user_version` is set. If it raises, the whole upgrade rolls back. A database
+below a version that has a step can only be upgraded by a caller that supplies
+that step; any other caller gets `ServiceUpgradeRequiredError`, before the
+backup and before any change. Schema 26 is the only such version, and only the
+service (`serve`) supplies its step. Around every upgrade the runner turns
+foreign keys off for the table rebuild, checks that preserved tables (for 26,
+`mobile_devices`) have the same row count before and after, and fails on any
+row from `PRAGMA foreign_key_check` before committing.
+
+### The password's new home
+
+The schema-26 step copies the verifier in effect into human 1's row, in the
+order the service used before: the root-provisioned credential, then the
+first-use verifier. It reads only a configured source. A source that exists
+but cannot be read or parsed fails the upgrade. The verifier stays NULL only
+when no operator was configured yet, and first-use setup then writes it to the
+database, with the same code and the same protections as before.
+
+After schema 26 the database is the only authority: `OperatorAuth` reads human
+1's verifier from the store, notices a change of the row's `version`, and then
+ends every session. A setup code is offered only when that verifier is NULL,
+and never while a credential path is configured or an old password file is
+present. A database made at schema 26 before any password existed (a clean
+install whose service started first) takes the configured source once at the
+next start, in the same order as the upgrade, and records `human-password-set`;
+only root or the first-use flow can have provisioned that source. From then on
+the files are never read.
+The root reset (`strugglebus operator password --reset`) writes it there. It
+never initialises or migrates the database. It reads the schema with the
+database owner's effective ids, runs the root-only checks (terminal,
+environment, maintenance fence) and the prompt as root, and then drops to the
+database file's owner for good (`setgroups([])`, `setgid`, `setuid`) before any
+store work. So no file SQLite creates beside the database is ever owned by
+root. It refuses a root-owned database.
+Sign-in, rate limits, session lifetimes and the `sbop1` format are unchanged.
+
+The verifier never leaves the server. It can be cracked offline, so it is
+treated as a secret: humans are read through a function that names its columns
+and leaves `verifier` out, and one store method alone reads it, for checking a
+password in-process. It is now in every copy of the database, including
+backups, nightlies and pre-migration copies, which are service-account `0600`
+in a `0700` directory.
