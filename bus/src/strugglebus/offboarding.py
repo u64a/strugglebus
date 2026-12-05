@@ -145,7 +145,10 @@ _UNSAVED_FIELDS: dict[str, Callable[[object], bool]] = {
     "source": _one_of(UNSAVED_SOURCES),
 }
 #: A detached HEAD has no branch.
-_UNSAVED_OPTIONAL = frozenset({"branch", "source"})
+#: The host never writes an origin that is not a plain https address (an ssh one, or one carrying
+#: a user name or token), and a clone with no commit yet has no head; the counts are always known
+#: (sbworkerhost-project 35820).
+_UNSAVED_OPTIONAL = frozenset({"branch", "source", "remote", "head"})
 
 
 def _flag(value: object) -> bool:

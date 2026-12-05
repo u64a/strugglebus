@@ -30,7 +30,7 @@ from test_mobile_write_path import _auth, _enabled_agent, _grant, surface  # noq
 from test_spn_onboarding import _actor, _create_spn, _issue, spn_client  # noqa: F401
 
 VECTOR = Path(__file__).resolve().parents[2] / "contracts" / "bus-events" / "offboarding.json"
-VECTOR_SHA256 = "f7fb3b8b9e2adde76243832b10b74a8ca5949b73aaa8a167d3beeb2e1ddffe30"
+VECTOR_SHA256 = "ca2b0e4fdaa5892ebf9a872118fa06f7661b87eac094072f32d59baef8aeda83"
 CHECKS = {
     "offboarding-started": checked_start,
     "offboarding-step": checked_step,
