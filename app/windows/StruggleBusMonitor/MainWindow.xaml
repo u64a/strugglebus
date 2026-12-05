@@ -925,6 +925,13 @@
                                         <TextBlock x:Name="RemovalEffects" Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,10,0,0"/>
                                         <TextBlock Text="The host's leaf certificate name, as the CA issued it" Style="{StaticResource FieldLabel}"/>
                                         <TextBox x:Name="RemovalLeafSan" FontFamily="{StaticResource Mono}" Tag="for example office1.example.lan"/>
+                                        <StackPanel x:Name="RemovalPcFields">
+                                            <TextBlock Text="The host's Windows account, from the removal script's plan" Style="{StaticResource FieldLabel}"/>
+                                            <TextBox x:Name="RemovalAccount" FontFamily="{StaticResource Mono}" Tag="for example sb-office1"/>
+                                            <TextBlock Text="That account's SID, from the same plan" Style="{StaticResource FieldLabel}"/>
+                                            <TextBox x:Name="RemovalSid" FontFamily="{StaticResource Mono}" Tag="S-1-5-21-…"/>
+                                            <TextBlock Text="On the PC, bootstrap.ps1 -Offboard &lt;account&gt; -PlanOnly prints both and changes nothing. The host's report is tied to them." Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                                        </StackPanel>
                                         <Button x:Name="RemovalStartButton" Content="Start the removal" Style="{StaticResource BtnDanger}" Click="RemovalStart_Click" HorizontalAlignment="Left" Margin="0,14,0,0"/>
                                         <TextBlock Text="Windows Hello confirms first. Starting changes nothing yet: it opens a record on the bus." Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,4,0,0"/>
                                     </StackPanel>
@@ -938,7 +945,7 @@
                                         </DockPanel>
                                         <TextBlock x:Name="RemovalRecordTitle" Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,8,0,0"/>
                                         <Border x:Name="RemovalStillOnPc" BorderBrush="{DynamicResource Warn}" BorderThickness="1" CornerRadius="6" Padding="12" Margin="0,10,0,0" Visibility="Collapsed">
-                                            <TextBlock Text="The PC still holds this host's home folder, sign-ins and account. Remove them with the host-side removal when it's available." Foreground="{DynamicResource Warn}" TextWrapping="Wrap"/>
+                                            <TextBlock Text="The PC still holds this host's home folder, sign-ins and account. Remove them with the removal script, bootstrap.ps1 -Offboard." Foreground="{DynamicResource Warn}" TextWrapping="Wrap"/>
                                         </Border>
                                         <ItemsControl x:Name="RemovalSteps" Focusable="False" Margin="0,10,0,0">
                                             <ItemsControl.ItemTemplate>
@@ -953,6 +960,7 @@
                                                             </WrapPanel>
                                                             <TextBlock Text="{Binding Who}" Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,4,0,0"/>
                                                             <TextBlock Text="{Binding Proof}" Style="{StaticResource MutedText}" TextWrapping="Wrap"/>
+                                                            <TextBlock Text="{Binding Hint}" Style="{StaticResource MutedUnlessEmpty}" TextWrapping="Wrap" Margin="0,4,0,0"/>
                                                             <TextBlock Text="{Binding Note}" Style="{StaticResource MutedUnlessEmpty}" TextWrapping="Wrap" Margin="0,4,0,0"/>
                                                             <WrapPanel Margin="0,6,0,0">
                                                                 <Button Content="Take it out of the fleet" Tag="{Binding}" CommandParameter="fleet" Style="{StaticResource BtnOutline}" Click="RemovalStep_Click" Margin="0,0,8,0" Visibility="{Binding ShowsFleet, Converter={StaticResource BoolToVisibility}}"/>
@@ -960,7 +968,8 @@
                                                                 <Button Content="Check again" Tag="{Binding}" CommandParameter="drain-check" Style="{StaticResource BtnGhost}" Click="RemovalStep_Click" Margin="0,0,8,0" Visibility="{Binding ShowsDrainCheck, Converter={StaticResource BoolToVisibility}}"/>
                                                                 <Button Content="Retire its agents and revoke it" Tag="{Binding}" CommandParameter="bus" Style="{StaticResource BtnOutline}" Click="RemovalStep_Click" Margin="0,0,8,0" Visibility="{Binding ShowsBusRevoke, Converter={StaticResource BoolToVisibility}}"/>
                                                                 <Button Content="Revoke its devices" Tag="{Binding}" CommandParameter="device" Style="{StaticResource BtnOutline}" Click="RemovalStep_Click" Margin="0,0,8,0" Visibility="{Binding ShowsDeviceRevoke, Converter={StaticResource BoolToVisibility}}"/>
-                                                                <Button Content="Record as skipped" Tag="{Binding}" CommandParameter="skip" Style="{StaticResource BtnGhost}" Click="RemovalStep_Click" Margin="0,0,8,0" Visibility="{Binding ShowsSkip, Converter={StaticResource BoolToVisibility}}"/>
+                                                                <Button Content="Tell it to tidy itself away" Tag="{Binding}" CommandParameter="offboard" Style="{StaticResource BtnOutline}" Click="RemovalStep_Click" Margin="0,0,8,0" Visibility="{Binding ShowsOffboard, Converter={StaticResource BoolToVisibility}}"/>
+                                                                <Button Content="Check again" Tag="{Binding}" CommandParameter="offboard-check" Style="{StaticResource BtnGhost}" Click="RemovalStep_Click" Margin="0,0,8,0" Visibility="{Binding ShowsOffboardCheck, Converter={StaticResource BoolToVisibility}}"/>
                                                             </WrapPanel>
                                                             <StackPanel Visibility="{Binding ShowsTick, Converter={StaticResource BoolToVisibility}}">
                                                                 <StackPanel Visibility="{Binding ShowsProofBox, Converter={StaticResource BoolToVisibility}}">
@@ -995,8 +1004,9 @@
                                                 </DataTemplate>
                                             </ItemsControl.ItemTemplate>
                                         </ItemsControl>
-                                        <Button x:Name="RemovalImportButton" Content="Import the host's report…" Style="{StaticResource BtnOutline}" IsEnabled="False" Click="RemovalImport_Click" HorizontalAlignment="Left" Margin="0,14,0,0"/>
-                                        <TextBlock Text="Comes with the host-side removal" Style="{StaticResource MutedText}" Margin="0,4,0,0"/>
+                                        <Button x:Name="RemovalImportButton" Content="Import the host's report…" Style="{StaticResource BtnOutline}" Click="RemovalImport_Click" HorizontalAlignment="Left" Margin="0,14,0,0"/>
+                                        <TextBlock x:Name="RemovalImportHint" Text="The file the removal script wrote on the PC, offboard-report-&lt;account&gt;-&lt;time&gt;.json. The app checks it and shows its confirmation code before anything is posted." Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                                        <TextBlock x:Name="RemovalReportInfo" Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,10,0,0" Visibility="Collapsed"/>
                                     </StackPanel>
                                 </Border>
 

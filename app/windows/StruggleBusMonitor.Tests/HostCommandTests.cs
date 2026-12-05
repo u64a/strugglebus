@@ -74,6 +74,25 @@ public sealed class HostCommandLogicTests
         Assert.Equal(Vector(document), HostCommandLogic.Document(host, verb, nonce, issued));
     }
 
+    /// <summary>contracts/host-command/offboard-composed.json: the seven fixed fields then record, byte for byte cmd-offboard.json.</summary>
+    [Fact]
+    public void TheOffboardCommandIsTheSharedDocumentByteForByte()
+    {
+        using var cases = JsonDocument.Parse(File.ReadAllText(Path.Combine(Vectors, "offboard-composed.json")));
+        var one = Assert.Single(cases.RootElement.GetProperty("cases").EnumerateArray());
+        var issued = DateTimeOffset.Parse(Text(one, "issued_at"), System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal);
+        Assert.Equal("offboard", Text(one, "verb"));
+
+        var command = HostCommandLogic.ComposeOffboard("a-1", Text(one, "host"), "worker-hosts", issued.AddMilliseconds(400), Text(one, "nonce"), Text(one, "record"));
+
+        Assert.Equal(Vector(Text(one, "document")), HostCommandLogic.OffboardDocument(Text(one, "host"), Text(one, "nonce"), issued, Text(one, "record")));
+        Assert.Equal(Vector(Text(one, "document")), command.Document);
+        Assert.Equal(("offboard", issued.AddSeconds(cases.RootElement.GetProperty("lifetime_seconds").GetInt32())), (command.Verb, command.ExpiresAt));
+        Assert.DoesNotContain("offboard", HostCommandLogic.Verbs);
+        Assert.Throws<InvalidOperationException>(() => HostCommandLogic.OffboardDocument(Text(one, "host"), Text(one, "nonce"), issued, "rec-1"));
+        Assert.Throws<InvalidOperationException>(() => HostCommandLogic.ComposeOffboard("a-1", Text(one, "host"), "", issued, Text(one, "nonce"), Text(one, "record")));
+    }
+
     [Fact]
     public void TheSharedCasesAreAllRun()
     {
