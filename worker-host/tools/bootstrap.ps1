@@ -1587,6 +1587,7 @@ function Remove-DataFileOffer([string]$dataFile, [bool]$yes) {
 # hooks; u64-security 35610): the host reports its own unsaved work as its account, and this only reads refs as files.
 
 $OffboardFileMax = 1MB
+$OffboardEntryMax = 10000   # entries walked under a worker's refs, so a huge refs tree can't stall the plan
 $OffboardIdRe = '^(?:[0-9a-f]{40}|[0-9a-f]{64})$'
 $OffboardRefRe = '^refs/(?:heads|remotes)/[A-Za-z0-9._/-]{1,240}$'
 $OffboardNameRe = '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$'
@@ -1609,14 +1610,20 @@ function Read-OffboardSmallFile([string]$path) {
     return [IO.File]::ReadAllText($item.FullName, [Text.Encoding]::ASCII)
 }
 
-function Get-OffboardLooseRefs([string]$dir, [string]$prefix) {
-    # Loose refs under $dir as @{ ref = id }, walked by hand so a link is never entered (it throws instead).
+function Get-OffboardLooseRefs([string]$dir, [string]$prefix, [ref]$walked) {
+    # Loose refs under $dir as @{ ref = id }, walked by hand so a link is never entered (it throws instead), $dir itself
+    # included (u64-security 35631), and at most $OffboardEntryMax entries in all.
     $out = @{}
-    if (-not (Test-Path -LiteralPath $dir -PathType Container)) { return $out }
+    $self = Get-Item -LiteralPath $dir -Force -ErrorAction SilentlyContinue
+    if (-not $self) { return $out }
+    if ($self.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "a-link:$prefix" }
+    if (-not $self.PSIsContainer) { return $out }
     foreach ($e in @(Get-ChildItem -LiteralPath $dir -Force)) {
+        $walked.Value++
+        if ($walked.Value -gt $OffboardEntryMax) { throw 'too-many-refs' }
         if ($e.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "a-link:$prefix" }
         $ref = "$prefix/$($e.Name)"
-        if ($e.PSIsContainer) { foreach ($k in (Get-OffboardLooseRefs $e.FullName $ref).GetEnumerator()) { $out[$k.Key] = $k.Value } }
+        if ($e.PSIsContainer) { foreach ($k in (Get-OffboardLooseRefs $e.FullName $ref $walked).GetEnumerator()) { $out[$k.Key] = $k.Value } }
         elseif (Test-OffboardRefName $ref) {
             $id = (Read-OffboardSmallFile $e.FullName).Trim()
             if ($id -cmatch $OffboardIdRe) { $out[$ref] = $id }
@@ -1637,7 +1644,13 @@ function Get-OffboardGitRefs([string]$folder) {
         if (-not $git) { $r.finding = 'possibly-unsaved:no-git'; return $r }
         if ($git.Attributes -band [IO.FileAttributes]::ReparsePoint) { $r.finding = 'refused:git-is-a-link'; return $r }
         if (-not $git.PSIsContainer) { $r.finding = 'possibly-unsaved:git-file'; return $r }
+        # the refs folders themselves: a junction there would have the admin walk some other folder (u64-security 35631)
+        foreach ($sub in 'refs', 'refs\heads', 'refs\remotes') {
+            $d = Get-Item -LiteralPath (Join-Path $git.FullName $sub) -Force -ErrorAction SilentlyContinue
+            if ($d -and ($d.Attributes -band [IO.FileAttributes]::ReparsePoint)) { $r.finding = 'refused:refs-is-a-link'; return $r }
+        }
         $refs = @{}
+        $walked = 0
         $packed = Read-OffboardSmallFile (Join-Path $git.FullName 'packed-refs')
         if ($packed) {
             foreach ($line in ($packed -split "`n")) {
@@ -1645,8 +1658,8 @@ function Get-OffboardGitRefs([string]$folder) {
                 if ($p.Count -eq 2 -and $p[0] -cmatch $OffboardIdRe -and (Test-OffboardRefName $p[1])) { $refs[$p[1]] = $p[0] }
             }
         }
-        foreach ($k in (Get-OffboardLooseRefs (Join-Path $git.FullName 'refs\heads') 'refs/heads').GetEnumerator()) { $refs[$k.Key] = $k.Value }
-        foreach ($k in (Get-OffboardLooseRefs (Join-Path $git.FullName 'refs\remotes') 'refs/remotes').GetEnumerator()) { $refs[$k.Key] = $k.Value }
+        foreach ($k in (Get-OffboardLooseRefs (Join-Path $git.FullName 'refs\heads') 'refs/heads' ([ref]$walked)).GetEnumerator()) { $refs[$k.Key] = $k.Value }
+        foreach ($k in (Get-OffboardLooseRefs (Join-Path $git.FullName 'refs\remotes') 'refs/remotes' ([ref]$walked)).GetEnumerator()) { $refs[$k.Key] = $k.Value }
         $head = Read-OffboardSmallFile (Join-Path $git.FullName 'HEAD')
         $head = if ($head) { $head.Trim() } else { '' }
         if ($head -cmatch $OffboardIdRe) { $r.finding = 'detached'; $r.local = $head; return $r }

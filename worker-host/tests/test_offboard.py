@@ -90,6 +90,35 @@ def test_a_link_anywhere_read_is_refused(shell, tmp_path):
     assert made["refs-link"] == "refused:a-link:refs/heads"
 
 
+@pytest.mark.parametrize("shell", SHELLS)
+def test_a_junction_as_a_refs_folder_itself_is_refused(shell, tmp_path):
+    """u64-security 35631: .git\\refs, refs\\heads or refs\\remotes as a junction would have the admin walk another folder."""
+    outside = tmp_path / "outside"
+    _repo(outside, heads={"main": A}, remotes={"origin/main": A})
+    got = {}
+    for name, sub in (("refs", ".git/refs"), ("heads", ".git/refs/heads"), ("remotes", ".git/refs/remotes")):
+        root = tmp_path / name
+        _repo(root, heads={"main": A})
+        target = root / sub
+        import shutil
+        shutil.rmtree(target)
+        r = subprocess.run(["cmd", "/d", "/c", "mklink", "/J", str(target), str(outside / ".git" / "refs")], capture_output=True)
+        if r.returncode:
+            pytest.skip("can't make a junction here")
+        got[name] = refs(shell, root)["finding"]
+    assert got == {"refs": "refused:refs-is-a-link", "heads": "refused:refs-is-a-link", "remotes": "refused:refs-is-a-link"}
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_a_huge_refs_tree_stops_at_the_cap(shell, tmp_path):
+    root = _repo(tmp_path / "huge", heads={"main": A})
+    heads = root / ".git" / "refs" / "heads"
+    for i in range(12):
+        (heads / f"b{i}").write_text(A + "\n", encoding="ascii")
+    got = run(f"$OffboardEntryMax = 10; ConvertTo-Json -Compress (Get-OffboardGitRefs '{root}')", shell)
+    assert got["finding"] == "refused:too-many-refs"
+
+
 @pytest.mark.parametrize("ref, ok", [
     ("refs/heads/main", True), ("refs/remotes/origin/feature/x", True), ("refs/heads/../x", False),
     ("refs/heads/.hidden", False), ("refs/heads/x.lock", False), ("refs/tags/v1", False), ("refs/heads/a b", False),
