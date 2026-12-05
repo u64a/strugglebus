@@ -202,6 +202,49 @@ phase 1 with the stopgap, and when rebuilt it leaves the fleet through B-114.
 - **Faking idle in the busy marker** (4.3).
 - **Filling the disk:** the guard and the floors take no new work.
 
+### 4.7a One workers folder per host account (B-127)
+
+**The gap:** before B-127, `install.ps1` gave each dedicated host's account full control of the shared workers root,
+`C:\sb-workers`, inherited by everything in it, and every host's clones sat directly there. With two dedicated hosts
+on one PC, each account could change the other's clones: code that the other host's workers run, with that host's
+credentials. The install-time isolation check excluded the workers root, so it never saw this. It was latent, not live,
+when found (5 Dec): no PC had two dedicated accounts on one root (the DevBox's other host runs as an administrator).
+
+**Why not one shared root with `CREATOR OWNER`** (u64-security's first shape, 35690; agreed against, 35695):
+- **squatting:** an account that may create folders in the root can make another host's next clone folder first, and,
+  as its owner, keep control of what that host writes into it;
+- **`tmp` and `bin`:** the host keeps its tasks' temp folders and client copies under `<workers_root>\tmp` and `\bin`,
+  and whichever host made them first would own them;
+- **renames:** a grant on the root lets an account rename another host's folder away and put its own in its place.
+
+**As built:**
+- **The root is Administrators and SYSTEM only.** Each host has `<root>\<account>`: owner Administrators, cut from
+  inheritance, with full control for the account, SYSTEM and Administrators. The account reaches it through the root
+  by the bypass-traverse right every account holds. Its `workers_root` (in `config.toml` and the account record) is
+  that folder. `install.ps1` makes it, and refuses while the root still grants any other account (a host from
+  before, not moved yet) or if the folder exists already (never taken over).
+- **Moving a host from before:** `bootstrap -EngineUpdater -PerAccountWorkers`, with every dedicated host's move
+  planned before anything changes. Then, for each host, with its code stopped (as the flip):
+  1. `<root>\<account>` is made;
+  2. each top-level entry the account owns is **renamed** into it (`MoveFileEx` with no flags: across volumes it
+     fails, never copies, and it never replaces). A link at the root is left where it is and reported (u64-security
+     35695.1);
+  3. `config.toml`'s `workers_root` line and the account record are pointed there. A failure before this step moves
+     everything back;
+  4. its grant comes off the root. That propagates through real folders only, never a junction, as tested for
+     `-Offboard`;
+  5. whatever a host account still owns at the root, any link there, and any grant the root still gives beyond
+     Administrators and SYSTEM are reported, never kept silently (35695.2).
+
+  Nothing in the host reads a stored absolute clone path (every path is built from `workers_root`), so the move is
+  clean.
+- **The isolation check** (u64-security's `Get-WorkerIsolationHits.ps1`; diff proposed by sbworkerhost-project,
+  reviewed by u64-security) has two new `exec` hits:
+  - `workers-root`: the worker may add to, delete in, change the permissions of, or own the shared root;
+  - `other-host-workers`: the worker may do any of that to another host's folder under it.
+  `-EngineUpdater` keeps a verified copy beside the SYSTEM updater (`-Offboard` runs it from there).
+- **`-Offboard`** removes a host's own folder whole. It scans the shared root above it for leftovers.
+
 ### 4.8 The trial (33595.5), the VM first
 
 A worker on the VM tries to change the host's code or configuration by every route below. Each must fail or be

@@ -249,8 +249,8 @@ def test_nothing_changes_before_the_plan_is_clean_and_the_name_is_typed():
 def test_the_account_record_says_where_its_worker_folders_are():
     text = SCRIPT.read_text(encoding="ascii")
     new_account = text[text.index("function New-HostAccount"):text.index("function Get-PinnedSignersText")]
-    assert "workers_root = $BootstrapWorkersRoot" in new_account
-    assert "Invoke-IsolationCheck $verified.stage $account.Name $hostHome $BootstrapWorkersRoot" in text
+    assert "workers_root = (Join-Path $BootstrapWorkersRoot $name)" in new_account   # its own folder (B-127)
+    assert "Invoke-IsolationCheck $verified.stage $account.Name $hostHome (Join-Path $BootstrapWorkersRoot $account.Name)" in text
     assert "$BootstrapWorkersRoot = 'C:\\sb-workers'" in text
 
 

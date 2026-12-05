@@ -8,7 +8,7 @@
   lesson of the DevBox account split, where C:\repos and D:\ inherited "Authenticated Users: Modify" and every agent's
   Startup scripts and scheduled tasks ran from there.
 
-  Dot-source this file and call:   Get-WorkerIsolationHits -Account sbworker [-Exclude D:\workers]
+  Dot-source this file and call:   Get-WorkerIsolationHits -Account sbworker [-Exclude D:\workers] [-WorkersRoot C:\sb-workers]
 
   It looks at what runs automatically as someone other than the worker:
     - scheduled tasks (every folder; their program, script paths in the arguments, and working directory);
@@ -16,6 +16,9 @@
     - Run / RunOnce registry keys (HKLM, WOW6432Node, and every loaded user hive);
     - services (their program path);
   and, as a lower-severity finding, top-level folders on each fixed drive and in ProgramData that the worker can write.
+  It also checks the shared workers root (B-127): each dedicated host has its own folder there, <root>\<account>, and
+  the worker may change neither the root itself nor another host's folder (either would let it plant code that
+  another host's workers run).
 
   "Can write" is decided from the ACLs (no need to log on as the worker): allow ACEs minus deny ACEs for the worker's
   SID, its local groups, and the groups every standard account has (Everyone, Authenticated Users, Users, BATCH,
@@ -42,7 +45,8 @@ function Get-WorkerIsolationHits {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][string]$Account,   # the worker's local account name, e.g. sbworker
-        [string[]]$Exclude = @()                  # folders the worker is meant to own (its home, its work dir)
+        [string[]]$Exclude = @(),                 # folders the worker is meant to own (its home, its work dir)
+        [string[]]$WorkersRoot = @('C:\sb-workers')  # the shared roots holding one folder per host account (B-127)
     )
 
     $hits = [System.Collections.Generic.List[object]]::new()
@@ -267,6 +271,25 @@ function Get-WorkerIsolationHits {
         $pn = $svc.PathName
         if ($pn -notmatch '^\s*"' -and $pn -match '^\s*([A-Za-z]:\\[^"]*?\.exe)') { $pn = '"' + $Matches[1] + '"' + $pn.Substring($Matches[0].Length) }
         Check-Command 'service' "$($svc.Name) (runs as $($svc.StartName))" '' $pn ''
+    }
+
+    # ---- the shared workers root and the other hosts' folders (B-127) --------------------------------------------------
+    # One folder per host account, <root>\<account> (sbworkerhost-project 35694, u64-security 35695). The worker may not
+    # add to, delete in, change the permissions of, or own the shared root, nor any other host's folder under it: either
+    # lets it plant or replace code another host's workers run. Checked whatever -Exclude says (it excludes the
+    # worker's OWN folder, not the root). When the root itself is a hit, its folders aren't listed one by one: before
+    # B-127 every host's clones sat directly in the root, the worker's own among them.
+    $WR_MASK = 0x2 -bor 0x4 -bor 0x40 -bor 0x10000 -bor 0x40000 -bor 0x80000 -bor 0x40000000 -bor 0x10000000
+    foreach ($wr in @($WorkersRoot | Where-Object { $_ })) {
+        if (-not (Test-Path -LiteralPath $wr -PathType Container)) { continue }
+        $r = Test-AclWrite (Get-AclSafe $wr) $WR_MASK $true
+        if ($r) { Add-Hit 'exec' 'workers-root' $wr $wr "the shared workers root is $r (a host's folder can be planted, replaced or renamed there)"; continue }
+        foreach ($d in Get-ChildItem -LiteralPath $wr -Directory -Force -ErrorAction SilentlyContinue) {
+            if ($d.Name -ieq $Account) { continue }                                       # the worker's own folder
+            if ($d.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }       # its target is checked where it is
+            $r = Test-AclWrite (Get-AclSafe $d.FullName) $WR_MASK $true
+            if ($r) { Add-Hit 'exec' 'other-host-workers' $d.FullName $d.FullName "another host's workers folder is $r (code that host's workers run can be changed)" }
+        }
     }
 
     # ---- writable top-level folders (info) ------------------------------------------------------------------------------
