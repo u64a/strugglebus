@@ -42,6 +42,7 @@ MAX_REMOVAL_REASON = 256
 # A human's name follows the agent naming rules, without needing a hyphen.
 _HUMAN_NAME = re.compile(r"[0-9a-z]+(?:-[0-9a-z]+)*")
 _MAX_HUMAN_NAME = 64
+RESERVED_HUMAN_NAMES = frozenset({"root", "system"})
 
 # The one read of ``verifier``, by id or by name. The column is chosen from these two
 # fixed texts, never built from input.
@@ -195,7 +196,10 @@ def removal_reason_text(value: object) -> str:
 
 
 def _name_is_taken(connection: sqlite3.Connection, name: str) -> bool:
-    """Whether an agent or a human, active or removed, has or had the name."""
+    """Whether the name is reserved, or an agent or a human, active or removed, has or had it."""
+    # Events and created_by use these for the root menu and the bus itself.
+    if name in RESERVED_HUMAN_NAMES:
+        return True
     return connection.execute(
         """
         SELECT 1 FROM agents WHERE name IN (?, ?)

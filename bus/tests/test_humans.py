@@ -843,6 +843,8 @@ def test_the_root_menu_adds_a_person_who_then_signs_in_by_name(app_config, menu)
 
 @pytest.mark.parametrize(("lines", "passwords", "refusal"), [
     (["4", "operator", "0"], (), "Refused: that name is taken."),
+    (["4", "root", "0"], (), "Refused: that name is taken."),
+    (["4", "system", "0"], (), "Refused: that name is taken."),
     (["4", "Not A Name", "0"], (), "Refused: a name is 1 to 64 lower-case letters"),
     (["4", "new-person", "   ", "0"], (), "Refused: a display name is 1 to 128 characters"),
     (["4", "new-person", "Zero\u200bWidth", "0"], (), "Refused: a display name is 1 to 128 characters"),
@@ -852,7 +854,8 @@ def test_the_root_menu_adds_a_person_who_then_signs_in_by_name(app_config, menu)
      "Refused: a password is 15 characters or more."),
     (["4", "new-person", "New Person", "add", "0"], (ROOT_PASSWORD, ROOT_PASSWORD),
      "Cancelled; nobody was added."),
-], ids=["human-name", "bad-name", "blank-display-name", "control-display-name", "mismatch", "short", "no-add"])
+], ids=["human-name", "reserved-root", "reserved-system", "bad-name", "blank-display-name",
+        "control-display-name", "mismatch", "short", "no-add"])
 def test_the_root_menu_adds_nobody_when_refused(app_config, menu, lines, passwords, refusal):
     _schema_26(app_config)
 
@@ -885,6 +888,21 @@ def test_a_name_an_agent_has_had_is_refused_by_the_menu_as_by_an_invite(app_conf
             by="root", via="root", at=datetime.now(UTC),
         )
     assert _rows(app_config, "SELECT COUNT(*) FROM humans WHERE name = 'build-agent'") == [(0,)]
+
+
+@pytest.mark.parametrize("name", ["root", "system"])
+def test_root_and_system_are_reserved_and_cannot_be_invited(app_config, agent_service, name):
+    store = SQLiteStore(app_config.database_path, backup_dir=app_config.backup_dir)
+
+    with pytest.raises(DuplicateAgentNameError, match="that name is taken"):
+        store.create_human_invite(
+            creator_id=HUMAN_ONE_ID, name=name, invite_id="hin_synthetic",
+            secret_hash="a" * 64, lifetime_seconds=60, at=datetime.now(UTC),
+        )
+
+    assert _rows(app_config, "SELECT COUNT(*) FROM human_invites") == [(0,)]
+    assert _rows(app_config, f"SELECT COUNT(*) FROM humans WHERE name = '{name}'") == [(0,)]
+    assert _events(app_config, "human-invited") == []
 
 
 def test_ctrl_c_at_the_root_menu_changes_nothing(app_config, menu):

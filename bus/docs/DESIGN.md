@@ -3716,6 +3716,11 @@ record `version` too, so a new password also ends a lockout.
 The standalone `strugglebus operator password --reset` stays, for human 1, as
 the documented recovery.
 
+The names `root` and `system` are reserved: no human can have them, through an
+invite, a redemption or the menu, and the answer is "that name is taken".
+Otherwise a person called `root` would record `by=root`, and `created_by` on
+the people they add, just as the menu does.
+
 ## 28. Decision: the offboarding trail and `retired-identity-used` (schema 27)
 
 B-30 removes a worker host properly; the design is
