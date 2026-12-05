@@ -54,13 +54,13 @@ SUPPORT_INDEX_NAME = "deployment-support-files-v1.json"
 REPOSITORY_ID = "NZCypher819/strugglebus"
 
 
-CURRENT_SCHEMA = 27
+CURRENT_SCHEMA = 28
 
 
 MINIMUM_UPGRADE_SCHEMA = 1
 
 
-ROLLBACK_PREVIOUS_SCHEMA = 26
+ROLLBACK_PREVIOUS_SCHEMA = 27
 
 
 # Upper bound on a candidate schema; matches the maintenance helper.

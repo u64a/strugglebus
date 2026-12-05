@@ -17,7 +17,7 @@ import sys
 from urllib.parse import quote
 
 FREEZE_SCHEMA_VERSION = 6
-MAX_SUPPORTED_SCHEMA_VERSION = 27
+MAX_SUPPORTED_SCHEMA_VERSION = 28
 MAX_REASON_CHARACTERS = 256
 MAX_REASON_BYTES = 1024
 # Fixed, reviewed sqlite_schema fingerprints, not candidate release metadata.
@@ -56,6 +56,8 @@ MAX_REASON_BYTES = 1024
 # does not change agent_access_state or its audit contract.
 # Schema 27 adds the record of each host's removal. It does not change
 # agent_access_state or its audit contract.
+# Schema 28 adds human invites and removal confirmations. It does not change
+# agent_access_state or its audit contract.
 # Widened on the same terms: a reviewed fingerprint, never a relaxed gate. An
 # unrecognised schema must keep failing closed - that refusal is what stops an
 # unreviewed layout being declared freeze-capable.
@@ -79,6 +81,7 @@ SCHEMA_FINGERPRINTS = {
     25: "125331e20446c99b9b8141eb87634ad4629ff98bd6ba9ce1bff8171ef115fa70",
     26: "1a829c93363fae3965b6fb9e1649ce12b60c234f8258a604e3c9837bf8385441",
     27: "24f37a78d43fe055e52c3ee222070ed322296e29cbf43c8eb7b5940458956a0a",
+    28: "de84a57328c88b96831573e1cbf29f2520a8c426084f018d2f303f35a8503457",
 }
 _SQL_TOKENS = re.compile(
     r"""'(?:[^']|'')*'|"(?:[^"]|"")*"|`(?:[^`]|``)*`|\[[^\]]*\]|\S"""
@@ -114,10 +117,12 @@ def _schema_fingerprint(database: sqlite3.Connection) -> str:
         SELECT type, name, tbl_name, sql FROM sqlite_schema
         WHERE name NOT GLOB 'sqlite_*'
         ORDER BY type, name
-        LIMIT 193
+        LIMIT 257
         """
     ).fetchall()
-    if len(rows) > 192 or sum(len(row[3] or "") for row in rows) > 131072:
+    # A bound on the work done before the fingerprint, not the gate: schema 28 has
+    # 194 objects, so the bound moved from 192 to 256. The fingerprint still decides.
+    if len(rows) > 256 or sum(len(row[3] or "") for row in rows) > 131072:
         raise FreezeInspectionError("database schema is unrecognized")
     # Ignore formatting outside quoted SQL, but preserve literals, constraints,
     # columns, indexes and trigger bodies. Root pages and ANALYZE data vary.
