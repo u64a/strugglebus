@@ -9,7 +9,7 @@ import os
 import re
 import sqlite3
 import uuid
-from contextlib import closing
+from contextlib import closing, contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -141,6 +141,21 @@ def _login(client, password: str = PASSWORD):
 
 def _console(config: AppConfig) -> TestClient:
     return TestClient(create_app(config=config), base_url="https://bus.lan", follow_redirects=False)
+
+
+@contextmanager
+def _service_log(caplog):
+    """
+    The service logs as ``uvicorn.error``. Once any test has run a real uvicorn server,
+    that tree no longer propagates to the root, so the capture is attached to it directly.
+    """
+    logger = logging.getLogger("uvicorn.error")
+    logger.addHandler(caplog.handler)
+    try:
+        with caplog.at_level(logging.WARNING, logger="uvicorn.error"):
+            yield
+    finally:
+        logger.removeHandler(caplog.handler)
 
 
 # ---- the migration, from each password source ---------------------------------------------
@@ -293,7 +308,7 @@ def test_the_same_password_signs_in_before_and_after_and_the_file_can_go(
     _schema_25(config)
     assert PasswordVerifier.parse(credential.read_bytes()).verify(PASSWORD)
 
-    with caplog.at_level(logging.WARNING), _console(config) as client:
+    with _service_log(caplog), _console(config) as client:
         assert _version(config.database_path) == 27
         assert _login(client).headers["location"] == "/"
         assert client.get("/").status_code == 200
@@ -305,7 +320,7 @@ def test_the_same_password_signs_in_before_and_after_and_the_file_can_go(
     # prox-manager's steps: drop the setting, restart, check sign-in, then delete the file.
     config = replace(config, operator_credential_path=None)
     caplog.clear()
-    with caplog.at_level(logging.WARNING), _console(config) as client:
+    with _service_log(caplog), _console(config) as client:
         assert _login(client).headers["location"] == "/"
     assert "no longer read" not in caplog.text
     credential.chmod(0o600)
