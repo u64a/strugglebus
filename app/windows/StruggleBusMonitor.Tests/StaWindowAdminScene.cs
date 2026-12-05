@@ -214,7 +214,39 @@ internal sealed class StaWindowAdminPlatform : IWindowPlatform
     {
         if (ClipboardBusy) throw new COMException("CLIPBRD_E_CANT_OPEN");
         Clipboard.Add(text);
+        ClipboardNow = text;
+        ClipboardIsSecret = false;
     }
+
+    /// <summary>What the clipboard holds now; null once it was cleared.</summary>
+    public string? ClipboardNow { get; private set; }
+
+    /// <summary>True when what it holds was put there as a secret, kept out of history and cloud sync.</summary>
+    public bool ClipboardIsSecret { get; private set; }
+
+    /// <summary>How many times the clipboard was emptied because it still held a secret.</summary>
+    public int ClipboardClears { get; private set; }
+
+    public void SetSecretClipboardText(string text)
+    {
+        SetClipboardText(text);
+        ClipboardIsSecret = true;
+    }
+
+    public void ClearClipboardIfHolds(string text)
+    {
+        if (!SecretClipboard.Holds(ClipboardNow, text)) return;
+        ClipboardNow = null;
+        ClipboardIsSecret = false;
+        ClipboardClears++;
+    }
+
+    /// <summary>Every change to the window's capture exclusion, in order: true hides it from screen captures.</summary>
+    public List<bool> CaptureExclusions { get; } = [];
+
+    public bool ExcludedFromCapture => CaptureExclusions.LastOrDefault();
+
+    public void ExcludeFromCapture(Window window, bool exclude) => CaptureExclusions.Add(exclude);
 
     public Task<bool> VerifyHelloAsync(string message)
     {

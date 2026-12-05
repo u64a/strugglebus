@@ -80,9 +80,10 @@ drop-down above the panel.
 | Group | Place | What you do there |
 | --- | --- | --- |
 | Who is on the bus | **Agents** | Block, unblock, retire; see who created each agent (with operator access saved, on bus 0.2.79 or later) |
+| | **People** | See every person on the site (display name with `human:<name>` beside it); change your own display name; invite someone (the invite is shown once, kept out of screenshots and clipboard history, and wiped when you leave); revoke a waiting invite; remove someone |
 | | **Devices** | Revoke a device. Revoking this PC signs it out. |
 | | **Service principals** | Block, unblock, rotate the secret, revoke |
-| | **Enroll someone new** | Create an onboarding package for an agent, a device enrollment, or a service principal. Shown once and never saved. |
+| | **Enroll someone new** | Create an onboarding package for an agent, a device enrollment, or a service principal. Shown once and never saved; kept out of screenshots while shown, and a copy is kept out of clipboard history and cloud sync and cleared after 60 seconds. |
 | Worker hosts | **Hosts** | See each host; check a new host's code and add it to the fleet; mark or unmark a host |
 | | **Add a host** | Make the installer and the data file a new host needs |
 | | **Who may task the hosts** | Start the site's fleet; authorise or remove an agent; remove a host |

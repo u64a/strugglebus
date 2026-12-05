@@ -101,6 +101,21 @@ internal interface IWindowPlatform
     bool StartsAtSignIn { get; set; }
     void SetClipboardText(string text);
 
+    /// <summary>
+    /// Puts a one-time secret on the clipboard marked so Windows keeps it out of clipboard history
+    /// and cloud clipboard sync, and clipboard monitors are asked to ignore it.
+    /// </summary>
+    void SetSecretClipboardText(string text);
+
+    /// <summary>Empties the clipboard, but only while it still holds exactly <paramref name="text"/>.</summary>
+    void ClearClipboardIfHolds(string text);
+
+    /// <summary>
+    /// Keeps the window out of screenshots and screen recordings (SetWindowDisplayAffinity with
+    /// WDA_EXCLUDEFROMCAPTURE) while <paramref name="exclude"/>, and lets them see it again after.
+    /// </summary>
+    void ExcludeFromCapture(Window window, bool exclude);
+
     /// <summary>Opens a web address in the operator's browser.</summary>
     void OpenLink(string url);
     Task<bool> VerifyHelloAsync(string message);
@@ -297,6 +312,19 @@ internal sealed class WindowPlatform : IWindowPlatform
     };
 
     public void SetClipboardText(string text) => Clipboard.SetText(text);
+
+    public void SetSecretClipboardText(string text) => Clipboard.SetDataObject(SecretClipboard.Data(text), false);
+
+    public void ClearClipboardIfHolds(string text)
+    {
+        if (SecretClipboard.Holds(ClipboardText(), text)) Clipboard.Clear();
+    }
+
+    private static string? ClipboardText() => Clipboard.ContainsText() ? Clipboard.GetText() : null;
+
+    public void ExcludeFromCapture(Window window, bool exclude) =>
+        SecretClipboard.SetWindowDisplayAffinity(
+            new System.Windows.Interop.WindowInteropHelper(window).Handle, SecretClipboard.Affinity(exclude));
 
     public void OpenLink(string url) =>
         System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url) { UseShellExecute = true })?.Dispose();
