@@ -547,3 +547,38 @@ def test_the_updater_keeps_the_isolation_check_for_offboarding():
     check = text[text.index("function Invoke-OffboardIsolationCheck"):]
     check = check[:check.index("\n}\n")]
     assert "Join-Path $SbRoot 'engine-update'" in check and "Test-UserWritable $dir" in check and "$homeDir" not in check
+
+
+@pytest.mark.parametrize("finding, code", [
+    ("in-sync", "in-sync"), ("differs", "differs"), ("no-remote-ref", "no-remote-ref"), ("detached", "detached"),
+    ("possibly-unsaved:no-git", "possibly-unsaved:no-git"), ("possibly-unsaved:no-local-tip", "possibly-unsaved:no-local-tip"),
+    ("refused:a-link:refs/heads", "refused:a-link"), ("refused:too-big:HEAD", "refused:too-big"),
+    ("refused:refs-is-a-link", "refused:refs-is-a-link"), ("refused:too-many-refs", "refused:too-many-refs"),
+    # an unexpected exception's message, characters stripped but words kept: it can name a path (35811)
+    ("refused:AccesstothepathC:/Users/someone/secret-project/.git/HEADisdenied.", "refused:other"),
+    ("possibly-unsaved:something-new", "refused:other"), ("anything else", "refused:other"),
+])
+def test_a_finding_reaches_the_report_only_as_a_fixed_code(shell_any, finding, code):
+    assert run(f"ConvertTo-Json -Compress @(ConvertTo-OffboardFindingCode '{finding}')", shell_any) == [code]
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_the_summary_carries_the_code_not_the_readers_text(shell):
+    body = ("$u = @(@{ folder = 'core14'; finding = 'refused:AccesstothepathC:/Users/x/secret/.git/HEAD'; branch = ''; "
+            "local = '' }); ConvertTo-Json -Compress -Depth 4 -InputObject @(Get-OffboardUnsavedSummaries $u)")
+    got = run(body, shell)
+    assert got == [{"folder": "core14", "source": "admin-checked", "finding": "refused:other"}]
+    assert "secret" not in json.dumps(got)
+
+
+
+def test_the_finding_codes_are_exactly_the_buss():
+    """bus PR 300's FINDINGS: the report never writes a code the bus would refuse."""
+    import re as _re
+    text = SCRIPT.read_text(encoding="ascii")
+    block = text[text.index("$OffboardFindingCodes = @("):text.index("function ConvertTo-OffboardFindingCode")]
+    ours = set(_re.findall(r"'([a-z:-]+)'", block)) | {"refused:other"}
+    assert ours == {"in-sync", "differs", "no-remote-ref", "detached", "possibly-unsaved:no-git",
+                    "possibly-unsaved:git-file", "possibly-unsaved:head-unreadable", "possibly-unsaved:no-local-tip",
+                    "refused:folder-is-a-link", "refused:git-is-a-link", "refused:refs-is-a-link", "refused:a-link",
+                    "refused:too-big", "refused:too-many-refs", "refused:other"}
