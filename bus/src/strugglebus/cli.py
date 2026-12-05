@@ -173,10 +173,11 @@ def _parser() -> _ArgumentParser:
     connect.add_argument("--validate-only", action="store_true")
     connect.set_defaults(handler=_operator_connect)
     password = operator_commands.add_parser(
-        "password", help="set or reset the dedicated browser verifier at a root terminal",
+        "password", help="set or reset the operator's password at a root terminal",
     )
     password.redact_errors = True
-    password.add_argument("--credential-file", required=True, type=Path)
+    # Only for a database still below schema 26; from 26 the password lives in the database.
+    password.add_argument("--credential-file", type=Path, default=None)
     password.add_argument("--reset", action="store_true")
     password.set_defaults(handler=_operator_password)
     spn = operator_commands.add_parser(
@@ -789,10 +790,18 @@ def _operator_password(
     args: argparse.Namespace, *, stdout: TextIO, stderr: TextIO,
 ) -> int:
     del stdout
-    from strugglebus.operator_local import setup_password
+    from strugglebus.operator_local import setup_human_password, setup_password
     from strugglebus.operator_auth import OperatorAuthError
 
     try:
+        store = _humans_store(args.credential_file)
+        if store is not None:
+            setup_human_password(store, reset=args.reset, stdin=sys.stdin, stderr=stderr)
+            return EXIT_OK
+        if args.credential_file is None:
+            raise ConfigurationError(
+                "start the service first, which upgrades the database to schema 26"
+            )
         setup_password(
             args.credential_file, reset=args.reset, stdin=sys.stdin, stderr=stderr,
         )
@@ -801,6 +810,49 @@ def _operator_password(
             "operator verifier update did not complete safely; use the local recovery runbook"
         ) from None
     return EXIT_OK
+
+
+#: From this schema the operator password lives in the database (human 1).
+HUMANS_SCHEMA_VERSION = 26
+
+
+def _humans_store(credential_file: Path | None) -> SQLiteStore | None:
+    """The store holding human 1's password, or None while the password is still a file.
+
+    With ``--credential-file`` the command must keep working without the
+    service's configuration, as it did before schema 26.
+    """
+    try:
+        config = AppConfig.from_env()
+    except ConfigurationError:
+        if credential_file is None:
+            raise
+        return None
+    if _schema_version(config.database_path) < HUMANS_SCHEMA_VERSION:
+        return None
+    store = SQLiteStore(
+        config.database_path,
+        backup_dir=config.backup_dir,
+        busy_timeout_ms=config.sqlite_busy_timeout_ms,
+    )
+    store.initialize()
+    return store
+
+
+def _schema_version(database_path: Path) -> int:
+    """The database's schema version, read without changing it. 0 when there is none yet."""
+    import sqlite3
+
+    if not database_path.is_file():
+        return 0
+    try:
+        connection = sqlite3.connect(f"{database_path.resolve().as_uri()}?mode=ro", uri=True)
+        try:
+            return int(connection.execute("PRAGMA user_version").fetchone()[0])
+        finally:
+            connection.close()
+    except sqlite3.Error:
+        raise ConfigurationError("the database could not be read") from None
 
 
 def _operator_emergency(

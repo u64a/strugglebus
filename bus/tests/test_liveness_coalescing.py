@@ -53,8 +53,8 @@ def _device(store: SQLiteStore, label: str = "owner-phone") -> tuple[str, str]:
     device_id = str(uuid.uuid4())
     with sqlite3.connect(store.database_path) as connection:
         connection.execute(
-            "INSERT INTO mobile_devices (id, label, status, created_at) "
-            "VALUES (?, ?, 'enabled', '2026-09-08T11:00:00Z')",
+            "INSERT INTO mobile_devices (id, label, status, created_at, human_id) "
+            "VALUES (?, ?, 'enabled', '2026-09-08T11:00:00Z', '00000000-0000-4000-8000-000000000026')",
             (device_id, label),
         )
         connection.execute(

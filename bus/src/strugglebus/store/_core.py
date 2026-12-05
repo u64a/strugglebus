@@ -5,10 +5,10 @@ from contextlib import contextmanager
 from contextvars import ContextVar, Token
 from datetime import datetime
 from pathlib import Path
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 
 from strugglebus.errors import RoeAcknowledgementRequiredError, StorageError
-from strugglebus.migrations import LATEST_SCHEMA_VERSION, migrate_database
+from strugglebus.migrations import LATEST_SCHEMA_VERSION, MigrationStep, migrate_database
 from strugglebus.models import LifecycleActor
 from strugglebus.store._common import (
     _access_freeze_from_connection,
@@ -184,7 +184,12 @@ class CoreMixin:
                 if connection.in_transaction:
                     connection.execute("ROLLBACK")
 
-    def initialize(self) -> int:
+    def initialize(self, *, migration_steps: Mapping[int, MigrationStep] | None = None) -> int:
+        """Opens the database and applies pending migrations.
+
+        Only the service passes ``migration_steps``: an existing database below a
+        service-only schema version is refused without them (see ``migrations.py``).
+        """
         with self._connection() as connection:
             mode = connection.execute("PRAGMA journal_mode = WAL").fetchone()[0]
             if str(mode).lower() != "wal":
@@ -193,6 +198,7 @@ class CoreMixin:
                 connection,
                 database_path=self.database_path,
                 backup_dir=self.backup_dir,
+                steps=migration_steps,
             )
             _access_freeze_from_connection(connection)
             return version

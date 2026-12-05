@@ -37,6 +37,10 @@ class MissingMigrationError(MigrationError):
     """The ordered migration set is incomplete."""
 
 
+class ServiceUpgradeRequiredError(MigrationError):
+    """Only the service may upgrade this database to the next schema version."""
+
+
 class DuplicateAgentNameError(StorageError):
     """An agent name is already registered."""
 

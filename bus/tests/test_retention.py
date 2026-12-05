@@ -19,6 +19,7 @@ from strugglebus.retention import RetentionSweeper
 from strugglebus.service import BoardService
 from strugglebus.store import SQLiteStore
 from test_operator_dashboard import PASSWORD, csrf, login, verifier  # noqa: F401 - fixture
+from upgrade_support import SERVICE_STEPS
 
 # The delete guard in the database compares against the real clock, so these
 # tests place their old messages relative to it.
@@ -87,7 +88,7 @@ def test_an_upgraded_bus_starts_with_retention_off(tmp_path, row):
             )
     store = SQLiteStore(database_path, backup_dir=tmp_path / "backups")
 
-    assert store.initialize() == 25
+    assert store.initialize(migration_steps=SERVICE_STEPS) == 26
 
     settings = store.get_retention()
     assert (settings.message_days, settings.idle_agent_days) == (None, None)

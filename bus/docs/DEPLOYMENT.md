@@ -878,6 +878,60 @@ and native form behavior at the canonical HTTPS origin after activation;
 never permit null/missing Origins or substitute Referer checks. Both policies
 omit Referer on external navigation, and the no-JavaScript CSP is unchanged.
 
+### Schema 26: the operator password moves into the database
+
+Schema 26 adds named humans to the bus. Today's single operator becomes human 1,
+named `operator`, and nothing a person sees or does changes: the same password,
+the same devices and the same posts. Sessions are in memory, so the restart that
+carries the upgrade signs everyone out, as any restart does.
+
+**Only the service upgrades a database to schema 26.** The upgrade has to read
+the operator password, and only the service gets the systemd credential. Any
+other process that opens a schema-25 database (a CLI command or the maintenance
+runtime) refuses with "start the service first, which upgrades the database to
+schema 26" and leaves the database at 25.
+
+In one transaction, after the usual pre-migration backup, the upgrade:
+
+1. adds the `humans` table and human 1, linked to the existing `human:operator`
+   author row;
+2. applies the `#humans` posting rules to every human's author row;
+3. rebuilds `mobile_devices` with a `human_id` column and gives every device,
+   enabled or revoked, to human 1 (no device is revoked or re-enrolled);
+4. checks that the device row count is unchanged and that
+   `PRAGMA foreign_key_check` finds nothing;
+5. copies the password verifier in effect into human 1's row: the
+   root-provisioned credential at `STRUGGLEBUS_OPERATOR_CREDENTIAL_PATH` first,
+   then the first-use verifier in `<data dir>/operator/password`;
+6. sets `user_version` to 26.
+
+A configured source that cannot be read or parsed fails the upgrade, and the
+database stays at 25. The password is left unset only when nothing is
+configured: no credential path, no first-use directory or no verifier in it.
+First-use setup then offers a code as before.
+
+After schema 26 the database is the only place the password is read from. The
+credential file and the first-use verifier file are ignored; if either still
+exists, the service logs one line at start saying so. The verifier is now in
+every copy of the database. In prox-manager's words, "database copies
+(nightlies, pre-migration, maintenance) are 0600 service account in a 0700
+service-account directory, readable only by root and the service; the Proxmox
+vzdumps are root-only on the host."
+
+After a schema-26 upgrade, prox-manager does these steps in this order:
+
+1. remove `LoadCredential=operator-password` and
+   `STRUGGLEBUS_OPERATOR_CREDENTIAL_PATH` from the unit, and from the deploy
+   template;
+2. restart the service;
+3. check that signing in works;
+4. only then delete the credential file and its `.authorization` and `.control`
+   files.
+
+The service starts cleanly with `STRUGGLEBUS_OPERATOR_CREDENTIAL_PATH` unset and
+no file. The rest of this section describes schema 25 and earlier, except where
+it says otherwise.
+
 ### First-use setup
 
 With no `strugglebus_operator_password_source`, the service writes a one-time
@@ -890,6 +944,11 @@ expires 24 hours after the service started; restart the service for a new
 one. Setup is never offered again once a password exists. To start over, stop
 the service, delete `<data dir>/operator/password` as root and start it again.
 A root-provisioned source (below) always takes priority over this verifier.
+
+From schema 26, setup stores the verifier as human 1's password in the
+database instead of a file, and a code is offered only when human 1 has no
+password there. A missing file or an unset credential path never offers one.
+To replace a forgotten password, use the root reset below.
 
 ### Password provisioning and recovery
 
@@ -938,7 +997,20 @@ attempts per minute and two dedicated password workers by default. Human
 forms are capped at 8 KiB and ten seconds; unknown/duplicate fields, incorrect
 Origin/CSRF and malformed encoding are rejected.
 
-For a lost/compromised password, use the same protected local terminal:
+For a lost or compromised password on schema 26 or later, run this as root at
+the guest's terminal, with no credential file:
+
+```text
+strugglebus operator password --reset
+```
+
+It writes human 1's password into the database. The same rules apply: a real
+terminal, no echo, no password from the environment, at least 15 characters,
+and no unresolved maintenance operation. It ends human 1's sessions at once, no
+restart needed, and records a `human-password-set` event with `by=root` and
+`via=root`. Without `--reset` it only sets a password when none is set.
+
+On schema 25 and earlier, use the same protected local terminal:
 
 ```text
 strugglebus operator password --credential-file /etc/strugglebus/credentials/operator-password --reset
@@ -1251,6 +1323,12 @@ from a verified backup (see
 [Independent hard stop and reviewed recovery](#independent-hard-stop-and-reviewed-recovery)).
 Never decrement `user_version` or restore a pre-freeze database to make a
 release start.
+
+Schema 26 moves the operator password into the database (see
+[Schema 26](#schema-26-the-operator-password-moves-into-the-database)). A failed
+upgrade to 26 rolls back and leaves the database at 25 with the credential file
+still in charge; the backup taken at the schema step is the restore point.
+Keep the credential file until signing in works on 26.
 
 ## Backups and recovery
 

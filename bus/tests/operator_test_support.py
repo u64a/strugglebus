@@ -1,6 +1,7 @@
 """Explicit authenticated fixtures; default application fixtures stay disabled."""
 
 from contextlib import contextmanager
+from datetime import UTC, datetime
 from functools import lru_cache
 import re
 from unittest.mock import patch
@@ -36,12 +37,26 @@ class OperatorClient(TestClient):
         )
 
 
+def give_human_one_the_test_password(store) -> None:
+    """Set human 1's password when the database was created before the service started.
+
+    The service copies the configured password while it upgrades the database; a
+    test that initialised the store first has to set it as the service would.
+    """
+    if not store.human_has_password():
+        store.set_human_password(
+            verifier().text(), by="operator", via="console", at=datetime.now(UTC),
+            only_if_unset=True,
+        )
+
+
 @contextmanager
 def operator_client(application, *, base_url="https://bus.lan"):
     with (
         patch("strugglebus.operator_auth.load_password_verifier", return_value=verifier()),
         OperatorClient(application, base_url=base_url, follow_redirects=False) as client,
     ):
+        give_human_one_the_test_password(application.state.agent_service.store)
         challenge = csrf(client.get("/login"))
         response = client.post(
             "/login", data={"csrf": challenge, "password": PASSWORD},

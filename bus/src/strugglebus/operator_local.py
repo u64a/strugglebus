@@ -14,14 +14,17 @@ import subprocess  # nosec B404
 import warnings
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Iterator, TextIO
+from typing import TYPE_CHECKING, Iterator, TextIO
 from uuid import uuid4
 
 from strugglebus.errors import ConfigurationError
-from strugglebus.operator_auth import create_password_verifier, password_bytes
+from strugglebus.operator_auth import PasswordVerifier, create_password_verifier, password_bytes
 from strugglebus.private_files import (
     open_private_output, read_private_file, require_private_path,
 )
+
+if TYPE_CHECKING:
+    from strugglebus.store import SQLiteStore
 
 # Stable state filenames, not password material or authentication values.
 PASSWORD_CONTROL_FILE = ".operator-password.control"  # nosec B105
@@ -381,3 +384,34 @@ def setup_password(
             "login password are invalidated only after the documented controlled "
             "service restart. No freeze or agent state was changed.\n"
         )
+
+def setup_human_password(
+    store: SQLiteStore, *, reset: bool, stdin: TextIO, stderr: TextIO,
+) -> None:
+    """
+    Root recovery after schema 26: sets human 1's password in the database. The same
+    terminal-only, no-echo prompt, refusal of environment values, 15-character rule and
+    maintenance fence as the file it replaces. The running service follows the change at
+    once and ends human 1's sessions.
+    """
+    from strugglebus.store import utc_now
+
+    require_root_terminal(stdin)
+    _refuse_environment_passwords()
+    maintenance = require_resolved_maintenance()
+    if store.human_has_password() and not reset:
+        raise ConfigurationError("the operator already has a password; use explicit reset")
+    verifier = _prompt_new_verifier(stderr)
+    # Recheck after human input: a maintenance operation must not begin in the gap.
+    if require_resolved_maintenance() != maintenance:
+        raise ConfigurationError("maintenance changed during password authorization")
+    if not store.set_human_password(
+        PasswordVerifier.parse(verifier).text(), by="root", via="root", at=utc_now(),
+        only_if_unset=not reset,
+    ):
+        raise ConfigurationError("the operator's password changed meanwhile; run the reset again")
+    stderr.write(
+        "Operator password set in the database. The running service ends the operator's "
+        "browser sessions and accepts only the new password from now on. No freeze or agent "
+        "state was changed.\n"
+    )

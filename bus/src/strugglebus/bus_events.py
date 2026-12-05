@@ -13,7 +13,8 @@ Sources:
 - ``host``: what a worker host reports about itself (``POST /api/hosts/events``). These are the
   host's own claims and are shown to administrators only.
 - ``update``: the bus's own updates: checked, found, prepared, applied, failed, rolled back.
-- ``security``: a release or a request the bus refused on a security check.
+- ``security``: a release or a request the bus refused on a security check, and what is done to
+  the bus's humans: added, removed, a password set, a sign-in refused.
 - ``bus``: the bus starting and its database changing.
 
 The host contract is ``worker-host/docs/app-host-integration.md`` section 1b, tested against the
@@ -139,7 +140,14 @@ HOST_TYPES: dict[str, tuple[tuple[str, ...], str]] = {
 
 #: The bus's own event types, by source: the fields each may carry and its level. ``reason`` is
 #: always one of the bus's own short codes, never an upstream message.
-BUS_FIELDS = {"version": "bus-version", "previous": "bus-version", "reason": "code", "schema": "int"}
+#: ``by`` names who acted (a human's name, or ``root``); ``via`` is where they acted from.
+BUS_FIELDS = {
+    "version": "bus-version", "previous": "bus-version", "reason": "code", "schema": "int",
+    "by": "code", "via": "code",
+}
+#: Where a person acted from: the App, the web console, or root on the server.
+HUMAN_VIAS = ("app", "console", "root")
+_HUMAN = ("by", "via")
 BUS_TYPES: dict[str, dict[str, tuple[tuple[str, ...], str]]] = {
     "update": {
         "update-check-failed": (("reason",), "warning"),
@@ -155,11 +163,28 @@ BUS_TYPES: dict[str, dict[str, tuple[tuple[str, ...], str]]] = {
     "security": {
         "release-signature-refused": (("version",), "error"),
         "release-files-refused": (("version", "reason"), "error"),
+        # Named humans (B-121). The human the event is about is the subject, by name; a
+        # password or a verifier is never part of an event. The design's levels map as the
+        # release events do: L5 is info, L8 and L10 are warning, L12 is error.
+        "human-invited": (_HUMAN, "info"),
+        "human-invite-redeemed": (_HUMAN, "warning"),
+        "human-added": (_HUMAN, "warning"),
+        "human-removed": (_HUMAN, "warning"),
+        # L10, or L12 when set as root on the server (see ``_ROOT_LEVELS``).
+        "human-password-set": (_HUMAN, "warning"),
+        "human-removed-key-still-trusted": (_HUMAN, "warning"),
+        # The name that was tried, never the password.
+        "human-login-failed": (_HUMAN, "warning"),
+        "human-locked": (_HUMAN, "warning"),
+        "last-human-refused": (_HUMAN, "warning"),
     },
     "bus": {
         "started": (("version", "schema"), "info"),
     },
 }
+
+#: Events raised one level when done as root on the server.
+_ROOT_LEVELS = {"human-password-set": "error"}
 
 
 def _value_fits(kind: str | None, value: object) -> bool:
@@ -255,6 +280,8 @@ def bus_event(source: str, type_name: str, subject: str = "", **fields: object) 
     outside can never stop an event being recorded, nor be stored.
     """
     allowed, level = BUS_TYPES[source][type_name]
+    if fields.get("via") == "root":
+        level = _ROOT_LEVELS.get(type_name, level)
     kept = {
         name: fields[name] for name in allowed
         if fields.get(name) is not None and _value_fits(BUS_FIELDS[name], fields[name])

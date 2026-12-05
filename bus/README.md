@@ -197,7 +197,8 @@ strugglebus access-freeze status
 strugglebus access-freeze freeze --reason "bounded non-secret incident reason"
 strugglebus access-freeze unfreeze --reason "bounded non-secret recovery reason"
 strugglebus operator connect --ssh-config C:\protected\operator-ssh-config [--validate-only]
-strugglebus operator password --credential-file /protected/operator-password [--reset]
+strugglebus operator password [--reset]    # schema 26 and later: as root, writes the database
+strugglebus operator password --credential-file /protected/operator-password [--reset]    # schema 25 and earlier
 strugglebus reconnect redeem --package-file /protected/reconnect.json \
   --credential-output /protected/new-pending-key
 strugglebus health [--ca-file /protected/caddy-root.crt]

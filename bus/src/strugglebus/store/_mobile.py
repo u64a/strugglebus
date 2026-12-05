@@ -14,6 +14,7 @@ from strugglebus.errors import (
     EnrollmentInvalidError,
 )
 from strugglebus.models import MobileIdentity
+from strugglebus.store._humans import HUMAN_ONE_ID
 from strugglebus.store._common import (
     _DUMMY_KEY_HASH,
     _format_utc,
@@ -121,9 +122,9 @@ class MobileMixin:
             if consumed.rowcount != 1:
                 raise EnrollmentInvalidError("enrollment token was already redeemed")
             connection.execute(
-                "INSERT INTO mobile_devices (id, label, status, created_at) "
-                "VALUES (?, ?, 'enabled', ?)",
-                (device_id, label, timestamp),
+                "INSERT INTO mobile_devices (id, label, status, created_at, human_id) "
+                "VALUES (?, ?, 'enabled', ?, ?)",
+                (device_id, label, timestamp, HUMAN_ONE_ID),
             )
             connection.execute(
                 """

@@ -15,7 +15,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal, TypeVar
+from typing import TYPE_CHECKING, Literal, Protocol, TypeVar
 from urllib.parse import unquote_to_bytes, urlsplit
 from uuid import uuid4
 
@@ -26,6 +26,10 @@ from strugglebus.config import (
 )
 from strugglebus.errors import ConfigurationError, StrugglebusError
 from strugglebus.rate_limit import SlidingWindowRateLimiter
+
+if TYPE_CHECKING:
+    import sqlite3
+    from datetime import datetime
 
 SESSION_COOKIE = "__Host-strugglebus-operator"
 CHALLENGE_COOKIE = "__Host-strugglebus-login"
@@ -72,6 +76,10 @@ class PasswordVerifier:
             bytes.fromhex(match[1].decode("ascii")),
             bytes.fromhex(match[2].decode("ascii")),
         )
+
+    def text(self) -> str:
+        """The stored form, as the database keeps it. A secret: never answer or log it."""
+        return f"sbop1${PASSWORD_ITERATIONS}${self.salt.hex()}${self.digest.hex()}"
 
     def verify(self, password: str) -> bool:
         encoded = password_bytes(password)
@@ -205,18 +213,77 @@ def _write_private(descriptor: int, value: bytes) -> None:
         os.close(descriptor)
 
 
-def publish_managed_verifier(directory: Path, verifier: bytes) -> None:
-    from strugglebus.private_files import open_private_output
-
-    # Create-only: an existing verifier is never replaced from the web.
-    _write_private(
-        open_private_output(directory / MANAGED_VERIFIER, outside_repository=False),
-        verifier,
-    )
+def _discard_setup_code(directory: Path) -> None:
     try:
         (directory / SETUP_CODE_FILE).unlink()
     except FileNotFoundError:
         pass
+
+
+def verifier_in_effect(config: AppConfig) -> PasswordVerifier | None:
+    """
+    The operator password verifier in effect on a schema 25 bus, found as the service found it
+    at start: the root-provisioned credential, then the managed first-use verifier. A source
+    that is configured but cannot be read or parsed raises. None only when no operator is
+    configured yet: no credential, and no managed verifier (first-use setup pending, or never
+    issued).
+    """
+    verifier = load_password_verifier(config.operator_credential_path)
+    if verifier is not None:
+        return verifier
+    directory = config.data_dir / SETUP_DIRECTORY
+    if directory.exists() or directory.is_symlink():
+        return load_managed_verifier(directory)
+    return None
+
+
+def operator_password_import(config: AppConfig) -> Callable[[sqlite3.Connection], None]:
+    """
+    The schema 26 step: copies the verifier in effect into human 1, inside the migration's
+    transaction. Only the service runs it; any failure leaves the database at schema 25.
+    """
+    from strugglebus.store import HUMAN_ONE_ID
+
+    def step(connection: sqlite3.Connection) -> None:
+        verifier = verifier_in_effect(config)
+        if verifier is None:
+            return
+        updated = connection.execute(
+            "UPDATE humans SET verifier = ? WHERE id = ? AND verifier IS NULL",
+            (verifier.text(), HUMAN_ONE_ID),
+        ).rowcount
+        if updated != 1:
+            raise ConfigurationError("human 1 could not take the operator password")
+
+    return step
+
+
+def retired_password_files(config: AppConfig) -> list[Path]:
+    """Password files left from before schema 26. They are never read again."""
+    found = []
+    if config.operator_credential_path is not None:
+        found.append(config.operator_credential_path)
+    found.append(config.data_dir / SETUP_DIRECTORY / MANAGED_VERIFIER)
+    return [path for path in found if path.exists() or path.is_symlink()]
+
+
+class HumanPasswords(Protocol):
+    """Where human 1's password lives after schema 26: the store."""
+
+    def human_version(self) -> int: ...
+
+    def human_password_verifier(self) -> tuple[int, str | None]: ...
+
+    def set_human_password(
+        self, verifier: str, *, by: str, via: str, at: datetime, only_if_unset: bool,
+    ) -> bool: ...
+
+
+def _stored_verifier(humans: HumanPasswords) -> tuple[int, PasswordVerifier | None]:
+    version, text = humans.human_password_verifier()
+    if text is None:
+        return version, None
+    return version, PasswordVerifier.parse(text.encode("ascii"))
 
 
 def _https_origin(config: AppConfig) -> bool:
@@ -319,7 +386,14 @@ class OperatorAuth:
         self, config: AppConfig, verifier: PasswordVerifier | None,
         *, clock: Callable[[], float] = time.monotonic,
         setup_directory: Path | None = None,
+        humans: HumanPasswords | None = None,
     ) -> None:
+        # After schema 26 human 1's verifier in the database is the only authority; the
+        # verifier argument is then unused.
+        self._humans = humans
+        self._human_version: int | None = None
+        if humans is not None:
+            self._human_version, verifier = _stored_verifier(humans)
         if not _https_origin(config):
             if verifier is not None:
                 raise ConfigurationError("operator origin must be HTTPS without user information")
@@ -346,6 +420,28 @@ class OperatorAuth:
     @property
     def configured(self) -> bool:
         return self._verifier is not None and not self._closed
+
+    def refresh(self) -> None:
+        """
+        Follows a password set elsewhere, by root on the server, without a restart: when
+        human 1's record changed, its new verifier takes effect and every session ends.
+        """
+        if self._humans is None or self._closed:
+            return
+        if self._humans.human_version() == self._human_version:
+            return
+        version, verifier = _stored_verifier(self._humans)
+        with self._lock:
+            if version == self._human_version:
+                return
+            self._human_version = version
+            self._verifier = verifier
+            self._sessions.clear()
+            self._idle_deadlines.clear()
+            self._challenges.clear()
+            if verifier is not None:
+                self._setup_digest = None
+                self._setup_directory = None
 
     @property
     def setup_pending(self) -> bool:
@@ -386,10 +482,23 @@ class OperatorAuth:
                 raise OperatorAuthError("operator setup is unavailable")
             self._setup_digest = None
             directory = self._setup_directory
-        await asyncio.to_thread(publish_managed_verifier, directory, verifier)
+        await asyncio.to_thread(self._publish_first_verifier, directory, verifier)
+
+    def _publish_first_verifier(self, directory: Path, verifier: bytes) -> None:
+        """Create-only: an existing password is never replaced from the web."""
+        from strugglebus.store import utc_now
+
+        parsed = PasswordVerifier.parse(verifier)
+        if self._humans is None:
+            raise OperatorAuthError("operator setup is unavailable")
+        if not self._humans.set_human_password(
+            parsed.text(), by="operator", via="console", at=utc_now(), only_if_unset=True,
+        ):
+            raise OperatorAuthError("operator setup is unavailable")
+        _discard_setup_code(directory)
         with self._lock:
-            self._verifier = PasswordVerifier.parse(verifier)
             self._setup_directory = None
+        self.refresh()
 
     @staticmethod
     def _lookup(token: str | None) -> str | None:
@@ -465,6 +574,7 @@ class OperatorAuth:
         return await self._verify_password(password)
 
     def challenge(self, source: str) -> tuple[str, str]:
+        self.refresh()
         if not self.configured:
             raise OperatorAuthError("operator access is unavailable")
         self.admit("challenge", source)
@@ -504,6 +614,7 @@ class OperatorAuth:
         )
 
     async def _verify_password(self, password: str) -> bool:
+        await asyncio.to_thread(self.refresh)
         if not self.configured or self._verifier is None:
             raise OperatorAuthError("operator access is unavailable")
         return await self._password_work(self._verifier.verify, password)
@@ -595,6 +706,8 @@ class OperatorAuth:
 
     def authenticate(self, token: str | None) -> OperatorContext | None:
         lookup = self._lookup(token)
+        if lookup is not None:
+            self.refresh()
         with self._lock:
             self._prune()
             if not self.configured or lookup is None:
@@ -611,6 +724,7 @@ class OperatorAuth:
             return context
 
     def require_active(self, context: OperatorContext) -> None:
+        self.refresh()
         with self._lock:
             self._prune()
             if (

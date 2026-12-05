@@ -97,7 +97,7 @@ def report(client, key: str, body: object = None, **changed):
 
 def test_schema_twenty_five_adds_the_host_and_event_tables(surface) -> None:  # noqa: F811
     _, _, _, store = surface
-    assert LATEST_SCHEMA_VERSION == 25
+    assert LATEST_SCHEMA_VERSION >= 25
     with sqlite3.connect(store.database_path) as connection:
         tables = {row[0] for row in connection.execute("SELECT name FROM sqlite_schema WHERE type = 'table'")}
         assert {"host_agents", "host_agent_audit", "host_status", "host_status_samples", "bus_events"} <= tables
