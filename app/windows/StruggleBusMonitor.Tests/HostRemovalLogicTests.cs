@@ -450,6 +450,36 @@ public class HostRemovalLogicTests
     }
 
     [Fact]
+    public void HostTidyComparesWithTheSignOutsTheHostTriedWhenItSaysHowMany()
+    {
+        // bus PR 310: a host with more engines (Codex, B-111) says how many sign-outs it tried.
+        const string Counts = "agents_retired=2 agents_unconfirmed=0 kv_deleted=3 unchecked_folders=0 unsaved_folders=0";
+        var log = new BusLog("x", null, [
+            Offboarded("host-box1-host", $"{Counts} record=five sign_outs=5 signed_out=5"),
+            Offboarded("host-box1-host", $"{Counts} record=four-of-five sign_outs=5 signed_out=4 sign_out_failed=codex"),
+            Offboarded("host-box1-host", $"{Counts} record=zero sign_outs=0 signed_out=0"),
+            Offboarded("host-box1-host", $"{Counts} record=too-many sign_outs=99 signed_out=99"),
+            Offboarded("host-box1-host", $"{Counts} record=old signed_out=4")
+        ]);
+
+        var five = HostOffboardLogic.Find(log, "host-box1-host", "five")!;
+        Assert.Equal(5, five.SignOuts);
+        Assert.Equal(("done", ""), (HostOffboardLogic.Outcome(five), HostOffboardLogic.Note(five)));
+
+        var fourOfFive = HostOffboardLogic.Find(log, "host-box1-host", "four-of-five")!;
+        Assert.Equal("failed", HostOffboardLogic.Outcome(fourOfFive));
+        Assert.Equal("Codex sign-out didn't take (4 of 5 signed out).", HostOffboardLogic.Note(fourOfFive));
+
+        // A count of none, or more than any host makes, isn't believed: the event can't be read.
+        Assert.Null(HostOffboardLogic.Find(log, "host-box1-host", "zero"));
+        Assert.Null(HostOffboardLogic.Find(log, "host-box1-host", "too-many"));
+
+        // A host that doesn't say keeps the four it always made.
+        var old = HostOffboardLogic.Find(log, "host-box1-host", "old")!;
+        Assert.Equal((HostOffboardLogic.DefaultSignOuts, "done"), (old.SignOuts, HostOffboardLogic.Outcome(old)));
+    }
+
+    [Fact]
     public void TheHostsAnswerIsShownAndARefusalOffersTheCommandAgain()
     {
         var sent = HostCommandLogic.ComposeOffboard("a-1", "office1-host", "worker-hosts", DateTimeOffset.UtcNow, "7c3e1a9b5d2f4e8a9b0c1d2e3f4a5b6c", "3f2c9a1e-5b7d-4c8e-9a10-2b3c4d5e6f70");

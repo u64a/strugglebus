@@ -3,21 +3,29 @@ using System.Globalization;
 namespace StruggleBusMonitor;
 
 /// <summary>What a host said in its <c>host-offboarded</c> event: counts and one code, nothing else.</summary>
-public sealed record HostOffboarded(int UnsavedFolders, int UncheckedFolders, int AgentsRetired, int AgentsUnconfirmed, int KvDeleted, int SignedOut, string SignOutFailed);
+/// <remarks><see cref="SignOuts"/> is how many sign-outs the host tried: the event's <c>sign_outs</c>, or
+/// <see cref="HostOffboardLogic.DefaultSignOuts"/> from a host that doesn't send it.</remarks>
+public sealed record HostOffboarded(int UnsavedFolders, int UncheckedFolders, int AgentsRetired, int AgentsUnconfirmed, int KvDeleted, int SignedOut, string SignOutFailed, int SignOuts = HostOffboardLogic.DefaultSignOuts);
 
 /// <summary>
 /// The <c>host-tidy</c> step of a removal (worker-host/docs/host-offboarding.md §2b and §3 step 3):
 /// the signed <c>offboard</c> command, offered only once the host is drained, and the host's
 /// <c>host-offboarded</c> event read from the admin event log. The step is done only when every
-/// agent the host held is confirmed retired and all four sign-outs took.
+/// agent the host held is confirmed retired and every sign-out it tried took.
 /// </summary>
 internal static class HostOffboardLogic
 {
     public const string Event = "host-offboarded";
     public const string Step = "host-tidy";
 
-    /// <summary>How many sign-outs the host makes: gh, Copilot, Claude and its GitHub token.</summary>
-    public const int SignOuts = 4;
+    /// <summary>
+    /// How many sign-outs a host made before it said so itself (<c>sign_outs</c>, bus PR 310): gh,
+    /// Copilot, Claude and its GitHub token. A host with more engines (Codex, B-111) sends its own count.
+    /// </summary>
+    public const int DefaultSignOuts = 4;
+
+    /// <summary>The most sign-outs an event may claim; a larger <c>sign_outs</c> is not believed.</summary>
+    public const int MaxSignOuts = 32;
 
     public const string Caption = "Tell a host to tidy itself away";
 
@@ -36,7 +44,8 @@ internal static class HostOffboardLogic
         ["gh"] = "gh sign-out didn't take",
         ["copilot"] = "Copilot sign-out didn't take",
         ["claude"] = "Claude sign-out didn't take",
-        ["github-token"] = "the GitHub token wasn't removed"
+        ["github-token"] = "the GitHub token wasn't removed",
+        ["codex"] = "Codex sign-out didn't take"
     };
 
     /// <summary>The question before anything is signed.</summary>
@@ -83,16 +92,22 @@ internal static class HostOffboardLogic
         var counts = new[] { "unsaved_folders", "unchecked_folders", "agents_retired", "agents_unconfirmed", "kv_deleted", "signed_out" }
             .Select(name => Count(fields.GetValueOrDefault(name))).ToArray();
         if (counts.Any(count => count is null)) return null;
+        var tried = SignOutsTried(fields.GetValueOrDefault("sign_outs"));
+        if (tried is null) return null;
         return new HostOffboarded(counts[0]!.Value, counts[1]!.Value, counts[2]!.Value, counts[3]!.Value, counts[4]!.Value, counts[5]!.Value,
-            fields.GetValueOrDefault("sign_out_failed") ?? string.Empty);
+            fields.GetValueOrDefault("sign_out_failed") ?? string.Empty, tried.Value);
     }
+
+    /// <summary>The event's <c>sign_outs</c>: the default when absent, null (unreadable) when it isn't 1 to <see cref="MaxSignOuts"/>.</summary>
+    private static int? SignOutsTried(string? text) =>
+        text is null ? DefaultSignOuts : Count(text) is { } count && count is >= 1 and <= MaxSignOuts ? count : null;
 
     private static int? Count(string? text) =>
         int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out var count) && count <= 1_000_000 ? count : null;
 
-    /// <summary>Done only with every agent confirmed retired and all four sign-outs; failed otherwise.</summary>
+    /// <summary>Done only with every agent confirmed retired and every sign-out it tried; failed otherwise.</summary>
     public static string Outcome(HostOffboarded tidy) =>
-        tidy is { AgentsUnconfirmed: 0, SignedOut: SignOuts } ? HostRemovalLogic.Done : HostRemovalLogic.Failed;
+        tidy.AgentsUnconfirmed == 0 && tidy.SignedOut == tidy.SignOuts ? HostRemovalLogic.Done : HostRemovalLogic.Failed;
 
     /// <summary>What didn't take, in plain words; empty when the tidy is done.</summary>
     public static string Note(HostOffboarded tidy)
@@ -100,14 +115,14 @@ internal static class HostOffboardLogic
         var problems = new List<string>();
         if (tidy.AgentsUnconfirmed > 0)
             problems.Add($"{tidy.AgentsUnconfirmed} agent{Plural(tidy.AgentsUnconfirmed)} not confirmed retired");
-        if (tidy.SignedOut < SignOuts) problems.Add(SignOutProblem(tidy));
+        if (tidy.SignedOut != tidy.SignOuts) problems.Add(SignOutProblem(tidy));
         return problems.Count == 0 ? string.Empty : string.Join("; ", problems) + ".";
     }
 
     private static string SignOutProblem(HostOffboarded tidy) =>
         SignOutWords.TryGetValue(tidy.SignOutFailed, out var words)
-            ? $"{words} ({tidy.SignedOut} of {SignOuts} signed out)"
-            : $"{SignOuts - tidy.SignedOut} of {SignOuts} sign-outs didn't take";
+            ? $"{words} ({tidy.SignedOut} of {tidy.SignOuts} signed out)"
+            : $"{Math.Max(tidy.SignOuts - tidy.SignedOut, 0)} of {tidy.SignOuts} sign-outs didn't take";
 
     private static string Plural(int count) => count == 1 ? "" : "s";
 
