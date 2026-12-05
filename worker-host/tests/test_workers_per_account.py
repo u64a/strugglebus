@@ -79,8 +79,15 @@ def _host(tmp_path, record_root=None, config_root=None, extra_record=None):
     return sb, root, home
 
 
+def _owner(path):
+    """Who owns what this test makes: the test's user, or Administrators when the test runs elevated (CI's runner):
+    an elevated administrator's new files are owned by the Administrators group, not by the user. The fake host account
+    is whoever that is, since the move matches entries by owner."""
+    return f"(Get-DaclSecurity '{path}').GetOwner([Security.Principal.SecurityIdentifier]).Value"
+
+
 def _record(shell, sb, root, **extra):
-    sid = run(f"ConvertTo-Json -Compress @({ME})", shell)[0]
+    sid = run(f"ConvertTo-Json -Compress @({_owner(sb)})", shell)[0]
     rec = {"account": "sbw", "sid": sid, "created_by_bootstrap": True, **extra}
     if root is not None:
         rec["workers_root"] = str(root)
@@ -90,7 +97,7 @@ def _record(shell, sb, root, **extra):
 
 def _fake_pc(sb):
     return (f"$SbRoot = '{sb}'; function Say($m) {{ $global:said += @($m) }}; $global:said = @(); "
-            f"function Get-AccountSid($a) {{ {ME} }}; ")
+            f"function Get-AccountSid($a) {{ {_owner(sb)} }}; ")
 
 
 @pytest.mark.parametrize("shell", SHELLS)
