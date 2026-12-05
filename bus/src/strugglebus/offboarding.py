@@ -207,19 +207,43 @@ def checked_start(value: object) -> dict[str, Any]:
     return fields
 
 
-#: An ``admin-checked`` summary comes from reading a repository's ref files, never from running
-#: git as an administrator, so it can't know the remote's address or the uncommitted files: it
-#: leaves them out (worker-host/docs/host-offboarding.md, "The report"). A host-reported one, or
-#: one without a source, carries both as before.
-_ADMIN_CHECKED_OPTIONAL = _UNSAVED_OPTIONAL | {"remote", "uncommitted_count"}
+#: What the removal script's file-only check found in a folder (worker-host/docs/host-offboarding.md,
+#: "The report"; sbworkerhost-project 35808, 35811). A fixed set: the script maps anything else to
+#: ``refused:other``, and never a message's text, which could name a path.
+FINDINGS = (
+    "in-sync", "differs", "no-remote-ref", "detached",
+    "possibly-unsaved:no-git", "possibly-unsaved:git-file", "possibly-unsaved:head-unreadable",
+    "possibly-unsaved:no-local-tip",
+    "refused:folder-is-a-link", "refused:git-is-a-link", "refused:refs-is-a-link", "refused:a-link",
+    "refused:too-big", "refused:too-many-refs", "refused:other",
+)
+#: An ``admin-checked`` summary comes from reading a repository's ref files, never from running git
+#: as an administrator, so it can't count commits or uncommitted files, or know the remote's address.
+#: It must say where it came from; everything else it knows is optional, and ``finding`` says why the
+#: folder is at risk.
+_ADMIN_CHECKED_FIELDS = {**_UNSAVED_FIELDS, "finding": _one_of(FINDINGS)}
+_ADMIN_CHECKED_OPTIONAL = frozenset(_ADMIN_CHECKED_FIELDS) - {"source"}
+#: A clone the host couldn't check (its hardened git refused the clone's config, or git failed): the
+#: host says so and knows nothing more.
+_UNCHECKED_FIELDS: dict[str, Callable[[object], bool]] = {
+    "source": _one_of(("host-reported",)), "unchecked": lambda value: value is True,
+}
+
+
+def _unsaved_shape(detail: object) -> tuple[dict[str, Callable[[object], bool]], frozenset[str]]:
+    if type(detail) is dict and detail.get("source") == "admin-checked":
+        return _ADMIN_CHECKED_FIELDS, _ADMIN_CHECKED_OPTIONAL
+    if type(detail) is dict and "unchecked" in detail:
+        return _UNCHECKED_FIELDS, frozenset()
+    return _UNSAVED_FIELDS, _UNSAVED_OPTIONAL
 
 
 def _check_unsaved(detail: object) -> dict[str, Any]:
-    admin = type(detail) is dict and detail.get("source") == "admin-checked"
-    summary = _check_fields(
-        detail, _UNSAVED_FIELDS, _ADMIN_CHECKED_OPTIONAL if admin else _UNSAVED_OPTIONAL,
-    )
-    if summary["unpushed_count"] < len(summary["unpushed"]):
+    fields, optional = _unsaved_shape(detail)
+    summary = _check_fields(detail, fields, optional)
+    if "unpushed" in summary and summary.get("unpushed_count", len(summary["unpushed"])) < len(
+        summary["unpushed"]
+    ):
         raise _refuse("bad-value unpushed_count")
     return summary
 

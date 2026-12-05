@@ -773,6 +773,101 @@
     }
    },
    "result": "missing-field"
+  },
+  {
+   "name": "step-unsaved-work-admin-checked-finding-only",
+   "type": "offboarding-step",
+   "event": {
+    "step": "unsaved-work",
+    "outcome": "done",
+    "detail": {
+     "source": "admin-checked",
+     "finding": "possibly-unsaved:no-git"
+    }
+   },
+   "result": "accept"
+  },
+  {
+   "name": "step-unsaved-work-admin-checked-differs",
+   "type": "offboarding-step",
+   "event": {
+    "step": "unsaved-work",
+    "outcome": "done",
+    "detail": {
+     "source": "admin-checked",
+     "finding": "differs",
+     "branch": "main",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+   },
+   "result": "accept"
+  },
+  {
+   "name": "step-unsaved-work-admin-checked-finding-with-text",
+   "type": "offboarding-step",
+   "event": {
+    "step": "unsaved-work",
+    "outcome": "done",
+    "detail": {
+     "source": "admin-checked",
+     "finding": "refused:access to the path is denied"
+    }
+   },
+   "result": "bad-value finding"
+  },
+  {
+   "name": "step-unsaved-work-admin-checked-unchecked",
+   "type": "offboarding-step",
+   "event": {
+    "step": "unsaved-work",
+    "outcome": "done",
+    "detail": {
+     "source": "admin-checked",
+     "finding": "differs",
+     "unchecked": true
+    }
+   },
+   "result": "unknown-field"
+  },
+  {
+   "name": "step-unsaved-work-host-unchecked",
+   "type": "offboarding-step",
+   "event": {
+    "step": "unsaved-work",
+    "outcome": "done",
+    "detail": {
+     "source": "host-reported",
+     "unchecked": true
+    }
+   },
+   "result": "accept"
+  },
+  {
+   "name": "step-unsaved-work-host-unchecked-with-remote",
+   "type": "offboarding-step",
+   "event": {
+    "step": "unsaved-work",
+    "outcome": "done",
+    "detail": {
+     "source": "host-reported",
+     "unchecked": true,
+     "remote": "https://github.example/o/r"
+    }
+   },
+   "result": "unknown-field"
+  },
+  {
+   "name": "step-unsaved-work-host-unchecked-false",
+   "type": "offboarding-step",
+   "event": {
+    "step": "unsaved-work",
+    "outcome": "done",
+    "detail": {
+     "source": "host-reported",
+     "unchecked": false
+    }
+   },
+   "result": "bad-value unchecked"
   }
  ],
  "retired_identity_used": [
