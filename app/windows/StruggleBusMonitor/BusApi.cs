@@ -502,6 +502,53 @@ public sealed class BusApi
         await PostAsync<JsonElement>($"api/mobile/offboarding/{Uri.EscapeDataString(record)}/trail",
             new { grant_secret = RequireGrant() }, cancellationToken);
 
+    // ---- People (B-121): the humans on the site, their invites and their removal ------------------
+
+    /// <summary>
+    /// Every human, active and removed, oldest first, and the id of the human this device belongs
+    /// to (null from an older bus that does not say). The bus never sends a password verifier.
+    /// </summary>
+    public async Task<BusHumans> ListHumansAsync(CancellationToken cancellationToken)
+    {
+        var value = await PostAsync<HumansResponse>("api/mobile/humans/list", new { grant_secret = RequireGrant() }, cancellationToken);
+        return new BusHumans((value.Humans ?? []).Select(MapHuman).ToList(), value.You);
+    }
+
+    /// <summary>Changes the display name of the human this device belongs to, and returns that human.</summary>
+    public async Task<BusHuman> SetOwnDisplayNameAsync(string displayName, CancellationToken cancellationToken) =>
+        MapHuman(await PostAsync<HumanResponse>("api/mobile/humans/self/display-name",
+            new { grant_secret = RequireGrant(), display_name = displayName }, cancellationToken));
+
+    /// <summary>Invites a new person. The answer holds the invite itself, which the bus shows only this once.</summary>
+    public async Task<NewHumanInvite> InviteHumanAsync(string name, TimeSpan lifetime, CancellationToken cancellationToken)
+    {
+        var value = await PostAsync<NewInviteResponse>("api/mobile/humans/invite",
+            new { grant_secret = RequireGrant(), name, lifetime_seconds = (int)lifetime.TotalSeconds }, cancellationToken);
+        return new NewHumanInvite(value.Id, value.Name, value.ExpiresAt, value.Invite);
+    }
+
+    /// <summary>The invites this device's human made that are still waiting. Never their secrets.</summary>
+    public async Task<IReadOnlyList<BusHumanInvite>> ListHumanInvitesAsync(CancellationToken cancellationToken) =>
+        ((await PostAsync<InvitesResponse>("api/mobile/humans/invites", new { grant_secret = RequireGrant() }, cancellationToken)).Invites ?? [])
+            .Select(invite => new BusHumanInvite(invite.Id, invite.Name, invite.CreatedAt, invite.ExpiresAt)).ToList();
+
+    /// <summary>Cancels a waiting invite. The bus answers with no body.</summary>
+    public Task RevokeHumanInviteAsync(string inviteId, CancellationToken cancellationToken) =>
+        PostNoContentAsync($"api/mobile/humans/invites/{Uri.EscapeDataString(inviteId)}/revoke", new { grant_secret = RequireGrant() }, cancellationToken);
+
+    /// <summary>
+    /// Removes a person. A second removal soon after another is held until it is confirmed: the
+    /// answer then carries the bus's confirmation id, to send back with the same request.
+    /// </summary>
+    public async Task<HumanRemoval> RemoveHumanAsync(string humanId, string reason, string? confirmationId, CancellationToken cancellationToken)
+    {
+        var value = await PostAsync<RemovalResponse>($"api/mobile/humans/{Uri.EscapeDataString(humanId)}/remove",
+            new { grant_secret = RequireGrant(), reason, confirmation_id = confirmationId }, cancellationToken);
+        return new HumanRemoval(value.Outcome == "removed", value.DevicesRevoked ?? 0, value.ConfirmationId);
+    }
+
+    private static BusHuman MapHuman(HumanResponse x) => new(x.Id, x.Name, x.DisplayName, x.Status, x.CreatedAt);
+
     internal static List<ManagedAgent> ParseManagedAgents(string json) =>
         (JsonSerializer.Deserialize<List<ManagedAgentResponse>>(json, JsonOptions) ?? []).Select(MapManagedAgent).ToList();
 
@@ -744,12 +791,33 @@ public sealed class BusApi
     /// <summary>Sends an authenticated request to the enrolled bus and reads its JSON answer.</summary>
     private async Task<T> RequestAsync<T>(HttpMethod method, string path, HttpContent? content, CancellationToken token)
     {
+        using var response = await SendCheckedAsync(method, path, content, token);
+        return await ReadBodyAsync<T>(response, "Bus returned an empty response.", token);
+    }
+
+    /// <summary>Posts to a route that answers with no body.</summary>
+    private async Task PostNoContentAsync(string path, object body, CancellationToken token)
+    {
+        using var response = await SendCheckedAsync(HttpMethod.Post, path, JsonContent.Create(body), token);
+    }
+
+    /// <summary>Sends an authenticated request to the enrolled bus; a refusal is thrown as a <see cref="BusApiException"/>.</summary>
+    private async Task<HttpResponseMessage> SendCheckedAsync(HttpMethod method, string path, HttpContent? content, CancellationToken token)
+    {
         var session = RequireSession();
         using var request = new HttpRequestMessage(method, new Uri(new Uri(session.Endpoint + "/"), path)) { Content = content };
         AddAuth(request, session.Credential);
-        using var response = await SendAsync(_http, request, HttpCompletionOption.ResponseContentRead, token);
-        await EnsureSuccess(response);
-        return await ReadBodyAsync<T>(response, "Bus returned an empty response.", token);
+        var response = await SendAsync(_http, request, HttpCompletionOption.ResponseContentRead, token);
+        try
+        {
+            await EnsureSuccess(response);
+            return response;
+        }
+        catch
+        {
+            response.Dispose();
+            throw;
+        }
     }
 
     private static async Task<T> ReadBodyAsync<T>(HttpResponseMessage response, string whenEmpty, CancellationToken token) =>
@@ -916,6 +984,12 @@ public sealed class BusApi
     private sealed record BusLogResponse(string? Version, [property: JsonPropertyName("started_at")] DateTimeOffset? StartedAt, List<BusLogEntryResponse>? Entries);
     private sealed record StatusResponse([property: JsonPropertyName("api_version")] int ApiVersion, string State);
     private sealed record ErrorResponse(string Detail);
+    private sealed record HumanResponse(string Id, string Name, [property: JsonPropertyName("display_name")] string DisplayName, string Status, [property: JsonPropertyName("created_at")] DateTimeOffset CreatedAt);
+    private sealed record HumansResponse(List<HumanResponse>? Humans, string? You);
+    private sealed record InviteResponse(string Id, string Name, [property: JsonPropertyName("created_at")] DateTimeOffset CreatedAt, [property: JsonPropertyName("expires_at")] DateTimeOffset ExpiresAt);
+    private sealed record InvitesResponse(List<InviteResponse>? Invites);
+    private sealed record NewInviteResponse(string Id, string Name, [property: JsonPropertyName("expires_at")] DateTimeOffset ExpiresAt, string Invite);
+    private sealed record RemovalResponse(string Outcome, [property: JsonPropertyName("devices_revoked")] int? DevicesRevoked, [property: JsonPropertyName("confirmation_id")] string? ConfirmationId);
     private sealed record ChannelResponse(string Id, string Name, string? Purpose);
     private sealed record ChannelActivityResponse(string Name, string? Purpose, [property: JsonPropertyName("message_count")] int MessageCount, [property: JsonPropertyName("subscriber_count")] int SubscriberCount, [property: JsonPropertyName("last_activity_at")] DateTimeOffset? LastActivityAt);
     private sealed record MessageResponse(long Seq, string Channel, [property: JsonPropertyName("agent_name")] string? AgentName, string Body, string Kind, [property: JsonPropertyName("created_at")] DateTimeOffset CreatedAt, [property: JsonPropertyName("reply_to")] long? ReplyTo = null, JsonElement? Metadata = null);

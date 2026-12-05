@@ -2,6 +2,9 @@ using System.Globalization;
 
 namespace StruggleBusMonitor;
 
+/// <summary>What a one-time secret on Admin is: a new credential's secret, an onboarding package, or an invite for a new person.</summary>
+internal enum OneTimeSecretKind { Secret, Package, Invite }
+
 /// <summary>What the Enroll tab shows for the kind of enrollment that is selected.</summary>
 internal sealed record EnrollmentForm(string NameLabel, bool ShowSecond, string SecondLabel, bool MonoSecond, string Hint, string CreateLabel);
 
@@ -95,8 +98,15 @@ internal static class AdminFlow
     public const string OneTimeSecretCopied = "Copied. It will be wiped from this screen when you leave this section.";
 
     /// <summary>Asked before leaving the section that holds a package or secret nobody has copied.</summary>
-    public static string LeaveUncopied(bool package) =>
-        $"This {(package ? "onboarding package" : "secret")} hasn't been copied. Leave anyway? It can't be shown again.";
+    public static string LeaveUncopied(OneTimeSecretKind kind) =>
+        $"This {SecretNoun(kind)} hasn't been copied. Leave anyway? It can't be shown again.";
+
+    private static string SecretNoun(OneTimeSecretKind kind) => kind switch
+    {
+        OneTimeSecretKind.Package => "onboarding package",
+        OneTimeSecretKind.Invite => "invite",
+        _ => "secret"
+    };
 
     /// <summary>The trimmed audit reason for a direct action, once it and the operator grant are in place.</summary>
     public static string RequireControl(string reasonText, bool hasGrant)
