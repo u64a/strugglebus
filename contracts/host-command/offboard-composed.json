@@ -1,0 +1,10 @@
+{
+  "v": 1,
+  "about": "The offboard command the Windows App composes (B-30 part 2b): the exact inputs that must reproduce cmd-offboard.json byte for byte, the seven fixed fields then record (the bus's offboarding record id). Document only, no signature: the host-command set's signer was a throwaway nobody holds (34440), so the host's test signs these bytes at test time with an in-memory hardware-shaped key (sk-ssh-ed25519, flags 0x05) and checks they are accepted and read back as these inputs; the App's test checks it writes exactly these bytes. The signature rules stay pinned by the signed set (expected.json). bus-dev 35691, u64-security 35690.",
+  "lifetime_seconds": 300,
+  "this_host": "host-office1-host",
+  "now": "2026-11-24T14:03:00Z",
+  "cases": [
+    {"host": "host-office1-host", "verb": "offboard", "nonce": "7c3e1a9b5d2f4e8a9b0c1d2e3f4a5b6c", "issued_at": "2026-11-24T14:02:11Z", "record": "3f2c9a1e-5b7d-4c8e-9a10-2b3c4d5e6f70", "document": "cmd-offboard.json"}
+  ]
+}

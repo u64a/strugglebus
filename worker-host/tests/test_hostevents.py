@@ -120,8 +120,8 @@ def test_every_type_and_field_is_in_the_fixed_lists():
     # engine updater's tool-updated and tool-update-failed (#humans 29444), plus command-refused (#humans 30190), plus limits-cannot-admit (#humans-work 30385), plus github-token-stored and
     # copilot-auth (B-94, bus-dev 30797).
     # ... plus clone-unsafe-config (B-98, u64-security 31231), plus worker-stopped (B-101), plus self-check-failed
-    # (B-104, bus first as B-104a).
-    assert len(hostevents.TYPES) == 36
+    # (B-104, bus first as B-104a), plus host-offboarded (B-30 part 2b, bus first as PR 293).
+    assert len(hostevents.TYPES) == 37
     assert all(f in hostevents.FIELDS for fields in hostevents.TYPES.values() for f in fields)
 
 
@@ -285,3 +285,23 @@ def test_a_seq_beyond_the_bound_still_sends_the_refusal_never_drops_it():
 def test_the_bus_self_check_failed_batch_is_what_the_host_makes_and_takes():
     assert contract("batch-self-check-failed.json") == vector_bytes(SELF_CHECK_BATCH)
     assert hostevents.validate_batch(SELF_CHECK_BATCH, CALLER) is None
+
+
+# B-30 part 2b (bus PR 293, 0.2.88): the host carried out its signed offboard. The bus's own bytes; the host makes
+# them from the log line's fields and its reference check takes them.
+OFFBOARDED = [
+    dict(record="3f2c9a1e-5b7d-4c8e-9a10-2b3c4d5e6f70", unsaved_folders=1, unchecked_folders=0, agents_retired=3,
+         agents_unconfirmed=0, kv_deleted=4, signed_out=4),
+    dict(record="3f2c9a1e-5b7d-4c8e-9a10-2b3c4d5e6f71", unsaved_folders=0, unchecked_folders=2, agents_retired=1,
+         agents_unconfirmed=1, kv_deleted=1, signed_out=3, sign_out_failed="copilot"),
+]
+
+
+def test_the_bus_host_offboarded_batch_is_what_the_host_makes_and_takes():
+    made = []
+    for n, (fields, at) in enumerate(zip(OFFBOARDED, ("2026-12-05T06:00:00Z", "2026-12-05T06:10:00Z")), start=1):
+        e = hostevents.make("host-offboarded", **fields)
+        e.update(id=f"00000000-0000-4000-8000-{n:012d}", at=at)
+        made.append(e)
+    assert contract("batch-host-offboarded.json") == vector_bytes(batch(made))
+    assert hostevents.validate_batch(batch(made), CALLER) is None
