@@ -772,7 +772,7 @@
      "source": "host-reported"
     }
    },
-   "result": "missing-field"
+   "result": "accept"
   },
   {
    "name": "step-unsaved-work-admin-checked-finding-only",
@@ -868,6 +868,45 @@
     }
    },
    "result": "bad-value unchecked"
+  },
+  {
+   "name": "step-unsaved-work-host-reported-unborn",
+   "type": "offboarding-step",
+   "event": {
+    "step": "unsaved-work",
+    "outcome": "done",
+    "detail": {
+     "branch": "b30a-bus-offboarding",
+     "unpushed_count": 2,
+     "unpushed": [
+      "3f786850e387550fdab836ed7e6dc881de23001b",
+      "89e6c98d92887913cadf06b2adb97f26cde4849b"
+     ],
+     "uncommitted_count": 3,
+     "source": "host-reported"
+    }
+   },
+   "result": "accept"
+  },
+  {
+   "name": "step-unsaved-work-host-reported-without-counts",
+   "type": "offboarding-step",
+   "event": {
+    "step": "unsaved-work",
+    "outcome": "done",
+    "detail": {
+     "remote": "https://github.com/u64a/strugglebus",
+     "branch": "b30a-bus-offboarding",
+     "head": "3f786850e387550fdab836ed7e6dc881de23001b",
+     "unpushed_count": 2,
+     "unpushed": [
+      "3f786850e387550fdab836ed7e6dc881de23001b",
+      "89e6c98d92887913cadf06b2adb97f26cde4849b"
+     ],
+     "source": "host-reported"
+    }
+   },
+   "result": "missing-field"
   }
  ],
  "retired_identity_used": [
