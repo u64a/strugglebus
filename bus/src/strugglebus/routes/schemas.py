@@ -565,6 +565,60 @@ class MobileDisplayNameRequest(StrictModel):
     display_name: str = Field(min_length=1, max_length=256)
 
 
+
+class MobileOffboardingRequest(StrictModel):
+    """
+    One entry of a host's removal record, with the device's grant. ``event`` holds the entry's
+    own fields; the bus checks every one against ``strugglebus.offboarding`` and adds the
+    record id, who and where from itself.
+    """
+
+    grant_secret: str = Field(min_length=1, max_length=256)
+    event: dict[str, Any]
+
+
+class MobileOffboardingRecordsRequest(StrictModel):
+    """A host's removal records, for an administrator: the grant travels in the body."""
+
+    grant_secret: str = Field(min_length=1, max_length=256)
+    host: str = Field(min_length=1, max_length=64)
+
+
+class MobileOffboardingStarted(BaseModel):
+    record: str
+
+
+class MobileOffboardingEntryResponse(BaseModel):
+    record: str
+    seq: int
+
+
+class MobileOffboardingRecord(BaseModel):
+    record: str
+    host_name: str
+    mode: str
+    started_at: datetime
+    finished_at: datetime | None
+    truncated: bool
+
+
+class MobileOffboardingTrailEntry(BaseModel):
+    seq: int
+    type: str
+    recorded_at: datetime
+    actor: str
+    fields: dict[str, Any]
+
+
+class MobileOffboardingTrailResponse(BaseModel):
+    record: MobileOffboardingRecord
+    trail: list[MobileOffboardingTrailEntry]
+
+
+class MobileOffboardingRecordsResponse(BaseModel):
+    records: list[MobileOffboardingRecord]
+
+
 class MobileHostMarkRequest(StrictModel):
     """Mark an agent as a worker host, or take the mark away, naming the agent displayed."""
 

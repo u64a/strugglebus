@@ -193,6 +193,13 @@ ROUTE_CAPABILITIES: dict[tuple[str, str], str] = {
     ("GET", "/api/mobile/site-documents/{name}"): MOBILE_READ,
     ("POST", "/api/mobile/site-documents/{name}"): MOBILE_WRITE,
     ("POST", "/api/mobile/admin/agents/{agent_id}/control"): MOBILE_WRITE,
+    # The record of a host's removal (B-30). Every route needs the write grant, the
+    # reads too: the trail names a host's SIDs and certificate serials.
+    ("POST", "/api/mobile/offboarding"): MOBILE_WRITE,
+    ("POST", "/api/mobile/offboarding/records"): MOBILE_WRITE,
+    ("POST", "/api/mobile/offboarding/{record}/steps"): MOBILE_WRITE,
+    ("POST", "/api/mobile/offboarding/{record}/finish"): MOBILE_WRITE,
+    ("POST", "/api/mobile/offboarding/{record}/trail"): MOBILE_WRITE,
     (
         "POST",
         "/api/mobile/admin/service-principals/{spn_id}/control",

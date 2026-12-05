@@ -1070,6 +1070,7 @@ class RequestBodyLimitMiddleware:
             await self._refuse_source(
                 request, 401, "invalid agent credential", www_authenticate=True,
             )
+            await self._note_retired_identity(request, state.agent_service.retired_agent_name)
             return None
         if not await self._limit(
             state,
@@ -1247,6 +1248,7 @@ class RequestBodyLimitMiddleware:
                 request, 401, "invalid service principal credential",
                 www_authenticate=True,
             )
+            await self._note_retired_identity(request, state.spn_service.revoked_name)
             return None
         if not await self._limit(
             state,
@@ -1256,6 +1258,26 @@ class RequestBodyLimitMiddleware:
         ):
             return None
         return identity
+
+    @staticmethod
+    async def _note_retired_identity(request: _RequestContext, lookup: Any) -> None:
+        """
+        After a credential is refused and the refusal sent: if the secret was a retired agent's
+        or a revoked service principal's real one, record ``retired-identity-used``.
+
+        Runs for every refused credential, whatever it was, so neither the refusal nor its
+        timing differs between a retired identity and an unknown one. The secret itself is
+        never recorded, only the identity's name and the caller's address.
+        """
+
+        try:
+            name = await asyncio.to_thread(lookup, request.token)
+            if name is not None:
+                await asyncio.to_thread(
+                    request.state.event_log.record_retired_identity, name, request.source,
+                )
+        except StorageError:
+            return
 
     async def _dispatch_spn(self, request: _RequestContext) -> None:
         scope, state, send = request.scope, request.state, request.send

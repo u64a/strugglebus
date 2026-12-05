@@ -38,6 +38,7 @@ from strugglebus.errors import (
     StorageError,
 )
 from strugglebus.models import Agent, LifecycleActor, MobileIdentity, ServicePrincipal
+from strugglebus.offboarding import OffboardingRecordClosedError, OffboardingRecordNotFoundError
 from strugglebus.site_documents import decode_document
 from strugglebus.store._host_enrollment import HostEnrollmentRecord
 from strugglebus.routes.dependencies import _secret_response_headers
@@ -62,6 +63,14 @@ from strugglebus.routes.schemas import (
     MobileManagedAgentWithCreatorResponse,
     MobileManagedDeviceResponse,
     MobileManagedServicePrincipalResponse,
+    MobileOffboardingEntryResponse,
+    MobileOffboardingRecord,
+    MobileOffboardingRecordsRequest,
+    MobileOffboardingRecordsResponse,
+    MobileOffboardingRequest,
+    MobileOffboardingStarted,
+    MobileOffboardingTrailEntry,
+    MobileOffboardingTrailResponse,
     MobileServicePrincipalControlRequest,
     MobileSiteDocumentRequest,
     SiteDocumentResponse,
@@ -881,4 +890,139 @@ def add_mobile_admin_routes(router: APIRouter) -> None:
             applied=applied, state=principal.status, detail=detail,
             secret=secret,
             secret_kind="service-principal-credential" if secret else None,
+        )
+
+    # ---- A host's removal (B-30) -----------------------------------------
+    # The App's Remove screen records each step of a removal here. The same
+    # authorisation as the other admin writes: an enrolled device with its
+    # write grant in the body, every write recorded as ``device:<label>`` in
+    # an operator operation. The reads need the grant too, sent as POSTs so
+    # it travels in the body: a trail names a host's SIDs and serials, which
+    # a read-only device never sees. Allowed during a freeze: removing a
+    # host is containment.
+
+    def _offboarding_failure(error: Exception) -> HTTPException:
+        if isinstance(error, OffboardingRecordNotFoundError):
+            return HTTPException(status_code=404, detail="no such offboarding record")
+        if isinstance(error, OffboardingRecordClosedError):
+            return HTTPException(status_code=409, detail=str(error))
+        return _failure(error)
+
+    _OFFBOARDING_ERRORS = (
+        OffboardingRecordNotFoundError, OffboardingRecordClosedError, *_CONTROL_ERRORS,
+    )
+    _OFFBOARDING_RESPONSES = {
+        401: {"description": "Write grant or device is not valid"},
+        404: {"description": "No such offboarding record"},
+        409: {"description": "The record is finished, or holds the most summaries it may"},
+        422: {"description": "A field is missing, unknown or does not fit its pattern"},
+    }
+
+    async def _offboarding_write(request: Request, grant_secret: str, write):
+        identity = _identity(request)
+        await _require_write_grant(request, identity, grant_secret)
+        actor = _device_actor(request, identity)
+        service = request.app.state.offboarding_service
+        try:
+            return await _operator_operation(
+                request, actor, lambda: write(service, actor.actor_id, identity.device_id),
+            )
+        except _OFFBOARDING_ERRORS as error:
+            raise _offboarding_failure(error) from None
+
+    @router.post(
+        "/api/mobile/offboarding",
+        response_model=MobileOffboardingStarted,
+        status_code=status.HTTP_201_CREATED,
+        responses=_OFFBOARDING_RESPONSES,
+    )
+    async def mobile_offboarding_start(
+        request: Request, payload: MobileOffboardingRequest, response: Response,
+    ) -> MobileOffboardingStarted:
+        """Start the record of a host's removal: ``offboarding-started``.
+
+        The bus assigns the record's id, and sets ``by`` to the device's human
+        and ``via`` to ``app``.
+        """
+
+        record = await _offboarding_write(
+            request, payload.grant_secret,
+            lambda service, actor, device: service.start(payload.event, actor=actor, device_id=device),
+        )
+        _secret_response_headers(response)
+        return MobileOffboardingStarted(record=record)
+
+    @router.post(
+        "/api/mobile/offboarding/records",
+        response_model=MobileOffboardingRecordsResponse,
+        responses=_OFFBOARDING_RESPONSES,
+    )
+    async def mobile_offboarding_records(
+        request: Request, payload: MobileOffboardingRecordsRequest, response: Response,
+    ) -> MobileOffboardingRecordsResponse:
+        """A host's removal records, newest first."""
+
+        records = await _offboarding_write(
+            request, payload.grant_secret,
+            lambda service, _actor, _device: service.records(payload.host),
+        )
+        _secret_response_headers(response)
+        return MobileOffboardingRecordsResponse(
+            records=[MobileOffboardingRecord(**vars(record)) for record in records],
+        )
+
+    @router.post(
+        "/api/mobile/offboarding/{record}/steps",
+        response_model=MobileOffboardingEntryResponse,
+        status_code=status.HTTP_201_CREATED,
+        responses=_OFFBOARDING_RESPONSES,
+    )
+    async def mobile_offboarding_step(
+        request: Request, record: str, payload: MobileOffboardingRequest, response: Response,
+    ) -> MobileOffboardingEntryResponse:
+        """Record one step of a removal: ``offboarding-step``."""
+
+        seq = await _offboarding_write(
+            request, payload.grant_secret,
+            lambda service, actor, _device: service.step(record, payload.event, actor=actor),
+        )
+        _secret_response_headers(response)
+        return MobileOffboardingEntryResponse(record=record, seq=seq)
+
+    @router.post(
+        "/api/mobile/offboarding/{record}/finish",
+        response_model=MobileOffboardingEntryResponse,
+        status_code=status.HTTP_201_CREATED,
+        responses=_OFFBOARDING_RESPONSES,
+    )
+    async def mobile_offboarding_finish(
+        request: Request, record: str, payload: MobileOffboardingRequest, response: Response,
+    ) -> MobileOffboardingEntryResponse:
+        """End a removal's record: ``offboarding-finished``. It takes no more steps."""
+
+        seq = await _offboarding_write(
+            request, payload.grant_secret,
+            lambda service, actor, _device: service.finish(record, payload.event, actor=actor),
+        )
+        _secret_response_headers(response)
+        return MobileOffboardingEntryResponse(record=record, seq=seq)
+
+    @router.post(
+        "/api/mobile/offboarding/{record}/trail",
+        response_model=MobileOffboardingTrailResponse,
+        responses=_OFFBOARDING_RESPONSES,
+    )
+    async def mobile_offboarding_trail(
+        request: Request, record: str, payload: MobileGrantRequest, response: Response,
+    ) -> MobileOffboardingTrailResponse:
+        """A removal's record and its whole trail, in the order it was recorded."""
+
+        found, entries = await _offboarding_write(
+            request, payload.grant_secret,
+            lambda service, _actor, _device: service.trail(record),
+        )
+        _secret_response_headers(response)
+        return MobileOffboardingTrailResponse(
+            record=MobileOffboardingRecord(**vars(found)),
+            trail=[MobileOffboardingTrailEntry(**vars(entry)) for entry in entries],
         )

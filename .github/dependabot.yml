@@ -33,4 +33,10 @@ updates:
     groups:
       android:
         patterns: ["*"]
+    # Major versions of the Android toolchain (AGP, Gradle, Kotlin, OkHttp and the rest) are a
+    # planned migration, not a weekly bump: in Dec 2026 one group PR jumped four of them at once
+    # and the build could not apply its plugins. Minor and patch updates still come weekly.
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
     open-pull-requests-limit: 2

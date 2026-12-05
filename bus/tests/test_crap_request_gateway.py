@@ -116,6 +116,9 @@ class _Agents:
         self._world.step("authorize")
         return self._world.agents.get(token)
 
+    def retired_agent_name(self, token: str) -> str | None:
+        return None
+
     def verify_reconnect(self, token: str) -> Any:
         self._world.step("reconnect-verify")
         return "grant" if token in self._world.reconnect_grants else None
@@ -159,6 +162,9 @@ class _Principals:
     def authorize(self, token: str) -> Any:
         self._world.step("spn-authorize")
         return self._world.principals.get(token)
+
+    def revoked_name(self, token: str) -> str | None:
+        return None
 
     def identity_is_active(self, identity: Any) -> bool:
         self._world.step("spn-active")

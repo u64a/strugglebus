@@ -993,6 +993,13 @@ copies from inventory, or overwrites a password. Existing-install activation
 stages this projection with the candidate unit while retaining the predecessor
 configuration until the stopped activation boundary.
 
+Do not unset the source on an existing install until the database has taken
+over the verifier (schema 26 or later) and an operator sign-in has been
+confirmed. Until then the projected file is the password, and without it the
+service falls back to first-use setup. The configure play refuses the change
+while the installed unit still projects `operator-password` and the live
+database reports an older or unreadable schema.
+
 Sign in over the already-trusted canonical HTTPS origin. Default sessions
 expire absolutely after 900 seconds, do not slide with activity, and are capped
 at 16. Sign out through the Operator session page; logout is a CSRF-protected

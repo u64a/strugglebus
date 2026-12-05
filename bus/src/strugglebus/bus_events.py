@@ -23,6 +23,7 @@ files in ``contracts/host-events/``.
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import re
 import uuid
@@ -146,6 +147,9 @@ HOST_TYPES: dict[str, tuple[tuple[str, ...], str]] = {
 BUS_FIELDS = {
     "version": "bus-version", "previous": "bus-version", "reason": "code", "schema": "int",
     "by": "code", "via": "code", "address": "address",
+    # retired-identity-used: the retired agent's or revoked service principal's name, and the
+    # caller's address as the bus's other security records take it.
+    "name": "identity-name", "source": "ip",
 }
 #: Where a person acted from: the App, the web console, or root on the server.
 HUMAN_VIAS = ("app", "console", "root")
@@ -186,6 +190,14 @@ BUS_TYPES: dict[str, dict[str, tuple[tuple[str, ...], str]]] = {
         # A (name, address) pair refused for a while after repeated failures.
         "human-locked": (_HUMAN_LOGIN, "warning"),
         "last-human-refused": (_HUMAN, "warning"),
+        # Someone holding a retired agent's real secret, or a revoked service principal's, tried
+        # to authenticate. Never sent for a wrong secret. u64-security alerts on it at level 12.
+        "retired-identity-used": (("name", "source"), "error"),
+        # The trail of a host's removal (B-30). Their fields are checked by
+        # ``strugglebus.offboarding``, which builds these events itself: these entries name them.
+        "offboarding-started": ((), "info"),
+        "offboarding-step": ((), "info"),
+        "offboarding-finished": ((), "info"),
     },
     "bus": {
         "started": (("version", "schema"), "info"),
@@ -197,12 +209,32 @@ _ROOT_LEVELS = {"human-password-set": "error"}
 
 
 def _value_fits(kind: str | None, value: object) -> bool:
-    if kind == "int":
-        return type(value) is int and -1_000_000 <= value <= 1_000_000
-    if kind == "seq":
-        return type(value) is int and 1 <= value <= MAX_SEQ
+    check = _CHECKED_KINDS.get(kind or "")
+    if check is not None:
+        return check(value)
     pattern = _KINDS.get(kind or "")
     return pattern is not None and type(value) is str and len(value) <= _SHORT and bool(pattern.fullmatch(value))
+
+
+def _is_ip(value: object) -> bool:
+    """An address in its plain written form: an IP and nothing else."""
+    if type(value) is not str or len(value) > 45:
+        return False
+    try:
+        return str(ipaddress.ip_address(value)) == value
+    except ValueError:
+        return False
+
+
+#: The kinds checked by a function rather than one pattern.
+_CHECKED_KINDS = {
+    "int": lambda value: type(value) is int and -1_000_000 <= value <= 1_000_000,
+    "seq": lambda value: type(value) is int and 1 <= value <= MAX_SEQ,
+    "ip": _is_ip,
+    "identity-name": lambda value: (
+        type(value) is str and len(value) <= 128 and _KINDS["code"].fullmatch(value) is not None
+    ),
+}
 
 
 def _matches(value: object, pattern: re.Pattern[str]) -> bool:
@@ -282,7 +314,7 @@ class StoredEvent:
     event: Event
 
 
-def bus_event(source: str, type_name: str, subject: str = "", **fields: object) -> Event:
+def bus_event(source: str, type_name: str, subject: str = "", /, **fields: object) -> Event:
     """
     One of the bus's own events. An unknown type is a mistake in the bus and raises. A field
     that is missing, None or does not fit its kind is left out, so that a strange value from
@@ -305,6 +337,10 @@ class _Store(Protocol):
     ) -> int: ...
 
     def record_bus_event(self, event: Event, *, received_at: datetime, cap: int) -> bool: ...
+
+    def record_bus_event_unless_recent(
+        self, event: Event, *, received_at: datetime, cap: int, gap: timedelta,
+    ) -> bool: ...
 
     def host_update_events(
         self, caller_agent_id: str, names: list[str], types: tuple[str, ...],
@@ -343,10 +379,21 @@ class BusEventLog:
         """Named hosts' stored events of these types, for a caller marked as a host (B-108)."""
         return self._store.host_update_events(caller_agent_id, names, types)
 
-    def record(self, source: str, type_name: str, subject: str = "", **fields: object) -> bool:
+    def record(self, source: str, type_name: str, subject: str = "", /, **fields: object) -> bool:
         """Records one of the bus's own events. Returns whether it was stored."""
         event = bus_event(source, type_name, subject, **fields)
         return self._store.record_bus_event(event, received_at=self._clock(), cap=CAPS[source])
+
+    def record_retired_identity(self, name: str, source: str) -> bool:
+        """
+        Records that a retired agent's or a revoked service principal's real secret was used,
+        at most once per name in each ``MINIMUM_GAP``, so a lost PC retrying in a loop cannot
+        flood the log. Returns whether it was stored.
+        """
+        event = bus_event("security", "retired-identity-used", name, name=name, source=source)
+        return self._store.record_bus_event_unless_recent(
+            event, received_at=self._clock(), cap=CAPS["security"], gap=MINIMUM_GAP,
+        )
 
     def store(self, event: Event) -> bool:
         """Stores an event that already has its id. Returns whether it was new."""

@@ -44,7 +44,8 @@ RELEASE = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
 # layout observed here changes.
 # Schema 26 adds named humans and moves the operator password into the
 # database; no layout observed here changes.
-SUPPORTED_CANDIDATE_SCHEMAS = (10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26)
+# Schema 27 adds the record of each host's removal; no layout observed here changes.
+SUPPORTED_CANDIDATE_SCHEMAS = (10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27)
 OPERATOR_CONTROL = ".operator-password.control"
 OPERATOR_AUTHORIZATION = ".operator-password.authorization"
 PROJECTED_CREDENTIAL_DIRECTORY = "/run/credentials/strugglebus.service"

@@ -61,13 +61,13 @@
     strugglebus_maintenance_helpers:
       - source: "{{ role_path }}/../guest_base/files/strugglebus-maintenance.py"
         name: strugglebus-maintenance
-        sha256: 24435818acaf7f81190b4c78c1db84b75073d567034f211bec4476bda93aa340
+        sha256: a26b548e8cadb1ceea835890d7ecdd74433258c64284f85f1812c7919a1aabc2
       - source: "{{ role_path }}/../guest_base/files/strugglebus-validate-maintenance-config.py"
         name: strugglebus-validate-maintenance-config
         sha256: fa632aa6167ac0eed3ae493cd4bb9270ea6c24f4b45d94f04eab40e3a7bbab53
       - source: "{{ role_path }}/../guest_base/files/strugglebus-inspect-access-freeze.py"
         name: strugglebus-inspect-access-freeze
-        sha256: b7a89e165d222b641500f0f2cc5ffa37ac244c135fd0a6391940127c62b6a780
+        sha256: 02ec87616a00e92888a3d3f3746bd0cd5953eb99265df09c94507c5a1cdea199
       - source: "{{ role_path }}/../systemd/templates/sqlite_backup.py.j2"
         name: strugglebus-sqlite-backup
         sha256: 88f3d71550b147b3cdb26c201b5e60bd156d914a68687e75bb3d6cb85c4dd5b3
