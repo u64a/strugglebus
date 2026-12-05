@@ -33,10 +33,10 @@ No credentials, ever. Every later step is a bus event under the same record, so 
 |---|---|---|---|
 | 1 | **Out of the fleet** (signed fleet without the host) | App (B-114a) | the host logs `fleet-loaded` without itself, and stops claiming |
 | 2 | **Drain** (signed `drain`) | App, then the host | `workers=0` in its status |
-| 3 | **Unsaved work** in its worker folders (uncommitted, unpushed, held `git-failed`) | the removal script | listed; **refused** unless `-DiscardUnsaved`. Then, for each discarded folder, the report and the bus get the repo's remote URL, the branch, the HEAD commit id, the unpushed commits' count and ids, and the **count** of uncommitted files: never names, diffs or content (u64-security 35408) |
-| 4 | **The host tidies itself** (signed `offboard` command): retires its **agents** (one call each, `POST /api/spn/agents/{name}/retire`); deletes its own KV; signs out of gh, Copilot and Claude locally. **Not its SPN:** there is no self-revoke route, by design (bus-dev 35397) | the host, as its account | its events; checked again centrally in 5 |
+| 3 | **The host tidies itself** (signed `offboard` command), **first writing its own unsaved-work report** (below): retires its **agents** (one call each, `POST /api/spn/agents/{name}/retire`); deletes its own KV; signs out of gh, Copilot and Claude locally. **Not its SPN:** there is no self-revoke route, by design (bus-dev 35397) | the host, as its account | its events; checked again centrally in 5 |
+| 4 | **Unsaved work** in its worker folders (uncommitted, unpushed, held `git-failed`) | the removal script, from the host's report and its own file-only check | listed; **refused** unless `-DiscardUnsaved`. Then, for each discarded folder, the report and the bus get the repo's remote URL, the branch, the HEAD commit id, the unpushed commits' count and ids, and the **count** of uncommitted files: never names, diffs or content (u64-security 35408) |
 | 5 | **Central revocation** (below) | bus-dev, prox-manager | each read back (below) |
-| 6 | **Local removal** (below) | an admin, `offboard.ps1` | the leftovers check (7) |
+| 6 | **Local removal** (below) | an admin, `bootstrap.ps1 -Offboard` | the leftovers check (7) |
 | 7 | **The leftovers check** | the removal script | nothing found for the SID |
 | 8 | **The report and a confirmation code**, compared in the App | the script, then a human | `offboarding-finished` on the bus |
 
@@ -77,11 +77,32 @@ No credentials, ever. Every later step is a bus event under the same record, so 
 - **Outside services** (a checklist on the Remove screen, ticked by the human): GitHub (the host's token and any
   deploy keys), Copilot, Claude (its OAuth token at claude.ai), Forgejo.
 
-### 6. Local removal (`offboard.ps1`, normal way only)
+### The unsaved-work check: never git as an administrator (u64-security 35610)
 
-Run **elevated, from the signed release** (as the bootstrap is: downloaded into an admin-only folder, its SHA-256
-checked against `release.toml` before it runs, never from the host's own folder). It changes nothing until it has
-printed the whole plan and the operator has confirmed it, and it is `-WhatIf`-able.
+An administrator running git in a worker's repository runs what that repository's own `.git/config` names (filters,
+`core.fsmonitor`, hooks, `includeIf`, a pager): code execution as admin, chosen by the worker. `safe.directory` would
+defeat exactly the guard against it. So the removal **never runs git in a worker folder**:
+- **(a) host-reported:** the host, as its own account, writes `state\offboard-unsaved.json` in step 3: per folder, the
+  remote URL, branch, HEAD id, unpushed ids and uncommitted count. A lying host hides only its own loss.
+- **(b) admin-checked:** the script reads `.git` **as files**, with nothing executed: only `HEAD`, `refs/heads/*`,
+  `refs/remotes/*/*` and `packed-refs`, each capped at 1 MB; only 40- or 64-hex ids and git's ref-name rules are
+  accepted, and nothing else is echoed. **A link anywhere read is refused and reported** (the no-follow test, as
+  `Remove-TreeNoFollow`), and a `.git` **file** (a worktree's `gitdir:` pointer) isn't followed: that folder is
+  possibly unsaved. A folder whose local tip differs from every remote-tracking ref, or which the host didn't list,
+  is flagged. It can't count uncommitted files; that comes from (a).
+- **(c)** If (a) is missing or malformed (a broken host), **every** worker folder of the host is possibly unsaved, so
+  `-DiscardUnsaved` is required.
+
+The report labels each finding `host-reported` or `admin-checked`.
+
+### 6. Local removal (`bootstrap.ps1 -Offboard <account>`, normal way only)
+
+It's a **mode of the bootstrap**: already pinned by the signed release's `bootstrap_sha256` and shipped
+Authenticode-signed by the App, so there's no new pin or download path. It runs **elevated, never from the host's own
+folder**, and changes nothing until it has printed the whole plan and the operator has confirmed it. `-PlanOnly` prints
+the plan and changes nothing (B-30 part 1); `-DiscardUnsaved` and `-LastHost` are as below. In way A, its report file
+(no secrets) goes to the App's "import the host's report", which checks the schema and the confirmation code (the
+first 8 hex of the SHA-256 of the file's bytes) before posting the steps.
 
 1. **Stop the host:** `Stop-ScheduledTask`, then stop **every** process of the SID (any image), with a bounded wait.
    `Unregister-ScheduledTask` alone does **not** stop a running host (VM, 28 Nov), and a live process keeps the
