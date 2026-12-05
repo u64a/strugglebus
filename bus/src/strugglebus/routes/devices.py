@@ -26,6 +26,8 @@ from strugglebus.dashboard import (
     render_devices,
 )
 from strugglebus.integration import build_server_info
+from strugglebus.routes.console import CA_UNAVAILABLE
+from strugglebus.routes.streams import LOGGER
 from strugglebus.operator_auth import (
     OperatorAuthError, OperatorCapacityError,
 )
@@ -196,7 +198,8 @@ def add_device_routes(router: APIRouter) -> None:
         try:
             ca_der = await _device_anchor(request)
         except TrustAnchorError as error:
-            return await _devices_problem(request, str(error), 503, label=canonical)
+            LOGGER.error("device enrollment: the trust anchor is unavailable: %s", error)
+            return await _devices_problem(request, CA_UNAVAILABLE, 503, label=canonical)
         try:
             token, expires_at = await asyncio.to_thread(
                 request.app.state.mobile_service.mint_enrollment,
@@ -464,7 +467,8 @@ def add_device_routes(router: APIRouter) -> None:
         try:
             ca_der = await _device_anchor(request)
         except TrustAnchorError as error:
-            return problem(str(error), 503, new_label=canonical)
+            LOGGER.error("device replacement: the trust anchor is unavailable: %s", error)
+            return problem(CA_UNAVAILABLE, 503, new_label=canonical)
         try:
             token, expires_at, replaced = await asyncio.to_thread(
                 request.app.state.mobile_service.replace_device,

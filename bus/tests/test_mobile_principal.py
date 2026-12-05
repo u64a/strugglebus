@@ -5,7 +5,6 @@ import sqlite3
 import pytest
 
 from strugglebus.auth import (
-    LEGACY_CREDENTIAL_KIND,
     MOBILE_CREDENTIAL_KIND,
     mint_credential,
     mint_enrollment_token,
@@ -112,8 +111,7 @@ def test_mobile_credentials_never_parse_as_any_other_principal() -> None:
     _, _, reconnect = mint_reconnect_token()
 
     # A mobile secret must never authenticate as an agent, an enrollment or a
-    # reconnect grant. Falling through to the legacy hash would be the
-    # dangerous outcome, so assert the parser refuses rather than reclassifies.
+    # reconnect grant, so assert the parser refuses rather than reclassifies.
     assert parse_credential(mobile) is None
     assert parse_enrollment_token(mobile) is None
     assert parse_reconnect_token(mobile) is None
@@ -143,16 +141,12 @@ def test_mobile_identifier_and_hash_domains_are_distinct() -> None:
     assert len(mobile_verifier) == 64
 
 
-def test_reserved_prefixes_are_refused_rather_than_hashed_as_legacy() -> None:
-    # A malformed value carrying a reserved prefix must be refused outright.
-    # Treating it as a legacy credential would evaluate one principal class
-    # under another's verifier.
+def test_reserved_prefixes_and_unprefixed_values_are_refused() -> None:
+    # A malformed value carrying a reserved prefix is refused outright, and so
+    # is anything without a current prefix: the legacy kind is retired.
     for prefix in ("sb1_", "sbe1_", "sbr1_", "sbm1_", "sbme1_"):
         assert parse_credential(prefix + "short") is None
-    # Something with no reserved prefix still parses as legacy, unchanged.
-    parsed = parse_credential("legacy-style-token")
-    assert parsed is not None
-    assert parsed[0] == LEGACY_CREDENTIAL_KIND
+    assert parse_credential("legacy-style-token") is None
 
 
 def test_mobile_credential_kind_constant_matches_schema() -> None:

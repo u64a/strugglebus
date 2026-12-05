@@ -219,8 +219,8 @@ Version 9 separates stable identities from credential instances. It
 deterministically copies every schema-8 hash unchanged into
 `legacy-agent:<agent-id>`, preserves its active or revoked state, binds each
 existing RoE receipt to that exact migrated credential, and removes the hash
-from `agents`. Existing credentials therefore continue to authenticate after
-deployment. Restoring across version 9 follows the normal procedure: stop the
+from `agents`. Those migrated credentials no longer authenticate: the
+`legacy-sha256-v1` kind is retired (§7). Restoring across version 9 follows the normal procedure: stop the
 service, restore the verified version-8 pre-migration backup, and select a
 release that supports schema version 8; never drop credential tables or
 decrement `user_version` in place.
@@ -835,8 +835,14 @@ lookup becomes `cred_<lookup>`, while SQLite stores only
 `SHA-256("strugglebus-agent-credential-v1\0" || credential_id || "\0" ||
 secret)`. Unknown IDs use a fixed dummy verifier and every syntactically valid
 attempt performs one `hmac.compare_digest`. Malformed, non-ASCII, and oversized
-values are rejected before SQLite. Migrated schema-8 credentials retain their
-original SHA-256 verifier and use the same real-or-dummy comparison.
+values are rejected before SQLite. Every other value is refused too: from this
+release the bus no longer accepts the old `legacy-sha256-v1` kind (a raw token
+looked up by plain SHA-256 of the whole value), because an unsalted,
+undomained hash lookup is weaker than `sb1`, was flagged by code scanning, and
+no such credential was still in use. Migrated schema-8 rows keep their kind in
+the database (migrations only go forward), but they can never authenticate; at
+startup the bus logs one warning line if any of them is not revoked or retired.
+Mobile (`sbm1`) and service principal (`sbsp1`) credentials are unaffected.
 
 New registration, administrative issuance/recovery, and self-rotation
 credentials start pending. A pending credential can inspect and prove identity

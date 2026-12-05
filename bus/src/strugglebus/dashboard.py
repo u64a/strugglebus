@@ -292,6 +292,36 @@ def _when(value: datetime, now: datetime) -> str:
     )
 
 
+def short_time(value: object, *, missing: str = "Never") -> str:
+    """A stored time to the minute in UTC, labelled, its exact ISO value kept beside it."""
+
+    if value is None or value == "":
+        return _escape(missing)
+    exact = value.isoformat() if isinstance(value, datetime) else str(value)
+    try:
+        moment = datetime.fromisoformat(exact)
+    except ValueError:
+        return _escape(exact)
+    if moment.tzinfo is None:
+        return _escape(exact)
+    shown = moment.astimezone(UTC).strftime("%Y-%m-%d %H:%M UTC")
+    return (
+        f'<time class="nowrap" datetime="{_escape(exact)}" title="{_escape(exact)}">'
+        f"{shown}</time>"
+    )
+
+
+def id_value(value: object) -> str:
+    """A long identifier on one line, cut with an ellipsis when it cannot fit.
+
+    One click selects all of it. The console's policy is ``script-src 'none'``,
+    so there is no copy button.
+    """
+
+    text = _escape(value)
+    return f'<code class="id-value" title="{text}">{text}</code>'
+
+
 def _initials(name: str) -> str:
     """Two letters to tell authors apart at a glance: the first two parts of a kebab name."""
 
@@ -1427,15 +1457,34 @@ def _qr_row(row: tuple[int, ...], y: int, quiet: int) -> str:
     return "".join(runs)
 
 
+def _card_row(title: str, status: str, details: str, actions: str) -> str:
+    """One roster row; below the narrow breakpoint it reads as a compact card."""
+
+    return (
+        f'<tr><td class="row-title"><span class="cell-title">{title}</span></td>'
+        f'<td class="fit"><span class="pill">{_escape(status.title() or "Unknown")}</span></td>'
+        f'<td><dl class="row-facts">{details}</dl></td>'
+        f'<td class="fit">{actions}</td></tr>'
+    )
+
+
+def _card_table(title: str, rows: list[str]) -> str:
+    return (
+        '<table class="card-table"><thead><tr>'
+        f'<th scope="col">{title}</th><th scope="col" class="fit">State</th>'
+        '<th scope="col">Details</th><th scope="col" class="fit">Actions</th>'
+        "</tr></thead><tbody>" + "".join(rows) + "</tbody></table>"
+    )
+
+
 def _device_row(device: dict[str, object]) -> str:
     status = str(device.get("status", ""))
     identifier = _escape(device.get("id", ""))
     details = (
-        "<dl><dt>Device ID</dt>"
-        f"<dd><code>{identifier}</code></dd>"
+        f"<dt>Device ID</dt><dd>{id_value(device.get('id', ''))}</dd>"
         f"<dt>Working keys</dt><dd>{_escape(device.get('active_credentials', 0))}</dd>"
-        f"<dt>Added</dt><dd>{_escape(device.get('created_at', ''))}</dd>"
-        f"<dt>Last seen</dt><dd>{_escape(device.get('last_seen_at') or 'Never')}</dd></dl>"
+        f"<dt>Added</dt><dd>{short_time(device.get('created_at'), missing='Not recorded')}</dd>"
+        f"<dt>Last seen</dt><dd>{short_time(device.get('last_seen_at'))}</dd>"
     )
     actions = _escape(status.title() or "Unknown")
     if status == "enabled":
@@ -1444,13 +1493,7 @@ def _device_row(device: dict[str, object]) -> str:
             f'<a class="button secondary" href="/devices/{identifier}/replace">Replace</a>'
             f'<a class="button danger" href="/devices/{identifier}/revoke">Revoke</a></div>'
         )
-    return (
-        f'<tr><td><span class="cell-title">{_escape(device.get("label", ""))}</span>'
-        '<details class="mobile-row-details"><summary>More about this device</summary>'
-        f"{details}</details></td>"
-        f'<td><span class="pill">{_escape(status.title() or "Unknown")}</span></td>'
-        f'<td class="secondary-column">{details}</td><td>{actions}</td></tr>'
-    )
+    return _card_row(_escape(device.get("label", "")), status, details, actions)
 
 
 def render_devices(
@@ -1480,13 +1523,7 @@ def render_devices(
             f'<p class="result-status" role="status">{_escape(notice)}</p>'
         )
     rows = [_device_row(device) for device in devices]
-    listing = (
-        '<table class="device-table"><thead><tr><th scope="col">Label</th>'
-        '<th scope="col">State</th><th scope="col" class="secondary-column">Details</th>'
-        '<th scope="col">Actions</th></tr></thead><tbody>'
-        + "".join(rows)
-        + "</tbody></table>"
-    )
+    listing = _card_table("Label", rows)
     if not rows:
         listing = '<div class="empty-state"><h3>No devices are enrolled.</h3></div>'
     body = (
@@ -1761,30 +1798,23 @@ def _site_row(site: dict[str, object]) -> str:
     status = str(site.get("status", ""))
     identifier = _escape(site.get("id", ""))
     details = (
-        "<dl><dt>Site identity</dt>"
-        f"<dd><code>{identifier}</code></dd>"
-        f"<dt>Joined</dt><dd>{_escape(site.get('created_at', ''))}</dd>"
-        f"<dt>Certificate expires</dt><dd>{_escape(site.get('cert_expires_at', ''))}</dd>"
+        f"<dt>Site identity</dt><dd>{id_value(site.get('id', ''))}</dd>"
+        f"<dt>Joined</dt><dd>{short_time(site.get('created_at'), missing='Not recorded')}</dd>"
+        "<dt>Certificate expires</dt>"
+        f"<dd>{short_time(site.get('cert_expires_at'), missing='Not recorded')}</dd>"
     )
     if status == "revoked":
         details += (
-            f"<dt>Revoked</dt><dd>{_escape(site.get('revoked_at', ''))}: "
+            f"<dt>Revoked</dt><dd>{short_time(site.get('revoked_at'), missing='Not recorded')}: "
             f"{_escape(site.get('revocation_reason', ''))}</dd>"
         )
-    details += "</dl>"
     actions = _escape(status.title() or "Unknown")
     if status == "enabled":
         actions = (
             '<div class="actions">'
             f'<a class="button danger" href="/sites/{identifier}/revoke">Revoke</a></div>'
         )
-    return (
-        f'<tr><td><span class="cell-title">{_escape(site.get("label", ""))}</span>'
-        '<details class="mobile-row-details"><summary>More site details</summary>'
-        f"{details}</details></td>"
-        f'<td><span class="pill">{_escape(status.title() or "Unknown")}</span></td>'
-        f'<td class="secondary-column">{details}</td><td>{actions}</td></tr>'
-    )
+    return _card_row(_escape(site.get("label", "")), status, details, actions)
 
 
 def render_sites(
@@ -1812,13 +1842,7 @@ def render_sites(
     if notice is not None:
         confirmation = f'<p class="result-status" role="status">{_escape(notice)}</p>'
     rows = [_site_row(site) for site in sites]
-    listing = (
-        '<table class="device-table"><thead><tr><th scope="col">Site</th>'
-        '<th scope="col">State</th><th scope="col" class="secondary-column">Details</th>'
-        '<th scope="col">Actions</th></tr></thead><tbody>'
-        + "".join(rows)
-        + "</tbody></table>"
-    )
+    listing = _card_table("Site", rows)
     if not rows:
         listing = '<div class="empty-state"><h3>No satellite sites have joined.</h3></div>'
     if hostname:

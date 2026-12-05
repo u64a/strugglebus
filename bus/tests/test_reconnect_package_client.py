@@ -49,6 +49,12 @@ def package_file(tmp_path, package_data):
     return path
 
 
+def _context():
+    context = ssl.create_default_context()
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    return context
+
+
 def response_bytes(package_data, *, agent_name=None):
     secret = f"sb1_{secrets.token_urlsafe(16)}_{secrets.token_urlsafe(32)}"
     parsed = parse_credential(secret)
@@ -192,7 +198,7 @@ def test_http_rejections_are_definite_and_sanitized(monkeypatch, status, reason)
 
     monkeypatch.setattr("strugglebus.reconnect.build_opener", lambda *args: Opener())
     with pytest.raises(ReconnectError) as caught:
-        _exchange(Request("https://bus.test/api/reconnect/redeem"), ssl.create_default_context())
+        _exchange(Request("https://bus.test/api/reconnect/redeem"), _context())
     assert caught.value.outcome == "rejected"
     assert caught.value.http_status == status
     assert reason in str(caught.value)
@@ -214,7 +220,7 @@ def test_server_error_remains_ambiguous_and_sanitized(monkeypatch):
 
     monkeypatch.setattr("strugglebus.reconnect.build_opener", lambda *args: Opener())
     with pytest.raises(ReconnectError) as caught:
-        _exchange(Request("https://bus.test/api/reconnect/redeem"), ssl.create_default_context())
+        _exchange(Request("https://bus.test/api/reconnect/redeem"), _context())
     assert caught.value.outcome == "unknown"
     assert caught.value.http_status == 502
     assert "result is uncertain" in str(caught.value)

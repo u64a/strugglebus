@@ -37,7 +37,7 @@ public partial class MainWindow
         var signIn = DeviceSignInLogic.Require(verb);
         var tool = _platform.HardwareSigningTool ?? throw new InvalidOperationException(HostCommandLogic.NoSigningTool);
         var key = KeyToUseHere() ?? throw new InvalidOperationException(HostCommandLogic.NoSigningKey);
-        if (!_platform.Confirm(this, DeviceSignInLogic.Question(signIn, card.Name, card.Agent, card.Channel, key), DeviceSignInLogic.Caption(signIn))) return;
+        if (!await ReviewAsync(SignReview.DeviceSignIn(signIn, card.Name, card.Agent, card.Channel, key))) return;
 
         var command = HostCommandLogic.Compose(card.AgentId, card.Agent, verb, card.Channel, DateTimeOffset.UtcNow, HostCommandLogic.NewNonce());
         var signature = (await TouchAsync(tool, key, command.Document, HostCommandLogic.Namespace, HostCommandLogic.NotSigned, HostCommandLogic.Changed)).Replace("\r\n", "\n");

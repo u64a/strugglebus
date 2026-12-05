@@ -493,7 +493,7 @@ public sealed class BusApi
         (options ?? []).Select(option => new AdminActionOption(option.Action, option.Effect ?? string.Empty)).ToList();
 
     private static ManagedAgent MapManagedAgent(ManagedAgentResponse x) =>
-        new(x.Id, x.Name, x.Description ?? "", x.Host ?? "", x.State, x.CredentialEpoch, x.LastSeenAt, MapOptions(x.Actions));
+        new(x.Id, x.Name, x.Description ?? "", x.Host ?? "", x.State, x.CredentialEpoch, x.LastSeenAt, MapOptions(x.Actions), RetiredAt: x.RetiredAt);
 
     /// <summary>An agent from the operator's list: a creator always, with both parts null when the bus has no record.</summary>
     private static ManagedAgent MapManagedAgentWithCreator(ManagedAgentResponse x) =>
@@ -882,7 +882,7 @@ public sealed class BusApi
     private sealed record ConfirmationResponse([property: JsonPropertyName("confirmation_id")] string ConfirmationId, string Action, [property: JsonPropertyName("target_id")] string TargetId, [property: JsonPropertyName("target_label")] string TargetLabel, string Effect);
     private sealed record ActionResponse(bool Applied, string Detail, [property: JsonPropertyName("target_label")] string TargetLabel);
     private sealed record ActionOptionResponse(string Action, string? Effect);
-    private sealed record ManagedAgentResponse(string Id, string Name, string? Description, string? Host, string State, [property: JsonPropertyName("credential_epoch")] int CredentialEpoch, [property: JsonPropertyName("last_seen_at")] DateTimeOffset? LastSeenAt, List<ActionOptionResponse>? Actions, [property: JsonPropertyName("creator_principal_type")] string? CreatorPrincipalType = null, [property: JsonPropertyName("creator_principal_id")] string? CreatorPrincipalId = null);
+    private sealed record ManagedAgentResponse(string Id, string Name, string? Description, string? Host, string State, [property: JsonPropertyName("credential_epoch")] int CredentialEpoch, [property: JsonPropertyName("last_seen_at")] DateTimeOffset? LastSeenAt, List<ActionOptionResponse>? Actions, [property: JsonPropertyName("creator_principal_type")] string? CreatorPrincipalType = null, [property: JsonPropertyName("creator_principal_id")] string? CreatorPrincipalId = null, [property: JsonPropertyName("retired_at")] DateTimeOffset? RetiredAt = null);
     private sealed record ManagedDeviceResponse(string Id, string Label, string Status, [property: JsonPropertyName("last_seen_at")] DateTimeOffset? LastSeenAt, [property: JsonPropertyName("has_write_grant")] bool HasWriteGrant, [property: JsonPropertyName("this_device")] bool ThisDevice, List<ActionOptionResponse>? Actions);
     private sealed record ManagedServicePrincipalResponse(string Id, string Name, [property: JsonPropertyName("agent_name_prefix")] string AgentNamePrefix, string Status, int Version, List<ActionOptionResponse>? Actions, [property: JsonPropertyName("host_redeem_request_id")] string? HostRedeemRequestId = null, [property: JsonPropertyName("host_redeemed_from")] string? HostRedeemedFrom = null);
     private sealed record ControlResponse(bool Applied, string Detail, [property: JsonPropertyName("target_label")] string TargetLabel, string State, string? Secret);

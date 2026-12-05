@@ -39,7 +39,14 @@ internal sealed class StaWindowAdminPlatform : IWindowPlatform
     public UpdateStatus UpdateResult { get; set; } = new(UpdateState.UpToDate);
     public UpdateStatus? UpdateProgress { get; set; }
 
+    /// <summary>Every question asked, message box or review panel, as (text, caption); a review's text is its full details.</summary>
     public List<(string Message, string Caption)> Confirmations { get; } = [];
+
+    /// <summary>The Yes/No message boxes asked, apart from the review panel.</summary>
+    public List<(string Message, string Caption)> MessageBoxes { get; } = [];
+
+    /// <summary>The signed changes the window's review panel asked about.</summary>
+    public List<SignedChange> Reviews { get; } = [];
     public List<string> HelloPrompts { get; } = [];
     public List<string> SuggestedExportNames { get; } = [];
     public List<string> Clipboard { get; } = [];
@@ -55,18 +62,18 @@ internal sealed class StaWindowAdminPlatform : IWindowPlatform
     public bool Confirm(Window owner, string message, string caption)
     {
         Confirmations.Add((message, caption));
+        MessageBoxes.Add((message, caption));
         return ConfirmAnswers.Count > 0 ? ConfirmAnswers.Dequeue() : ConfirmAnswer;
     }
 
-    /// <summary>The OK/Cancel questions asked, apart from the Yes/No ones; each is answered as <see cref="Confirm"/> is.</summary>
-    public List<(string Message, string Caption)> CancelDefaultConfirmations { get; } = [];
-
-    /// <summary>Run while an OK/Cancel question is open, before it is answered: what happens behind an open dialog.</summary>
+    /// <summary>Run while the review panel asks, before it is answered: what happens behind an open question.</summary>
     public Action? WhileAsking { get; set; }
 
-    public bool ConfirmOrCancel(Window owner, string message, string caption)
+    /// <summary>The operator's answer to the review panel, as for a message box: Continue for true, Cancel for false.</summary>
+    public bool Review(SignedChange change)
     {
-        CancelDefaultConfirmations.Add((message, caption));
+        Confirmations.Add((change.Details, change.Caption));
+        Reviews.Add(change);
         WhileAsking?.Invoke();
         return ConfirmAnswers.Count > 0 ? ConfirmAnswers.Dequeue() : ConfirmAnswer;
     }
@@ -208,8 +215,12 @@ internal sealed class StaWindowAdminPlatform : IWindowPlatform
     public Task<bool> VerifyHelloAsync(string message)
     {
         HelloPrompts.Add(message);
+        WhileHello?.Invoke();
         return Task.FromResult(HelloAnswer);
     }
+
+    /// <summary>Run while Windows Hello asks, before it answers.</summary>
+    public Action? WhileHello { get; set; }
 
     /// <summary>A wait that lasts until the test ends it with <see cref="EndDelay"/>, so no test sleeps.</summary>
     public Task Delay(TimeSpan time)
@@ -276,6 +287,16 @@ internal sealed class StaWindowAdminScene : IDisposable
     public StaWindowAdminPlatform Platform { get; } = new();
     public MainWindow Window => _window ?? throw new InvalidOperationException("Open the window first.");
 
+    /// <summary>Leaves the review panel showing how a change ended, for a test that looks at it, instead of closing it.</summary>
+    public bool KeepEndedReviews { get; set; }
+
+    /// <summary>
+    /// True when everything beside the review panel is enabled. A window never shown has not built every
+    /// part yet, so the test reads the panel's neighbours, the ones the window itself turns off and on.
+    /// </summary>
+    public bool BehindThePanelWorks =>
+        ((Panel)Window.SignReviewPanel.Parent).Children.Cast<UIElement>().Where(child => child != Window.SignReviewPanel).All(child => child.IsEnabled);
+
     /// <summary>Saves this bus as the PC's enrollment, as a previous run of the app would have.</summary>
     public StaWindowAdminScene Enroll(bool withGrant = true)
     {
@@ -297,6 +318,17 @@ internal sealed class StaWindowAdminScene : IDisposable
     {
         _window = new MainWindow(Platform, new BusApi());
         _window.Closed += (_, _) => _closed = true;
+        // The operator answers the review panel with its own buttons, as soon as it asks.
+        _window.ReviewAsked += (_, _) =>
+        {
+            var panel = Window.SignReviewPanel;
+            Click(Platform.Review(Window.Review.View.Change!) ? panel.ContinueButton : panel.CancelButton);
+        };
+        // ... and closes it once it says how the change ended, unless the test looks at that ending.
+        _window.ReviewEnded += (_, _) =>
+        {
+            if (!KeepEndedReviews) Click(Window.SignReviewPanel.CloseButton);
+        };
         // Windows only gives a window its position when it is shown, and this one never is.
         if (double.IsNaN(_window.Left)) (_window.Left, _window.Top) = (40, 40);
         // The live stream is the last thing the first load starts, so its request marks the end of it.

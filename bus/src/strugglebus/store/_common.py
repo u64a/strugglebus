@@ -234,39 +234,17 @@ _CREDENTIAL_AUTH_BY_ID = """
     WHERE credential.id = ? AND credential.kind = ?
 """
 
-_CREDENTIAL_AUTH_BY_HASH = """
-    SELECT credential.*, agent.name AS agent_name,
-           agent.description AS agent_description,
-           agent.host AS agent_host,
-           agent.created_at AS agent_created_at,
-           agent.last_seen_at AS agent_last_seen_at,
-           agent.revoked_at AS agent_revoked_at,
-           agent.blocked_at AS agent_blocked_at,
-           agent.credential_epoch AS agent_credential_epoch,
-           agent.expires_at AS agent_expires_at
-    FROM agent_credentials AS credential
-    JOIN agents AS agent ON agent.id = credential.agent_id
-    WHERE credential.kind = ? AND credential.secret_hash = ?
-"""
-
 
 def _credential_auth_row(
     connection: sqlite3.Connection,
     *,
     kind: str,
-    credential_id: str | None,
-    candidate_digest: str,
+    credential_id: str,
 ) -> sqlite3.Row | None:
-    if credential_id is not None:
-        row = connection.execute(
-            _CREDENTIAL_AUTH_BY_ID,
-            (credential_id, kind),
-        ).fetchone()
-    else:
-        row = connection.execute(
-            _CREDENTIAL_AUTH_BY_HASH,
-            (kind, candidate_digest),
-        ).fetchone()
+    row = connection.execute(
+        _CREDENTIAL_AUTH_BY_ID,
+        (credential_id, kind),
+    ).fetchone()
     # An expired identity authenticates nowhere, even before its sweep
     # retires it; callers then compare against the dummy verifier.
     if (

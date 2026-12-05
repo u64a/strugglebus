@@ -296,6 +296,7 @@ public sealed class FleetJoinWindowTests(StaWindowAdminFixture sta)
         joining.Press();
         Assert.Equal(FleetJoinLogic.NothingChanged, joining.Scene.Window.FleetResult.Text);
         Assert.False(File.Exists(joining.Saved));
+        SignReviewAssert.CancelSignedNothing(joining.Scene, FleetJoinLogic.SignCaption);
 
         joining.Scene.Platform.FleetSavePath = null;
         joining.Press();

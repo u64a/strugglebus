@@ -33,6 +33,90 @@ public class AddHostLogicTests
         Assert.False(AddHostLogic.NameFeedback(new string('a', 26)).IsProblem);
     }
 
+    private static ManagedAgent Agent(string name, string state = "enabled", DateTimeOffset? retiredAt = null) =>
+        new("id-" + name, name, "", "", state, 1, null, [], RetiredAt: retiredAt);
+
+    private static ManagedServicePrincipal Principal(string name, string status = "enabled") =>
+        new("spn-" + name, name, name, status, 1, []);
+
+    private static BusNames Names(params ManagedAgent[] agents) => new(agents, []);
+
+    [Fact]
+    public void ANameInUseOnTheBusIsSaidAndTheNextFreeOneOffered()
+    {
+        var check = AddHostLogic.Check("Desk1", Names(Agent("host-desk1-host"), Agent("host-desk1-2-host", "retired")));
+
+        Assert.Equal(new NameFeedback("host-desk1 is already in use on the bus. Names can't be reused, so this host can be host-desk1-3.", true), check.Feedback);
+        Assert.Equal("host-desk1-3", check.Offer);
+        // The offered name, typed back into the box, is free.
+        Assert.Equal(new HostNameCheck(AddHostLogic.NameFeedback("host-desk1-3"), null), AddHostLogic.Check("host-desk1-3", Names(Agent("host-desk1-host"))));
+    }
+
+    [Fact]
+    public void ARetiredNameIsTakenTooAndSaysWhenItWasRetired()
+    {
+        var retired = new DateTimeOffset(2026, 12, 2, 12, 0, 0, TimeSpan.Zero);
+        var day = retired.ToLocalTime().ToString("d MMM", System.Globalization.CultureInfo.InvariantCulture);
+
+        var check = AddHostLogic.Check("DESK1", Names(Agent("host-desk1-host", "retired", retired), Agent("host-desk10-host")));
+
+        Assert.Equal($"host-desk1 was used before (retired {day}). Names can't be reused, so this host can be host-desk1-2.", check.Feedback.Text);
+        Assert.Equal("host-desk1-2", check.Offer);
+        Assert.Contains("(retired).", AddHostLogic.Check("desk1", Names(Agent("host-desk1-host", "retired"))).Feedback.Text);
+    }
+
+    [Fact]
+    public void AServicePrincipalHoldsTheNameWhateverItsStatusEvenWithNoAgentListed()
+    {
+        var names = new BusNames([], [Principal("host-desk1", "revoked"), Principal("host-desk1-2")]);
+
+        var check = AddHostLogic.Check("desk1", names);
+
+        Assert.Equal(new NameFeedback("host-desk1 was used before (revoked). Names can't be reused, so this host can be host-desk1-3.", true), check.Feedback);
+        Assert.Equal("host-desk1-3", check.Offer);
+        Assert.StartsWith("host-desk1-2 is already in use on the bus.", AddHostLogic.Check("host-desk1-2", names).Feedback.Text);
+    }
+
+    [Fact]
+    public void TheNextFreeNameKeepsWithinTheLengthLimit()
+    {
+        var pc = new string('a', 26);
+        var check = AddHostLogic.Check(pc, Names(Agent($"host-{pc}-host", "retired")));
+
+        Assert.Equal("host-" + new string('a', 24) + "-2", check.Offer);
+        Assert.Equal(AddHostLogic.MaxPrefixLength, check.Offer!.Length);
+        // A shortened name never ends the PC part with a hyphen.
+        Assert.Equal("host-" + new string('a', 23) + "-2", AddHostLogic.NextFreeName("host-" + new string('a', 23) + "-b-c", Names()));
+        var everyNumber = Names([.. Enumerable.Range(2, 998).Select(n => Agent($"host-x-{n}")), Agent("host-x-host")]);
+        Assert.Null(AddHostLogic.NextFreeName("host-x", everyNumber));
+        Assert.Equal(new HostNameCheck(new NameFeedback("host-x is already in use on the bus. Type another name.", true), null), AddHostLogic.Check("x", everyNumber));
+    }
+
+    [Fact]
+    public void ABusThatCannotBeReadIsSaidButNeverStopsTheOperator()
+    {
+        var unread = new BusNames(null, null);
+        var check = AddHostLogic.Check("Office1", unread);
+
+        Assert.Equal(new NameFeedback("It will join the bus as host-office1. Couldn't check the name with the bus.", false), check.Feedback);
+        Assert.Null(check.Offer);
+        Assert.Equal(NameFeedback.None, AddHostLogic.Check(" ", unread).Feedback);
+        Assert.True(AddHostLogic.Check("office.1", unread).Feedback.IsProblem);
+    }
+
+    [Fact]
+    public void ABusReadOnlyInPartNeverCallsTheNameFree()
+    {
+        Assert.Equal(new HostNameCheck(new NameFeedback("It will join the bus as host-office1. Couldn't fully check the name with the bus.", false), null),
+            AddHostLogic.Check("Office1", new BusNames([], null)));
+        Assert.Equal("It will join the bus as host-office1. Couldn't fully check the name with the bus.",
+            AddHostLogic.Check("Office1", new BusNames(null, [])).Feedback.Text);
+
+        var taken = AddHostLogic.Check("Office1", new BusNames(null, [Principal("host-office1")]));
+        Assert.Equal("host-office1 is already in use on the bus. Names can't be reused, so this host can be host-office1-2. Couldn't fully check the name with the bus.", taken.Feedback.Text);
+        Assert.Equal("host-office1-2", taken.Offer);
+    }
+
     [Fact]
     public void LinesAndEnginesAreReadFromTheForm()
     {

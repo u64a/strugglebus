@@ -2768,10 +2768,16 @@ class Host:
                                                   [p.agent_name for p in self.coordinators()]))
         return rel
 
+    # How long a host that asked the machine's SYSTEM task waits for its outcome before the night's window rules again.
+    SYSTEM_PATIENCE = 2 * 3600
+
     def update_tick(self) -> None:
         u = self.cfg.update
         phase = self.ustate.get("phase", "")
-        if phase == "applied" and time.time() - self.started_at >= self.HEALTHY_SECONDS and self.bus_state == "ok":
+        # "system-applied" ends like a self-update ("applied"), but is a phase of its own: the supervisor's rollback keys on
+        # "applied" and must never act on a release the SYSTEM task applied (the account can't touch app.prev).
+        if (phase in ("applied", "system-applied") and time.time() - self.started_at >= self.HEALTHY_SECONDS
+                and self.bus_state == "ok"):
             self.ustate.update(phase="done", done_at=time.time())
             self.save_update_state()
             self.log("update-done", version=self.ustate.get("version"))
@@ -2785,6 +2791,12 @@ class Host:
             self.announce(f"{self.mentions()} host {self.cfg.host_name}: the update to {self.ustate.get('version')} "
                           f"failed (the new code kept stopping) and was rolled back to "
                           f"{self.ustate.get('from_version', '?')}; that release is not retried here.".strip())
+            return
+        if (phase == "announced" and self.ustate.get("requested_serial") is not None
+                and time.time() - float(self.ustate.get("requested_at") or 0) < self.SYSTEM_PATIENCE):
+            # Asked the SYSTEM task (P3b): its outcome ends this update (apply_record_tick), not the window. Without
+            # this, the new code started by SYSTEM outside the window gave up at once and posted a false "missed"
+            # (the VM, 5 Dec, serial 33).
             return
         if phase == "announced" and not u.enabled:
             self.ustate["phase"] = "cancelled"
@@ -2878,13 +2890,20 @@ class Host:
                 self.log("update-applied", version=inst["version"], previous=self.ustate.get("from_version") or "?")
                 (self.cfg.state_dir / "requests" / "update.json").unlink(missing_ok=True)
                 self.ustate.pop("requested_serial", None)
+                self.ustate.update(phase="system-applied", version=inst["version"], applied_at=time.time())
                 self.save_update_state()
         elif mine["outcome"] == "update-rolled-back":
+            # SYSTEM tries the same request once more (only a second failure holds it), so keep waiting
             self.log("supervisor-rollback", version=version, restored=True, failures=0, by="system",
                      reason=mine["reason"] or "-")
         else:
             reason = "held-by-self" if mine["outcome"] == "held-by-self" else f"system-{mine['reason'] or mine['outcome']}"
             self.log("update-failed", version=version, reason=reason[:64], detail=mine["outcome"])
+            # final: stop waiting and take tasks again (the request stays for SYSTEM's own record; the next release asks anew)
+            self.ustate.pop("requested_serial", None)
+            if self.ustate.get("phase") == "announced":
+                self.ustate["phase"] = "failed"
+            self.save_update_state()
 
     def apply_update(self) -> None:
         rel, status = self.release_source.read()  # read and verified again, now

@@ -76,7 +76,7 @@ public partial class MainWindow
         foreach (var offer in offers) checkedOffers.Add(await CheckOfferAsync(offer));
 
         var chosen = FleetTakeOverLogic.Choose(checkedOffers, ReportedFleetSerials());
-        if (!_platform.Confirm(this, FleetTakeOverLogic.ReviewText(chosen, ListedOrNull(chosen.Fleet.Body)), FleetTakeOverLogic.Caption)) return;
+        if (!await ReviewAsync(SignReview.TakeOverFleet(chosen, ListedOrNull(chosen.Fleet.Body)))) return;
         await RequireHelloAsync(FleetTakeOverLogic.HelloPrompt(chosen.Fleet.Serial));
 
         var published = await _api.PublishSiteDocumentAsync(
@@ -136,7 +136,7 @@ public partial class MainWindow
         var held = await _api.GetSiteDocumentAsync(FleetPublishLogic.DocumentName, CancellationToken.None) is not null;
         var owner = FleetOwner.Text;
         var first = Encoding.UTF8.GetBytes(FleetCompose.Start(owner, held, ReportedFleetSerials()));
-        if (!_platform.Confirm(this, FleetAccessLogic.StartText, FleetAccessLogic.StartCaption)) return;
+        if (!await ReviewAsync(SignReview.ChangeFleet(FleetAccessLogic.StartCaption, 1, FleetAccessLogic.Starts(owner), FleetAccessLogic.StartText))) return;
         await FinishChangeAsync((first, 1, FleetAccessLogic.StartText), FleetAccessLogic.Starts(owner));
     }
 
@@ -299,7 +299,7 @@ public partial class MainWindow
             var hosts = FleetCompose.Agents(current.Text).Count(listed => listed.Kind == "host");
             return (next, FleetAccessLogic.ChangeText(row.Name, old, values, hosts, broad));
         });
-        if (!_platform.Confirm(this, change.Question, FleetAccessLogic.ChangeCaption)) return;
+        if (!await ReviewAsync(SignReview.ChangeFleet(FleetAccessLogic.ChangeCaption, change.Serial, FleetAccessLogic.Changes(row.Name), change.Question))) return;
         await FinishChangeAsync(change, FleetAccessLogic.Changes(row.Name));
         EndAccessChange();
     }
@@ -321,7 +321,7 @@ public partial class MainWindow
             var hosts = FleetCompose.Agents(current.Text).Count(listed => listed.Kind == "host");
             return (next, FleetAccessLogic.AuthoriseText(entry, agent, hosts, broad));
         });
-        if (!_platform.Confirm(this, change.Question, FleetAccessLogic.AuthoriseCaption)) return;
+        if (!await ReviewAsync(SignReview.ChangeFleet(FleetAccessLogic.AuthoriseCaption, change.Serial, FleetAccessLogic.Authorises(entry.AgentName), change.Question))) return;
         await FinishChangeAsync(change, FleetAccessLogic.Authorises(entry.AgentName));
     }
 
@@ -342,7 +342,7 @@ public partial class MainWindow
 
         var change = await ComposeChangeAsync(current =>
             (FleetAllowList.Remove(current.Text, row.Kind, row.Name, current.BusSerial, ReportedFleetSerials()), FleetAccessLogic.RemoveText(row)));
-        if (!_platform.Confirm(this, change.Question, FleetAccessLogic.RemoveCaption)) return;
+        if (!await ReviewAsync(SignReview.ChangeFleet(FleetAccessLogic.RemoveCaption, change.Serial, FleetAccessLogic.Removes(row), change.Question))) return;
         await FinishChangeAsync(change, FleetAccessLogic.Removes(row));
     }
 
@@ -357,7 +357,7 @@ public partial class MainWindow
         var change = await ComposeChangeAsync(current =>
             (FleetAllowList.Remove(current.Text, "host", agentName, current.BusSerial, ReportedFleetSerials()),
              FleetAccessLogic.RetiredHostText(agentName, FleetAllowList.TableText(current.Text, "host", agentName))));
-        if (!_platform.Confirm(this, change.Question, FleetAccessLogic.RemoveCaption)) return null;
+        if (!await ReviewAsync(SignReview.ChangeFleet(FleetAccessLogic.RemoveCaption, change.Serial, FleetAccessLogic.RemovesRetired(agentName), change.Question))) return null;
         return await SignOrHandOverAsync(change, FleetAccessLogic.RemovesRetired(agentName));
     }
 

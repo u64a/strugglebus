@@ -377,12 +377,17 @@ def _parser() -> _ArgumentParser:
         "run", help="run the local proxy, renewing and updating as needed"
     )
     satellite_link = satellite_commands.add_parser(
-        "link-agent", help="enroll an agent through the proxy and print its MCP config"
+        "link-agent",
+        help="enroll an agent through the proxy and write its MCP config to a new private file",
     )
     satellite_link.add_argument("name")
     satellite_link.add_argument("--description", default="")
     satellite_link.add_argument(
-        "--write", type=Path, help="write the MCP configuration to this new file"
+        "--write", type=Path,
+        help=(
+            "write the MCP configuration to this new file (default: "
+            "strugglebus-mcp-<name>.json in the current folder); it is never printed"
+        ),
     )
     satellite_task = satellite_commands.add_parser(
         "install-task", help="start the satellite at logon and restart it on exit"
@@ -2376,11 +2381,13 @@ def _ssl_context(ca_file: Path | None) -> ssl.SSLContext:
         configured = os.environ.get("STRUGGLEBUS_CA_FILE")
         ca_file = None if configured is None else Path(configured)
     try:
-        return ssl.create_default_context(
+        context = ssl.create_default_context(
             cafile=None if ca_file is None else str(ca_file.resolve(strict=True))
         )
     except (OSError, ssl.SSLError) as error:
         raise ConfigurationError("CA file is unavailable or invalid") from error
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    return context
 
 
 def _open(request: Request, *, timeout: float, context: ssl.SSLContext):

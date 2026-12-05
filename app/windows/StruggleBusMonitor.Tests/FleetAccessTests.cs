@@ -350,6 +350,7 @@ public sealed class FleetAccessWindowTests(StaWindowAdminFixture sta)
         StaWindowAdminScene.ClickAndWait(scene.Window.AccessAuthoriseButton);
 
         Assert.Contains("https://github.com/acme/   <<< WARNING", Assert.Single(scene.Platform.Confirmations).Item1);
+        SignReviewAssert.CancelSignedNothing(scene, FleetAccessLogic.AuthoriseCaption);
         Assert.Empty(scene.Platform.Signed);
         Assert.Empty(scene.Bus.RequestsTo(PublishRoute));
     });
@@ -399,6 +400,19 @@ public sealed class FleetAccessWindowTests(StaWindowAdminFixture sta)
         Assert.Equal(Convert.ToBase64String(Vector("remove-host-after.toml")), Published(hosts).GetProperty("body").GetString());
     });
 
+    [Fact]
+    public void CancelBeforeARemovalIsSignedSignsNothing() => sta.Run(() =>
+    {
+        using var scene = Open("two-each.toml", 7);
+        scene.Platform.ConfirmAnswer = false;
+        scene.Window.FleetEntryRemove_Click(new Button { Tag = RowOf(scene, "coord-docs") }, new RoutedEventArgs());
+        StaWindowAdminScene.Until(() => scene.Platform.Reviews.Count > 0 && !scene.Window.Review.View.IsOpen, "the answer");
+
+        SignReviewAssert.CancelSignedNothing(scene, FleetAccessLogic.RemoveCaption);
+        Assert.StartsWith("Takes away coord-docs's authority", scene.Platform.Reviews[0].Effect);
+        Assert.Empty(scene.Bus.RequestsTo(PublishRoute));
+    });
+
     private const string Office2Retired =
         """
         [{"id":"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb","name":"host-office2-host","description":"","host":"OFFICE2","state":"retired","credential_epoch":3,"last_seen_at":null,"actions":[]},
@@ -435,6 +449,7 @@ public sealed class FleetAccessWindowTests(StaWindowAdminFixture sta)
         Wait(scene);
 
         Assert.Equal(FleetAccessLogic.RetiredStays("host-office2-host"), scene.Window.FleetResult.Text);
+        SignReviewAssert.CancelSignedNothing(scene, FleetAccessLogic.RemoveCaption);
         Assert.Empty(scene.Bus.RequestsTo(PublishRoute));
     });
 
@@ -486,6 +501,7 @@ public sealed class FleetAccessWindowTests(StaWindowAdminFixture sta)
 
         Assert.Single(scene.Bus.RequestsTo(RetireRoute));
         Assert.Empty(scene.Bus.RequestsTo(PublishRoute));
+        SignReviewAssert.CancelSignedNothing(scene, "Sign the fleet");
         Assert.Equal("host-office2-host: Retired.\n\n" + AdminFlow.RetiredStillListed("host-office2-host", AdminFlow.FleetNotSigned), scene.Window.AdminResult.Text);
         Assert.Contains("can take it out later", scene.Window.AdminResult.Text);
     });
@@ -621,6 +637,7 @@ public sealed class FleetAccessWindowTests(StaWindowAdminFixture sta)
         window.AccessRepos.Text = "https://github.com/acme/app";
         StaWindowAdminScene.ClickAndWait(window.AccessAuthoriseButton);
         Assert.Contains("Taken away: https://github.com/acme/.", Assert.Single(scene.Platform.Confirmations).Item1);
+        SignReviewAssert.CancelSignedNothing(scene, FleetAccessLogic.ChangeCaption);
         Assert.Equal(FleetAccessLogic.ChangeButton, window.AccessAuthoriseButton.Content);
 
         // Reloading keeps the change open.
@@ -720,6 +737,7 @@ public sealed class FleetAccessWindowTests(StaWindowAdminFixture sta)
         scene.Platform.ConfirmAnswer = false;
         StaWindowAdminScene.ClickAndWait(window.FleetStartButton);
         Assert.Single(scene.Platform.Confirmations);
+        SignReviewAssert.CancelSignedNothing(scene, FleetAccessLogic.StartCaption);
         Assert.Empty(scene.Platform.Signed);
         Assert.Empty(scene.Bus.RequestsTo(PublishRoute));
     });

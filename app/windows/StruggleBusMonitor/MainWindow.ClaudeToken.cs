@@ -107,7 +107,7 @@ public partial class MainWindow
         if (check.State != HostKeyState.Pinned) throw new InvalidOperationException(HostKeyPins.NotConfirmed);
         var tool = _platform.HardwareSigningTool ?? throw new InvalidOperationException(HostCommandLogic.NoSigningTool);
         var key = KeyToUseHere() ?? throw new InvalidOperationException(HostCommandLogic.NoSigningKey);
-        if (!_platform.Confirm(this, SealedSignIn.Question(kind, card.Name, card.Agent, card.Channel, key), SealedSignIn.Caption(kind))) return;
+        if (!await ReviewAsync(SignReview.SealToken(kind, card.Name, card.Agent, card.Channel, key))) return;
 
         var nonce = HostCommandLogic.NewNonce();
         var sealedSecret = SealedToken.Seal(token, check.Key, card.Agent, nonce, kind.Info);

@@ -714,15 +714,20 @@ def test_credential_secret_writer_rejects_link_count_fault(
     secret = "sb1_" + "a" * 22 + "_" + "b" * 43
     real_fstat = cli.os.fstat
 
+    class _Linked:
+        # Only the link count is faked. Every other field comes from the real
+        # result, because os.fstat is patched process-wide and other callers
+        # (the test tooling among them) read fields such as st_size.
+        def __init__(self, metadata: os.stat_result) -> None:
+            self._metadata = metadata
+
+        st_nlink = 2
+
+        def __getattr__(self, name: str) -> object:
+            return getattr(self._metadata, name)
+
     def linked_fstat(descriptor):
-        metadata = real_fstat(descriptor)
-        return SimpleNamespace(
-            st_mode=metadata.st_mode,
-            st_dev=metadata.st_dev,
-            st_ino=metadata.st_ino,
-            st_nlink=2,
-            st_uid=metadata.st_uid,
-        )
+        return _Linked(real_fstat(descriptor))
 
     monkeypatch.setattr(cli.os, "fstat", linked_fstat)
     with pytest.raises(cli.ConfigurationError, match="could not be created safely"):

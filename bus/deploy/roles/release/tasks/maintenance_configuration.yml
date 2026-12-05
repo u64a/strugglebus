@@ -61,10 +61,10 @@
     strugglebus_maintenance_helpers:
       - source: "{{ role_path }}/../guest_base/files/strugglebus-maintenance.py"
         name: strugglebus-maintenance
-        sha256: 7a69ec697bd30e4d61179139d9a12f422cc732f36f78a33ff9993a4fefa49c86
+        sha256: 24435818acaf7f81190b4c78c1db84b75073d567034f211bec4476bda93aa340
       - source: "{{ role_path }}/../guest_base/files/strugglebus-validate-maintenance-config.py"
         name: strugglebus-validate-maintenance-config
-        sha256: 3bda153a3b502b33452aa15d1a0ba01443592a4ee5ce0a3fd690b6b6de0fd58c
+        sha256: fa632aa6167ac0eed3ae493cd4bb9270ea6c24f4b45d94f04eab40e3a7bbab53
       - source: "{{ role_path }}/../guest_base/files/strugglebus-inspect-access-freeze.py"
         name: strugglebus-inspect-access-freeze
         sha256: b7a89e165d222b641500f0f2cc5ffa37ac244c135fd0a6391940127c62b6a780

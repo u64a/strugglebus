@@ -53,10 +53,9 @@ def facts(values: Mapping[str, object]) -> str:
     ) + "</dl>"
 
 
-def disclosure(title: str, body: str, *, mobile: bool = False) -> str:
-    style = "mobile-row-details" if mobile else "section-gap"
+def disclosure(title: str, body: str) -> str:
     return (
-        f'<details class="{style}"><summary>{escape(title)}</summary>'
+        f'<details class="section-gap"><summary>{escape(title)}</summary>'
         f'<div class="details-box">{body}</div></details>'
     )
 
@@ -156,13 +155,12 @@ def _roster_row(agent: Agent, now: datetime) -> str:
     }
     return (
         f'<tr><td><a class="cell-title" href="{link}">{escape(agent.name)}</a>'
-        + disclosure("More about this agent", facts(secondary), mobile=True)
-        + f"</td><td>{lifecycle_badge(agent.state)}</td>"
+        f'</td><td class="fit">{lifecycle_badge(agent.state)}</td>'
         + "".join(
-            f'<td class="secondary-column">{escape(str(value))}</td>'
-            for value in secondary.values()
+            f'<td data-label="{label}">{escape(str(value))}</td>'
+            for label, value in secondary.items()
         )
-        + f'<td><a class="table-link" href="{link}">Manage</a></td></tr>'
+        + f'<td class="fit"><a class="table-link" href="{link}">Manage</a></td></tr>'
     )
 
 
@@ -175,11 +173,11 @@ def roster(
         '<p class="lede">Enabled means an agent is allowed on the bus. It does not prove '
         "the agent is running or that its key still works.</p>"
         + _roster_filters(state, after, limit, maximum)
-        + '<div class="table-wrap"><table><thead><tr><th scope="col">Name</th>'
-        '<th scope="col">State</th>'
-        '<th class="secondary-column" scope="col">Last seen</th>'
-        '<th class="secondary-column" scope="col">Joined</th>'
-        '<th scope="col"><span class="visually-hidden">Actions</span></th></tr></thead><tbody>'
+        + '<div class="table-wrap"><table class="card-table"><thead><tr><th scope="col">Name</th>'
+        '<th class="fit" scope="col">State</th>'
+        '<th scope="col">Last seen</th><th scope="col">Joined</th>'
+        '<th class="fit" scope="col"><span class="visually-hidden">Actions</span></th>'
+        "</tr></thead><tbody>"
         + "".join(_roster_row(agent, now) for agent in agents) + "</tbody></table></div>"
     )
     if not agents:
@@ -255,28 +253,24 @@ def event_details(event: AgentLifecycleEvent) -> str:
 
 
 def _history_row(event: AgentLifecycleEvent) -> str:
-    secondary = facts({
-        "When": timestamp(event.occurred_at), "Reason": event.reason,
-        "Done by": event.actor_id,
-    })
     return (
         f"<tr><td><strong>{escape(event.action)}</strong>"
         f'<span class="cell-sub">Sequence {event.seq}</span>'
         + disclosure("Audit details", event_details(event))
-        + disclosure("More about this event", secondary, mobile=True)
-        + f"</td><td>{escape(event.previous_state)} to {escape(event.resulting_state)}</td>"
-        f'<td class="secondary-column">{escape(timestamp(event.occurred_at))}</td>'
-        f'<td class="secondary-column">{escape(event.actor_id)}</td>'
-        f'<td class="secondary-column">{escape(event.reason)}</td></tr>'
+        + f'</td><td class="fit">{escape(event.previous_state)} to '
+        f"{escape(event.resulting_state)}</td>"
+        f'<td data-label="When">{escape(timestamp(event.occurred_at))}</td>'
+        f'<td data-label="Done by">{escape(event.actor_id)}</td>'
+        f'<td data-label="Reason">{escape(event.reason)}</td></tr>'
     )
 
 
 def history(agent_id: str, events: tuple[AgentLifecycleEvent, ...], limit: int) -> str:
     body = (
-        '<div class="table-wrap"><table><thead><tr><th scope="col">What happened</th>'
-        '<th scope="col">State</th><th class="secondary-column" scope="col">When</th>'
-        '<th class="secondary-column" scope="col">Done by</th>'
-        '<th class="secondary-column" scope="col">Reason</th></tr></thead><tbody>'
+        '<div class="table-wrap"><table class="card-table"><thead><tr>'
+        '<th scope="col">What happened</th><th class="fit" scope="col">State</th>'
+        '<th scope="col">When</th><th scope="col">Done by</th>'
+        '<th scope="col">Reason</th></tr></thead><tbody>'
         + "".join(_history_row(event) for event in events) + "</tbody></table></div>"
     )
     if not events:

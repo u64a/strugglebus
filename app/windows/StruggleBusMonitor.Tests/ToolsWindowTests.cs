@@ -207,6 +207,7 @@ public sealed class ToolsWindowTests(StaWindowAdminFixture sta)
         StaWindowAdminScene.Until(() => scene.Platform.Confirmations.Count > 0, "the question");
         StaWindowAdminScene.Until(() => window.ToolsSignButton.IsEnabled, "the page to settle");
         Assert.Empty(scene.Platform.Signed);
+        SignReviewAssert.CancelSignedNothing(scene, "Sign and publish the tool list");
         Assert.Empty(scene.Bus.RequestsTo(PublishRoute));
     });
 

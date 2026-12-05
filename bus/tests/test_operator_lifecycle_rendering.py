@@ -146,9 +146,10 @@ def test_roster_pagination_and_mobile_disclosures_preserve_every_secondary_field
     assert 'name="limit" type="number" min="1" max="20" value="1"' in markup
     fields = Elements(markup).tags("input")
     assert fields[0] == {"type": "hidden", "name": "after", "value": UNTRUSTED}
-    mobile = markup.split('<details class="mobile-row-details">', 1)[1].split("</details>", 1)[0]
+    assert '<table class="card-table">' in markup
     for label in ("Last seen", "Joined"):
-        assert f"<dt>{label}</dt>" in mobile
+        assert f'<td data-label="{label}">' in markup
+    assert "mobile-row-details" not in markup and "secondary-column" not in markup
     assert "its key still works" in markup
     empty = ui.roster((), state="managed", after="", limit=2, maximum=20)
     assert "No agents to show." in empty and "Next agents" not in empty
@@ -165,10 +166,11 @@ def test_history_preserves_complete_audit_and_mobile_secondary_data(event):
     ):
         assert f"<dt>{label}</dt>" in markup
     assert "7 to 8" in markup
-    mobile = markup.split('<details class="mobile-row-details">', 1)[1].split("</details>", 1)[0]
+    assert '<table class="card-table">' in markup
     for label in ("When", "Reason", "Done by"):
-        assert f"<dt>{label}</dt>" in mobile
-    assert escape(UNTRUSTED) in mobile
+        assert f'<td data-label="{label}">' in markup
+    assert "mobile-row-details" not in markup and "secondary-column" not in markup
+    assert escape(UNTRUSTED) in markup
     assert "<dd>None</dd>" in ui.event_details(replace(event, grant_id=None))
     empty = ui.history("identity", (), 1)
     assert "Nothing on this page." in empty and "Next history" not in empty

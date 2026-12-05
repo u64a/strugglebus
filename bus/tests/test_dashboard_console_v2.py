@@ -181,7 +181,11 @@ def test_dashboard_owned_workflows_keep_every_field_bound(info):
     assert "3 minutes" in replacement
 
 
-def test_device_roster_preserves_details_mobile_disclosures_and_unknown_state(info):
+DEVICE_ID = "5f0c3a52-8d1e-4b7a-9c2f-0e6d4a1b7c39"
+STORED_TIME = "2026-11-23T08:19:20.697102Z"
+
+
+def test_device_roster_keeps_details_and_unknown_state(info):
     devices = (
         {
             "id": "device-one", "label": HOSTILE, "status": "enabled",
@@ -194,7 +198,7 @@ def test_device_roster_preserves_details_mobile_disclosures_and_unknown_state(in
         info, devices, generated_at=NOW, csrf_token="csrf", enrollment_seconds=180,
         error=HOSTILE, notice=HOSTILE, label=HOSTILE,
     )
-    assert "More about this device" in source
+    assert "Not recorded" in source
     for field in ("Device ID", "Working keys", "Added", "Last seen"):
         assert field in source
     assert "Unknown" in source and "Never" in source and "Revoked" in source
@@ -205,6 +209,115 @@ def test_device_roster_preserves_details_mobile_disclosures_and_unknown_state(in
     assert "Phones and PCs running the StruggleBus apps" in source
     assert "paste into the Windows app's Connect box" in html.unescape(source)
     assert "mobile monitors" not in source
+
+
+@pytest.mark.parametrize(
+    ("value", "shown"),
+    [
+        (STORED_TIME, "2026-11-23 08:19 UTC"),
+        (datetime(2026, 11, 23, 8, 19, 20, tzinfo=UTC), "2026-11-23 08:19 UTC"),
+    ],
+)
+def test_short_time_is_to_the_minute_in_utc_with_the_exact_value_kept(value, shown):
+    exact = value if isinstance(value, str) else value.isoformat()
+    assert ui.short_time(value) == (
+        f'<time class="nowrap" datetime="{exact}" title="{exact}">{shown}</time>'
+    )
+
+
+def test_short_time_says_never_or_shows_an_unreadable_value_as_it_is():
+    assert ui.short_time(None) == "Never"
+    assert ui.short_time("", missing="Not recorded") == "Not recorded"
+    assert ui.short_time(HOSTILE) == html.escape(HOSTILE)
+    assert ui.short_time("2026-11-23T08:19:20") == "2026-11-23T08:19:20"
+
+
+def test_long_ids_stay_on_one_line_with_the_full_value_selectable_and_in_a_title():
+    assert ui.id_value(HOSTILE) == (
+        f'<code class="id-value" title="{html.escape(HOSTILE)}">{html.escape(HOSTILE)}</code>'
+    )
+    rule = re.search(r"^\.id-value \{([^}]*)\}", ui.DASHBOARD_STYLESHEET, re.M).group(1)
+    for declaration in (
+        "white-space: nowrap", "overflow: hidden", "text-overflow: ellipsis",
+        "user-select: all", "contain: inline-size",
+    ):
+        assert declaration in rule
+
+
+def _device_page(info, **device):
+    row = {
+        "id": DEVICE_ID, "label": "owner-phone", "status": "enabled",
+        "active_credentials": 1, "created_at": STORED_TIME, "last_seen_at": STORED_TIME,
+    }
+    return ui.render_devices(
+        info, ({**row, **device},), generated_at=NOW, csrf_token="csrf",
+        enrollment_seconds=180,
+    )
+
+
+def test_device_row_gives_details_the_room_and_reads_as_a_card_when_narrow(info):
+    source = _device_page(info)
+    row = source.split("<tbody>", 1)[1].split("</tbody>", 1)[0]
+    cells = [attrs.get("class") for attrs in Document(row).attributes("td")]
+    assert cells == ["row-title", "fit", None, "fit"]
+    heads = source.split("<thead>", 1)[1].split("</thead>", 1)[0]
+    assert [attrs.get("class") for attrs in Document(heads).attributes("th")] == [
+        None, "fit", None, "fit",
+    ]
+    assert '<table class="card-table">' in source
+    assert '<dl class="row-facts">' in row
+    assert f'<dt>Device ID</dt><dd><code class="id-value" title="{DEVICE_ID}">' in row
+    assert f'<time class="nowrap" datetime="{STORED_TIME}"' in row
+    visible = re.sub(r"<[^>]+>", "", row)
+    assert "2026-11-23 08:19 UTC" in visible and STORED_TIME not in visible
+    assert "mobile-row-details" not in source and "secondary-column" not in source
+    css = ui.DASHBOARD_STYLESHEET
+    narrow = css.split("@media (max-width: 860px) {", 1)[1].split("\n}", 1)[0]
+    for rule in (
+        ".card-table tr { display: grid;",
+        ".card-table td:nth-child(n+3) { grid-column: 1 / -1; }",
+        ".card-table thead { position: absolute;",
+        '.card-table td[data-label]::before { content: attr(data-label) ": ";',
+    ):
+        assert rule in narrow
+    assert ".card-table .fit { width: 1%; white-space: nowrap; }" in css
+    assert ".device-table th" not in css
+
+
+def test_device_row_links_and_forms_are_unchanged(info):
+    source = _device_page(info)
+    row = source.split("<tbody>", 1)[1].split("</tbody>", 1)[0]
+    assert Document(row).attributes("a") == [
+        {"class": "button secondary", "href": f"/devices/{DEVICE_ID}/replace"},
+        {"class": "button danger", "href": f"/devices/{DEVICE_ID}/revoke"},
+    ]
+    assert "<form" not in row and "<button" not in row and "<input" not in row
+    assert Document(source).attributes("form") == [
+        {"class": "form-stack", "method": "post", "action": "/devices"},
+    ]
+    revoked = _device_page(info, status="revoked")
+    assert Document(revoked.split("<tbody>", 1)[1].split("</tbody>", 1)[0]).attributes("a") == []
+
+
+def test_site_rows_share_the_device_card_and_times(info):
+    sites = (
+        {
+            "id": DEVICE_ID, "label": "devbox-one", "status": "revoked",
+            "created_at": STORED_TIME, "cert_expires_at": STORED_TIME,
+            "revoked_at": STORED_TIME, "revocation_reason": HOSTILE,
+        },
+        {"id": "site-two", "label": "devbox-two", "status": "enabled"},
+    )
+    source = ui.render_sites(
+        info, sites, generated_at=NOW, csrf_token="csrf", hostname="", cert_days=30,
+    )
+    assert '<table class="card-table">' in source
+    assert f'<dt>Site identity</dt><dd><code class="id-value" title="{DEVICE_ID}">' in source
+    assert source.count(f'datetime="{STORED_TIME}"') == 3
+    assert f"2026-11-23 08:19 UTC</time>: {html.escape(HOSTILE)}" in source
+    assert 'href="/sites/site-two/revoke"' in source
+    assert f'href="/sites/{DEVICE_ID}/revoke"' not in source
+    assert "mobile-row-details" not in source
 
 
 @pytest.mark.parametrize("payload", ['{"device":"owner-phone"}', "x" * 10000])
@@ -425,7 +538,7 @@ def test_stylesheet_keeps_compact_actions_touch_login_focus_and_reflow_contracts
     assert ".rail { display: none; }" in css
     assert ".mobile-top { display: block;" in css
     assert "overflow-wrap: anywhere" in css
-    assert ".mobile-row-details { display: block;" in css
+    assert "mobile-row-details" not in css and "secondary-column" not in css
     for component in (".message-top", ".avatar", ".message-agent", ".message-bottom"):
         assert component in css
     assert ".workspace:not(:has(> .rail)) { display: block; }" in css

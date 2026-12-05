@@ -877,6 +877,9 @@ def test_provenance_api_and_operator_roster_paginate_beyond_two_hundred(
         assert "view complete roster" in overview.text
         first = browser.get(f"/service-principals/{principal.id}/agents")
         assert "Showing 100 of 205 attributed agents. More remain: yes." in first.text
+        assert '<table class="card-table">' in first.text
+        assert '<td data-label="Creation request"><code class="id-value" title="' in first.text
+        assert '<td class="fit" data-label="Created"><time class="nowrap" datetime="' in first.text
         second = browser.get(
             f"/service-principals/{principal.id}/agents",
             params={

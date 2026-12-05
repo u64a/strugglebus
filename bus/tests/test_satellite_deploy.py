@@ -87,6 +87,7 @@ def test_helper_certificates_pass_strict_mutual_tls(
     )
 
     server_context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    server_context.minimum_version = ssl.TLSVersion.TLSv1_2
     server_context.load_cert_chain(
         tmp_path / "satellite/server.crt", tmp_path / "satellite/server.key",
     )
@@ -106,6 +107,7 @@ def test_helper_certificates_pass_strict_mutual_tls(
     thread.start()
     # The client's default context: Python 3.13 enables strict X.509 checks.
     client_context = ssl.create_default_context(cafile=tmp_path / "ca.crt")
+    client_context.minimum_version = ssl.TLSVersion.TLSv1_2
     client_context.load_cert_chain(tmp_path / "client.crt", tmp_path / "client.key")
     with socket.create_connection(("127.0.0.1", port), timeout=10) as raw:
         with client_context.wrap_socket(raw, server_hostname=HOSTNAME) as tls:

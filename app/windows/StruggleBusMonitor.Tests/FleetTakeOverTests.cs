@@ -229,6 +229,7 @@ public sealed class FleetTakeOverWindowTests(StaWindowAdminFixture sta)
         no.Platform.ConfirmAnswer = false;
         Press(no);
         Assert.Single(no.Platform.Confirmations);
+        SignReviewAssert.CancelSignedNothing(no, FleetTakeOverLogic.Caption);
         Assert.DoesNotContain(no.Platform.HelloPrompts, prompt => prompt.StartsWith("Publish the hosts' fleet", StringComparison.Ordinal));
         Assert.Empty(no.Bus.RequestsTo(PublishRoute));
     });

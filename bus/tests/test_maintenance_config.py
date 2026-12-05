@@ -669,6 +669,7 @@ def test_public_ca_rejects_unusable_certificate_even_with_matching_digest(
 )
 def test_public_ca_validity_boundaries(ca_environment, ca_certificates, monkeypatch, boundary, offset, valid):
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
     context.load_verify_locations(cadata=ssl.DER_cert_to_PEM_cert(ca_certificates["root"]))
     timestamp = ssl.cert_time_to_seconds(context.get_ca_certs()[0][boundary]) + offset
     monkeypatch.setattr(MODULE, "PROBE_CODE", MODULE.PROBE_CODE.replace(

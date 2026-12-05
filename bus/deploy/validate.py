@@ -275,9 +275,9 @@ def _ansible_changed_count(output: str) -> int:
 def run_helper_bootstrap_case(scenario: str) -> None:
     expected_sha256 = {
         "strugglebus-maintenance.py":
-            "7a69ec697bd30e4d61179139d9a12f422cc732f36f78a33ff9993a4fefa49c86",
+            "24435818acaf7f81190b4c78c1db84b75073d567034f211bec4476bda93aa340",
         "strugglebus-validate-maintenance-config.py":
-            "3bda153a3b502b33452aa15d1a0ba01443592a4ee5ce0a3fd690b6b6de0fd58c",
+            "fa632aa6167ac0eed3ae493cd4bb9270ea6c24f4b45d94f04eab40e3a7bbab53",
         "strugglebus-release-lock.py":
             "9335ed5a2f5341dd2e5a96dffa529870cebb4d2d14f8503f8303c6529a5960bb",
         "strugglebus-validate-release.py":
