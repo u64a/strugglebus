@@ -734,6 +734,45 @@
     "outcome": "done"
    },
    "result": "not-an-object"
+  },
+  {
+   "name": "step-unsaved-work-admin-checked-without-remote",
+   "type": "offboarding-step",
+   "event": {
+    "step": "unsaved-work",
+    "outcome": "done",
+    "detail": {
+     "branch": "b30a-bus-offboarding",
+     "head": "3f786850e387550fdab836ed7e6dc881de23001b",
+     "unpushed_count": 2,
+     "unpushed": [
+      "3f786850e387550fdab836ed7e6dc881de23001b",
+      "89e6c98d92887913cadf06b2adb97f26cde4849b"
+     ],
+     "source": "admin-checked"
+    }
+   },
+   "result": "accept"
+  },
+  {
+   "name": "step-unsaved-work-host-reported-without-remote",
+   "type": "offboarding-step",
+   "event": {
+    "step": "unsaved-work",
+    "outcome": "done",
+    "detail": {
+     "branch": "b30a-bus-offboarding",
+     "head": "3f786850e387550fdab836ed7e6dc881de23001b",
+     "unpushed_count": 2,
+     "unpushed": [
+      "3f786850e387550fdab836ed7e6dc881de23001b",
+      "89e6c98d92887913cadf06b2adb97f26cde4849b"
+     ],
+     "uncommitted_count": 3,
+     "source": "host-reported"
+    }
+   },
+   "result": "missing-field"
   }
  ],
  "retired_identity_used": [

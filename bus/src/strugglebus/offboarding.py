@@ -207,8 +207,18 @@ def checked_start(value: object) -> dict[str, Any]:
     return fields
 
 
+#: An ``admin-checked`` summary comes from reading a repository's ref files, never from running
+#: git as an administrator, so it can't know the remote's address or the uncommitted files: it
+#: leaves them out (worker-host/docs/host-offboarding.md, "The report"). A host-reported one, or
+#: one without a source, carries both as before.
+_ADMIN_CHECKED_OPTIONAL = _UNSAVED_OPTIONAL | {"remote", "uncommitted_count"}
+
+
 def _check_unsaved(detail: object) -> dict[str, Any]:
-    summary = _check_fields(detail, _UNSAVED_FIELDS, _UNSAVED_OPTIONAL)
+    admin = type(detail) is dict and detail.get("source") == "admin-checked"
+    summary = _check_fields(
+        detail, _UNSAVED_FIELDS, _ADMIN_CHECKED_OPTIONAL if admin else _UNSAVED_OPTIONAL,
+    )
     if summary["unpushed_count"] < len(summary["unpushed"]):
         raise _refuse("bad-value unpushed_count")
     return summary
