@@ -1474,9 +1474,17 @@ class Host:
             if not o["agents"]:
                 o["phase"] = "kv"
             elif now - float(o.get("last_retire", 0)) >= OFFBOARD_RETIRE_GAP:
-                agent = o["agents"].pop(0)
+                # Peek, and take it off the list only with a result: anything that raises counts as unconfirmed, so its
+                # copy is still deleted in the kv step and the event's count is right (u64-security 35788).
+                agent = o["agents"][0]
                 o["last_retire"] = now
-                if self.retire_identity_now(agent):
+                try:
+                    retired = self.retire_identity_now(agent)
+                except Exception as e:  # noqa: BLE001 - unconfirmed, never lost
+                    self.log("offboard-retire-error", error=type(e).__name__)
+                    retired = False
+                o["agents"].pop(0)
+                if retired:
                     o["retired"] += 1
                 else:
                     o["unconfirmed"].append(agent)

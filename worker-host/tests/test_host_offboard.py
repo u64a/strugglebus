@@ -190,6 +190,27 @@ def test_the_host_tidies_itself_in_order_and_reports_counts_only(host, monkeypat
     assert [n for n, _ in host.log.lines].count("host-offboarded") == 1
 
 
+def test_a_retire_that_raises_is_unconfirmed_never_lost(host, monkeypatch):
+    """u64-security 35788: an agent taken off the list before its retire returned would be neither retired nor
+    unconfirmed, its copy kept and the count short."""
+    _ready(host, monkeypatch)
+
+    def retire(agent):
+        if agent == "host-alpha-core15":
+            raise RuntimeError("a bad store entry")
+        host.store.remove(agent)
+        return True
+    monkeypatch.setattr(host, "retire_identity_now", retire)
+    host.handle(offboard_message(host))
+    _run_to_done(host)
+    o = host.st.data["offboarding"]
+    assert (o["retired"], o["unconfirmed"], o["agents"]) == (1, ["host-alpha-core15"], [])
+    assert not host.store.has("host-alpha-core15")               # its copy went in the kv step
+    done = [f for name, f in host.log.lines if name == "host-offboarded"]
+    assert done[0]["agents_unconfirmed"] == 1 and done[0]["kv_deleted"] == 4
+    assert ("offboard-retire-error", {"error": "RuntimeError"}) in host.log.lines
+
+
 def test_retires_are_paced_for_the_spns_rate(host, monkeypatch):
     _ready(host, monkeypatch, retire={"host-alpha-core14": True, "host-alpha-core15": True})
     host.handle(offboard_message(host))
