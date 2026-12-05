@@ -30,7 +30,11 @@ param(
     [ValidateSet('', 'device', 'browser')][string]$SignIn = '',  # how the sign-ins are approved; asked if not given
     [switch]$EngineUpdater,   # only the machine's updater and its tools key, on a PC that has a host (see .EXAMPLE)
     [string]$HostHome = '',   # with -EngineUpdater: an owner-account host's home for the updater to serve (the Surface)
-    [switch]$AdminOwnedHome   # with -EngineUpdater: make each dedicated host's home admin-owned (B-104 part 2, P3b)
+    [switch]$AdminOwnedHome,  # with -EngineUpdater: make each dedicated host's home admin-owned (B-104 part 2, P3b)
+    [string]$Offboard = '',   # remove the host whose account this is, the PC side (B-30, docs/host-offboarding.md)
+    [switch]$DiscardUnsaved,  # with -Offboard: discard unsaved work in its worker folders (each listed in the report)
+    [switch]$LastHost,        # with -Offboard: also the machine's updater and pins (refused if another host remains)
+    [switch]$PlanOnly         # with -Offboard: print the plan and change nothing
 )
 
 Set-StrictMode -Version Latest
@@ -1577,16 +1581,266 @@ function Remove-DataFileOffer([string]$dataFile, [bool]$yes) {
     }
 }
 
+# --- -Offboard: removing a host, the PC side (B-30, docs/host-offboarding.md) ----------------------------------------
+# Part 1 is read-only: it finds what would be removed and prints the plan (-PlanOnly). It never runs git in a worker's
+# repository as an administrator (its .git/config could make git run a program the worker chose: filters, fsmonitor,
+# hooks; u64-security 35610): the host reports its own unsaved work as its account, and this only reads refs as files.
+
+$OffboardFileMax = 1MB
+$OffboardEntryMax = 10000   # entries walked under a worker's refs, so a huge refs tree can't stall the plan
+$OffboardIdRe = '^(?:[0-9a-f]{40}|[0-9a-f]{64})$'
+$OffboardRefRe = '^refs/(?:heads|remotes)/[A-Za-z0-9._/-]{1,240}$'
+$OffboardNameRe = '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$'
+
+function Test-OffboardRefName([string]$ref) {
+    # Pure: git's ref-name rules, narrowly: only refs/heads/ and refs/remotes/, no "..", no component starting with "."
+    # or ending in ".lock", no "//", no trailing "/" or ".".
+    if ($ref -cnotmatch $OffboardRefRe) { return $false }
+    if ($ref.Contains('..') -or $ref.Contains('//') -or $ref.EndsWith('/') -or $ref.EndsWith('.')) { return $false }
+    foreach ($part in $ref.Split('/')) { if ($part.StartsWith('.') -or $part.EndsWith('.lock')) { return $false } }
+    return $true
+}
+
+function Read-OffboardSmallFile([string]$path) {
+    # A file's text, or $null: never through a link, never over the cap.
+    $item = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+    if (-not $item -or $item.PSIsContainer) { return $null }
+    if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "a-link:$($item.Name)" }
+    if ($item.Length -gt $OffboardFileMax) { throw "too-big:$($item.Name)" }
+    return [IO.File]::ReadAllText($item.FullName, [Text.Encoding]::ASCII)
+}
+
+function Get-OffboardLooseRefs([string]$dir, [string]$prefix, [ref]$walked) {
+    # Loose refs under $dir as @{ ref = id }, walked by hand so a link is never entered (it throws instead), $dir itself
+    # included (u64-security 35631), and at most $OffboardEntryMax entries in all.
+    $out = @{}
+    $self = Get-Item -LiteralPath $dir -Force -ErrorAction SilentlyContinue
+    if (-not $self) { return $out }
+    if ($self.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "a-link:$prefix" }
+    if (-not $self.PSIsContainer) { return $out }
+    foreach ($e in @(Get-ChildItem -LiteralPath $dir -Force)) {
+        $walked.Value++
+        if ($walked.Value -gt $OffboardEntryMax) { throw 'too-many-refs' }
+        if ($e.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "a-link:$prefix" }
+        $ref = "$prefix/$($e.Name)"
+        if ($e.PSIsContainer) { foreach ($k in (Get-OffboardLooseRefs $e.FullName $ref $walked).GetEnumerator()) { $out[$k.Key] = $k.Value } }
+        elseif (Test-OffboardRefName $ref) {
+            $id = (Read-OffboardSmallFile $e.FullName).Trim()
+            if ($id -cmatch $OffboardIdRe) { $out[$ref] = $id }
+        }
+    }
+    return $out
+}
+
+function Get-OffboardGitRefs([string]$folder) {
+    # A worker folder's branch and tips from its .git, read as FILES (nothing executed), u64-security 35610:
+    # @{ finding; branch; local; remotes }. finding: in-sync, differs, no-remote-ref, detached, possibly-unsaved
+    # (no .git directory, or a .git FILE, a worktree pointer that isn't followed), refused:<why> (a link anywhere read).
+    $r = @{ finding = ''; branch = ''; local = ''; remotes = @() }
+    try {
+        $f = Get-Item -LiteralPath $folder -Force
+        if ($f.Attributes -band [IO.FileAttributes]::ReparsePoint) { $r.finding = 'refused:folder-is-a-link'; return $r }
+        $git = Get-Item -LiteralPath (Join-Path $folder '.git') -Force -ErrorAction SilentlyContinue
+        if (-not $git) { $r.finding = 'possibly-unsaved:no-git'; return $r }
+        if ($git.Attributes -band [IO.FileAttributes]::ReparsePoint) { $r.finding = 'refused:git-is-a-link'; return $r }
+        if (-not $git.PSIsContainer) { $r.finding = 'possibly-unsaved:git-file'; return $r }
+        # the refs folders themselves: a junction there would have the admin walk some other folder (u64-security 35631)
+        foreach ($sub in 'refs', 'refs\heads', 'refs\remotes') {
+            $d = Get-Item -LiteralPath (Join-Path $git.FullName $sub) -Force -ErrorAction SilentlyContinue
+            if ($d -and ($d.Attributes -band [IO.FileAttributes]::ReparsePoint)) { $r.finding = 'refused:refs-is-a-link'; return $r }
+        }
+        $refs = @{}
+        $walked = 0
+        $packed = Read-OffboardSmallFile (Join-Path $git.FullName 'packed-refs')
+        if ($packed) {
+            foreach ($line in ($packed -split "`n")) {
+                $p = $line.Trim().Split(' ')
+                if ($p.Count -eq 2 -and $p[0] -cmatch $OffboardIdRe -and (Test-OffboardRefName $p[1])) { $refs[$p[1]] = $p[0] }
+            }
+        }
+        foreach ($k in (Get-OffboardLooseRefs (Join-Path $git.FullName 'refs\heads') 'refs/heads' ([ref]$walked)).GetEnumerator()) { $refs[$k.Key] = $k.Value }
+        foreach ($k in (Get-OffboardLooseRefs (Join-Path $git.FullName 'refs\remotes') 'refs/remotes' ([ref]$walked)).GetEnumerator()) { $refs[$k.Key] = $k.Value }
+        $head = Read-OffboardSmallFile (Join-Path $git.FullName 'HEAD')
+        $head = if ($head) { $head.Trim() } else { '' }
+        if ($head -cmatch $OffboardIdRe) { $r.finding = 'detached'; $r.local = $head; return $r }
+        if ($head -cnotmatch '^ref: (refs/heads/.+)$' -or -not (Test-OffboardRefName $Matches[1])) { $r.finding = 'possibly-unsaved:head-unreadable'; return $r }
+        $branch = $Matches[1].Substring('refs/heads/'.Length)
+        $r.branch = $branch
+        $r.local = if ($refs.ContainsKey("refs/heads/$branch")) { $refs["refs/heads/$branch"] } else { '' }
+        $r.remotes = @($refs.Keys | Where-Object { $_ -like 'refs/remotes/*' -and $_.EndsWith("/$branch") } | Sort-Object | ForEach-Object { "$_=$($refs[$_])" })
+        if (-not $r.local) { $r.finding = 'possibly-unsaved:no-local-tip' }
+        elseif (-not $r.remotes.Count) { $r.finding = 'no-remote-ref' }
+        elseif (@($r.remotes | Where-Object { $_.EndsWith("=$($r.local)") }).Count) { $r.finding = 'in-sync' }
+        else { $r.finding = 'differs' }
+    } catch { $r.finding = 'refused:' + ($_.Exception.Message -replace '[^A-Za-z0-9:._/-]', '') }
+    return $r
+}
+
+function Get-JsonField($o, [string]$name) {
+    # A field of a parsed JSON object or a hashtable, or $null if it's missing (StrictMode throws on a missing one).
+    if ($null -eq $o) { return $null }
+    if ($o -is [Collections.IDictionary]) { if ($o.Contains($name)) { return $o[$name] }; return $null }
+    $p = $o.PSObject.Properties[$name]
+    if ($p) { return $p.Value }
+    return $null
+}
+
+function Read-HostReportedWork([string]$homeDir) {
+    # The host's own statement of its unsaved work (state\offboard-unsaved.json, written by the host as its account in
+    # the signed offboard step): strict and bounded, labelled host-reported. $null when it's missing or malformed.
+    try { $text = Read-OffboardSmallFile (Join-Path $homeDir 'state\offboard-unsaved.json') } catch { return $null }
+    if (-not $text) { return $null }
+    try { $j = $text | ConvertFrom-Json } catch { return $null }
+    if ((Get-JsonField $j 'v') -ne 1 -or $null -eq (Get-JsonField $j 'folders')) { return $null }
+    $out = @()
+    foreach ($f in @(Get-JsonField $j 'folders') | Select-Object -First 32) {
+        $name, $remote, $branch, $head = "$(Get-JsonField $f 'folder')", "$(Get-JsonField $f 'remote')", "$(Get-JsonField $f 'branch')", "$(Get-JsonField $f 'head')"
+        if ($name -cnotmatch $OffboardNameRe) { continue }
+        $ids = @(@(Get-JsonField $f 'unpushed') | Where-Object { "$_" -cmatch $OffboardIdRe } | Select-Object -First 32)
+        $digits = "$(Get-JsonField $f 'uncommitted')" -replace '\D', ''
+        $count = if ($digits -and $digits.Length -le 7) { [int]$digits } else { 0 }
+        $out += @{ folder = $name; remote = $(if ($remote -cmatch '^https://[A-Za-z0-9.-]+(?::[0-9]+)?/[A-Za-z0-9._/-]{1,200}$') { $remote } else { '' })
+                   branch = $(if ($branch -cmatch '^[A-Za-z0-9._/-]{1,200}$') { $branch } else { '' })
+                   head = $(if ($head -cmatch $OffboardIdRe) { $head } else { '' }); unpushed = $ids; uncommitted = $count }
+    }
+    return , $out
+}
+
+function Remove-JsonHostEntry([string]$text, [string]$account) {
+    # Pure: an engine-update record (apply-record.json, app-check.json) without this host's entry under "hosts";
+    # $null if there is nothing to remove.
+    $j = $text | ConvertFrom-Json
+    if (-not $j -or -not $j.hosts -or -not ($j.hosts.PSObject.Properties.Name -ccontains $account)) { return $null }
+    $j.hosts.PSObject.Properties.Remove($account)
+    return ($j | ConvertTo-Json -Depth 6)
+}
+
+function Remove-JsonHostHome([string]$text, [string]$homeDir) {
+    # Pure: settings.json without this home in host_homes; $null if it isn't there.
+    $j = $text | ConvertFrom-Json
+    if (-not $j -or $null -eq $j.host_homes -or -not (@($j.host_homes) -contains $homeDir)) { return $null }
+    $j.host_homes = @(@($j.host_homes) | Where-Object { $_ -ne $homeDir })
+    return ($j | ConvertTo-Json -Depth 6)
+}
+
+function Get-RightsNamingSid([string]$sid) {
+    # The user rights that name $sid (read-only: secedit's export).
+    $cfg = Join-Path ([IO.Path]::GetTempPath()) ('sb-rights-' + [guid]::NewGuid().ToString('n') + '.inf')
+    try {
+        & (Join-Path ([Environment]::GetFolderPath('System')) 'secedit.exe') /export /areas USER_RIGHTS /cfg $cfg /quiet | Out-Null
+        return , @(Get-Content -LiteralPath $cfg | Where-Object { $_ -match "^(Se\w+)\s*=.*\*$([regex]::Escape($sid))(,|$)" } | ForEach-Object { ($_ -split '\s*=')[0] })
+    } finally { Remove-Item -LiteralPath $cfg -Force -ErrorAction SilentlyContinue }
+}
+
+function New-OffboardPlan($facts, [bool]$discardUnsaved, [bool]$lastHost) {
+    # Pure: the ordered plan from the facts gathered on the PC (Get-OffboardFacts). @{ problems; steps; left; unsaved }.
+    # A problem stops everything; steps are in the order the VM taught (host-offboarding.md, section 3 step 6).
+    $F = { param($n) Get-JsonField $facts $n }
+    $rec = & $F 'record'
+    $sid = "$(Get-JsonField $rec 'sid')"
+    $problems = New-Object Collections.Generic.List[string]
+    if (-not $rec) { $problems.Add('no-account-record') }
+    elseif (-not (Get-JsonField $rec 'created_by_bootstrap')) { $problems.Add('not-created-by-the-bootstrap') }
+    elseif ("$(& $F 'sid_now')" -cne $sid) { $problems.Add('sid-mismatch') }
+    if (-not (& $F 'home_exists')) { $problems.Add('no-home') }
+    $others = @(& $F 'other_homes' | Where-Object { $_ })
+    if ($lastHost -and $others.Count) { $problems.Add("not-the-last-host: $($others -join ',')") }
+    $checked = @(& $F 'admin_checked' | Where-Object { $_ })
+    $reportedAll = & $F 'host_reported'
+    $atRisk = @($checked | Where-Object { "$(Get-JsonField $_ 'finding')" -cne 'in-sync' })
+    $reported = @(@($reportedAll) | Where-Object { $_ -and (@(Get-JsonField $_ 'unpushed').Count -or [int](Get-JsonField $_ 'uncommitted') -gt 0) })
+    $unsaved = if ($null -eq $reportedAll) { $checked } else { @($atRisk) + @($reported) }
+    if (@($unsaved).Count -and -not $discardUnsaved) { $problems.Add("unsaved-work: $(@($unsaved).Count) folder(s); rerun with -DiscardUnsaved to discard it") }
+    $steps = @(
+        @{ code = 'stopped'; what = "stop the host's task and every process of $sid" }
+        @{ code = 'task'; what = "unregister $(& $F 'task_name')" }
+        @{ code = 'workers'; what = "delete $(@(& $F 'worker_folders' | Where-Object { $_ }).Count) worker folder(s) under $(& $F 'workers_root'), not following links" }
+        @{ code = 'home'; what = "delete $(& $F 'home'), logs included, not following links (creds taken over first)" }
+        @{ code = 'machine-records'; what = "remove this host from: $(@(& $F 'machine_records') -join ', ')" }
+        @{ code = 'profile'; what = "remove the profile $(& $F 'profile')" }
+        @{ code = 'user-rights'; what = "remove $sid from: $(@(& $F 'rights') -join ', '); its UserList entry" }
+        @{ code = 'account'; what = "Remove-LocalUser $(Get-JsonField $rec 'account'), then its record" }
+    )
+    $left = @('tools', 'setup-policy')
+    if (-not $lastHost) { $left += 'updater', 'signers' }
+    return @{ problems = $problems.ToArray(); steps = $steps; left = $left; unsaved = @($unsaved)
+              host_reported = $(if ($null -eq $reportedAll) { 'missing' } else { 'present' }) }
+}
+
+function Get-OffboardFacts([string]$account) {
+    # Read-only: everything the plan needs, from this PC.
+    if ($account -cnotmatch $OffboardNameRe) { throw "-Offboard ${account}: not an account name" }
+    $f = @{ record = $null; sid_now = ''; other_homes = @(); worker_folders = @(); admin_checked = @(); rights = @() }
+    $rec = Join-Path $SbRoot "host-account-$account.json"
+    if (Test-Path -LiteralPath $rec) { $f.record = Get-Content -LiteralPath $rec -Raw | ConvertFrom-Json }
+    try { $f.sid_now = (New-Object Security.Principal.NTAccount($account)).Translate([Security.Principal.SecurityIdentifier]).Value } catch { }
+    $f.home = Join-Path $SbRoot "host\$account"
+    $f.home_exists = Test-Path -LiteralPath $f.home -PathType Container
+    $f.other_homes = @(Get-ChildItem -LiteralPath (Join-Path $SbRoot 'host') -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -cne $account } | ForEach-Object Name)
+    $task = if ($f.home_exists) { Get-HostTask $f.home } else { $null }
+    $f.task_name = if ($task) { $task.TaskName } else { '(none found)' }
+    $f.workers_root = ''
+    $cfg = Join-Path $f.home 'config.toml'
+    if (Test-Path -LiteralPath $cfg) {
+        $m = [regex]::Match((Read-OffboardSmallFile $cfg), "(?m)^workers_root\s*=\s*['""]([^'""]+)['""]")
+        if ($m.Success) { $f.workers_root = $m.Groups[1].Value }
+    }
+    if ($f.workers_root -and (Test-Path -LiteralPath $f.workers_root -PathType Container) -and $f.record) {
+        foreach ($d in @(Get-ChildItem -LiteralPath $f.workers_root -Directory -Force)) {
+            $owner = try { (Get-DaclSecurity $d.FullName).GetOwner([Security.Principal.SecurityIdentifier]).Value } catch { '' }
+            if ($owner -ceq $f.record.sid) {
+                $f.worker_folders += $d.Name
+                $g = Get-OffboardGitRefs $d.FullName
+                $f.admin_checked += @{ folder = $d.Name; finding = $g.finding; branch = $g.branch; local = $g.local; remotes = $g.remotes }
+            }
+        }
+    }
+    $f.host_reported = if ($f.home_exists) { Read-HostReportedWork $f.home } else { $null }
+    $eu = Join-Path $SbRoot 'engine-update'
+    $f.machine_records = @(foreach ($n in 'apply-record.json', 'app-check.json') {
+        $p = Join-Path $eu $n
+        if ((Test-Path -LiteralPath $p) -and $null -ne (Remove-JsonHostEntry (Get-Content -LiteralPath $p -Raw) $account)) { $n }
+    })
+    $s = Join-Path $eu 'settings.json'
+    if ((Test-Path -LiteralPath $s) -and $null -ne (Remove-JsonHostHome (Get-Content -LiteralPath $s -Raw) $f.home)) { $f.machine_records += 'settings.json' }
+    $f.machine_records += @(Get-ChildItem -LiteralPath $eu -Filter "acl-before-flip-$account-*.json" -ErrorAction SilentlyContinue | ForEach-Object Name)
+    if ($f.record) {
+        $p = @(Get-CimInstance Win32_UserProfile -ErrorAction SilentlyContinue | Where-Object { $_.SID -ceq $f.record.sid })
+        $f.profile = if ($p.Count) { "$($p[0].LocalPath)$(if ($p[0].Loaded) { ' (loaded now)' })" } else { '(none)' }
+        $f.rights = Get-RightsNamingSid $f.record.sid
+    }
+    return $f
+}
+
+function Invoke-OffboardMode([string]$account, [bool]$discardUnsaved, [bool]$lastHost, [bool]$planOnly) {
+    # B-30: part 1 prints the plan; changing anything comes in part 2.
+    $facts = Get-OffboardFacts $account
+    $plan = New-OffboardPlan $facts $discardUnsaved $lastHost
+    Say "removing host account $account (home $($facts.home)); host-reported work: $($plan.host_reported)"
+    foreach ($c in @($facts.admin_checked)) { Say "  admin-checked: $($c.folder): $($c.finding) $($c.branch) $($c.local)" }
+    foreach ($w in @($facts.host_reported)) { Say "  host-reported: $($w.folder): $($w.branch) $($w.head) unpushed $(@($w.unpushed).Count), uncommitted $($w.uncommitted)" }
+    $i = 0
+    foreach ($s in $plan.steps) { $i++; Say "  step 6.$i $($s.code): $($s.what)" }
+    Say "  left as they are: $($plan.left -join ', ')"
+    foreach ($p in $plan.problems) { Say "  PROBLEM: $p" }
+    if ($plan.problems.Count) { throw "nothing changed: $($plan.problems.Count) problem(s) above" }
+    if (-not $planOnly) { throw 'not built yet: removal itself comes with B-30 part 2; run with -PlanOnly' }
+    Say 'plan only: nothing changed'
+}
+
 if ($MyInvocation.InvocationName -eq '.') { return }
 
+if ($Offboard -and ($DataFile -or $EngineUpdater)) { throw '-Offboard goes alone: no data file, no -EngineUpdater' }
+if (($DiscardUnsaved -or $LastHost -or $PlanOnly) -and -not $Offboard) { throw '-DiscardUnsaved, -LastHost and -PlanOnly go with -Offboard' }
 if ($EngineUpdater -and $DataFile) { throw '-EngineUpdater takes no data file: it changes only the machine''s updater and its tools key' }
 if ($HostHome -and -not $EngineUpdater) { throw '-HostHome goes with -EngineUpdater' }
 if ($AdminOwnedHome -and -not $EngineUpdater) { throw '-AdminOwnedHome goes with -EngineUpdater' }
-if (-not $EngineUpdater -and -not $DataFile) { throw 'give the App''s data file: bootstrap.ps1 -DataFile .\sbhost-enrol.json' }
+if (-not $EngineUpdater -and -not $Offboard -and -not $DataFile) { throw 'give the App''s data file: bootstrap.ps1 -DataFile .\sbhost-enrol.json' }
 if (-not (Test-Windows11)) { throw 'this needs Windows 11' }
 if (-not (Test-Elevated)) { throw 'run this as administrator (right-click PowerShell, Run as administrator)' }
 if (-not (Test-Path -LiteralPath $Keygen -PathType Leaf)) { throw "Windows' own ssh-keygen is missing ($Keygen): add the optional feature OpenSSH Client" }
 if ($EngineUpdater) { Invoke-EngineUpdaterMode $HostHome ([bool]$Yes) ([bool]$AdminOwnedHome); return }
+if ($Offboard) { Invoke-OffboardMode $Offboard ([bool]$DiscardUnsaved) ([bool]$LastHost) ([bool]$PlanOnly); return }
 $bytes = [IO.File]::ReadAllBytes((Resolve-Path -LiteralPath $DataFile).Path)
 $SB = Read-SbData $bytes -SingleSigner:$SingleSigner
 Say "data file from device $($SB.device), $($SB.written_at), for host $($SB.host_prefix) on $($SB.bus_url)"
