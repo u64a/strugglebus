@@ -36,7 +36,8 @@ param(
     [switch]$LastHost,        # with -Offboard: also the machine's updater and pins (refused if another host remains)
     [switch]$PlanOnly,        # with -Offboard: print the plan and change nothing
     [string]$WorkersRoot = '', # with -Offboard: where its worker folders are, when an admin says so (else its record)
-    [string]$ConfirmAccount = '' # with -Offboard: the account's name, for a script (else it's typed); -Yes never confirms
+    [string]$ConfirmAccount = '', # with -Offboard: the account's name, for a script (else it's typed); -Yes never confirms
+    [switch]$PerAccountWorkers   # with -EngineUpdater: move each dedicated host into its own workers folder (B-127)
 )
 
 Set-StrictMode -Version Latest
@@ -972,7 +973,157 @@ function Get-AccountSid([string]$account) {
     return (New-Object Security.Principal.NTAccount([Environment]::MachineName, $account)).Translate([Security.Principal.SecurityIdentifier]).Value
 }
 
-function Invoke-EngineUpdaterMode([string]$hostHome, [bool]$yes, [bool]$adminOwnedHome = $false) {
+# --- B-127: one workers folder per host account (u64-security 35690/35695, sbworkerhost-project 35694) ---------------
+# Before B-127 each dedicated host's clones sat directly in the shared root, C:\sb-workers, which granted the account
+# full control, inherited by everything in it: with two dedicated hosts on one PC, each could change the other's
+# clones. Now each has <root>\<account> (owner Administrators, cut from inheritance, the account, SYSTEM and
+# Administrators full), and the root is Administrators and SYSTEM only. -EngineUpdater -PerAccountWorkers moves a host
+# from before: its top-level entries renamed into its folder (never copied), config.toml and its record pointed there,
+# its grant taken off the root.
+
+function Get-WorkersMovePlan([string]$hostHome) {
+    # Read-only: moving one dedicated host into its own workers folder. @{ problem; skip; account; sid; root; target;
+    # moves (names); refused (why, per entry); config }. A problem stops the whole run, before anything changes.
+    $account = Split-Path -Leaf $hostHome
+    $p = @{ problem = ''; skip = ''; account = $account; sid = ''; root = ''; target = ''; moves = @(); refused = @()
+            config = (Join-Path $hostHome 'config.toml') }
+    $recPath = Get-AccountRecordPath $account
+    if (-not (Test-Path -LiteralPath $recPath -PathType Leaf)) { $p.problem = "no account record for $account"; return $p }
+    $rec = Get-Content -LiteralPath $recPath -Raw | ConvertFrom-Json
+    if (-not (Get-JsonField $rec 'created_by_bootstrap')) { $p.problem = "$account wasn't made by the bootstrap"; return $p }
+    $p.sid = "$(Get-JsonField $rec 'sid')"
+    $now = try { Get-AccountSid $account } catch { '' }
+    if ($now -cne $p.sid) { $p.problem = "${account}: its SID isn't its record's"; return $p }
+    $recorded = "$(Get-JsonField $rec 'workers_root')"
+    $root = $(if ($recorded) { $recorded } else { $BootstrapWorkersRoot }).TrimEnd('\')
+    if ((Split-Path -Leaf $root) -ieq $account) { $p.skip = "already in its own folder ($root)"; return $p }
+    $p.root = $root
+    $cfg = try { Read-OffboardSmallFile $p.config } catch { $null }
+    $m = [regex]::Match("$cfg", "(?m)^workers_root\s*=\s*['""]([^'""]+)['""]")
+    if (-not $m.Success -or $m.Groups[1].Value.TrimEnd('\') -ne $root) { $p.problem = "${account}: its config.toml doesn't say workers_root = $root"; return $p }
+    $why = Get-WorkersRootProblem $root ''
+    if ($why) { $p.problem = "${root}: $why"; return $p }
+    if (-not (Test-Path -LiteralPath $root -PathType Container)) { $p.problem = "$root doesn't exist"; return $p }
+    $p.target = Join-Path $root $account
+    if ($p.target.Contains("'")) { $p.problem = "$($p.target) can't be written in config.toml"; return $p }
+    if (Test-Path -LiteralPath $p.target) { $p.problem = "$($p.target) exists already: refused (it's made here, never taken over)"; return $p }
+    $volume = [IO.Path]::GetPathRoot($p.target)
+    foreach ($e in @(Get-ChildItem -LiteralPath $root -Force)) {
+        if ($e.Attributes -band [IO.FileAttributes]::ReparsePoint) { $p.refused += "$($e.Name): a link, left where it is"; continue }
+        $owner = try { (Get-DaclSecurity $e.FullName).GetOwner([Security.Principal.SecurityIdentifier]).Value } catch { $null }
+        if ($null -eq $owner) { $p.refused += "$($e.Name): its owner can't be read"; continue }
+        if ($owner -cne $p.sid) { continue }                       # not this host's
+        # a rename never leaves the volume (u64-security 35695.1): Move-NoCopy refuses rather than copy anyway
+        if ([IO.Path]::GetPathRoot($e.FullName) -ne $volume) { $p.refused += "$($e.Name): on another volume"; continue }
+        $p.moves += $e.Name
+    }
+    return $p
+}
+
+function Move-NoCopy([string]$from, [string]$to) {
+    # One rename, never a copy: MoveFileEx with no flags fails across volumes rather than copy and delete, and fails if
+    # the destination exists. A link is renamed as a link.
+    if ([IO.Path]::GetPathRoot($from) -ne [IO.Path]::GetPathRoot($to)) { throw "$from and $to are on different volumes: refused" }
+    Initialize-OffboardNative
+    $e = [SbOffboardNative]::MoveNoCopy($from, $to)
+    if ($e) { throw "could not move $from to $to (win32 $e)" }
+}
+
+function New-AccountWorkersFolder([string]$target, [string]$sid) {
+    # The host's own workers folder: owner Administrators, cut from inheritance; the account, SYSTEM and Administrators
+    # full control (as install.ps1 makes it). Made empty, so icacls touches it alone.
+    $icacls = Join-Path ([Environment]::GetFolderPath('Windows')) 'System32\icacls.exe'
+    New-Item -ItemType Directory -Path $target | Out-Null
+    & $icacls $target /setowner '*S-1-5-32-544' /Q | Out-Null
+    & $icacls $target /inheritance:r /grant:r "*${sid}:(OI)(CI)F" '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' /Q | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "could not set $target's ACL" }
+}
+
+function Set-ConfigWorkersRoot([string]$config, [string]$target) {
+    # Pure on the file: config.toml's workers_root line, and nothing else, pointed at the host's own folder.
+    $text = [IO.File]::ReadAllText($config)
+    $new = [regex]::Replace($text, "(?m)^workers_root\s*=\s*['""][^'""]+['""]", "workers_root = '$target'", 1)
+    if ($new -ceq $text) { throw "${config}: no workers_root line changed" }
+    Write-FileReplacing $config $new
+}
+
+function Set-RecordWorkersRoot([string]$account, [string]$target) {
+    # The account record (admin-only) says where its workers folder is: -Offboard takes it from there (35631.2).
+    $path = Get-AccountRecordPath $account
+    $rec = [ordered]@{}
+    foreach ($prop in (Get-Content -LiteralPath $path -Raw | ConvertFrom-Json).PSObject.Properties) { $rec[$prop.Name] = $prop.Value }
+    $rec['workers_root'] = $target
+    Write-FileReplacing $path ((ConvertTo-Json $rec) + "`n")
+}
+
+function Get-WorkersRootLeftovers([string]$root) {
+    # After a move (u64-security 35695.2): the root should hold only per-account folders. Anything else a host account
+    # owns there, any link, and any grant the root still gives beyond Administrators and SYSTEM is reported, never kept
+    # silently.
+    $hostSids = @{}
+    foreach ($f in @(Get-ChildItem -LiteralPath $SbRoot -Filter 'host-account-*.json' -File -ErrorAction SilentlyContinue)) {
+        $r = try { Get-Content -LiteralPath $f.FullName -Raw | ConvertFrom-Json } catch { $null }
+        if ($r -and (Get-JsonField $r 'sid')) { $hostSids["$($r.sid)"] = "$(Get-JsonField $r 'account')" }
+    }
+    $out = @()
+    foreach ($e in @(Get-ChildItem -LiteralPath $root -Force)) {
+        if ($e.Attributes -band [IO.FileAttributes]::ReparsePoint) { $out += "$($e.Name): a link"; continue }
+        $owner = try { (Get-DaclSecurity $e.FullName).GetOwner([Security.Principal.SecurityIdentifier]).Value } catch { '?' }
+        if ($hostSids.ContainsKey($owner)) {
+            if ($e.PSIsContainer -and $e.Name -ieq $hostSids[$owner]) { continue }   # its own per-account folder: as it should be
+            $out += "$($e.Name): owned by host account $($hostSids[$owner])"
+        }
+    }
+    foreach ($a in (Get-DaclSecurity $root).GetAccessRules($true, $false, [Security.Principal.SecurityIdentifier])) {
+        if (@('S-1-5-32-544', 'S-1-5-18') -notcontains $a.IdentityReference.Value) { $out += "the root grants $($a.IdentityReference.Value)" }
+    }
+    return $out
+}
+
+function Move-HostWorkers([string]$hostHome) {
+    # One host's move, with its code stopped (as the flip: its task stopped, a bounded wait until nothing runs as the
+    # account, the task started again whatever happens). The plan is made again once it's stopped. A failure before
+    # config.toml points at the new folder moves everything back. Returns what's left at the root (reported).
+    $first = Get-WorkersMovePlan $hostHome
+    if ($first.problem) { throw "$($first.problem): nothing changed" }
+    if ($first.skip) { return @() }
+    $task = Get-HostTask $hostHome
+    if (-not $task) { throw "${hostHome}: its scheduled task isn't the bootstrap's: nothing changed" }
+    Stop-ScheduledTask -InputObject $task
+    try {
+        $end = (Get-Date).AddSeconds($AccountStopSeconds)
+        while (Test-AccountRunning $first.sid) {
+            if ((Get-Date) -gt $end) { throw "${hostHome}: something still runs as its account: nothing changed" }
+            Start-Sleep -Seconds 3
+        }
+        $p = Get-WorkersMovePlan $hostHome
+        if ($p.problem) { throw "$($p.problem): nothing changed" }
+        New-AccountWorkersFolder $p.target $p.sid
+        $moved = New-Object Collections.Generic.List[string]
+        try {
+            foreach ($n in $p.moves) { Move-NoCopy (Join-Path $p.root $n) (Join-Path $p.target $n); $moved.Add($n) }
+            Set-ConfigWorkersRoot $p.config $p.target
+        } catch {
+            $moved.Reverse()
+            foreach ($n in $moved) {
+                try { Move-NoCopy (Join-Path $p.target $n) (Join-Path $p.root $n) } catch { Say "COULD NOT move $n back to $($p.root): move it by hand" }
+            }
+            try { [IO.Directory]::Delete($p.target, $false) } catch { Say "$($p.target) is left behind" }
+            throw
+        }
+        Set-RecordWorkersRoot $p.account $p.target
+        Say "$($p.account): $($moved.Count) entries moved into $($p.target); config.toml and its record point there"
+        Say "$($p.account): $(Remove-SidFromWorkersRoot $p.root $p.sid)"
+        foreach ($r in $p.refused) { Say "  NOT MOVED: $r" }
+        $left = @(Get-WorkersRootLeftovers $p.root)
+        foreach ($l in $left) { Say "  STILL AT THE ROOT: $l" }
+        return $left
+    } finally {
+        Start-ScheduledTask -InputObject $task
+    }
+}
+
+function Invoke-EngineUpdaterMode([string]$hostHome, [bool]$yes, [bool]$adminOwnedHome = $false, [bool]$perAccountWorkers = $false) {
     # Everything is checked and shown before anything changes; the operator compares the fingerprints with the App's.
     if (Test-UserWritable $SbRoot) { throw "$SbRoot can be written by users: refused" }
     if (-not (Test-Path -LiteralPath $PinnedSigners -PathType Leaf)) { throw "this PC has no pinned signers ($PinnedSigners): install a host with the App's data file instead" }
@@ -991,6 +1142,16 @@ function Invoke-EngineUpdaterMode([string]$hostHome, [bool]$yes, [bool]$adminOwn
             $flips += @{ home = $d.FullName; sid = (Get-AccountSid $d.Name); plan = $plan }
         }
         if (-not $flips.Count) { throw '-AdminOwnedHome: no dedicated host home on this PC' }
+    }
+    # -PerAccountWorkers (B-127): every dedicated host's move, planned before anything changes; any problem stops it all.
+    $moves = @()
+    if ($perAccountWorkers) {
+        foreach ($d in @(Get-ChildItem -LiteralPath (Join-Path $SbRoot 'host') -Directory -ErrorAction SilentlyContinue)) {
+            $mp = Get-WorkersMovePlan $d.FullName
+            if ($mp.problem) { throw "$($mp.problem): nothing changed" }
+            $moves += @{ home = $d.FullName; plan = $mp }
+        }
+        if (-not $moves.Count) { throw '-PerAccountWorkers: no dedicated host home on this PC' }
     }
     $work = New-AdminOnlyFolder (Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) ('strugglebus\bootstrap-' + [guid]::NewGuid().ToString('n')))
     try {
@@ -1013,10 +1174,20 @@ function Invoke-EngineUpdaterMode([string]$hostHome, [bool]$yes, [bool]$adminOwn
         foreach ($f in $flips) {
             Say "will make $($f.home) admin-owned, with its host stopped meanwhile: its account ($($f.sid)) reads it, with full control of $($f.plan.make -join ', ') only (existing ones kept as they are, creds untouched); every ACL it changes saved first and restored if it fails; reset to the home's ACL and owned by Administrators: $($f.plan.reset -join ', '); removed: $(@($f.plan.remove) -join ', ')"
         }
+        foreach ($mv in $moves) {
+            $mp = $mv.plan
+            if ($mp.skip) { Say "$($mp.account): $($mp.skip): nothing to move"; continue }
+            Say "will move $($mp.account)'s $($mp.moves.Count) entries from $($mp.root) into its own $($mp.target) (renamed, never copied), with its host stopped meanwhile; then point config.toml and its record there and take its grant off $($mp.root)"
+            foreach ($r in $mp.refused) { Say "  will NOT move $r" }
+        }
         Say 'compare the fingerprints with the site keys the App shows.'
         if (-not $yes) { Read-Host '[bootstrap] press Enter to continue, or close this window to stop' | Out-Null }
         Install-EngineUpdateTask $verified.stage
         if (-not (Test-SameBytes $installed $signed)) { throw "$installed is not the signed release's script after the copy: check this PC" }
+        $isolation = [byte[]]$verified.installer['setup/Get-WorkerIsolationHits.ps1']
+        if (-not $isolation -or -not (Test-SameBytes (Join-Path $SbRoot 'engine-update\Get-WorkerIsolationHits.ps1') $isolation)) {
+            throw "the isolation check beside the updater is not the signed release's after the copy: check this PC"
+        }
         if ($pin.added.Count) {
             Write-PinnedSignersText $pin.text
             Say "pinned $ToolsNamespace for $($pin.added.Count) key(s) in $PinnedSigners"
@@ -1031,6 +1202,7 @@ function Invoke-EngineUpdaterMode([string]$hostHome, [bool]$yes, [bool]$adminOwn
             Invoke-HomeFlip $f.home $f.sid
             Say "$($f.home) is admin-owned (read back: the home, $($f.plan.reset -join ', '), and the two folders above it)"
         }
+        foreach ($mv in $moves) { if (-not $mv.plan.skip) { [void](Move-HostWorkers $mv.home) } }
         Say 'The tools stay on DRY RUNS until an administrator has read result.json and set "tools_dry_run": false.'
     } finally {
         Remove-WorkFolder $work
@@ -1142,7 +1314,7 @@ function Get-VerifiedRelease([string]$git, [string]$work, [string]$repo = $Relea
 # groups, and (after the engine sign-in, step 7) denied every logon but the scheduled task's.
 
 $SbRoot = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'strugglebus'
-$BootstrapWorkersRoot = 'C:\sb-workers'   # every host the bootstrap installs gets this (install.ps1's -WorkersRoot)
+$BootstrapWorkersRoot = 'C:\sb-workers'   # the shared root (install.ps1's -WorkersRoot); each host has <root>\<account> (B-127)
 function Get-AccountRecordPath([string]$account, [string]$root = $SbRoot) {
     # Pure: one offboarding record PER ACCOUNT. One shared host-account.json was overwritten by a second host's install
     # on the same PC (seen on the test VM, 28 Nov), losing the first host's record.
@@ -1208,7 +1380,7 @@ function New-HostAccount([string]$hostPrefix, $password) {
     New-Item -Path $list -Force | Out-Null
     New-ItemProperty -Path $list -Name $name -Value 0 -PropertyType DWord -Force | Out-Null
     $record = [ordered]@{ account = $name; sid = $user.SID.Value; created_by_bootstrap = $true; host_prefix = $hostPrefix
-                          workers_root = $BootstrapWorkersRoot   # admin-owned, for offboarding (u64-security 35631.2)
+                          workers_root = (Join-Path $BootstrapWorkersRoot $name)   # its own folder (B-127); admin-owned, for offboarding (35631.2)
                           created_at = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ') }
     [IO.File]::WriteAllText((Get-AccountRecordPath $name), ((ConvertTo-Json $record) + "`n"), (New-Object Text.UTF8Encoding($false)))
     Say "created the host's account $name (standard user, hidden from sign-in, password random and never stored)"
@@ -1950,6 +2122,11 @@ public static class SbOffboardNative {
     public static int SetOwnerAndDacl(string path, byte[] descriptor) {
         return SetFileSecurity(path, 0x1 | 0x4 | 0x80000000, descriptor) ? 0 : Marshal.GetLastWin32Error();
     }
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)] static extern bool MoveFileEx(string from, string to, uint flags);
+    // A rename, never a copy: no MOVEFILE_COPY_ALLOWED, so another volume fails; no REPLACE_EXISTING (B-127).
+    public static int MoveNoCopy(string from, string to) {
+        return MoveFileEx(from, to, 0) ? 0 : Marshal.GetLastWin32Error();
+    }
     // Every user right of the SID removed (LsaRemoveAccountRights, all); 2 when it held none.
     public static int RemoveAllRights(byte[] sid) {
         LsaObjectAttributes attributes = new LsaObjectAttributes();
@@ -2035,8 +2212,15 @@ function Remove-OffboardTasks([string]$sid) {
     return "unregistered: $(if ($names.Count) { $names -join ', ' } else { 'none left' })"
 }
 
-function Remove-OffboardWorkers([string]$root, [string]$sid) {
-    # Step workers: this account's folders under the workers root, found again now by owner.
+function Remove-OffboardWorkers([string]$root, [string]$sid, [string]$account) {
+    # Step workers: the host's own workers folder whole (B-127, <root>\<account>); before B-127, this account's folders
+    # under the shared root, found again now by owner, and its grant on the root.
+    if ($root -and (Split-Path -Leaf $root.TrimEnd('\')) -ieq $account) {
+        if (-not (Test-Path -LiteralPath $root)) { return "no workers folder at $root" }
+        if ((Get-Item -LiteralPath $root -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "$root became a link: stopped" }
+        Remove-TreeTakenOver $root
+        return "removed its workers folder $root"
+    }
     if ($root -and (Test-Path -LiteralPath $root)) {
         if ((Get-Item -LiteralPath $root -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "$root became a link: stopped" }
     }
@@ -2200,14 +2384,15 @@ function Get-OffboardLeftovers([string]$account, [string]$sid, [string]$homeDir,
     if (Get-LocalUser -SID $sid -ErrorAction SilentlyContinue) { $l += 'account' }
     if (Test-Path -LiteralPath (Get-AccountRecordPath $account)) { $l += 'account-record' }
     if (Test-Path -LiteralPath $homeDir) { $l += 'home' }
-    if (@((Get-OffboardWorkerFolders $root $sid).owned).Count) { $l += 'workers' }
+    $own = $root -and (Split-Path -Leaf $root.TrimEnd('\')) -ieq $account
+    if (($own -and (Test-Path -LiteralPath $root)) -or @((Get-OffboardWorkerFolders $root $sid).owned).Count) { $l += 'workers' }
     if (@(Get-AccountTasks $sid).Count) { $l += 'tasks' }
     if (@(Get-AccountProcessIds $sid).Count) { $l += 'processes' }
     if (-not $profileLoaded -and @(Get-CimInstance Win32_UserProfile -ErrorAction SilentlyContinue | Where-Object { $_.SID -ceq $sid }).Count) { $l += 'profile' }
     if (@(Get-RightsNamingSid $sid).Count) { $l += 'user-rights' }
     if (Get-ItemProperty -LiteralPath $UserListKey -Name $account -ErrorAction SilentlyContinue) { $l += 'sign-in-list' }
     if (@(Get-OffboardMachineRecordNames $account $homeDir).Count) { $l += 'machine-records' }
-    $l += @(Get-OffboardAclLeftovers $sid $root)
+    $l += @(Get-OffboardAclLeftovers $sid $(if ($own) { Split-Path -Parent $root.TrimEnd('\') } else { $root }))
     $exec = [int](Get-JsonField $isolation 'exec')
     if ($null -eq $isolation -or $exec -lt 0) { $l += 'isolation-unchecked' } elseif ($exec) { $l += "isolation-exec:$exec" }
     return $l
@@ -2265,7 +2450,7 @@ function Invoke-OffboardRemoval($facts, $plan) {
     $steps = [ordered]@{
         'stopped' = { Stop-OffboardAccount $sid }
         'task' = { Remove-OffboardTasks $sid }
-        'workers' = { Remove-OffboardWorkers $facts.workers_root $sid }
+        'workers' = { Remove-OffboardWorkers $facts.workers_root $sid $account }
         'home' = { Remove-TreeTakenOver $facts.home; "removed $($facts.home)" }
         'machine-records' = { Update-OffboardMachineRecords $account $facts.home }
         'profile' = { Remove-OffboardProfile $sid }
@@ -2340,11 +2525,12 @@ if ($Offboard -and $Yes) { throw '-Yes never confirms a removal: type the accoun
 if ($EngineUpdater -and $DataFile) { throw '-EngineUpdater takes no data file: it changes only the machine''s updater and its tools key' }
 if ($HostHome -and -not $EngineUpdater) { throw '-HostHome goes with -EngineUpdater' }
 if ($AdminOwnedHome -and -not $EngineUpdater) { throw '-AdminOwnedHome goes with -EngineUpdater' }
+if ($PerAccountWorkers -and -not $EngineUpdater) { throw '-PerAccountWorkers goes with -EngineUpdater' }
 if (-not $EngineUpdater -and -not $Offboard -and -not $DataFile) { throw 'give the App''s data file: bootstrap.ps1 -DataFile .\sbhost-enrol.json' }
 if (-not (Test-Windows11)) { throw 'this needs Windows 11' }
 if (-not (Test-Elevated)) { throw 'run this as administrator (right-click PowerShell, Run as administrator)' }
 if (-not (Test-Path -LiteralPath $Keygen -PathType Leaf)) { throw "Windows' own ssh-keygen is missing ($Keygen): add the optional feature OpenSSH Client" }
-if ($EngineUpdater) { Invoke-EngineUpdaterMode $HostHome ([bool]$Yes) ([bool]$AdminOwnedHome); return }
+if ($EngineUpdater) { Invoke-EngineUpdaterMode $HostHome ([bool]$Yes) ([bool]$AdminOwnedHome) ([bool]$PerAccountWorkers); return }
 if ($Offboard) { Invoke-OffboardMode $Offboard ([bool]$DiscardUnsaved) ([bool]$LastHost) ([bool]$PlanOnly) $WorkersRoot $ConfirmAccount; return }
 $bytes = [IO.File]::ReadAllBytes((Resolve-Path -LiteralPath $DataFile).Path)
 $SB = Read-SbData $bytes -SingleSigner:$SingleSigner
@@ -2372,7 +2558,7 @@ try {
     $hostHome = Join-Path $SbRoot "host\$($account.Name)"
     Write-ReleaseRecord $hostHome $verified.release
     Install-EngineUpdateTask $verified.stage                                         # before the isolation check sees it
-    Invoke-IsolationCheck $verified.stage $account.Name $hostHome $BootstrapWorkersRoot   # step 11, straight after the install
+    Invoke-IsolationCheck $verified.stage $account.Name $hostHome (Join-Path $BootstrapWorkersRoot $account.Name)   # step 11, straight after the install
     # Steps 8 and 7 run AS the account, which is an interactive logon (CreateProcessWithLogonW), so they come before
     # the denials; the finally applies the denials even when the enrolment or a sign-in fails. Enrolment first: the
     # App's code lasts 15 minutes, and the sign-ins take as long as the operator needs (on the test VM they outlasted it).
