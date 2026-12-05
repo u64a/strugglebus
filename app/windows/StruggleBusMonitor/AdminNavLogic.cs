@@ -1,7 +1,10 @@
 namespace StruggleBusMonitor;
 
-/// <summary>The eleven places on the Admin page. Each shows one panel, as each tab did before.</summary>
-public enum AdminPlace { Agents, Devices, ServicePrincipals, Enroll, Hosts, AddHost, WhoMayTask, SigningKeys, Access, Export, Tools }
+/// <summary>
+/// The places on the Admin page. Each shows one panel, as each tab did before. Eleven are listed;
+/// <see cref="RemoveHost"/> is reached only from a host's details.
+/// </summary>
+public enum AdminPlace { Agents, Devices, ServicePrincipals, Enroll, Hosts, AddHost, WhoMayTask, SigningKeys, Access, Export, Tools, RemoveHost }
 
 /// <summary>
 /// What the app already knows about each place, without asking the bus again. Null means it does
@@ -79,6 +82,16 @@ internal static class AdminNavLogic
         (Records, [(AdminPlace.Export, "Export")])
     ];
 
+    /// <summary>Places not in the list, each with its group, its name, and the item the list shows chosen while it is open.</summary>
+    private static readonly (AdminPlace Place, string Group, string Label, AdminPlace ListedAs)[] Unlisted =
+    [
+        (AdminPlace.RemoveHost, WorkerHosts, "Remove a host", AdminPlace.Hosts)
+    ];
+
+    /// <summary>The item the list shows chosen for a place: itself, or for an unlisted place the one it is reached from.</summary>
+    public static AdminPlace ListedAs(AdminPlace place) =>
+        Unlisted.Where(item => item.Place == place).Select(item => item.ListedAs).DefaultIfEmpty(place).First();
+
     /// <summary>The group names, in the order they are shown.</summary>
     public static IReadOnlyList<string> Groups() => Layout.Select(group => group.Group).ToList();
 
@@ -86,9 +99,13 @@ internal static class AdminNavLogic
     public static IReadOnlyList<AdminNavItem> Items() =>
         Layout.SelectMany(group => group.Items.Select(item => new AdminNavItem(item.Place, group.Group, item.Label))).ToList();
 
-    public static string GroupOf(AdminPlace place) => Layout.First(group => group.Items.Any(item => item.Place == place)).Group;
+    public static string GroupOf(AdminPlace place) =>
+        Unlisted.Where(item => item.Place == place).Select(item => item.Group).FirstOrDefault()
+        ?? Layout.First(group => group.Items.Any(item => item.Place == place)).Group;
 
-    public static string LabelOf(AdminPlace place) => Layout.SelectMany(group => group.Items).First(item => item.Place == place).Label;
+    public static string LabelOf(AdminPlace place) =>
+        Unlisted.Where(item => item.Place == place).Select(item => item.Label).FirstOrDefault()
+        ?? Layout.SelectMany(group => group.Items).First(item => item.Place == place).Label;
 
     /// <summary>The line above the panel's heading: "Admin > Who is on the bus".</summary>
     public static string WhereYouAre(AdminPlace place) => $"Admin > {GroupOf(place)}";
@@ -164,7 +181,8 @@ internal static class AdminNavLogic
     /// adding to the fleet is a signed change.
     /// </summary>
     public static bool HasOwnInputs(AdminPlace place) =>
-        place is AdminPlace.Enroll or AdminPlace.Export or AdminPlace.Hosts or AdminPlace.AddHost or AdminPlace.WhoMayTask or AdminPlace.SigningKeys or AdminPlace.Tools;
+        place is AdminPlace.Enroll or AdminPlace.Export or AdminPlace.Hosts or AdminPlace.AddHost or AdminPlace.WhoMayTask or AdminPlace.SigningKeys or AdminPlace.Tools
+            or AdminPlace.RemoveHost;
 
     /// <summary>The places that read the worker hosts: Hosts lists them, and Who may task the hosts compares their fleet serials with the fleet on the bus.</summary>
     public static bool ReadsHosts(AdminPlace place) => place is AdminPlace.Hosts or AdminPlace.WhoMayTask;

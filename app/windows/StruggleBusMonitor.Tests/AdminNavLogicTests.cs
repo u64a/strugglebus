@@ -18,12 +18,20 @@ public class AdminNavLogicTests
                 ("Records", "Export")
             ],
             items.Select(item => (item.Group, item.Label)));
-        Assert.Equal(Enum.GetValues<AdminPlace>(), items.Select(item => item.Place).Order());
+        Assert.Equal(Enum.GetValues<AdminPlace>().Where(place => place != AdminPlace.RemoveHost), items.Select(item => item.Place).Order());
         Assert.Equal("WORKER HOSTS", items[4].GroupHeading);
         Assert.Equal(AdminPlace.Agents, AdminNavLogic.Default);
     }
 
+    [Fact]
+    public void RemovingAHostIsReachedFromHostsAndShowsHostsChosen()
+    {
+        Assert.Equal(AdminPlace.Hosts, AdminNavLogic.ListedAs(AdminPlace.RemoveHost));
+        Assert.Equal(AdminPlace.Devices, AdminNavLogic.ListedAs(AdminPlace.Devices));
+    }
+
     [Theory]
+    [InlineData(AdminPlace.RemoveHost, "Admin > Worker hosts", "Remove a host")]
     [InlineData(AdminPlace.Agents, "Admin > Who is on the bus", "Agents")]
     [InlineData(AdminPlace.Enroll, "Admin > Who is on the bus", "Enroll someone new")]
     [InlineData(AdminPlace.WhoMayTask, "Admin > Worker hosts", "Who may task the hosts")]
