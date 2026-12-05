@@ -153,7 +153,7 @@ def test_the_service_upgrade_moves_the_credential_into_human_one_and_keeps_every
     store = _schema_25(config)
     devices = _devices(config.database_path)
 
-    assert _upgrade(store, config) == 26
+    assert _upgrade(store, config) == 27
 
     assert _devices(config.database_path) == devices
     with closing(sqlite3.connect(config.database_path)) as database:
@@ -180,7 +180,7 @@ def test_with_both_sources_the_credential_wins_as_it_did_at_start(app_config, tm
     _managed(config, OTHER_PASSWORD)
     store = _schema_25(config)
 
-    assert _upgrade(store, config) == 26
+    assert _upgrade(store, config) == 27
 
     assert _stored(store).verify(PASSWORD)
     assert not _stored(store).verify(OTHER_PASSWORD)
@@ -190,7 +190,7 @@ def test_a_first_use_bus_brings_its_managed_verifier(app_config):
     _managed(app_config)
     store = _schema_25(app_config)
 
-    assert _upgrade(store, app_config) == 26
+    assert _upgrade(store, app_config) == 27
 
     assert _stored(store).verify(PASSWORD)
 
@@ -202,7 +202,7 @@ def test_no_operator_configured_yet_leaves_the_password_unset(app_config, setup_
         (app_config.data_dir / "operator").mkdir(mode=0o700)
     store = _schema_25(app_config)
 
-    assert _upgrade(store, app_config) == 26
+    assert _upgrade(store, app_config) == 27
 
     assert store.human_password_verifier()[1] is None
     assert not store.human_has_password()
@@ -294,7 +294,7 @@ def test_the_same_password_signs_in_before_and_after_and_the_file_can_go(
     assert PasswordVerifier.parse(credential.read_bytes()).verify(PASSWORD)
 
     with caplog.at_level(logging.WARNING), _console(config) as client:
-        assert _version(config.database_path) == 26
+        assert _version(config.database_path) == 27
         assert _login(client).headers["location"] == "/"
         assert client.get("/").status_code == 200
     assert "the operator password now lives in the database; this file is no longer read" in caplog.text

@@ -17,7 +17,7 @@ import sys
 from urllib.parse import quote
 
 FREEZE_SCHEMA_VERSION = 6
-MAX_SUPPORTED_SCHEMA_VERSION = 26
+MAX_SUPPORTED_SCHEMA_VERSION = 27
 MAX_REASON_CHARACTERS = 256
 MAX_REASON_BYTES = 1024
 # Fixed, reviewed sqlite_schema fingerprints, not candidate release metadata.
@@ -54,6 +54,8 @@ MAX_REASON_BYTES = 1024
 # not change agent_access_state or its audit contract.
 # Schema 26 adds named humans and rebuilds mobile_devices with a human_id. It
 # does not change agent_access_state or its audit contract.
+# Schema 27 adds the record of each host's removal. It does not change
+# agent_access_state or its audit contract.
 # Widened on the same terms: a reviewed fingerprint, never a relaxed gate. An
 # unrecognised schema must keep failing closed - that refusal is what stops an
 # unreviewed layout being declared freeze-capable.
@@ -76,6 +78,7 @@ SCHEMA_FINGERPRINTS = {
     24: "7f998570da1b8eb0ab8ea732c9c9263e5240624e2f6c4be529fbb30b8f25b1eb",
     25: "125331e20446c99b9b8141eb87634ad4629ff98bd6ba9ce1bff8171ef115fa70",
     26: "1a829c93363fae3965b6fb9e1649ce12b60c234f8258a604e3c9837bf8385441",
+    27: "24f37a78d43fe055e52c3ee222070ed322296e29cbf43c8eb7b5940458956a0a",
 }
 _SQL_TOKENS = re.compile(
     r"""'(?:[^']|'')*'|"(?:[^"]|"")*"|`(?:[^`]|``)*`|\[[^\]]*\]|\S"""

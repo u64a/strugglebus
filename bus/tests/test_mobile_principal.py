@@ -29,7 +29,7 @@ def _migrated() -> sqlite3.Connection:
 
 
 def test_schema_thirteen_adds_only_mobile_tables() -> None:
-    assert LATEST_SCHEMA_VERSION == 26
+    assert LATEST_SCHEMA_VERSION == 27
     connection = _migrated()
     names = {
         row[0]
