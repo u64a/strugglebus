@@ -390,6 +390,25 @@ def test_the_name_is_checked_again_at_redemption(bus):
     assert bus.events("human-added") == []
 
 
+def test_a_name_the_schema_refuses_at_redemption_gets_the_same_answer(bus, monkeypatch):
+    invite = bus.invite("taken-late").json()["invite"]
+    with closing(sqlite3.connect(bus.store.database_path)) as database, database:
+        database.execute(
+            "INSERT INTO agents (id, name, created_at) VALUES (?, 'taken-late', ?)", (str(uuid.uuid4()), NOW),
+        )
+    wrong = bus.redeem(mint_human_invite()[2])
+    monkeypatch.setattr(_humans, "_name_is_taken", lambda connection, name: False)
+
+    refused = bus.redeem(invite)
+
+    assert (refused.status_code, refused.text) == (wrong.status_code, wrong.text)
+    assert refused.status_code == 401
+    assert bus.rows("SELECT status FROM human_invites") == [("pending",)]
+    assert bus.rows("SELECT name FROM humans WHERE name = 'taken-late'") == []
+    assert bus.rows("SELECT id FROM agents WHERE name = 'human:taken-late'") == []
+    assert bus.events("human-invite-redeemed") == [] and bus.events("human-added") == []
+
+
 def test_an_invite_never_goes_in_a_url(bus):
     invite = bus.invite("new-person").json()["invite"]
     for path in (f"/invite?code={invite}", f"/invite?{invite}"):

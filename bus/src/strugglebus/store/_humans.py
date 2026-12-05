@@ -258,6 +258,39 @@ def _invite_to_redeem(
     return row
 
 
+class _RedemptionRefused(Exception):
+    """The schema refused a redemption's writes; raised inside the transaction so it rolls back."""
+
+
+def _make_invited_human(
+    connection: sqlite3.Connection, row: sqlite3.Row, *, creator: str, verifier: str,
+    human_id: str, author_agent_id: str, timestamp: str,
+) -> None:
+    """Makes the author row and the human, marks the invite redeemed and records both events."""
+    name = row["name"]
+    connection.execute(
+        "INSERT INTO agents (id, name, created_at) VALUES (?, ?, ?)",
+        (author_agent_id, f"human:{name}", timestamp),
+    )
+    connection.execute(
+        """
+        INSERT INTO humans (
+            id, name, display_name, status, author_agent_id, verifier,
+            created_at, created_by
+        )
+        VALUES (?, ?, ?, 'active', ?, ?, ?, ?)
+        """,
+        (human_id, name, name, author_agent_id, verifier, timestamp, creator),
+    )
+    connection.execute(
+        "UPDATE human_invites SET status = 'redeemed', redeemed_at = ? "
+        "WHERE id = ? AND status = 'pending'",
+        (timestamp, row["id"]),
+    )
+    _record(connection, "human-invite-redeemed", name, by=name, via="console", at=timestamp)
+    _record(connection, "human-added", name, by=creator, via="console", at=timestamp)
+
+
 @dataclass(frozen=True, slots=True)
 class HumanInvite:
     """An invite as its creator may see it: never its secret, nor its hash."""
@@ -540,36 +573,25 @@ class HumansMixin:
         constant time), checks its name is still free, makes the author row
         ``human:<name>`` and the human with this password verifier, and marks the invite
         redeemed. Records ``human-invite-redeemed`` and ``human-added``. False, and nothing
-        changed, for every kind of refusal alike.
+        changed, for every kind of refusal alike. A name the schema's triggers or UNIQUE
+        constraints refuse is one more such refusal, after the transaction rolls back.
         """
         timestamp = _format_utc(at)
-        with self._transaction() as connection:
-            row = _invite_to_redeem(connection, invite_id, candidate_digest, timestamp)
-            creator = None if row is None else _active_name(connection, row["created_by"])
-            if row is None or creator is None:
-                return False
-            name = row["name"]
-            connection.execute(
-                "INSERT INTO agents (id, name, created_at) VALUES (?, ?, ?)",
-                (author_agent_id, f"human:{name}", timestamp),
-            )
-            connection.execute(
-                """
-                INSERT INTO humans (
-                    id, name, display_name, status, author_agent_id, verifier,
-                    created_at, created_by
-                )
-                VALUES (?, ?, ?, 'active', ?, ?, ?, ?)
-                """,
-                (human_id, name, name, author_agent_id, verifier, timestamp, creator),
-            )
-            connection.execute(
-                "UPDATE human_invites SET status = 'redeemed', redeemed_at = ? "
-                "WHERE id = ? AND status = 'pending'",
-                (timestamp, row["id"]),
-            )
-            _record(connection, "human-invite-redeemed", name, by=name, via="console", at=timestamp)
-            _record(connection, "human-added", name, by=creator, via="console", at=timestamp)
+        try:
+            with self._transaction() as connection:
+                row = _invite_to_redeem(connection, invite_id, candidate_digest, timestamp)
+                creator = None if row is None else _active_name(connection, row["created_by"])
+                if row is None or creator is None:
+                    return False
+                try:
+                    _make_invited_human(
+                        connection, row, creator=creator, verifier=verifier, human_id=human_id,
+                        author_agent_id=author_agent_id, timestamp=timestamp,
+                    )
+                except sqlite3.IntegrityError:
+                    raise _RedemptionRefused from None
+        except _RedemptionRefused:
+            return False
         return True
 
     def remove_human(
