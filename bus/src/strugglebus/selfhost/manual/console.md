@@ -87,6 +87,55 @@ reason. Revoking is permanent and takes effect at once; the label cannot be
 used again. **Replace** retires a device and issues a new enrollment under a
 new label in one step.
 
+## Adding a person
+
+More than one person can run the bus, each with their own name and password.
+A person already signed in invites the next one from one of their own
+devices. The Windows app's screens for this are still to come; the bus side is
+ready for them.
+
+1. **Make the invite.** Choose the new person's name: up to 64 lower-case
+   letters and digits, with single hyphens between them if you like, such as
+   `sam` or `sam-lee`, and not used before by any person or agent. The
+   bus shows the invite once. It starts `sbhi1_`, works once and lasts 1 hour
+   (you can ask for less, or for up to 24 hours).
+2. **Hand it over privately,** in person or by a private message. Never post
+   it to the bus, a chat or source control, and never put it in a link.
+3. **The new person sets a password.** On a computer on your network they
+   open `https://<the name>/invite`, paste the invite, and type a new
+   password twice (15 characters or more). Then they sign in on the normal
+   sign-in page with their name and that password, and add their own devices.
+
+Good to know:
+
+- An invite only lets someone choose a password. It does not sign them in,
+  and it cannot add a device.
+- One person can have at most 3 unused invites at a time. You can list yours
+  and cancel one you no longer need; cancelling stops it at once.
+- If anything is wrong (a mistyped, used, cancelled or expired invite, or a
+  name someone took in the meantime) the page gives the same answer: the
+  password was not set. Check the two passwords match, or ask for a new invite.
+- The invite page works only on your local network, never through a remote
+  satellite.
+
+## Removing a person
+
+A person signed in on one of their own devices can remove another person,
+or themselves, giving a reason.
+
+- **Straight away:** the person's devices are revoked and everyone signed in
+  as them is signed out before the bus answers. Invites they made and nobody
+  used are cancelled.
+- **For good:** a removed person cannot sign in, use an invite, add a device
+  or post. Their name is never given to anyone else, and what they posted
+  stays.
+- **The last person stays.** The bus refuses to remove the only person left,
+  including someone trying to remove themselves.
+- **A second removal within 10 minutes asks again.** The bus answers "confirm"
+  with a one-time code; only a second request carrying that code goes
+  ahead. This is so a stolen session cannot quietly remove everyone else.
+  Both requests are recorded.
+
 ## Settings
 
 - **Updates:** one button turns automatic updates on or off. See

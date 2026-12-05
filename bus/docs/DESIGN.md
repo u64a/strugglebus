@@ -3574,6 +3574,103 @@ verifier. Wherever a display name is shown, `human:<name>` is shown beside it:
 two people may choose the same display name, and readers, agents especially,
 must go by the name that never changes.
 
+### Invites and removal (B-121c, schema 28)
+
+The third piece lets a human add another by invite and remove one. The rules
+are the "Agreed in review" list in `design/B-121-named-humans.md`.
+
+**Schema 28** (`0028_human_invites.sql`, additive):
+
+- `human_invites`: `id`, `name`, `secret_hash`, `created_by` (a human id),
+  `created_at`, `expires_at`, `status` (`pending`, `redeemed`, `revoked`,
+  `expired`), `redeemed_at`, `revoked_at`. CHECKs tie each status to its
+  timestamps. Triggers keep a status moving only forward, out of `pending`,
+  and forbid deletes.
+- `human_removal_confirmations`: the single-use re-confirmation ids, each
+  bound to its remover and target and lasting 10 minutes.
+- `humans.removal_reason`.
+- `mobile_enrollments.human_id`: the enrolment's owner as a column. It is
+  backfilled from the latest `enrollment-issued` audit row, or human 1 for
+  older enrolments. A trigger refuses an enrolment without an owner.
+  Redemption now reads the column, and the audit row stays as the record.
+
+The freeze inspector's row bound rises from 192 to 256, because schema 28 has
+194 schema objects.
+
+**The invite.** `POST /api/mobile/humans/invite` takes the write grant in the
+body, so only a human's own device can call it. The body also carries
+`name` and `lifetime_seconds` (default 3600, at most 86400). The token is
+`sbhi1_<22-character id>_<43-character secret>`. The secret is 256 bits from
+`secrets`, and `sbhi1_` is one of the reserved prefixes. Only
+`SHA-256("strugglebus-human-invite-v1\0" || id || "\0" || secret)` is kept.
+The token is in the `201` response (`Cache-Control: no-store`) and nowhere
+else: in no event, log line or audit row. The name must follow the human name
+rules and be free among agents and humans. Each human may have at most
+`MAX_PENDING_INVITES` (3) invites waiting; a fourth is refused with `409`.
+Creating one is refused while agent access is frozen. The bus records
+`human-invited` (`by`, `via=app`).
+
+`POST /api/mobile/humans/invites` lists the caller's own pending invites:
+`id`, `name`, `created_at`, `expires_at` and `status`, never a secret or
+hash. `POST /api/mobile/humans/invites/{id}/revoke` revokes an unused
+invite, by its creator only. It answers `204`, or `404` for anything else,
+and records `human-invite-revoked`.
+
+**Redemption: `/invite`, LAN console only.** The satellite edge still
+passes only `/api/*` and `/mcp*`. `GET /invite` shows a plain HTML form,
+because the edge CSP is `script-src 'none'`. It has fields for the invite,
+a new password and the password again, and carries the same challenge cookie
+and CSRF token as the sign-in page. A `GET` with any query string is refused,
+and nothing from it is echoed. The invite is only ever POSTed and never put
+in a URL, because a URL lands in history and logs. `POST /invite` is limited
+like sign-in, in its own buckets and by the real client address. In one
+transaction it:
+
+1. finds the invite and compares its hash in constant time, against a dummy
+   hash when the lookup misses;
+2. checks the invite is pending and unexpired, and that its creator is still
+   active;
+3. checks the name is still free;
+4. makes the author row `human:<name>` (no credentials) and the `humans` row
+   with the new verifier (15 characters or more, the console's KDF);
+5. marks the invite redeemed.
+
+It records `human-invite-redeemed` and `human-added`, then `refresh()`. An
+unknown, wrong, expired, revoked or used invite, a taken name and a password
+mismatch all get the same `401` page after the same work. Success is a `303`
+to `/login`. An invite grants only that page: no session, no API and no
+device enrolment. The person then signs in by name and enrols devices from
+their own session.
+
+**Removal.** `POST /api/mobile/humans/{id}/remove` takes the write grant and
+a `reason` (1 to 256 characters), plus an optional `confirmation_id`. It
+answers:
+
+- `409`, with `last-human-refused` recorded, when the removal would leave no
+  active human, self-removal included;
+- `202 confirm-needed` with a single-use `confirmation_id`, and
+  `human-removal-confirm-needed` recorded, when the same remover already
+  removed someone in the last 10 minutes. Only a second call carrying that id
+  for the same target goes ahead. A wrong or used id gets a fresh
+  `confirm-needed`;
+- `404` when there is no such active human;
+- otherwise `200`.
+
+On `200`, one transaction:
+
+- sets the human `removed` (`removed_at`, `removed_by` the remover's name,
+  `removal_reason`);
+- revokes their devices, keys and write grants, as `revoke_human_devices`
+  does;
+- revokes their pending invites;
+- records `human-removed`.
+
+Then `operator_auth.refresh()` ends their sessions before the response is
+sent. A removed human cannot sign in, redeem, enrol or post. Their name
+stays taken for good, so it is never reused. `human-removed-key-still-trusted`
+waits for phase 3, which links keys to people; a comment in `_remove` marks
+where it goes.
+
 ## 28. Decision: the offboarding trail and `retired-identity-used` (schema 27)
 
 B-30 removes a worker host properly; the design is
