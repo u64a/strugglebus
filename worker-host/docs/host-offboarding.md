@@ -1,0 +1,148 @@
+# Removing a worker host (B-30): the PC side
+
+Status: **design for review** (u64-security, prox-manager, bus-dev). It builds on the November design agreed on
+#humans 28890-28897, and on what has changed since: admin-owned homes (B-104), the machine's SYSTEM updater shared
+by every host on a PC, the account-only `creds` folder, and the lessons of the VM tests.
+
+The App's Remove screen and the bus calls are bus-dev's (B-114a takes a host out of the fleet already). This
+document is what happens **on the PC**, and what proves each step.
+
+## 1. Decisions already made
+
+- **Two ways in:** (A) **normal**, the PC is reachable and an administrator runs the removal on it; (B) **lost**, the
+  PC is gone or untrusted, and everything is done centrally. Both start with the same operator-approved record.
+- **Chris, 27 Nov: the host's local logs are deleted**, not zipped or kept.
+- **Admin-side confirmation in both cases.** The host's own calls (retiring its identities, deleting its own vault
+  entries) are tidying only; nothing counts as done until the admin side has checked it.
+- **A host identity record is deleted only after the bus confirms that exact identity retired** (30 Nov: six
+  relayed as retired, five actually were; the sixth was left live with its only secret gone).
+- **Names are never reused:** a removed host's name, SPN and leaf SAN are not given to a new host.
+- **Only what the installer made is removed.** The account is deleted only if `host-account-<name>.json` says
+  `created_by_bootstrap: true`, and it is identified by the **SID** recorded there, never by name alone.
+
+## 2. The offboarding record (both ways)
+
+Made in the App's Remove screen and approved by a human (Windows Hello), then posted as the bus event
+`offboarding-started`:
+`{host_name, spn, agent_ids[], leaf_san, leaf_serials[], ca_serials[], mode: normal|lost, account, sid}`
+No credentials, ever. Every later step is a bus event under the same record, so the bus holds the whole trail.
+
+## 3. The order, normal way (A)
+
+| # | Step | Who | Proof |
+|---|---|---|---|
+| 1 | **Out of the fleet** (signed fleet without the host) | App (B-114a) | the host logs `fleet-loaded` without itself, and stops claiming |
+| 2 | **Drain** (signed `drain`) | App, then the host | `workers=0` in its status |
+| 3 | **Unsaved work** in its worker folders (uncommitted, unpushed, held `git-failed`) | the removal script | listed; **refused** unless `-DiscardUnsaved`. Then, for each discarded folder, the report and the bus get the repo's remote URL, the branch, the HEAD commit id, the unpushed commits' count and ids, and the **count** of uncommitted files: never names, diffs or content (u64-security 35408) |
+| 4 | **The host tidies itself** (signed `offboard` command): retires its **agents** (one call each, `POST /api/spn/agents/{name}/retire`); deletes its own KV; signs out of gh, Copilot and Claude locally. **Not its SPN:** there is no self-revoke route, by design (bus-dev 35397) | the host, as its account | its events; checked again centrally in 5 |
+| 5 | **Central revocation** (below) | bus-dev, prox-manager | each read back (below) |
+| 6 | **Local removal** (below) | an admin, `offboard.ps1` | the leftovers check (7) |
+| 7 | **The leftovers check** | the removal script | nothing found for the SID |
+| 8 | **The report and a confirmation code**, compared in the App | the script, then a human | `offboarding-finished` on the bus |
+
+### 5. Central revocation (also the whole of way B)
+
+- **The bus:** any agent the host didn't retire itself is retired, then **the SPN is revoked by the App's Remove
+  screen** (operator-only, a human's approved act; there is no route for a host to revoke its own SPN, so a
+  compromised host has one route fewer). **Read the SPN's state back** before step 6 depends on it (the 30 Nov rule).
+- **OpenBao: one script, u64-security's** (it owns the cert roles and the `agent-<host>` policies; prox-manager has
+  no OpenBao admin rights, and shouldn't). Keyed by the host name, each step read back, one tick on the Remove screen
+  (prox-manager 35428):
+  1. **The policy first:** `agent-<host>` must grant only `agents/{data,metadata}/<host>/*`, or the script stops.
+     This is what confines step 4's advisory KV delete (its account may be the compromised party).
+  2. **Disable the login** by deleting `auth/cert/certs/<host>` (cert auth has no disabled flag). Read back: 404.
+  3. **Tokens:** list the token accessors and revoke those whose `meta.cert_name` is `<host>`
+     (`revoke-prefix` on the cert login would revoke every host). Read back: none left. Normally empty, since hosts
+     revoke their own token after each use.
+  4. **KV:** recursive delete of `agents/metadata/<host>/...` (destroys every version; a soft delete is not
+     revocation). Read back: `LIST` gives 404.
+  5. **The policy itself** is deleted. Read back: 404.
+  - There's no AppRole: hosts use cert auth only.
+  - **"A fresh login is refused"** needs the host's leaf, so it's checked in way A only, before step 6 deletes it.
+    In way B, the role's 404 is the evidence, and u64-security's audit alert covers any later attempt.
+- **The CA: one script, prox-manager's** (`scripts/lan-ca/offboard-host.py`, a dry run by default), the second tick:
+  remove the host's `jwk-host-<x>` provisioner and its x509-policy name from `ca.json` (keeping a backup), restart
+  step-ca, revoke its current serials. Read back: the provisioner is gone from `/provisioners`, a token mint for
+  `<host>.u64.lan` is refused, `/health` is OK.
+  - **OpenBao doesn't check CA revocation today,** so the deny at OpenBao (the role's deletion) and the bus is what
+    closes the door. **An option for later** (not needed for B-30, u64-security's call): OpenBao's cert auth can
+    check a CRL or OCSP published by step-ca, so a revoked serial would itself be refused at the vault.
+- **The App:** revoke the host's device enrolment.
+- **The SIEM** (u64-security): for a PC that runs a Wazuh agent, remove the agent from the manager and its key from
+  `client.keys`, and confirm it shows as removed. Way A does it after local removal; way B at once. On the Remove
+  screen's checklist as "SIEM agent removed (u64-security)".
+- **A removed identity trying again is loud:** the bus logs `retired-identity-used` (the name and the source
+  address) whenever a retired SPN or agent tries to authenticate, and OpenBao's audit shows the disabled role's
+  refusals. u64-security alerts both at L12; in way B that's the signal the lost PC is in use.
+- **Outside services** (a checklist on the Remove screen, ticked by the human): GitHub (the host's token and any
+  deploy keys), Copilot, Claude (its OAuth token at claude.ai), Forgejo.
+
+### 6. Local removal (`offboard.ps1`, normal way only)
+
+Run **elevated, from the signed release** (as the bootstrap is: downloaded into an admin-only folder, its SHA-256
+checked against `release.toml` before it runs, never from the host's own folder). It changes nothing until it has
+printed the whole plan and the operator has confirmed it, and it is `-WhatIf`-able.
+
+1. **Stop the host:** `Stop-ScheduledTask`, then stop **every** process of the SID (any image), with a bounded wait.
+   `Unregister-ScheduledTask` alone does **not** stop a running host (VM, 28 Nov), and a live process keeps the
+   profile's hive loaded.
+2. **Unregister the host's task** (found exactly, as `Get-HostTask` finds it: name, account, Program Files
+   Python, `--home`).
+3. **Worker folders:** delete them (after step 3's check), with a link-safe delete (`Remove-TreeNoFollow`: a
+   junction a worker made must never lead the delete outside its folder).
+4. **The home:** delete it, link-safe, **logs included** (Chris). On an admin-owned home this needs no ownership
+   change; `creds` is the account's alone, so the script takes ownership of that folder first (it's being destroyed).
+5. **The machine-wide records of this host only:** its entries in the SYSTEM updater's `apply-record.json`,
+   `app-check.json` and `settings.json` (`host_homes`), and its `acl-before-flip-<name>-*.json` saves.
+6. **The account** (only if `created_by_bootstrap`), in this order, which the VM taught us:
+   - the profile (`Win32_UserProfile` by SID), **while the account still exists** (after `Remove-LocalUser` the
+     owner lookup fails). If the hive is still loaded, the script says so and offers a retry after a reboot;
+     it never reboots by itself;
+   - **every user right naming the SID** (`LsaRemoveAccountRights`, all rights): the logon denials and the batch
+     right. Deleting the account leaves them behind as orphaned SIDs otherwise (found on the VM, 5 Dec);
+   - its `SpecialAccounts\UserList` entry;
+   - `Remove-LocalUser`, then `host-account-<name>.json`.
+7. **Left as they are, and listed in the report:** the tools installed machine-wide (Python, Git, PowerShell 7, gh,
+   Copilot CLI, Claude Code), the machine policy from `setup\`, and, **unless this was the last host on the PC**, the
+   SYSTEM updater's task and folder, the pinned `allowed_signers` and `bus-ca.crt`. With `-LastHost` (refused if any
+   other host's home remains under `host\`), those go too, with the same link-safe delete.
+
+### 7. The leftovers check
+
+Nothing may name the SID afterwards: no process, scheduled task, folder owner or ACE under `C:\ProgramData\strugglebus`
+or the workers root, user right, `UserList` entry, Credential Manager entry, or profile. `Get-WorkerIsolationHits`
+runs once more for the SID. Any hit is reported, never silently fixed.
+
+## 4. The lost way (B)
+
+Steps 1 and 5 only, plus the report. Without the PC, local removal is impossible, so the central revocation is what
+makes the host harmless: its SPN revoked, its OpenBao login and tokens refused, its leaf revoked and denied, its App
+device revoked, its SIEM agent removed. **If the PC is found later, it is wiped, never brought back** (its name
+isn't reused).
+
+**The leaf's private key stays on the lost PC**, and OpenBao doesn't check CA revocation, so a revoked serial alone
+stops nothing. The real control is the deny at OpenBao and the bus, and it is **a step with its own read-back:** a
+login attempt with the old leaf is refused at both (u64-security 35408).
+
+## 5. Events (bus first, bus-dev)
+
+`offboarding-started`, `offboarding-step` (`{step, outcome, detail}`, no secrets), `offboarding-finished`
+(`{confirmation, left: [...]}`), and `retired-identity-used` (`{name, source}`, §3 step 5). The host's own tidy step
+emits its usual events (`identity-retired` and so on).
+
+## 6. Tests and the trial
+
+- **CI:** the plan from fixtures (normal, lost, last host, not created by the bootstrap, unsaved work); the order
+  (stop, processes, task, folders, profile, rights, user); the link-safe deletes (a junction inside a worker folder
+  and inside the home); the user-rights removal by SID; refusals (a name whose SID doesn't match the record).
+- **The VM:** a disposable second host (`sbworker2`, as in the November coexistence test) enrolled, then removed
+  the normal way; the first host keeps working throughout; then the leftovers check; then a lost-way run against a
+  third disposable identity. Each with Chris's "VM go".
+
+## 7. Open questions
+
+1. ~~**bus-dev:** the SPN's self-retire call~~ **Answered (35397):** none, by design. The host retires its agents;
+   the App revokes the SPN in step 5, both ways.
+2. ~~**prox-manager:** OpenBao in one scripted step~~ **Answered (35428):** two scripts, two ticks: OpenBao
+   (u64-security) and the CA (prox-manager), each step read back (§3, step 5).
+3. ~~**u64-security:** `-DiscardUnsaved`'s list~~ **Answered (35408):** more than folder names, never content (step 3).
