@@ -1,0 +1,619 @@
+{
+ "spec": "worker-host/docs/host-offboarding.md sections 2, 3 and 5; bus/docs/DESIGN.md, the offboarding trail",
+ "record": "0d7c2b1e-5a43-4f6e-9b21-3c8d7e6f5a40",
+ "cases": [
+  {
+   "name": "started-good",
+   "type": "offboarding-started",
+   "event": {
+    "host_name": "office1",
+    "spn": "office1-onboarder",
+    "agent_ids": [
+     "6f1e2d3c-4b5a-4968-8776-655443322110"
+    ],
+    "leaf_san": "office1.hosts.example.invalid",
+    "leaf_serials": [
+     "5a0c13f2"
+    ],
+    "ca_serials": [
+     "01a2b3c4d5e6f708"
+    ],
+    "mode": "normal",
+    "account": "sbworker",
+    "sid": "S-1-5-21-1004336348-1177238915-682003330-1001"
+   },
+   "result": "accept"
+  },
+  {
+   "name": "started-lost-without-account",
+   "type": "offboarding-started",
+   "event": {
+    "host_name": "office1",
+    "spn": "office1-onboarder",
+    "agent_ids": [],
+    "leaf_san": "office1.hosts.example.invalid",
+    "leaf_serials": [],
+    "ca_serials": [
+     "01a2b3c4d5e6f708"
+    ],
+    "mode": "lost"
+   },
+   "result": "accept"
+  },
+  {
+   "name": "started-account-without-sid",
+   "type": "offboarding-started",
+   "event": {
+    "host_name": "office1",
+    "spn": "office1-onboarder",
+    "agent_ids": [
+     "6f1e2d3c-4b5a-4968-8776-655443322110"
+    ],
+    "leaf_san": "office1.hosts.example.invalid",
+    "leaf_serials": [
+     "5a0c13f2"
+    ],
+    "ca_serials": [
+     "01a2b3c4d5e6f708"
+    ],
+    "mode": "normal",
+    "account": "sbworker"
+   },
+   "result": "account-and-sid-go-together"
+  },
+  {
+   "name": "started-extra-field",
+   "type": "offboarding-started",
+   "event": {
+    "host_name": "office1",
+    "spn": "office1-onboarder",
+    "agent_ids": [
+     "6f1e2d3c-4b5a-4968-8776-655443322110"
+    ],
+    "leaf_san": "office1.hosts.example.invalid",
+    "leaf_serials": [
+     "5a0c13f2"
+    ],
+    "ca_serials": [
+     "01a2b3c4d5e6f708"
+    ],
+    "mode": "normal",
+    "account": "sbworker",
+    "sid": "S-1-5-21-1004336348-1177238915-682003330-1001",
+    "note": "removed by Chris"
+   },
+   "result": "unknown-field"
+  },
+  {
+   "name": "started-missing-field",
+   "type": "offboarding-started",
+   "event": {
+    "host_name": "office1",
+    "spn": "office1-onboarder",
+    "agent_ids": [
+     "6f1e2d3c-4b5a-4968-8776-655443322110"
+    ],
+    "leaf_serials": [
+     "5a0c13f2"
+    ],
+    "ca_serials": [
+     "01a2b3c4d5e6f708"
+    ],
+    "mode": "normal",
+    "account": "sbworker",
+    "sid": "S-1-5-21-1004336348-1177238915-682003330-1001"
+   },
+   "result": "missing-field"
+  },
+  {
+   "name": "started-free-text-host",
+   "type": "offboarding-started",
+   "event": {
+    "host_name": "office1; see note",
+    "spn": "office1-onboarder",
+    "agent_ids": [
+     "6f1e2d3c-4b5a-4968-8776-655443322110"
+    ],
+    "leaf_san": "office1.hosts.example.invalid",
+    "leaf_serials": [
+     "5a0c13f2"
+    ],
+    "ca_serials": [
+     "01a2b3c4d5e6f708"
+    ],
+    "mode": "normal",
+    "account": "sbworker",
+    "sid": "S-1-5-21-1004336348-1177238915-682003330-1001"
+   },
+   "result": "bad-value host_name"
+  },
+  {
+   "name": "started-host-too-long",
+   "type": "offboarding-started",
+   "event": {
+    "host_name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "spn": "office1-onboarder",
+    "agent_ids": [
+     "6f1e2d3c-4b5a-4968-8776-655443322110"
+    ],
+    "leaf_san": "office1.hosts.example.invalid",
+    "leaf_serials": [
+     "5a0c13f2"
+    ],
+    "ca_serials": [
+     "01a2b3c4d5e6f708"
+    ],
+    "mode": "normal",
+    "account": "sbworker",
+    "sid": "S-1-5-21-1004336348-1177238915-682003330-1001"
+   },
+   "result": "bad-value host_name"
+  },
+  {
+   "name": "started-33-agents",
+   "type": "offboarding-started",
+   "event": {
+    "host_name": "office1",
+    "spn": "office1-onboarder",
+    "agent_ids": [
+     "6f1e2d3c-4b5a-4968-8776-000000000000",
+     "6f1e2d3c-4b5a-4968-8776-000000000001",
+     "6f1e2d3c-4b5a-4968-8776-000000000002",
+     "6f1e2d3c-4b5a-4968-8776-000000000003",
+     "6f1e2d3c-4b5a-4968-8776-000000000004",
+     "6f1e2d3c-4b5a-4968-8776-000000000005",
+     "6f1e2d3c-4b5a-4968-8776-000000000006",
+     "6f1e2d3c-4b5a-4968-8776-000000000007",
+     "6f1e2d3c-4b5a-4968-8776-000000000008",
+     "6f1e2d3c-4b5a-4968-8776-000000000009",
+     "6f1e2d3c-4b5a-4968-8776-00000000000a",
+     "6f1e2d3c-4b5a-4968-8776-00000000000b",
+     "6f1e2d3c-4b5a-4968-8776-00000000000c",
+     "6f1e2d3c-4b5a-4968-8776-00000000000d",
+     "6f1e2d3c-4b5a-4968-8776-00000000000e",
+     "6f1e2d3c-4b5a-4968-8776-00000000000f",
+     "6f1e2d3c-4b5a-4968-8776-000000000010",
+     "6f1e2d3c-4b5a-4968-8776-000000000011",
+     "6f1e2d3c-4b5a-4968-8776-000000000012",
+     "6f1e2d3c-4b5a-4968-8776-000000000013",
+     "6f1e2d3c-4b5a-4968-8776-000000000014",
+     "6f1e2d3c-4b5a-4968-8776-000000000015",
+     "6f1e2d3c-4b5a-4968-8776-000000000016",
+     "6f1e2d3c-4b5a-4968-8776-000000000017",
+     "6f1e2d3c-4b5a-4968-8776-000000000018",
+     "6f1e2d3c-4b5a-4968-8776-000000000019",
+     "6f1e2d3c-4b5a-4968-8776-00000000001a",
+     "6f1e2d3c-4b5a-4968-8776-00000000001b",
+     "6f1e2d3c-4b5a-4968-8776-00000000001c",
+     "6f1e2d3c-4b5a-4968-8776-00000000001d",
+     "6f1e2d3c-4b5a-4968-8776-00000000001e",
+     "6f1e2d3c-4b5a-4968-8776-00000000001f",
+     "6f1e2d3c-4b5a-4968-8776-000000000020"
+    ],
+    "leaf_san": "office1.hosts.example.invalid",
+    "leaf_serials": [
+     "5a0c13f2"
+    ],
+    "ca_serials": [
+     "01a2b3c4d5e6f708"
+    ],
+    "mode": "normal",
+    "account": "sbworker",
+    "sid": "S-1-5-21-1004336348-1177238915-682003330-1001"
+   },
+   "result": "bad-value agent_ids"
+  },
+  {
+   "name": "started-serial-not-hex",
+   "type": "offboarding-started",
+   "event": {
+    "host_name": "office1",
+    "spn": "office1-onboarder",
+    "agent_ids": [
+     "6f1e2d3c-4b5a-4968-8776-655443322110"
+    ],
+    "leaf_san": "office1.hosts.example.invalid",
+    "leaf_serials": [
+     "5A0C13F2"
+    ],
+    "ca_serials": [
+     "01a2b3c4d5e6f708"
+    ],
+    "mode": "normal",
+    "account": "sbworker",
+    "sid": "S-1-5-21-1004336348-1177238915-682003330-1001"
+   },
+   "result": "bad-value leaf_serials"
+  },
+  {
+   "name": "started-bad-sid",
+   "type": "offboarding-started",
+   "event": {
+    "host_name": "office1",
+    "spn": "office1-onboarder",
+    "agent_ids": [
+     "6f1e2d3c-4b5a-4968-8776-655443322110"
+    ],
+    "leaf_san": "office1.hosts.example.invalid",
+    "leaf_serials": [
+     "5a0c13f2"
+    ],
+    "ca_serials": [
+     "01a2b3c4d5e6f708"
+    ],
+    "mode": "normal",
+    "account": "sbworker",
+    "sid": "S-1-5-x"
+   },
+   "result": "bad-value sid"
+  },
+  {
+   "name": "started-bad-mode",
+   "type": "offboarding-started",
+   "event": {
+    "host_name": "office1",
+    "spn": "office1-onboarder",
+    "agent_ids": [
+     "6f1e2d3c-4b5a-4968-8776-655443322110"
+    ],
+    "leaf_san": "office1.hosts.example.invalid",
+    "leaf_serials": [
+     "5a0c13f2"
+    ],
+    "ca_serials": [
+     "01a2b3c4d5e6f708"
+    ],
+    "mode": "quick",
+    "account": "sbworker",
+    "sid": "S-1-5-21-1004336348-1177238915-682003330-1001"
+   },
+   "result": "bad-value mode"
+  },
+  {
+   "name": "step-drain-done",
+   "type": "offboarding-step",
+   "event": {
+    "step": "drain",
+    "outcome": "done"
+   },
+   "result": "accept"
+  },
+  {
+   "name": "step-old-leaf-refused",
+   "type": "offboarding-step",
+   "event": {
+    "step": "old-leaf-refused",
+    "outcome": "done"
+   },
+   "result": "accept"
+  },
+  {
+   "name": "step-unknown",
+   "type": "offboarding-step",
+   "event": {
+    "step": "reboot",
+    "outcome": "done"
+   },
+   "result": "bad-value step"
+  },
+  {
+   "name": "step-bad-outcome",
+   "type": "offboarding-step",
+   "event": {
+    "step": "drain",
+    "outcome": "ok"
+   },
+   "result": "bad-value outcome"
+  },
+  {
+   "name": "step-detail-not-allowed",
+   "type": "offboarding-step",
+   "event": {
+    "step": "drain",
+    "outcome": "done",
+    "detail": "stopped"
+   },
+   "result": "unknown-field"
+  },
+  {
+   "name": "step-local-removal-account",
+   "type": "offboarding-step",
+   "event": {
+    "step": "local-removal",
+    "outcome": "failed",
+    "detail": "account"
+   },
+   "result": "accept"
+  },
+  {
+   "name": "step-local-removal-free-text",
+   "type": "offboarding-step",
+   "event": {
+    "step": "local-removal",
+    "outcome": "failed",
+    "detail": "access denied"
+   },
+   "result": "bad-value detail"
+  },
+  {
+   "name": "step-unsaved-work",
+   "type": "offboarding-step",
+   "event": {
+    "step": "unsaved-work",
+    "outcome": "done",
+    "detail": {
+     "remote": "https://github.com/u64a/strugglebus",
+     "branch": "b30a-bus-offboarding",
+     "head": "3f786850e387550fdab836ed7e6dc881de23001b",
+     "unpushed_count": 2,
+     "unpushed": [
+      "3f786850e387550fdab836ed7e6dc881de23001b",
+      "89e6c98d92887913cadf06b2adb97f26cde4849b"
+     ],
+     "uncommitted_count": 3
+    }
+   },
+   "result": "accept"
+  },
+  {
+   "name": "step-unsaved-work-detached-ssh",
+   "type": "offboarding-step",
+   "event": {
+    "step": "unsaved-work",
+    "outcome": "done",
+    "detail": {
+     "remote": "git@github.com:u64a/strugglebus.git",
+     "head": "3f786850e387550fdab836ed7e6dc881de23001b",
+     "unpushed_count": 0,
+     "unpushed": [],
+     "uncommitted_count": 3
+    }
+   },
+   "result": "accept"
+  },
+  {
+   "name": "step-unsaved-work-userinfo",
+   "type": "offboarding-step",
+   "event": {
+    "step": "unsaved-work",
+    "outcome": "done",
+    "detail": {
+     "remote": "https://someone@github.com/u64a/strugglebus",
+     "branch": "b30a-bus-offboarding",
+     "head": "3f786850e387550fdab836ed7e6dc881de23001b",
+     "unpushed_count": 2,
+     "unpushed": [
+      "3f786850e387550fdab836ed7e6dc881de23001b",
+      "89e6c98d92887913cadf06b2adb97f26cde4849b"
+     ],
+     "uncommitted_count": 3
+    }
+   },
+   "result": "bad-value remote"
+  },
+  {
+   "name": "step-unsaved-work-file-remote",
+   "type": "offboarding-step",
+   "event": {
+    "step": "unsaved-work",
+    "outcome": "done",
+    "detail": {
+     "remote": "file:///C:/work/repo",
+     "branch": "b30a-bus-offboarding",
+     "head": "3f786850e387550fdab836ed7e6dc881de23001b",
+     "unpushed_count": 2,
+     "unpushed": [
+      "3f786850e387550fdab836ed7e6dc881de23001b",
+      "89e6c98d92887913cadf06b2adb97f26cde4849b"
+     ],
+     "uncommitted_count": 3
+    }
+   },
+   "result": "bad-value remote"
+  },
+  {
+   "name": "step-unsaved-work-bad-branch",
+   "type": "offboarding-step",
+   "event": {
+    "step": "unsaved-work",
+    "outcome": "done",
+    "detail": {
+     "remote": "https://github.com/u64a/strugglebus",
+     "branch": "main..evil",
+     "head": "3f786850e387550fdab836ed7e6dc881de23001b",
+     "unpushed_count": 2,
+     "unpushed": [
+      "3f786850e387550fdab836ed7e6dc881de23001b",
+      "89e6c98d92887913cadf06b2adb97f26cde4849b"
+     ],
+     "uncommitted_count": 3
+    }
+   },
+   "result": "bad-value branch"
+  },
+  {
+   "name": "step-unsaved-work-branch-text",
+   "type": "offboarding-step",
+   "event": {
+    "step": "unsaved-work",
+    "outcome": "done",
+    "detail": {
+     "remote": "https://github.com/u64a/strugglebus",
+     "branch": "fix the thing",
+     "head": "3f786850e387550fdab836ed7e6dc881de23001b",
+     "unpushed_count": 2,
+     "unpushed": [
+      "3f786850e387550fdab836ed7e6dc881de23001b",
+      "89e6c98d92887913cadf06b2adb97f26cde4849b"
+     ],
+     "uncommitted_count": 3
+    }
+   },
+   "result": "bad-value branch"
+  },
+  {
+   "name": "step-unsaved-work-count-text",
+   "type": "offboarding-step",
+   "event": {
+    "step": "unsaved-work",
+    "outcome": "done",
+    "detail": {
+     "remote": "https://github.com/u64a/strugglebus",
+     "branch": "b30a-bus-offboarding",
+     "head": "3f786850e387550fdab836ed7e6dc881de23001b",
+     "unpushed_count": 2,
+     "unpushed": [
+      "3f786850e387550fdab836ed7e6dc881de23001b",
+      "89e6c98d92887913cadf06b2adb97f26cde4849b"
+     ],
+     "uncommitted_count": "3"
+    }
+   },
+   "result": "bad-value uncommitted_count"
+  },
+  {
+   "name": "step-unsaved-work-file-names",
+   "type": "offboarding-step",
+   "event": {
+    "step": "unsaved-work",
+    "outcome": "done",
+    "detail": {
+     "remote": "https://github.com/u64a/strugglebus",
+     "branch": "b30a-bus-offboarding",
+     "head": "3f786850e387550fdab836ed7e6dc881de23001b",
+     "unpushed_count": 2,
+     "unpushed": [
+      "3f786850e387550fdab836ed7e6dc881de23001b",
+      "89e6c98d92887913cadf06b2adb97f26cde4849b"
+     ],
+     "uncommitted_count": 3,
+     "files": [
+      "notes.txt"
+     ]
+    }
+   },
+   "result": "unknown-field"
+  },
+  {
+   "name": "step-ca-revoked-done",
+   "type": "offboarding-step",
+   "event": {
+    "step": "ca-revoked",
+    "outcome": "done",
+    "detail": {
+     "serials": 2,
+     "backup": "ca.json.20261205T004500Z.bak",
+     "provisioner_absent": true,
+     "token_mint_refused": true,
+     "health_ok": true
+    }
+   },
+   "result": "accept"
+  },
+  {
+   "name": "step-ca-revoked-done-unhealthy",
+   "type": "offboarding-step",
+   "event": {
+    "step": "ca-revoked",
+    "outcome": "done",
+    "detail": {
+     "serials": 2,
+     "backup": "ca.json.20261205T004500Z.bak",
+     "provisioner_absent": true,
+     "token_mint_refused": true,
+     "health_ok": false
+    }
+   },
+   "result": "done-needs-every-check"
+  },
+  {
+   "name": "step-ca-revoked-failed-unhealthy",
+   "type": "offboarding-step",
+   "event": {
+    "step": "ca-revoked",
+    "outcome": "failed",
+    "detail": {
+     "serials": 2,
+     "backup": "ca.json.20261205T004500Z.bak",
+     "provisioner_absent": true,
+     "token_mint_refused": true,
+     "health_ok": false
+    }
+   },
+   "result": "accept"
+  },
+  {
+   "name": "step-ca-revoked-bad-backup",
+   "type": "offboarding-step",
+   "event": {
+    "step": "ca-revoked",
+    "outcome": "done",
+    "detail": {
+     "serials": 2,
+     "backup": "../ca.json",
+     "provisioner_absent": true,
+     "token_mint_refused": true,
+     "health_ok": true
+    }
+   },
+   "result": "bad-value backup"
+  },
+  {
+   "name": "finished-good",
+   "type": "offboarding-finished",
+   "event": {
+    "confirmation": "7Q4-K2M",
+    "left": [
+     "tools",
+     "profile-loaded"
+    ]
+   },
+   "result": "accept"
+  },
+  {
+   "name": "finished-unknown-left",
+   "type": "offboarding-finished",
+   "event": {
+    "confirmation": "7Q4-K2M",
+    "left": [
+     "registry"
+    ]
+   },
+   "result": "bad-value left"
+  },
+  {
+   "name": "finished-free-text-confirmation",
+   "type": "offboarding-finished",
+   "event": {
+    "confirmation": "looks fine",
+    "left": []
+   },
+   "result": "bad-value confirmation"
+  }
+ ],
+ "retired_identity_used": [
+  {
+   "name": "office1-w01",
+   "source": "192.0.2.7",
+   "stored": {
+    "name": "office1-w01",
+    "source": "192.0.2.7"
+   }
+  },
+  {
+   "name": "office1-onboarder",
+   "source": "2001:db8::7",
+   "stored": {
+    "name": "office1-onboarder",
+    "source": "2001:db8::7"
+   }
+  },
+  {
+   "name": "office1-w01",
+   "source": "192.0.2.7, 10.0.0.1",
+   "stored": {
+    "name": "office1-w01"
+   }
+  }
+ ]
+}

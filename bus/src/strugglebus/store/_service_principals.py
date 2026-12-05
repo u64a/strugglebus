@@ -457,6 +457,31 @@ class ServicePrincipalMixin:
                 credential_kind=row["kind"],
             )
 
+    def revoked_spn_matching(
+        self, *, credential_id: str, candidate_digest: str,
+    ) -> str | None:
+        """
+        The service principal's name when the presented secret is one of its real credentials
+        and the principal is revoked; otherwise None. Asked only after a refusal. The digest
+        comparison always runs, against a dummy verifier when nothing was found.
+        """
+
+        with self._read_transaction() as connection:
+            row = connection.execute(
+                """
+                SELECT c.secret_hash, p.name, p.status AS spn_status
+                FROM spn_credentials AS c
+                JOIN spn_principals AS p ON p.id = c.spn_id
+                WHERE c.id = ?
+                """,
+                (credential_id,),
+            ).fetchone()
+        stored = _DUMMY_KEY_HASH if row is None else row["secret_hash"]
+        digest_matches = hmac.compare_digest(stored, candidate_digest)
+        if not digest_matches or row is None or row["spn_status"] != "revoked":
+            return None
+        return str(row["name"])
+
     def service_principal_credential_is_active(
         self, spn_id: str, credential_id: str,
     ) -> bool:

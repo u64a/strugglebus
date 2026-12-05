@@ -47,6 +47,7 @@ MIGRATION_FILES = (
     "0024_worker_hosts.sql",
     "0025_hosts_and_events.sql",
     "0026_humans.sql",
+    "0027_offboarding.sql",
 )
 LATEST_SCHEMA_VERSION = len(MIGRATION_FILES)
 

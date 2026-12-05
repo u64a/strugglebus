@@ -3510,3 +3510,85 @@ and leaves `verifier` out, and one store method alone reads it, for checking a
 password in-process. It is now in every copy of the database, including
 backups, nightlies and pre-migration copies, which are service-account `0600`
 in a `0700` directory.
+
+## 28. Decision: the offboarding trail and `retired-identity-used` (schema 27)
+
+B-30 removes a worker host properly; the design is
+`worker-host/docs/host-offboarding.md`. This is the bus's part (B-30a): it keeps
+the trail of each removal, and says when an identity that was removed is used.
+
+### The offboarding trail
+
+The App's Remove screen starts a record, then sends each step and the end. The
+bus keeps three security events, whose fields `strugglebus.offboarding` checks.
+Every field is a pattern, a number, a flag or a fixed code; nothing is free text
+and nothing is a credential. Lists hold at most 32 items, and any field the bus
+does not know refuses the event. A refusal names the field, never its value.
+
+- `offboarding-started`: `record` (a UUID the bus assigns), `host_name`, `spn`,
+  `agent_ids`, `leaf_san` (a host name), `leaf_serials` and `ca_serials` (lower
+  hex), `mode` (`normal` or `lost`), `account` and `sid` (`S-1-…`), sent together
+  or not at all, then `by` (the name of the human whose device sent it) and
+  `via` (`app`). The bus sets `record`, `by` and `via`; a device that sends them
+  is refused.
+- `offboarding-step`: `record`, `step` (one of the design's codes, with
+  `old-leaf-refused`), `outcome` (`done`, `failed` or `skipped`) and `detail`,
+  which only three steps carry:
+  - `local-removal`: one sub-step's code (`stopped`, `task`, `workers`, `home`,
+    `machine-records`, `profile`, `user-rights`, `account`);
+  - `unsaved-work`: one discarded folder's summary: `remote` (`https://`,
+    `ssh://` or `git@` to a host name, never with a password), `branch` (git's
+    ref-name rules; absent for a detached HEAD), `head` and `unpushed` (commit
+    ids), `unpushed_count` and `uncommitted_count` (integers). At most 32 per
+    record: the 33rd is refused and the record is marked `truncated`;
+  - `ca-revoked`: `serials` (a count), `backup` (a file name) and three flags,
+    `provisioner_absent`, `token_mint_refused` and `health_ok`. `done` is
+    refused unless all three hold.
+- `offboarding-finished`: `record`, `confirmation` (the short code the human
+  compared) and `left` (from `tools`, `updater`, `signers`, `setup-policy` and
+  `profile-loaded`). A finished record takes nothing more.
+
+Levels: a failed step is `warning`, everything else `info`.
+
+A removal is audit history, so it must outlive the 30-day event window.
+Schema 27 adds `offboarding_records` (one row per record) and
+`offboarding_trail` (each event, in order, with the device that sent it).
+Triggers refuse deletes, refuse any change to a trail row, and let a record
+only finish and become truncated. Each event is also stored as a `security`
+event, in the same transaction, for the SIEM feed. When a stored event would be
+too big, the copy in the event log leaves out its lists and says `trimmed`; the
+trail keeps everything.
+
+The routes are the App's other admin writes: an operator device with its write
+grant (`_identity`, then `_require_write_grant`, then the device revalidated in
+the store), and each one is an operator operation. A device without the grant
+is refused on every route, reads included. The reads are POSTs, so the grant
+travels in the body as it does for every other write and a device without it
+never sees a SID or a serial:
+
+- `POST /api/mobile/offboarding` starts a record and answers its id;
+- `POST /api/mobile/offboarding/{record}/steps` and `.../finish` add to it
+  (404 for an unknown record, 409 once it is finished or full);
+- `POST /api/mobile/offboarding/{record}/trail` reads one record's trail;
+- `POST /api/mobile/offboarding/records` lists a host's records, newest first.
+
+### `retired-identity-used`
+
+When someone presents a retired agent's real credential, or a revoked service
+principal's real secret, the bus records `retired-identity-used` with the
+identity's `name` and the caller's `source` address, at level `error`
+(u64-security alerts on it at L12, as on `human-password-set` through root). In
+the lost way of removal it is the sign that a lost PC is in use.
+
+- Only a match counts. A wrong secret for a retired name is an ordinary failed
+  sign-in, as before, with no event.
+- `source` is the address every other security record uses: the socket peer,
+  or `X-Forwarded-For` only from a trusted proxy. Only a plain IP is stored.
+- The refusal itself does not change. The lookup runs after every refused
+  credential, retired or unknown, once the 401 has been sent, in a worker
+  thread, and it always compares a digest, so there is no branch that tells a
+  retired identity from an unknown one.
+- At most one event per name every `MINIMUM_GAP`, so a lost PC retrying in a
+  loop cannot flood the log.
+- The secret, or any part of it, is never recorded.
+- An agent whose time-to-live ran out is not retired, so it does not count.

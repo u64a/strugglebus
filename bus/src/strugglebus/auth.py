@@ -853,6 +853,17 @@ class AgentService:
     def authorize(self, api_key: str) -> AuthenticatedIdentity | None:
         return self._authenticate(api_key, require_access=True)
 
+    def retired_agent_name(self, api_key: str) -> str | None:
+        """After a refusal: the retired agent whose real credential this is, if any."""
+
+        parsed = parse_credential(api_key)
+        if parsed is None:
+            return None
+        kind, credential_id, verifier = parsed
+        return self.store.retired_agent_matching(
+            kind=kind, credential_id=credential_id, candidate_digest=verifier,
+        )
+
     def _authenticate(
         self,
         api_key: str,
