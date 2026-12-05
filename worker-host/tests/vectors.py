@@ -119,6 +119,7 @@ PINNED = {
     "host-events/batch-wrong-agent.json": "7d28fc908d328aabd9b7d19c1940436dd279071a4d9ed79efc3575a8b72b3c9a",
     "host-events/batch-worker-stopped.json": "f16dad77406a9be120797ef5112174ec8b5e1664ee9cd47fcb40fae235cf7587",
     "host-events/batch-self-check-failed.json": "b2d88c412d034841147f2fee40f898ab4df6b0e82dd5c6bcb9c6066d7e9a0112",
+    "host-events/batch-host-offboarded.json": "77b3a08cf47cdd86f3c1ffc98c1f027d9637a7740de120ab0fb640924fa0b05e",  # bus PR 293
     "host-status/snapshot-v2-running-tasks.json": "e78d77dbfeced3ab2a374b4c3c468ccff7e0aa72ef2d56f5c0996474cdcb6ff7",
     "host-status/snapshot-v2-tools.json": "6db9e27b63a056cbe88b9ec815427df24b71b560420485283179562bbf3ee833",
     "host-events/expected.json": "a5c9b063253c8bc1d88041caea1816993143fb99e955a5d4f368b815bd07f801",
