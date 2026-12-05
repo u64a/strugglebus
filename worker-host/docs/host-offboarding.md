@@ -103,13 +103,18 @@ folder**, and changes nothing until it has printed the whole plan and the operat
 the plan and changes nothing (B-30 part 1); `-DiscardUnsaved` and `-LastHost` are as below. In way A, its report file
 (no secrets) goes to the App's "import the host's report", which checks the schema and the confirmation code (the
 first 8 hex digits, in capitals, of the SHA-256 of the file's bytes) before posting the steps. The operator confirms by
-typing the account's name; each step's outcome is printed and recorded, and after a failure the rest are skipped.
+typing the account's name, or a script gives it as `-ConfirmAccount <name>`; **`-Yes` never confirms a removal** (it's
+refused with `-Offboard`: u64-security 35665.3). Each step's outcome is printed and recorded, and after a failure the
+rest are skipped. Tasks are matched to the account **by SID only**, never by name (on a domain-joined PC,
+`DOMAIN\sbworker` is another account).
 
 **The report** (`C:\ProgramData\strugglebus\offboard-reports\offboard-report-<account>-<UTC stamp>.json`, written
 whatever happened): `v`, `account`, `sid`, `home`, `workers_root`, `mode`, `host_reported` (`present` or `missing`),
 `unsaved` (one summary per discarded folder: `folder`, `source`, and B-30a's fields as far as that source knows them;
 an `admin-checked` one has no remote address and no uncommitted count, and says so by leaving them out), `local_removal`
-(`detail`, `outcome`, `note` per step), `leftovers` (step 7's findings), `left`, `written_at`.
+(`detail`, `outcome`, `note` per step), `leftovers` (step 7's findings), `left`, `isolation` (the check's `exec` and
+`info` counts, or null if the account step never came), `credential_manager` (a note: those entries live in the profile
+and go with it), `written_at`.
 
 **Where the worker folders are** comes from an admin-owned source (u64-security 35631.2): the account record's
 `workers_root` (written at install from now on), or for a host installed before that, `C:\sb-workers`, the folder the
@@ -146,15 +151,28 @@ link is never taken over or entered: it's removed as a link.
    Copilot CLI, Claude Code), the machine policy from `setup\`, and, **unless this was the last host on the PC**, the
    SYSTEM updater's task and folder, the pinned `allowed_signers` and `bus-ca.crt`. With `-LastHost` (refused if any
    other host's home remains under `host\`), those go too, with the same link-safe delete. **(B-30 part 2a runs the
-   removal without `-LastHost`; with it, only the plan, until a later part.)** The workers root itself stays, with the
-   account's grant on it: a SID that's never reused, and changing that ACL would propagate through every other host's
-   folders.
+   removal without `-LastHost`; with it, only the plan, until a later part.)** The workers root itself stays, but
+   **the account's grant on it is removed** (step 3): install.ps1 gave it full control there, inherited by every folder
+   below, other hosts' included. The change propagates to those inherited copies, and propagation goes through real
+   folders only, never through a junction (tested on Windows PowerShell 5.1 and 7, and pinned by a test; a standard
+   account can make junctions, not symbolic links).
 
 ### 7. The leftovers check
 
 Nothing may name the SID afterwards: no process, scheduled task, folder owner or ACE under `C:\ProgramData\strugglebus`
 or the workers root, user right, `UserList` entry, Credential Manager entry, or profile. `Get-WorkerIsolationHits`
 runs once more for the SID. Any hit is reported, never silently fixed.
+
+As built (B-30 part 2a, u64-security 35665.2):
+- **The two trees** are scanned by a no-follow walk (a link is neither entered nor read), each entry's owner and every
+  ACE, inherited ones included, at most 200,000 entries per tree. The codes are `acl-or-owner:<tree>:<count>`,
+  `acl-unreadable:<tree>:<count>` and `acl-scan-capped:<tree>`; the first 20 paths are printed, never put in the report.
+- **The isolation check** runs just before the account step, because it finds the account by name. It runs from the
+  SYSTEM updater's admin-only folder, where `-EngineUpdater` copies it from the verified stage from this release on,
+  **never from the host's own folder**. Its exec hits give `isolation-exec:<count>`; if it isn't there or fails, the
+  code is `isolation-unchecked`. Unknown is not clean.
+- **Credential Manager entries** live in the account's profile, so they go with it (or after a reboot, if the profile
+  was loaded). The report says so rather than claim a check it didn't make.
 
 ## 4. The lost way (B)
 

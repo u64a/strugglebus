@@ -35,7 +35,8 @@ param(
     [switch]$DiscardUnsaved,  # with -Offboard: discard unsaved work in its worker folders (each listed in the report)
     [switch]$LastHost,        # with -Offboard: also the machine's updater and pins (refused if another host remains)
     [switch]$PlanOnly,        # with -Offboard: print the plan and change nothing
-    [string]$WorkersRoot = '' # with -Offboard: where its worker folders are, when an admin says so (else its record)
+    [string]$WorkersRoot = '', # with -Offboard: where its worker folders are, when an admin says so (else its record)
+    [string]$ConfirmAccount = '' # with -Offboard: the account's name, for a script (else it's typed); -Yes never confirms
 )
 
 Set-StrictMode -Version Latest
@@ -465,6 +466,9 @@ function Install-EngineUpdateTask([string]$stage) {
     if (Test-UserWritable $dir) { throw "$dir can be written by users: refused" }
     $script = Join-Path $dir 'Update-Engines.ps1'
     Copy-Item -LiteralPath (Join-Path $stage 'setup\Update-Engines.ps1') -Destination $script -Force
+    # u64-security's isolation check too, from the same verified stage: -Offboard runs it once more for the account it
+    # removes, and must never run it from the host's own folder (B-30, 35665.2).
+    Copy-Item -LiteralPath (Join-Path $stage 'setup\Get-WorkerIsolationHits.ps1') -Destination (Join-Path $dir 'Get-WorkerIsolationHits.ps1') -Force
     $a = Get-EngineUpdateAction $script
     $action = New-ScheduledTaskAction -Execute $a.execute -Argument $a.arguments
     # The window (every 15 min, 04:00-06:00), and every 5 minutes all day: recovery (only on an interrupted marker), the
@@ -1779,11 +1783,21 @@ function Get-OffboardWorkerFolders([string]$root, [string]$sid) {
     return $r
 }
 
-function Get-AccountTasks([string]$account, [string]$sid) {
-    # Every scheduled task, in any folder, that runs as this account: the host's own and any other (callers use @()).
-    return @(Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object {
-        $u = "$($_.Principal.UserId)"
-        $u -ceq $sid -or ($u -and ($u -split '\\')[-1] -ieq $account) })
+function Get-TaskPrincipalSid([string]$userId, [hashtable]$cache) {
+    # A task's principal as a SID, or '' if it can't be resolved (then it's no match). Never compared by name: on a
+    # domain-joined PC, DOMAIN\sbworker is another account with the same short name (u64-security 35665.1).
+    if (-not $userId) { return '' }
+    if (-not $cache.ContainsKey($userId)) {
+        $cache[$userId] = if ($userId -cmatch '^S-1-[0-9]+(?:-[0-9]+)+$') { $userId } else {
+            try { (New-Object Security.Principal.NTAccount $userId).Translate([Security.Principal.SecurityIdentifier]).Value } catch { '' } }
+    }
+    return $cache[$userId]
+}
+
+function Get-AccountTasks([string]$sid) {
+    # Every scheduled task, in any folder, that runs as this SID: the host's own and any other (callers use @()).
+    $cache = @{}
+    return @(Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { (Get-TaskPrincipalSid "$($_.Principal.UserId)" $cache) -ceq $sid })
 }
 
 function Get-AccountProcessIds([string]$sid) {
@@ -1879,7 +1893,7 @@ function Get-OffboardFacts([string]$account, [string]$workersRootGiven = '') {
     $f.workers_root_problem = Get-WorkersRootProblem $f.workers_root $f.config_workers_root
     if ($f.record) {
         $sid = "$($f.record.sid)"
-        $f.tasks = @(Get-AccountTasks $account $sid | ForEach-Object { "$($_.TaskPath)$($_.TaskName)" })
+        $f.tasks = @(Get-AccountTasks $sid | ForEach-Object { "$($_.TaskPath)$($_.TaskName)" })
         if (-not $f.workers_root_problem) {
             $w = Get-OffboardWorkerFolders $f.workers_root $sid
             $f.worker_folders = $w.owned
@@ -1993,10 +2007,10 @@ function Remove-TreeTakenOver([string]$path) {
     try { & $remove } catch { Set-AdminOnlyItem $item.FullName; & $remove }
 }
 
-function Stop-OffboardAccount([string]$account, [string]$sid) {
+function Stop-OffboardAccount([string]$sid) {
     # Step stopped: every task that runs as the account disabled (so nothing starts it again) and stopped, then its
     # processes, until none is left, within $AccountStopSeconds.
-    $tasks = @(Get-AccountTasks $account $sid)
+    $tasks = @(Get-AccountTasks $sid)
     foreach ($t in $tasks) {
         Disable-ScheduledTask -TaskName $t.TaskName -TaskPath $t.TaskPath -ErrorAction Stop | Out-Null
         Stop-ScheduledTask -TaskName $t.TaskName -TaskPath $t.TaskPath -ErrorAction SilentlyContinue
@@ -2011,10 +2025,10 @@ function Stop-OffboardAccount([string]$account, [string]$sid) {
     }
 }
 
-function Remove-OffboardTasks([string]$account, [string]$sid) {
+function Remove-OffboardTasks([string]$sid) {
     # Step task: every task that runs as the account, unregistered.
     $names = @()
-    foreach ($t in @(Get-AccountTasks $account $sid)) {
+    foreach ($t in @(Get-AccountTasks $sid)) {
         Unregister-ScheduledTask -TaskName $t.TaskName -TaskPath $t.TaskPath -Confirm:$false -ErrorAction Stop
         $names += "$($t.TaskPath)$($t.TaskName)"
     }
@@ -2028,7 +2042,95 @@ function Remove-OffboardWorkers([string]$root, [string]$sid) {
     }
     $w = Get-OffboardWorkerFolders $root $sid
     foreach ($n in @($w.owned)) { Remove-TreeTakenOver (Join-Path $root $n) }
-    return "removed $(@($w.owned).Count) worker folder(s) under $root"
+    return "removed $(@($w.owned).Count) worker folder(s) under $root; $(Remove-SidFromWorkersRoot $root $sid)"
+}
+
+function Remove-SidFromWorkersRoot([string]$root, [string]$sid) {
+    # install.ps1 granted the account full control on the shared workers root, inherited by every folder below it:
+    # that grant is removed from the root, and the change propagates to the inherited copies. Propagation goes through
+    # real folders only, never a junction (a standard account can make junctions, not symbolic links): a test holds it.
+    if (-not $root -or -not (Test-Path -LiteralPath $root -PathType Container)) { return 'no workers root' }
+    if ((Get-Item -LiteralPath $root -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "$root became a link: stopped" }
+    $raw = New-Object Security.AccessControl.RawSecurityDescriptor (Get-DaclSddl $root)
+    $removed = 0
+    for ($i = $raw.DiscretionaryAcl.Count - 1; $i -ge 0; $i--) {
+        $ace = $raw.DiscretionaryAcl[$i]
+        if ($ace -is [Security.AccessControl.KnownAce] -and $ace.SecurityIdentifier.Value -ceq $sid -and
+            -not $ace.IsInherited) { $raw.DiscretionaryAcl.RemoveAce($i); $removed++ }
+    }
+    if (-not $removed) { return 'the workers root grants it nothing' }
+    Set-DaclSddl $root $raw.GetSddlForm([Security.AccessControl.AccessControlSections]::Access)
+    return "its grant on $root removed"
+}
+
+$OffboardScanMax = 200000   # entries the leftovers check reads under each tree; reaching it is reported
+
+function Find-SidInTree([string]$root, [string]$sid) {
+    # Leftovers (host-offboarding.md section 7): every entry under $root whose owner or ACL names $sid, by a no-follow
+    # walk (a link isn't entered and isn't read). @{ count; paths (the first 20); unreadable; capped }.
+    $r = @{ count = 0; paths = @(); unreadable = 0; capped = $false }
+    if (-not $root -or -not (Test-Path -LiteralPath $root -PathType Container)) { return $r }
+    $todo = New-Object Collections.Generic.Stack[IO.DirectoryInfo]
+    $top = New-Object IO.DirectoryInfo $root
+    if ($top.Attributes -band [IO.FileAttributes]::ReparsePoint) { return $r }
+    $todo.Push($top)
+    $seen = 0
+    $check = {
+        param($e)
+        try {
+            $sec = Get-DaclSecurity $e.FullName
+            $named = $sec.GetOwner([Security.Principal.SecurityIdentifier]).Value -ceq $sid -or
+                @($sec.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]) | Where-Object { $_.IdentityReference.Value -ceq $sid }).Count
+            if ($named) { $r.count++; if ($r.paths.Count -lt 20) { $r.paths += $e.FullName } }
+        } catch { $r.unreadable++ }
+    }
+    & $check $top
+    while ($todo.Count) {
+        $d = $todo.Pop()
+        $entries = try { @($d.EnumerateFileSystemInfos()) } catch { $r.unreadable++; @() }
+        foreach ($e in $entries) {
+            if (++$seen -gt $OffboardScanMax) { $r.capped = $true; return $r }
+            if ($e.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
+            & $check $e
+            if ($e -is [IO.DirectoryInfo]) { $todo.Push($e) }
+        }
+    }
+    return $r
+}
+
+function Invoke-OffboardIsolationCheck([string]$account) {
+    # u64-security's isolation check once more for the account (section 7), while it still exists (the check finds it
+    # by name), from the updater's admin-only folder, never the host's. @{ exec; info }, -1 when it couldn't run. Paths
+    # are shown here only, as at install.
+    $dir = Join-Path $SbRoot 'engine-update'
+    $check = Join-Path $dir 'Get-WorkerIsolationHits.ps1'
+    if (-not (Test-Path -LiteralPath $check -PathType Leaf) -or (Test-UserWritable $dir)) {
+        Say 'the isolation check isn''t on this PC yet (it comes with bootstrap -EngineUpdater from this release): not run'
+        return @{ exec = -1; info = -1 }
+    }
+    try {
+        . $check
+        $hits = @(Get-WorkerIsolationHits -Account $account)
+        $exec = @($hits | Where-Object { $_.Severity -eq 'exec' })
+        foreach ($h in $exec) { Say "  ISOLATION: $($h.Kind) $($h.Path): $($h.Why)" }
+        return @{ exec = $exec.Count; info = @($hits | Where-Object { $_.Severity -ne 'exec' }).Count }
+    } catch {
+        Say "ISOLATION CHECK FAILED: $(Get-SafeNote $_.Exception.Message)"
+        return @{ exec = -1; info = -1 }
+    }
+}
+
+function Get-OffboardAclLeftovers([string]$sid, [string]$root) {
+    # Pure on its scans: the leftover codes for the two trees section 7 names, the paths shown here.
+    $l = @()
+    foreach ($tree in @(@{ name = 'strugglebus'; path = $SbRoot }, @{ name = 'workers'; path = $root })) {
+        $s = Find-SidInTree $tree.path $sid
+        foreach ($p in $s.paths) { Say "  still names it: $p" }
+        if ($s.count) { $l += "acl-or-owner:$($tree.name):$($s.count)" }
+        if ($s.unreadable) { $l += "acl-unreadable:$($tree.name):$($s.unreadable)" }
+        if ($s.capped) { $l += "acl-scan-capped:$($tree.name)" }
+    }
+    return $l
 }
 
 function Write-FileReplacing([string]$path, [string]$text) {
@@ -2091,19 +2193,23 @@ function Remove-OffboardAccount([string]$account, [string]$sid) {
     return "removed $account and its record"
 }
 
-function Get-OffboardLeftovers([string]$account, [string]$sid, [string]$homeDir, [string]$root, [bool]$profileLoaded) {
-    # Step 7, the leftovers check: what of this host is still on the PC (read-only). Empty is clean.
+function Get-OffboardLeftovers([string]$account, [string]$sid, [string]$homeDir, [string]$root, [bool]$profileLoaded, $isolation) {
+    # Step 7, the leftovers check: what of this host is still on the PC (read-only). Empty is clean. Credential
+    # Manager entries live in the profile and go with it: the report says so rather than claim them.
     $l = @()
     if (Get-LocalUser -SID $sid -ErrorAction SilentlyContinue) { $l += 'account' }
     if (Test-Path -LiteralPath (Get-AccountRecordPath $account)) { $l += 'account-record' }
     if (Test-Path -LiteralPath $homeDir) { $l += 'home' }
     if (@((Get-OffboardWorkerFolders $root $sid).owned).Count) { $l += 'workers' }
-    if (@(Get-AccountTasks $account $sid).Count) { $l += 'tasks' }
+    if (@(Get-AccountTasks $sid).Count) { $l += 'tasks' }
     if (@(Get-AccountProcessIds $sid).Count) { $l += 'processes' }
     if (-not $profileLoaded -and @(Get-CimInstance Win32_UserProfile -ErrorAction SilentlyContinue | Where-Object { $_.SID -ceq $sid }).Count) { $l += 'profile' }
     if (@(Get-RightsNamingSid $sid).Count) { $l += 'user-rights' }
     if (Get-ItemProperty -LiteralPath $UserListKey -Name $account -ErrorAction SilentlyContinue) { $l += 'sign-in-list' }
     if (@(Get-OffboardMachineRecordNames $account $homeDir).Count) { $l += 'machine-records' }
+    $l += @(Get-OffboardAclLeftovers $sid $root)
+    $exec = [int](Get-JsonField $isolation 'exec')
+    if ($null -eq $isolation -or $exec -lt 0) { $l += 'isolation-unchecked' } elseif ($exec) { $l += "isolation-exec:$exec" }
     return $l
 }
 
@@ -2153,10 +2259,12 @@ function Invoke-OffboardRemoval($facts, $plan) {
     $sid = "$($facts.record.sid)"
     $report = [ordered]@{ v = 1; account = $account; sid = $sid; home = $facts.home; workers_root = $facts.workers_root
                           mode = 'normal'; host_reported = $plan.host_reported; unsaved = @(Get-OffboardUnsavedSummaries $plan.unsaved)
-                          local_removal = @(); leftovers = @(); left = @($plan.left); written_at = '' }
+                          local_removal = @(); leftovers = @(); left = @($plan.left); isolation = $null
+                          credential_manager = 'in the profile: removed with it (or after a reboot, if the profile was loaded)'
+                          written_at = '' }
     $steps = [ordered]@{
-        'stopped' = { Stop-OffboardAccount $account $sid }
-        'task' = { Remove-OffboardTasks $account $sid }
+        'stopped' = { Stop-OffboardAccount $sid }
+        'task' = { Remove-OffboardTasks $sid }
         'workers' = { Remove-OffboardWorkers $facts.workers_root $sid }
         'home' = { Remove-TreeTakenOver $facts.home; "removed $($facts.home)" }
         'machine-records' = { Update-OffboardMachineRecords $account $facts.home }
@@ -2166,11 +2274,16 @@ function Invoke-OffboardRemoval($facts, $plan) {
     }
     $failed = $false
     $profileLoaded = $false
+    $isolation = $null
     try {
         $i = 0
         foreach ($code in @($steps.Keys)) {
             $i++
             $entry = [ordered]@{ detail = $code; outcome = 'skipped'; note = 'not run: an earlier step failed' }
+            if ($code -eq 'account' -and -not $failed) {
+                $isolation = Invoke-OffboardIsolationCheck $account   # while the account still exists (by name)
+                $report['isolation'] = [ordered]@{ exec = $isolation.exec; info = $isolation.info }
+            }
             if (-not $failed) {
                 try {
                     $res = & $steps[$code]
@@ -2184,7 +2297,7 @@ function Invoke-OffboardRemoval($facts, $plan) {
             Say "  6.$i ${code}: $($entry.outcome): $($entry.note)"
             $report['local_removal'] = @($report['local_removal']) + @($entry)
         }
-        $report['leftovers'] = @(Get-OffboardLeftovers $account $sid $facts.home $facts.workers_root $profileLoaded)
+        $report['leftovers'] = @(Get-OffboardLeftovers $account $sid $facts.home $facts.workers_root $profileLoaded $isolation)
     } finally {
         $report['written_at'] = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
         $dir = Join-Path $SbRoot 'offboard-reports'
@@ -2199,8 +2312,9 @@ function Invoke-OffboardRemoval($facts, $plan) {
     if ($failed) { throw 'a removal step failed: see the report; nothing after it ran' }
 }
 
-function Invoke-OffboardMode([string]$account, [bool]$discardUnsaved, [bool]$lastHost, [bool]$planOnly, [string]$workersRoot = '', [bool]$yes = $false) {
-    # B-30: the plan printed first; nothing changes unless it has no problem and the operator types the account's name.
+function Invoke-OffboardMode([string]$account, [bool]$discardUnsaved, [bool]$lastHost, [bool]$planOnly, [string]$workersRoot = '', [string]$confirmAccount = '') {
+    # B-30: the plan printed first; nothing changes unless it has no problem and the operator confirms with the
+    # account's name: typed, or -ConfirmAccount for a script. -Yes never confirms a removal (u64-security 35665.3).
     $facts = Get-OffboardFacts $account $workersRoot
     $plan = New-OffboardPlan $facts $discardUnsaved $lastHost
     Say "removing host account $account (home $($facts.home)); host-reported work: $($plan.host_reported)"
@@ -2213,17 +2327,16 @@ function Invoke-OffboardMode([string]$account, [bool]$discardUnsaved, [bool]$las
     if ($plan.problems.Count) { throw "nothing changed: $($plan.problems.Count) problem(s) above" }
     if ($planOnly) { Say 'plan only: nothing changed'; return }
     if ($lastHost) { throw 'not built yet: -LastHost (the machine''s updater and pins) comes later; nothing changed' }
-    if (-not $yes) {
-        $typed = Read-Host "[bootstrap] to remove this host, type its account name ($account); anything else stops"
-        if ($typed -cne $account) { throw 'not confirmed: nothing changed' }
-    }
+    $typed = if ($confirmAccount) { $confirmAccount } else { Read-Host "[bootstrap] to remove this host, type its account name ($account); anything else stops" }
+    if ($typed -cne $account) { throw 'not confirmed: nothing changed' }
     Invoke-OffboardRemoval $facts $plan
 }
 
 if ($MyInvocation.InvocationName -eq '.') { return }
 
 if ($Offboard -and ($DataFile -or $EngineUpdater)) { throw '-Offboard goes alone: no data file, no -EngineUpdater' }
-if (($DiscardUnsaved -or $LastHost -or $PlanOnly -or $WorkersRoot) -and -not $Offboard) { throw '-DiscardUnsaved, -LastHost, -PlanOnly and -WorkersRoot go with -Offboard' }
+if (($DiscardUnsaved -or $LastHost -or $PlanOnly -or $WorkersRoot -or $ConfirmAccount) -and -not $Offboard) { throw '-DiscardUnsaved, -LastHost, -PlanOnly, -WorkersRoot and -ConfirmAccount go with -Offboard' }
+if ($Offboard -and $Yes) { throw '-Yes never confirms a removal: type the account''s name when asked, or give -ConfirmAccount <name>' }
 if ($EngineUpdater -and $DataFile) { throw '-EngineUpdater takes no data file: it changes only the machine''s updater and its tools key' }
 if ($HostHome -and -not $EngineUpdater) { throw '-HostHome goes with -EngineUpdater' }
 if ($AdminOwnedHome -and -not $EngineUpdater) { throw '-AdminOwnedHome goes with -EngineUpdater' }
@@ -2232,7 +2345,7 @@ if (-not (Test-Windows11)) { throw 'this needs Windows 11' }
 if (-not (Test-Elevated)) { throw 'run this as administrator (right-click PowerShell, Run as administrator)' }
 if (-not (Test-Path -LiteralPath $Keygen -PathType Leaf)) { throw "Windows' own ssh-keygen is missing ($Keygen): add the optional feature OpenSSH Client" }
 if ($EngineUpdater) { Invoke-EngineUpdaterMode $HostHome ([bool]$Yes) ([bool]$AdminOwnedHome); return }
-if ($Offboard) { Invoke-OffboardMode $Offboard ([bool]$DiscardUnsaved) ([bool]$LastHost) ([bool]$PlanOnly) $WorkersRoot ([bool]$Yes); return }
+if ($Offboard) { Invoke-OffboardMode $Offboard ([bool]$DiscardUnsaved) ([bool]$LastHost) ([bool]$PlanOnly) $WorkersRoot $ConfirmAccount; return }
 $bytes = [IO.File]::ReadAllBytes((Resolve-Path -LiteralPath $DataFile).Path)
 $SB = Read-SbData $bytes -SingleSigner:$SingleSigner
 Say "data file from device $($SB.device), $($SB.written_at), for host $($SB.host_prefix) on $($SB.bus_url)"
