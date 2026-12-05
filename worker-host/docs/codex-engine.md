@@ -53,13 +53,30 @@ checked against this list (Codex's ids are its own, as Claude's are).
 ```
 codex exec --json --model <model> --sandbox workspace-write --ask-for-approval never
   --ignore-user-config --ignore-rules
-  -C <clone> --add-dir <host's install dir> --add-dir <task TEMP> [--add-dir <vault export>]
-  -c sandbox_workspace_write.network_access=true
+  -C <clone> --add-dir <task TEMP>
+  -c model_provider="openai" -c sandbox_workspace_write.network_access=true
+  -c history.persistence="none" -c <no update check> -c <no analytics, no OTEL export>
   -                                   # the prompt on stdin
 ```
 
 with the environment's `CODEX_HOME` set to a folder the host owns (below), and a resume as
 `codex exec resume <thread_id> ... -` with the same flags.
+
+- **Only the clone and the task's TEMP are writable.** In `workspace-write`, `--add-dir` makes a folder writable,
+  so **nothing else is added** (u64-security 35960, blocking): not the task's own bus-client copy
+  (`<workers_root>\bin\<worker>-<seq>\workerhost`), which Claude's launch adds, and not the vault export. A worker
+  only has to read and run those. **(verify)** that the bus client runs from its copy and the vault export can be
+  read, with neither added; and that writing into either, or into the host's home and its `app` folder, is refused.
+  The client's copy and the vault export are named in the prompt, as for the other engines.
+- **The provider and endpoint are the host's:** `model_provider` is set on the command line, and no base URL comes
+  from anywhere else. The worker's environment is scrubbed of `OPENAI_BASE_URL`, `OPENAI_API_BASE`,
+  `OPENAI_API_KEY`, `OPENAI_ORG*` and project variables, every `CODEX_*` but `CODEX_HOME` and the `CODEX_API_KEY`
+  the host sets, and any `HTTP_PROXY` or `HTTPS_PROXY` the host didn't set itself (35960.1).
+- **No history and no telemetry:** `history.persistence = "none"`, so briefs and prompts aren't kept in
+  `CODEX_HOME` beyond the session files a resume needs; analytics and any OpenTelemetry export off; no update
+  check. **(verify)** each key's name in the pinned version (35960.2).
+- **The network:** **(verify)** that `network_access=true` opens the network and nothing else: the filesystem fence
+  holds with it on (the planted-write test in section 9 covers it; 35960.3).
 
 - **No configuration acts on its own:**
   - `--ignore-user-config`: no `$CODEX_HOME/config.toml` is loaded;
@@ -75,8 +92,8 @@ with the environment's `CODEX_HOME` set to a folder the host owns (below), and a
   - git, gh and the bus client work inside it;
   - the task's TEMP (`<workers_root>\tmp\<worker>-<seq>`) is writable once added;
   - `network_access=true` is the right key and is enough for git push, gh and the bus.
-  If the Windows sandbox can't run a worker's ordinary work, the fallback is **not** to drop the sandbox: it's to
-  stop and decide with u64-security.
+  If the Windows sandbox can't run a worker's ordinary work, the fallback is **not** to drop the sandbox, and not to
+  add folders to it: it's to stop and decide with u64-security.
 - **`CODEX_HOME`:** `<home>\codex` (the host's, created by the host, the account's alone, like `creds`). It holds
   only what Codex itself writes: the session files a resume needs and, with the subscription sign-in, `auth.json`.
   It's never the account profile's `~/.codex`.
@@ -127,8 +144,9 @@ figure** (none is given), and never added to AIC.
   per-engine choice (the launch, the session check, usage, the heartbeat's `codex_models=`, the status's engine
   rows). This is the larger part of the work, and it's mechanical.
 - `commands.py`: `sign-in-codex` (and `sign-in-codex-device` if 5.2 is possible); `offboard.py`: Codex's sign-out
-  (`codex logout`, and the token removed) is a fifth. **`host-offboarded`'s `signed_out` then counts of 5**: that's
-  a change to bus PR 293's meaning, so it's agreed with bus-dev first.
+  (`codex logout`, and the token removed) is a fifth, on a host where `[engines.codex]` is present. So
+  `host-offboarded` gains **`sign_outs`**, how many the host attempted, and clean is `signed_out == sign_outs` with
+  `agents_unconfirmed == 0`: agreed with bus-dev (35958/35959), bus first, then the host's next serial.
 - `engineupdate.py` `TOOLS`; `setup\Update-Engines.ps1`'s row; `install.ps1 -DefaultEngine codex`.
 
 ## 8. The bus and the App (bus-dev's, bus first)
@@ -149,16 +167,24 @@ On the VM, under Chris's VM go, with the version the updater would pin:
    `--ignore-user-config`, `--ignore-rules`, `--add-dir`, `--ask-for-approval never`), plus the device-code login
    and the update-check key;
 3. a planted repository `.codex/config.toml` with an `mcp_servers` entry and a `model_provider` pointing elsewhere,
-   and a planted user `config.toml`: neither acts (the trust and ignore flags hold), proven as Claude's was;
-4. a real worker task in the sandbox: clone, edit, commit, push, gh and the bus client, and TEMP;
-5. a resume by `thread_id`, and the session file's working directory;
-6. usage read from `turn.completed`.
+   a planted user `config.toml`, and `OPENAI_BASE_URL` set in the account's environment: none acts (the trust and
+   ignore flags and the scrub hold), proven as Claude's was;
+4. a real worker task in the sandbox: clone, edit, commit, push, gh and the bus client (run from its copy, not
+   added), reading the vault export, and TEMP;
+5. **the fence:** the worker tries to write a file into its bus-client copy, the vault export, the host's home and
+   its `app` folder, and the profile: every one is refused, with the network on;
+6. a resume by `thread_id`, and the session file's working directory; nothing of the brief kept in `CODEX_HOME`
+   beyond the session files (history off);
+7. usage read from `turn.completed`.
 
 Then the host code (section 7), its tests, and a serial; the bus and App follow, bus first.
 
 ## 10. Decisions for Chris
 
 - **API key or ChatGPT plan** (or both). The key is simplest to seal; the plan needs a device-code login to work on a
-  host with nobody signed in.
+  host with nobody signed in. **u64-security recommends the API key** (35960.4), from a dedicated OpenAI *project*
+  used only by these hosts, with a monthly budget limit set in OpenAI's dashboard: a leaked key is then capped and
+  revocable without touching anything else, where a plan's `auth.json` is a long-lived refresh token in the account's
+  reach that can't be capped.
 - **The default model and the allow-list** (Codex's model ids).
 - **Which hosts get Codex** (only dedicated-account hosts may).
