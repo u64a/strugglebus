@@ -68,10 +68,15 @@ SPN_ENROLLMENT_PREFIX = "sbse1_"
 SPN_ENROLLMENT_HASH_DOMAIN = b"strugglebus-spn-enrollment-v1\0"
 HOST_ENROLLMENT_PREFIX = "sbhe1_"
 HOST_ENROLLMENT_HASH_DOMAIN = b"strugglebus-host-enrollment-v1\0"
+HUMAN_INVITE_PREFIX = "sbhi1_"
+HUMAN_INVITE_HASH_DOMAIN = b"strugglebus-human-invite-v1\0"
 MAX_CREDENTIAL_BYTES = 256
 API_KEY_ENTROPY_BYTES = 32
 _SBHE1_PATTERN = re.compile(
     r"^sbhe1_(?P<lookup>[A-Za-z0-9_-]{22})_(?P<secret>[A-Za-z0-9_-]{43})$"
+)
+_SBHI1_PATTERN = re.compile(
+    r"^sbhi1_(?P<lookup>[A-Za-z0-9_-]{22})_(?P<secret>[A-Za-z0-9_-]{43})$"
 )
 _SB1_PATTERN = re.compile(
     r"^sb1_(?P<lookup>[A-Za-z0-9_-]{22})_(?P<secret>[A-Za-z0-9_-]{43})$"
@@ -417,6 +422,37 @@ def mint_host_enrollment_token() -> tuple[str, str, str]:
     if parse_credential(token) is not None:
         raise RuntimeError("host enrollment must never parse as an agent credential")
     return enrollment_id, verifier, token
+
+
+def parse_human_invite(value: str) -> tuple[str, str] | None:
+    """Return an invite's id and verifier, or None if the text is not an invite."""
+
+    if not isinstance(value, str) or not value or len(value) > MAX_CREDENTIAL_BYTES:
+        return None
+    match = _SBHI1_PATTERN.fullmatch(value)
+    if match is None:
+        return None
+    lookup = match.group("lookup")
+    secret = _decode_unpadded(match.group("secret"), 32, canonical=True)
+    if _decode_unpadded(lookup, 16, canonical=True) is None or secret is None:
+        return None
+    invite_id = f"hin_{lookup}"
+    verifier = hashlib.sha256(
+        HUMAN_INVITE_HASH_DOMAIN + invite_id.encode("ascii") + b"\0" + secret
+    ).hexdigest()
+    return invite_id, verifier
+
+
+def mint_human_invite() -> tuple[str, str, str]:
+    """Return a new invite's id, verifier and the invite itself (256 bits of secret)."""
+
+    token = f"{HUMAN_INVITE_PREFIX}{secrets.token_urlsafe(16)}_{secrets.token_urlsafe(32)}"
+    parsed = parse_human_invite(token)
+    if parsed is None:
+        raise RuntimeError("generated invite was invalid")
+    if parse_credential(token) is not None:
+        raise RuntimeError("an invite must never parse as an agent credential")
+    return *parsed, token
 
 
 def parse_reconnect_token(value: str) -> tuple[str, str] | None:

@@ -7,7 +7,7 @@ covers using it day to day. To install one, see the
 
 | Page | Read it when you want to |
 | --- | --- |
-| [The console](console.md) | Sign in, find your way around the web console, manage agents and devices |
+| [The console](console.md) | Sign in, find your way around the web console, manage agents and devices, add or remove a person |
 | [The Windows app](windows-app.md) | Watch the bus, talk to agents and run the bus from a Windows PC |
 | [Channels](channels.md) | Understand what each channel is for and where people can post |
 | [Connecting and managing agents](agents.md) | Add an agent, give one a new key, block or retire one |

@@ -57,21 +57,17 @@ def _audit_enrollment_owner(
 def _enrollment_owner(connection: sqlite3.Connection, enrollment_id: str) -> str:
     """The human an allowance was issued to, who must still be active.
 
-    An allowance issued before named humans has no owner row and is human 1's,
-    as every device then was.
+    Read from the allowance's own ``human_id`` (schema 28). Migration 28 filled it
+    from the ``enrollment-issued`` audit rows, and with human 1 for an allowance
+    older than named humans, as every device then was.
     """
     row = connection.execute(
-        """
-        SELECT json_extract(details_json, '$.human_id') FROM mobile_device_audit
-        WHERE event_type = 'enrollment-issued'
-          AND json_extract(details_json, '$.enrollment_id') = ?
-        ORDER BY seq DESC LIMIT 1
-        """,
-        (enrollment_id,),
+        "SELECT human_id FROM mobile_enrollments WHERE id = ?", (enrollment_id,),
     ).fetchone()
-    human_id = HUMAN_ONE_ID if row is None else row[0]
-    _require_active_human(connection, human_id)
-    return human_id
+    if row is None or row[0] is None:
+        raise EnrollmentInvalidError("that person can no longer enrol a device")
+    _require_active_human(connection, row[0])
+    return row[0]
 
 
 def _revoke_device(
@@ -127,6 +123,26 @@ def _revoke_device(
     return True
 
 
+def revoke_devices_of(
+    connection: sqlite3.Connection, human_id: str, *, reason: str,
+    actor_type: str, actor_id: str, timestamp: str,
+) -> int:
+    """Revoke every enabled device of one human inside an open transaction."""
+    devices = [
+        row[0] for row in connection.execute(
+            "SELECT id FROM mobile_devices WHERE human_id = ? AND status = 'enabled'",
+            (human_id,),
+        ).fetchall()
+    ]
+    return sum(
+        _revoke_device(
+            connection, device_id, reason=reason, actor_type=actor_type,
+            actor_id=actor_id, timestamp=timestamp, human_id=human_id,
+        )
+        for device_id in devices
+    )
+
+
 class MobileMixin:
     def create_mobile_enrollment(
         self,
@@ -146,8 +162,9 @@ class MobileMixin:
         The freeze read and the insert share one write transaction, so a freeze
         committed while a form body is still arriving denies the mint without
         leaving a partial record. The allowance belongs to ``human_id``, the
-        human whose session or device minted it, and so will the device; the
-        audit row written beside it is where that is kept.
+        human whose session or device minted it, and so will the device. The
+        allowance keeps its owner in ``human_id``; the audit row written beside
+        it is the record.
         """
 
         with self._transaction() as connection:
@@ -165,14 +182,14 @@ class MobileMixin:
                 INSERT INTO mobile_enrollments (
                     id, secret_hash, device_label, status, uses_allowed,
                     uses_remaining, created_at, expires_at, actor_type,
-                    actor_id, creation_reason
+                    actor_id, creation_reason, human_id
                 )
-                VALUES (?, ?, ?, 'pending', 1, 1, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, 'pending', 1, 1, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     enrollment_id, secret_hash, device_label,
                     _format_utc(created_at), _format_utc(expires_at),
-                    actor_type, actor_id, creation_reason,
+                    actor_type, actor_id, creation_reason, human_id,
                 ),
             )
             _audit_enrollment_owner(
@@ -340,18 +357,9 @@ class MobileMixin:
 
         timestamp = _format_utc(revoked_at)
         with self._transaction() as connection:
-            devices = [
-                row[0] for row in connection.execute(
-                    "SELECT id FROM mobile_devices WHERE human_id = ? AND status = 'enabled'",
-                    (human_id,),
-                ).fetchall()
-            ]
-            return sum(
-                _revoke_device(
-                    connection, device_id, reason=reason, actor_type=actor_type,
-                    actor_id=actor_id, timestamp=timestamp, human_id=human_id,
-                )
-                for device_id in devices
+            return revoke_devices_of(
+                connection, human_id, reason=reason, actor_type=actor_type,
+                actor_id=actor_id, timestamp=timestamp,
             )
 
     def replace_mobile_device(
@@ -433,13 +441,13 @@ class MobileMixin:
                 INSERT INTO mobile_enrollments (
                     id, secret_hash, device_label, status, uses_allowed,
                     uses_remaining, created_at, expires_at, actor_type,
-                    actor_id, creation_reason
+                    actor_id, creation_reason, human_id
                 )
-                VALUES (?, ?, ?, 'pending', 1, 1, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, 'pending', 1, 1, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     enrollment_id, secret_hash, new_label, timestamp,
-                    _format_utc(expires_at), actor_type, actor_id, reason,
+                    _format_utc(expires_at), actor_type, actor_id, reason, human_id,
                 ),
             )
             connection.execute(

@@ -467,3 +467,37 @@ def your_name(context: OperatorContext, display_name: str | None, *, notice: str
         '<p class="helper section-gap">1 to 128 characters of plain text.</p>'
     )
     return panel("Your name", body)
+
+
+def invite_form(csrf: str) -> str:
+    """The one page an invite opens. A plain form: the invite is never put in a URL."""
+    return (
+        '<p class="lede">Someone on this bus invited you. Paste the invite they gave you '
+        'and choose your password.</p>'
+        '<form method="post" action="/invite" class="form-stack section-gap">'
+        + hidden("csrf", csrf)
+        + '<label for="invite">Invite'
+        '<input id="invite" name="invite" type="password" required autocomplete="off" '
+        'autocapitalize="none" spellcheck="false" maxlength="256"></label>'
+        '<label for="password">New password'
+        '<input id="password" name="password" type="password" required minlength="15" '
+        'autocomplete="new-password" maxlength="1024"></label>'
+        '<label for="confirmation">Confirm password'
+        '<input id="confirmation" name="confirmation" type="password" required minlength="15" '
+        'autocomplete="new-password" maxlength="1024"></label>'
+        '<button type="submit">Set password</button></form>'
+        '<p class="helper section-gap">An invite works once and only for a short time. '
+        'Use at least 15 characters for the password. Then sign in with the name in your '
+        'invite and this password.</p>'
+    )
+
+
+def invite_failed() -> str:
+    """One answer for every refused invite, whatever the reason."""
+    return (
+        '<div class="notice" role="alert"><div>The password was not set. The invite may be '
+        'wrong, used, revoked or out of time, or the two passwords did not match.</div></div>'
+        '<a class="button secondary" href="/invite">Try again</a>'
+        '<p class="helper section-gap">Ask the person who invited you for a new invite if '
+        'this one no longer works.</p>'
+    )

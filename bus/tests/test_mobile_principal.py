@@ -8,6 +8,7 @@ from strugglebus.auth import (
     MOBILE_CREDENTIAL_KIND,
     mint_credential,
     mint_enrollment_token,
+    mint_human_invite,
     mint_mobile_credential,
     mint_mobile_enrollment_token,
     mint_reconnect_token,
@@ -29,7 +30,7 @@ def _migrated() -> sqlite3.Connection:
 
 
 def test_schema_thirteen_adds_only_mobile_tables() -> None:
-    assert LATEST_SCHEMA_VERSION == 27
+    assert LATEST_SCHEMA_VERSION == 28
     connection = _migrated()
     names = {
         row[0]
@@ -144,8 +145,10 @@ def test_mobile_identifier_and_hash_domains_are_distinct() -> None:
 def test_reserved_prefixes_and_unprefixed_values_are_refused() -> None:
     # A malformed value carrying a reserved prefix is refused outright, and so
     # is anything without a current prefix: the legacy kind is retired.
-    for prefix in ("sb1_", "sbe1_", "sbr1_", "sbm1_", "sbme1_"):
+    for prefix in ("sb1_", "sbe1_", "sbr1_", "sbm1_", "sbme1_", "sbhe1_", "sbhi1_"):
         assert parse_credential(prefix + "short") is None
+    # A whole, well-formed invite is never taken for a credential either.
+    assert parse_credential(mint_human_invite()[2]) is None
     assert parse_credential("legacy-style-token") is None
 
 

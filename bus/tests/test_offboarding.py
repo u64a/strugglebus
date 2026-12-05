@@ -360,7 +360,7 @@ def test_a_schema_26_database_upgrades_to_27_and_keeps_what_it_had(app_config) -
         )
     store = SQLiteStore(app_config.database_path, backup_dir=app_config.backup_dir)
 
-    assert store.initialize() == 27
+    assert store.initialize() == 28
 
     with closing(sqlite3.connect(app_config.database_path)) as database:
         assert database.execute("SELECT id, human_id FROM mobile_devices").fetchall() == [("dev-1", HUMAN_ONE_ID)]

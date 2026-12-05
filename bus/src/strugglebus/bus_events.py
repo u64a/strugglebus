@@ -188,9 +188,13 @@ BUS_TYPES: dict[str, dict[str, tuple[tuple[str, ...], str]]] = {
         # password or a verifier is never part of an event. The design's levels map as the
         # release events do: L5 is info, L8 and L10 are warning, L12 is error.
         "human-invited": (_HUMAN, "info"),
+        # L5: an unused invite revoked by its creator, or with its creator's removal.
+        "human-invite-revoked": (_HUMAN, "info"),
         "human-invite-redeemed": (_HUMAN, "warning"),
         "human-added": (_HUMAN, "warning"),
         "human-removed": (_HUMAN, "warning"),
+        # L8: a second removal by the same human within ten minutes, held for confirmation.
+        "human-removal-confirm-needed": (_HUMAN, "warning"),
         # L10, or L12 when set as root on the server (see ``_ROOT_LEVELS``).
         "human-password-set": (_HUMAN, "warning"),
         "human-removed-key-still-trusted": (_HUMAN, "warning"),

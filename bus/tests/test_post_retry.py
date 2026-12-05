@@ -618,7 +618,7 @@ def test_schema15_migration_preserves_every_historical_table_and_backup(tmp_path
     store = _legacy_database(tmp_path, frozen)
     with sqlite3.connect(store.database_path) as database:
         before = _historical_state(database)
-    assert store.initialize(migration_steps=SERVICE_STEPS) == 27
+    assert store.initialize(migration_steps=SERVICE_STEPS) == 28
     with sqlite3.connect(store.database_path) as database:
         after = _historical_state(database)
         assert set(before) <= set(after)
@@ -656,9 +656,9 @@ def test_schema16_failure_rolls_back_and_unknown_or_missing_guards_fail_startup(
         assert "post_request_id" not in {
             row[1] for row in database.execute("PRAGMA table_info(messages)")
         }
-    assert store.initialize(migration_steps=SERVICE_STEPS) == 27
+    assert store.initialize(migration_steps=SERVICE_STEPS) == 28
     with sqlite3.connect(store.database_path) as database:
-        database.execute("PRAGMA user_version = 28")
+        database.execute("PRAGMA user_version = 29")
     with pytest.raises(MigrationError):
         store.initialize(migration_steps=SERVICE_STEPS)
     with sqlite3.connect(store.database_path) as database:

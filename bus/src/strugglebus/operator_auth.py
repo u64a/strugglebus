@@ -639,12 +639,13 @@ class OperatorAuth:
 
     def admit(
         self, kind: Literal[
-            "login", "login-body", "challenge", "reconnect-issue",
+            "login", "login-body", "challenge", "invite", "invite-body", "reconnect-issue",
             "reconnect-redeem", "device-enroll", "device-write-grant",
         ],
         source: str,
     ) -> None:
-        if kind in {"login", "login-body", "challenge"}:
+        # Redeeming an invite is limited as signing in is, in buckets of its own.
+        if kind in {"login", "login-body", "challenge", "invite", "invite-body"}:
             global_limit = self.config.operator_login_global_per_minute
             source_limit = self.config.operator_login_source_per_minute
         elif kind == "reconnect-issue":
@@ -826,6 +827,26 @@ class OperatorAuth:
         await asyncio.to_thread(guard)
         await asyncio.to_thread(self.refresh)
         return self._open_session(credential)  # type: ignore[arg-type]
+
+    async def redeem_invite(
+        self, *, source: str, challenge: str | None, csrf: str, password: str,
+        confirmation: str, redeem: Callable[[str], bool],
+    ) -> None:
+        """Set a new person's password from an invite, through ``redeem``.
+
+        That is all an invite grants: no session, no API, no device. The person signs
+        in by name next. Every invite refusal is the same error, after the same KDF run.
+        """
+        if not self.configured:
+            raise OperatorAuthError("operator access is unavailable")
+        self.admit("invite", source)
+        self.consume_challenge(challenge, csrf)
+        if not hmac.compare_digest(password_bytes(password), password_bytes(confirmation)):
+            raise OperatorFormError("operator passwords did not match")
+        verifier = await self._password_work(create_password_verifier, password)
+        if not await asyncio.to_thread(redeem, PasswordVerifier.parse(verifier).text()):
+            raise OperatorAuthError("invalid invite")
+        await asyncio.to_thread(self.refresh)
 
     def _credential_named(self, typed: str) -> _Credential | None:
         if not typed or len(typed) > _MAX_NAME or _NAME_RULES.fullmatch(typed) is None:

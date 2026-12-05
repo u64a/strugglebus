@@ -199,7 +199,7 @@
     - source: "{{ role_path }}/files/strugglebus-inspect-access-freeze.py"
       destination: /usr/local/libexec/strugglebus-inspect-access-freeze
       destination_python: /usr/bin/python3.13
-      sha256: 02ec87616a00e92888a3d3f3746bd0cd5953eb99265df09c94507c5a1cdea199
+      sha256: 485a93c60572790335ec42d14d920339c8f7c611beada428666626662567e031
       owner: root
       group: root
       mode: "0755"
