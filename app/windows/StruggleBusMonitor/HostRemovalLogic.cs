@@ -9,11 +9,11 @@ namespace StruggleBusMonitor;
 /// <summary>Way A, the PC is here (<c>normal</c>), or way B, the PC is lost or can't be trusted (<c>lost</c>).</summary>
 public enum RemovalMode { Normal, Lost }
 
-/// <summary>How a step is carried out: by the App, by the owner's tick, or not yet at all.</summary>
-public enum RemovalWork { Fleet, Drain, HostSide, BusRevoke, DeviceRevoke, OwnerTick, CaTick, OutsideTick, LocalSide }
+/// <summary>How a step is carried out: by the App, by the owner's tick, by the signed offboard command, or from the host's report.</summary>
+public enum RemovalWork { Fleet, Drain, Offboard, BusRevoke, DeviceRevoke, OwnerTick, CaTick, OutsideTick, Report }
 
 /// <summary>Where a step stands on the checklist.</summary>
-public enum RemovalState { ToDo, Waiting, Done, Failed, Skipped, NotAvailable }
+public enum RemovalState { ToDo, Waiting, Done, Failed, Skipped }
 
 /// <summary>One step of a host's removal, in the design's order (worker-host/docs/host-offboarding.md, §3 to §5).</summary>
 public sealed record RemovalStep(string Code, string Title, RemovalWork Work, string Who, string Proof, bool WayAOnly);
@@ -30,6 +30,14 @@ public sealed record RemovalRecord(
     IReadOnlyDictionary<string, string> Outcomes, RemovalFinish? Finished)
 {
     public bool IsFinished => Finished is not null;
+
+    /// <summary>The host's Windows account and SID as recorded at the start; empty when the record has none.</summary>
+    public string Account { get; init; } = string.Empty;
+
+    public string Sid { get; init; } = string.Empty;
+
+    /// <summary>When the bus recorded the start; null when the trail doesn't say.</summary>
+    public DateTimeOffset? StartedAt { get; init; }
 }
 
 /// <summary>One of a host's records, as the bus lists them.</summary>
@@ -56,17 +64,15 @@ internal static class HostRemovalLogic
     public const string Failed = "failed";
     public const string Skipped = "skipped";
 
-    /// <summary>The fixed code for a finish without the host's report, until the host-side removal exists.</summary>
+    /// <summary>The fixed code for a finish without the host's report: a lost PC, or a removal script that never ran.</summary>
     public const string NoReportCode = "NONE";
 
     public const string LocalNotRemoved = "local-not-removed";
 
-    public const string HostSideNotYet = "Not available yet: needs the host-side removal (B-30, coming).";
-    public const string OffboardNotYet = "Not available yet: needs bootstrap.ps1 -Offboard.";
-    public const string ImportNotYet = "Comes with the host-side removal";
+    public const string FromReport = "Comes from the host's report: run the removal script on the PC, then import its report below.";
 
     public const string StillOnThePc =
-        "The PC still holds this host's home folder, sign-ins and account. Remove them with the host-side removal when it's available.";
+        "The PC still holds this host's home folder, sign-ins and account. Remove them with the removal script, bootstrap.ps1 -Offboard.";
 
     /// <summary>The sub-steps of local removal, one event each (bus offboarding.LOCAL_REMOVAL).</summary>
     public static readonly IReadOnlyList<string> LocalRemoval =
@@ -97,10 +103,10 @@ internal static class HostRemovalLogic
             "The fleet on the bus no longer lists the host.", false),
         new("drain", "Drain it", RemovalWork.Drain, "You, with the site's hardware key, then the host",
             "The host's status shows it draining with no workers busy.", true),
-        new("unsaved-work", "Unsaved work in its worker folders", RemovalWork.HostSide, "The host-side removal",
+        new("unsaved-work", "Unsaved work in its worker folders", RemovalWork.Report, "The host, in the removal script's report",
             "The host's report lists any work it would lose.", true),
-        new("host-tidy", "The host tidies itself", RemovalWork.HostSide, "The host, with a signed command",
-            "The host's own events.", true),
+        new("host-tidy", "The host tidies itself", RemovalWork.Offboard, "You, with the site's hardware key, then the host",
+            "The host's host-offboarded event.", true),
         new("bus-revoked", "Retire its agents and revoke its service principal", RemovalWork.BusRevoke, Owner,
             "Each agent reads retired and the service principal reads revoked.", false),
         new("openbao-revoked", "OpenBao removal", RemovalWork.OwnerTick, Security,
@@ -115,9 +121,9 @@ internal static class HostRemovalLogic
             "u64-security's bus post saying the Wazuh agent shows as removed.", false),
         new("outside-services", "Outside services", RemovalWork.OutsideTick, Owner,
             "You signed the host out of each service below.", false),
-        new("local-removal", "Remove it from the PC", RemovalWork.LocalSide, "An admin on the PC, with the removal script",
+        new("local-removal", "Remove it from the PC", RemovalWork.Report, "An admin on the PC, with the removal script",
             "The removal script's report.", true),
-        new("leftovers-check", "The leftovers check", RemovalWork.LocalSide, "The removal script",
+        new("leftovers-check", "The leftovers check", RemovalWork.Report, "The removal script",
             "Nothing on the PC names the host's account any more.", true)
     ];
 
@@ -272,15 +278,6 @@ internal static class HostRemovalLogic
             ? StepBody("outside-services", Done)
             : throw new InvalidOperationException("Tick every service once the host is signed out of it.");
 
-    /// <summary>
-    /// What a step that isn't available yet records: <c>skipped</c>. Local removal is one event per
-    /// sub-step, so each is skipped by name. Every other one is a single <c>skipped</c> with no
-    /// detail: unsaved work's summary comes only from the host's report, so none is made up.
-    /// </summary>
-    public static IReadOnlyList<JsonObject> NotAvailableBodies(string code) => code == "local-removal"
-        ? LocalRemoval.Select(part => new JsonObject { ["step"] = code, ["outcome"] = Skipped, ["detail"] = part }).ToList()
-        : [StepBody(code, Skipped)];
-
     // ---- The finish -------------------------------------------------------------------------
 
     /// <summary>The removal script's confirmation code as the bus takes it: its 8 hex digits in upper case; null otherwise.</summary>
@@ -360,11 +357,20 @@ internal static class HostRemovalLogic
     public static RemovalRecord FromTrail(JsonElement answer)
     {
         var trail = Items(answer, "trail").ToList();
-        var started = Fields(trail.FirstOrDefault(entry => Text(entry, "type") == "offboarding-started"));
+        var startedEntry = trail.FirstOrDefault(entry => Text(entry, "type") == "offboarding-started");
+        var started = Fields(startedEntry);
         return new RemovalRecord(
             RecordIdOf(answer, started), Text(started, "host_name"), Text(started, "spn"), ModeOf(Text(started, "mode")) ?? RemovalMode.Lost,
-            Strings(started, "agent_ids"), OutcomesOf(trail), FinishOf(trail));
+            Strings(started, "agent_ids"), OutcomesOf(trail), FinishOf(trail))
+        {
+            Account = Text(started, "account"),
+            Sid = Text(started, "sid"),
+            StartedAt = TimeOf(Text(startedEntry, "recorded_at"))
+        };
     }
+
+    private static DateTimeOffset? TimeOf(string text) =>
+        DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var at) ? at : null;
 
     private static string RecordIdOf(JsonElement answer, JsonElement? started) =>
         Text(Property(answer, "record"), "record") is { Length: > 0 } recordId ? recordId : Text(started, "record");
@@ -437,11 +443,8 @@ internal static class HostRemovalLogic
     public static RemovalState StateOf(RemovalStep step, RemovalRecord record, bool waiting)
     {
         if (record.Outcomes.TryGetValue(step.Code, out var outcome)) return Recorded(outcome);
-        if (NotAvailable(step)) return RemovalState.NotAvailable;
         return waiting ? RemovalState.Waiting : RemovalState.ToDo;
     }
-
-    private static bool NotAvailable(RemovalStep step) => step.Work is RemovalWork.HostSide or RemovalWork.LocalSide;
 
     private static RemovalState Recorded(string outcome) => outcome switch
     {
@@ -456,17 +459,12 @@ internal static class HostRemovalLogic
         RemovalState.Waiting => "waiting",
         RemovalState.Done => "done",
         RemovalState.Failed => "failed",
-        RemovalState.Skipped => "skipped",
-        _ => "not available yet"
+        _ => "skipped"
     };
 
-    /// <summary>The note under a step that isn't available yet.</summary>
-    public static string NotYet(RemovalStep step) => step.Work switch
-    {
-        RemovalWork.HostSide => HostSideNotYet,
-        RemovalWork.LocalSide => OffboardNotYet,
-        _ => string.Empty
-    };
+    /// <summary>Whether the host's report has been imported into this record: any of its steps has an outcome.</summary>
+    public static bool ReportImported(RemovalRecord record) =>
+        AllSteps.Any(step => step.Work == RemovalWork.Report && record.Outcomes.ContainsKey(step.Code));
 
     /// <summary>The checklist as text, one step per line, with the finish at the end: for reading, copying and the record.</summary>
     public static string ChecklistText(RemovalRecord record, IReadOnlySet<string> waiting)

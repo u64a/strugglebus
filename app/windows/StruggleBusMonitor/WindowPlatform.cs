@@ -82,6 +82,9 @@ internal interface IWindowPlatform
     /// <summary>Asks which signed fleet document to publish. Null when the operator cancels.</summary>
     string? PickFleetFile(Window owner);
 
+    /// <summary>Asks which removal report to import (offboard-report-&lt;account&gt;-&lt;time&gt;.json). Null when the owner cancels.</summary>
+    string? PickOffboardReport(Window owner);
+
     /// <summary>Asks Windows' own ssh-keygen whether the signature verifies for exactly these bytes, against one signer line.</summary>
     Task<SshVerdict> VerifySshSignatureAsync(byte[] message, string signature, string signerLine, string principal, string purpose);
 
@@ -248,6 +251,20 @@ internal sealed class WindowPlatform : IWindowPlatform
         FileName = "fleet.toml",
         CheckFileExists = true,
         Title = "Choose the signed fleet document (its .sig must be beside it)"
+    };
+
+    public string? PickOffboardReport(Window owner)
+    {
+        var dialog = OffboardReportDialog();
+        return dialog.ShowDialog(owner) == true ? dialog.FileName : null;
+    }
+
+    internal static OpenFileDialog OffboardReportDialog() => new()
+    {
+        Filter = "Removal report (offboard-report-*.json)|offboard-report-*.json|All files (*.*)|*.*",
+        CheckFileExists = true,
+        DereferenceLinks = false,
+        Title = "Choose the report the removal script wrote"
     };
 
     public Task<SshVerdict> VerifySshSignatureAsync(byte[] message, string signature, string signerLine, string principal, string purpose) =>

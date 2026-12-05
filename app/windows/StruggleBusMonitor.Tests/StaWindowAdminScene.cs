@@ -108,6 +108,10 @@ internal sealed class StaWindowAdminPlatform : IWindowPlatform
 
     public string? PickFleetFile(Window owner) => FleetFilePath;
 
+    public string? OffboardReportPath { get; set; }
+
+    public string? PickOffboardReport(Window owner) => OffboardReportPath;
+
     public string? HardwareSigningTool { get; set; } = @"C:\Program Files\OpenSSH\ssh-keygen.exe";
 
     /// <summary>What the hardware key "signs": given the bytes, the signature text. Null means the key did not sign.</summary>
