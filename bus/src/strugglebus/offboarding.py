@@ -38,7 +38,18 @@ LOCAL_REMOVAL = (
 )
 #: What the removal leaves in place. ``profile-loaded``: the profile's hive was still loaded, so
 #: its removal waits for a reboot, which the script never does by itself.
-LEFT = ("tools", "updater", "signers", "setup-policy", "profile-loaded")
+#: ``local-not-removed``: a normal removal finished without the host's report, so the PC still
+#: holds the host's home, creds and account (u64-security, note 35619).
+LEFT = (
+    "tools", "updater", "signers", "setup-policy", "profile-loaded", "local-not-removed",
+)
+#: Steps another agent performs and reports on the bus. Their ``done`` must name that report:
+#: ``proof`` is the bus post's sequence number, so the trail points at the evidence and a tick
+#: without a post cannot be recorded (u64-security, note 35619).
+PROVED_STEPS = ("openbao-revoked", "old-leaf-refused", "siem-removed", "ca-revoked")
+#: Where an unsaved-work summary came from: the host's own report, or the admin's read of the
+#: repository's ref files (sbworkerhost-project, note 35618).
+UNSAVED_SOURCES = ("host-reported", "admin-checked")
 
 _NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 _UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
@@ -50,6 +61,7 @@ _SAN = re.compile(_HOST)
 _SID = re.compile(r"S-1-[0-9]{1,13}(?:-[0-9]{1,10}){1,15}")
 #: A Windows local account name: at most 20 characters.
 _ACCOUNT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,19}")
+_PROOF = re.compile(r"seq-[1-9][0-9]{0,11}")
 _CONFIRMATION = re.compile(r"[0-9A-Z]{2,8}(?:-[0-9A-Z]{2,8}){0,3}")
 _PATH = r"[A-Za-z0-9._~-]+(?:/[A-Za-z0-9._~-]+)*"
 #: A repository's remote: https or ssh to a host name, never with a user name or password in
@@ -130,9 +142,10 @@ _UNSAVED_FIELDS: dict[str, Callable[[object], bool]] = {
     "unpushed_count": _count,
     "unpushed": _list_of(_text(_COMMIT)),
     "uncommitted_count": _count,
+    "source": _one_of(UNSAVED_SOURCES),
 }
 #: A detached HEAD has no branch.
-_UNSAVED_OPTIONAL = frozenset({"branch"})
+_UNSAVED_OPTIONAL = frozenset({"branch", "source"})
 
 
 def _flag(value: object) -> bool:
@@ -147,7 +160,9 @@ _CA_REVOKED_FIELDS: dict[str, Callable[[object], bool]] = {
     "provisioner_absent": _flag,
     "token_mint_refused": _flag,
     "health_ok": _flag,
+    "proof": _text(_PROOF, 16),
 }
+_PROOF_FIELDS: dict[str, Callable[[object], bool]] = {"proof": _text(_PROOF, 16)}
 _CA_CHECKS = ("provisioner_absent", "token_mint_refused", "health_ok")
 
 _FINISHED_FIELDS: dict[str, Callable[[object], bool]] = {
@@ -199,11 +214,26 @@ def _check_unsaved(detail: object) -> dict[str, Any]:
     return summary
 
 
+def _require_proof(fields: dict[str, Any], detail: dict[str, Any]) -> None:
+    if fields["outcome"] == "done" and "proof" not in detail:
+        raise _refuse("done-needs-proof")
+
+
 def _check_ca_revoked(fields: dict[str, Any]) -> None:
-    detail = _check_fields(fields.get("detail"), _CA_REVOKED_FIELDS, frozenset())
+    detail = _check_fields(fields.get("detail"), _CA_REVOKED_FIELDS, frozenset({"proof"}))
     if fields["outcome"] == "done" and not all(detail[name] for name in _CA_CHECKS):
         # The CA is revoked only once all three checks hold.
         raise _refuse("done-needs-every-check")
+    _require_proof(fields, detail)
+    fields["detail"] = detail
+
+
+def _check_proved(fields: dict[str, Any]) -> None:
+    if "detail" not in fields:
+        _require_proof(fields, {})
+        return
+    detail = _check_fields(fields["detail"], _PROOF_FIELDS, frozenset({"proof"}))
+    _require_proof(fields, detail)
     fields["detail"] = detail
 
 
@@ -215,6 +245,8 @@ def _check_detail(step: str, fields: dict[str, Any]) -> None:
         fields["detail"] = _check_unsaved(fields.get("detail"))
     elif step == "ca-revoked":
         _check_ca_revoked(fields)
+    elif step in PROVED_STEPS:
+        _check_proved(fields)
     elif "detail" in fields:
         raise _refuse("unknown-field")
 
