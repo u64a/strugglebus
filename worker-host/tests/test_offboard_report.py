@@ -77,3 +77,18 @@ def test_a_name_the_removal_cant_take_or_too_many_clones_marks_it_truncated(remo
     odd.joinpath(".git").rmdir()
     odd.rmdir()
     assert offboard.build_report(clone.parent)["truncated"] is True
+
+
+REMOTES = [("https://github.com/u64a/strugglebus", True), ("https://github.com/u64a/strugglebus.git", True),
+           ("https://git.example.org:8443/a/b~c_d", True), ("https://GitHub.com/u64a/x", False),
+           ("https://github.com/u64a/x/", False), ("https://github.com//x", False), ("https://-bad.com/a", False),
+           ("https://user:pw@github.com/a", False), ("http://github.com/a", False),
+           ("https://github.com/" + "a" * 240, False)]
+
+
+def test_a_remote_is_written_only_in_the_buss_own_form(remote_and_clone):
+    """The App's import takes only the bus's form and refuses the whole file otherwise (sbworkerhost-project 35889)."""
+    _, clone = remote_and_clone
+    for url, ok in REMOTES:
+        git(clone, "remote", "set-url", "origin", url)
+        assert offboard.folder_summary(clone)["remote"] == (url if ok else ""), url

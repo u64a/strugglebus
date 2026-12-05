@@ -549,6 +549,19 @@ def test_the_updater_keeps_the_isolation_check_for_offboarding():
     assert "Join-Path $SbRoot 'engine-update'" in check and "Test-UserWritable $dir" in check and "$homeDir" not in check
 
 
+@pytest.mark.parametrize("shell", SHELLS)
+def test_the_admins_reader_takes_a_remote_only_in_the_buss_form(shell, tmp_path):
+    from test_offboard_report import REMOTES
+    home = tmp_path / "home"
+    (home / "state").mkdir(parents=True)
+    folders = [{"folder": f"c{i}", "remote": url, "branch": "main", "head": A, "unpushed": [], "unpushed_count": 0,
+                "uncommitted": 0} for i, (url, _) in enumerate(REMOTES)]
+    (home / "state" / "offboard-unsaved.json").write_text(
+        json.dumps({"v": 1, "truncated": False, "folders": folders}), encoding="utf-8")
+    got = run(f"ConvertTo-Json -Compress -Depth 4 -InputObject (Read-HostReportedWork '{home}')", shell)
+    assert [g["remote"] for g in got] == [url if ok else "" for url, ok in REMOTES]
+
+
 @pytest.mark.parametrize("finding, code", [
     ("in-sync", "in-sync"), ("differs", "differs"), ("no-remote-ref", "no-remote-ref"), ("detached", "detached"),
     ("possibly-unsaved:no-git", "possibly-unsaved:no-git"), ("possibly-unsaved:no-local-tip", "possibly-unsaved:no-local-tip"),
