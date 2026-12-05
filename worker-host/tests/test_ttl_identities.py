@@ -13,11 +13,21 @@ from workerhost import busclient, resources
 from workerhost.config import Config, OpenBao, Runtime
 from workerhost.host import Host
 
-DAY = datetime.now().strftime("%y%m%d")
+# The host dates a worker's name from its own clock. Pinned here, so a run that crosses midnight (PR 280's CI at
+# 00:01 UTC) can't see two different days; a test day far from today proves the name comes from the clock read.
+FIXED = datetime(2031, 7, 9, 23, 59, 58)
+DAY = FIXED.strftime("%y%m%d")
+
+
+class _FixedDatetime(datetime):
+    @classmethod
+    def now(cls, tz=None):
+        return FIXED if tz is None else FIXED.replace(tzinfo=tz)
 
 
 def make(tmp_path, monkeypatch, ttl=True, hours=6.0):
     monkeypatch.setattr(resources, "sample", lambda root: None)
+    monkeypatch.setattr("workerhost.host.datetime", _FixedDatetime)
     bao = FakeBao()
     monkeypatch.setattr("workerhost.host.openbao_client", lambda c: client(bao))
     cfg = Config(host_name="alpha", agent_prefix="host-alpha", home=tmp_path / "home", workers_root=tmp_path / "w",
