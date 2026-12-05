@@ -34,13 +34,18 @@ PINNED = {
     "batch-worker-stopped.json": "f16dad77406a9be120797ef5112174ec8b5e1664ee9cd47fcb40fae235cf7587",
     "batch-self-check-failed.json": "b2d88c412d034841147f2fee40f898ab4df6b0e82dd5c6bcb9c6066d7e9a0112",
     "batch-app-restored.json": "8d758daa0008a77f1c5854157e4e65e626a5c0a13370d221cdd1952f9de9822b",
+    "batch-host-offboarded.json": "77b3a08cf47cdd86f3c1ffc98c1f027d9637a7740de120ab0fb640924fa0b05e",
 }
 #: Types and fields the bus accepts before the worker host sends them (B-82): the bus is released first.
 BUS_FIRST_TYPES = {
     "command-refused", "limits-cannot-admit", "github-token-stored", "copilot-auth", "clone-unsafe-config",
     "worker-stopped", "self-check-failed", "app-restored", "held-by-test-ring", "clock-behind-release",
+    "host-offboarded",
 }
-BUS_FIRST_FIELDS = {"command_seq", "worker", "count", "test_host", "outcome"}
+BUS_FIRST_FIELDS = {
+    "command_seq", "worker", "count", "test_host", "outcome", "record", "unsaved_folders",
+    "unchecked_folders", "agents_retired", "agents_unconfirmed", "kv_deleted", "signed_out", "sign_out_failed",
+}
 EVENTS = "/api/hosts/events"
 LOG = "/api/mobile/admin/logs"
 FULL = "/api/mobile/admin/logs/full"
@@ -634,6 +639,45 @@ def test_a_restore_with_another_field_is_refused(fields) -> None:
 
 def test_a_restore_is_an_error() -> None:
     assert bus_events.HOST_TYPES["app-restored"] == (("count",), "error")
+
+
+# ---- a host that carried out its signed offboard command (B-30 part 2b) -------------------------
+
+
+OFFBOARDED = {
+    "record": "3f2c9a1e-5b7d-4c8e-9a10-2b3c4d5e6f70", "unsaved_folders": 0, "unchecked_folders": 0,
+    "agents_retired": 2, "agents_unconfirmed": 0, "kv_deleted": 3, "signed_out": 4,
+}
+
+
+def offboarded(**fields) -> dict:
+    return batch(event("host-offboarded", **fields))
+
+
+def test_the_offboarded_contract_is_accepted() -> None:
+    assert bus_events.host_batch_refusal(contract("batch-host-offboarded.json"), HOST) is None
+
+
+def test_an_offboarded_event_with_its_counts_and_a_failed_sign_out_is_accepted() -> None:
+    assert bus_events.host_batch_refusal(offboarded(**OFFBOARDED, sign_out_failed="claude"), HOST) is None
+
+
+@pytest.mark.parametrize("field,value", [
+    ("record", "not-a-uuid"), ("record", "3F2C9A1E-5B7D-4C8E-9A10-2B3C4D5E6F70"), ("record", 7),
+    ("agents_retired", "2"), ("signed_out", 4.0), ("kv_deleted", None),
+    ("sign_out_failed", "Copilot failed"), ("sign_out_failed", "C:/Users/x"),
+])
+def test_an_offboarded_event_with_a_bad_value_is_refused(field, value) -> None:
+    assert bus_events.host_batch_refusal(offboarded(**{**OFFBOARDED, field: value}), HOST) == "bad-value"
+
+
+@pytest.mark.parametrize("extra", [{"path": "C:/sb-workers"}, {"worker": "w01"}, {"agents": ["a"]}])
+def test_an_offboarded_event_with_another_field_is_refused(extra) -> None:
+    assert bus_events.host_batch_refusal(offboarded(**OFFBOARDED, **extra), HOST) == "unknown-field"
+
+
+def test_an_offboarded_host_is_a_warning() -> None:
+    assert bus_events.HOST_TYPES["host-offboarded"][1] == "warning"
 
 
 def test_two_failed_self_checks_in_one_batch_are_both_stored_in_order_as_errors(log) -> None:
