@@ -999,21 +999,50 @@ def _upgrade_and_setup_directory(config: AppConfig, store: Any) -> Path | None:
     offered only while human 1 has none, and never while an old password file is still
     configured or present: on a configured bus, whoever reads that code becomes the
     administrator.
+
+    A database made at schema 26 before any password existed (a clean install whose
+    service started first) gives human 1 the configured password once, at the next
+    start, exactly as the upgrade would have. Once human 1 has one, the files are never
+    read again.
     """
     from strugglebus.operator_auth import (
         SETUP_DIRECTORY, operator_password_import, retired_password_files,
     )
 
     store.initialize(migration_steps={26: operator_password_import(config)})
+    adopted = _adopt_first_password(config, store)
     retired = retired_password_files(config)
     for path in retired:
         _LOGGER.warning(
             "the operator password now lives in the database; this file is no longer read: %s",
             path,
         )
+    if adopted:
+        _LOGGER.warning("human 1 had no password; it was taken once from the configured source")
     if retired or config.operator_credential_path is not None:
         return None
     return config.data_dir / SETUP_DIRECTORY
+
+
+def _adopt_first_password(config: AppConfig, store: Any) -> bool:
+    """
+    Gives human 1 the configured password when it has none: the same sources, in the same
+    order, as the schema 26 upgrade. A configured source that cannot be read stops the start.
+    """
+    from strugglebus.operator_auth import verifier_in_effect
+    from strugglebus.store import utc_now
+
+    if store.human_has_password():
+        return False
+    verifier = verifier_in_effect(config)
+    if verifier is None:
+        return False
+    root = config.operator_credential_path is not None
+    return store.set_human_password(
+        verifier.text(),
+        by="root" if root else "operator", via="root" if root else "console",
+        at=utc_now(), only_if_unset=True,
+    )
 
 
 def _lifespan(

@@ -238,7 +238,8 @@ docker compose start bus
 It asks for the new password twice and does not show it. It must have at
 least 15 characters. Anyone signed in is signed out. Agents and their keys are
 not affected. Any Windows app that had operator access saved must save it
-again with the new password.
+again with the new password. You run it as root, but it changes the database
+as the bus's own user, so the bus can still open its files afterwards.
 
 Older versions kept the password in a file, `operator/password` in the data
 folder. Since the update that brought named humans the bus no longer reads

@@ -929,8 +929,13 @@ After a schema-26 upgrade, prox-manager does these steps in this order:
    files.
 
 The service starts cleanly with `STRUGGLEBUS_OPERATOR_CREDENTIAL_PATH` unset and
-no file. The rest of this section describes schema 25 and earlier, except where
-it says otherwise.
+no file. One exception covers a clean install whose service started before any
+password existed, so its database was made at schema 26 with no password: while
+human 1 still has none, each start takes the configured source once, in the
+same order as the upgrade, and records `human-password-set`. A configured source
+that cannot be read stops the start. Once human 1 has a password, the files are
+never read again. The rest of this section describes schema 25 and earlier,
+except where it says otherwise.
 
 ### First-use setup
 
@@ -1009,6 +1014,11 @@ terminal, no echo, no password from the environment, at least 15 characters,
 and no unresolved maintenance operation. It ends human 1's sessions at once, no
 restart needed, and records a `human-password-set` event with `by=root` and
 `via=root`. Without `--reset` it only sets a password when none is set.
+It never migrates the database. After the root and maintenance checks and the
+prompt, it becomes the database file's owner (the service account) before
+touching the database, so it never leaves a root-owned `-wal` or `-shm` file
+the service can't open. It works with the service running or stopped, and it
+refuses a database owned by root.
 
 On schema 25 and earlier, use the same protected local terminal:
 

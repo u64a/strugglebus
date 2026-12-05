@@ -3488,8 +3488,20 @@ database, with the same code and the same protections as before.
 
 After schema 26 the database is the only authority: `OperatorAuth` reads human
 1's verifier from the store, notices a change of the row's `version`, and then
-ends every session. A setup code is offered only when that verifier is NULL.
-The root reset (`strugglebus operator password --reset`) writes it there.
+ends every session. A setup code is offered only when that verifier is NULL,
+and never while a credential path is configured or an old password file is
+present. A database made at schema 26 before any password existed (a clean
+install whose service started first) takes the configured source once at the
+next start, in the same order as the upgrade, and records `human-password-set`;
+only root or the first-use flow can have provisioned that source. From then on
+the files are never read.
+The root reset (`strugglebus operator password --reset`) writes it there. It
+never initialises or migrates the database. It reads the schema with the
+database owner's effective ids, runs the root-only checks (terminal,
+environment, maintenance fence) and the prompt as root, and then drops to the
+database file's owner for good (`setgroups([])`, `setgid`, `setuid`) before any
+store work. So no file SQLite creates beside the database is ever owned by
+root. It refuses a root-owned database.
 Sign-in, rate limits, session lifetimes and the `sbop1` format are unchanged.
 
 The verifier never leaves the server. It can be cracked offline, so it is

@@ -799,7 +799,7 @@ def _operator_password(
     from strugglebus.operator_auth import OperatorAuthError
 
     try:
-        store = _humans_store(args.credential_file)
+        store = _humans_store(args.credential_file, stdin=sys.stdin)
         if store is not None:
             setup_human_password(store, reset=args.reset, stdin=sys.stdin, stderr=stderr)
             return EXIT_OK
@@ -821,27 +821,37 @@ def _operator_password(
 HUMANS_SCHEMA_VERSION = 26
 
 
-def _humans_store(credential_file: Path | None) -> SQLiteStore | None:
+def _humans_store(credential_file: Path | None, *, stdin: TextIO) -> SQLiteStore | None:
     """The store holding human 1's password, or None while the password is still a file.
 
     With ``--credential-file`` the command must keep working without the
-    service's configuration, as it did before schema 26.
+    service's configuration, as it did before schema 26. The schema is read as the
+    database's owner and the store is never initialised: this command never migrates
+    and never leaves a root-owned file beside the service's database.
     """
+    from strugglebus.operator_local import (
+        _refuse_environment_passwords, as_database_owner, require_root_terminal,
+    )
+
     try:
         config = AppConfig.from_env()
     except ConfigurationError:
         if credential_file is None:
             raise
         return None
-    if _schema_version(config.database_path) < HUMANS_SCHEMA_VERSION:
+    if not config.database_path.is_file():
         return None
-    store = SQLiteStore(
+    require_root_terminal(stdin)
+    _refuse_environment_passwords()
+    with as_database_owner(config.database_path):
+        version = _schema_version(config.database_path)
+    if version < HUMANS_SCHEMA_VERSION:
+        return None
+    return SQLiteStore(
         config.database_path,
         backup_dir=config.backup_dir,
         busy_timeout_ms=config.sqlite_busy_timeout_ms,
     )
-    store.initialize()
-    return store
 
 
 def _schema_version(database_path: Path) -> int:

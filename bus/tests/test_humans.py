@@ -325,19 +325,46 @@ def test_a_configured_bus_never_issues_a_setup_code(app_config):
         assert not (app_config.data_dir / "operator" / "setup-code").exists()
 
 
-@pytest.mark.parametrize("leftover", ["credential-setting", "managed-file"])
-def test_a_missing_password_with_an_old_source_left_never_issues_a_setup_code(
-    app_config, tmp_path, leftover,
+@pytest.mark.parametrize("source", ["credential", "managed"])
+def test_a_password_still_missing_at_start_is_taken_once_from_the_configured_source(
+    app_config, tmp_path, monkeypatch, source,
 ):
-    _schema_26(app_config, password=None)
+    # A clean install: the service made schema 26 first, then root provisioned the password.
+    store = _schema_26(app_config, password=None)
     config = app_config
-    if leftover == "credential-setting":
-        config = replace(app_config, operator_credential_path=tmp_path / "gone")
+    if source == "credential":
+        config = replace(app_config, operator_credential_path=_credential(tmp_path, monkeypatch))
     else:
         _managed(app_config)
     with _console(config) as client:
-        assert client.get("/setup").status_code != 200
+        assert _login(client).headers["location"] == "/"
         assert not (config.data_dir / "operator" / "setup-code").exists()
+    assert _stored(store).verify(PASSWORD)
+    with closing(sqlite3.connect(config.database_path)) as database:
+        assert database.execute(
+            "SELECT count(*) FROM bus_events WHERE type = 'human-password-set'",
+        ).fetchone() == (1,)
+
+
+def test_a_configured_source_that_cannot_be_read_stops_the_start_and_issues_no_code(
+    app_config, tmp_path,
+):
+    store = _schema_26(app_config, password=None)
+    config = replace(app_config, operator_credential_path=tmp_path / "gone")
+    with pytest.raises(ConfigurationError), _console(config):
+        pass
+    assert not store.human_has_password()
+    assert not (config.data_dir / "operator" / "setup-code").exists()
+
+
+def test_once_human_one_has_a_password_the_files_are_not_read(app_config, tmp_path, monkeypatch):
+    _schema_26(app_config)
+    config = replace(
+        app_config, operator_credential_path=_credential(tmp_path, monkeypatch, OTHER_PASSWORD),
+    )
+    with _console(config) as client:
+        assert _login(client, OTHER_PASSWORD).status_code != 303
+        assert _login(client).headers["location"] == "/"
 
 
 def test_first_use_setup_writes_human_one_and_a_network_client_cannot(app_config):
@@ -433,6 +460,74 @@ def test_the_password_command_refuses_a_schema_25_database_without_a_file(
 
     assert REFUSAL in stderr.getvalue()
     assert _version(app_config.database_path) == 25
+
+
+SERVICE_UID, SERVICE_GID = 4242, 4343
+
+
+@pytest.fixture
+def simulated_root(monkeypatch, synthetic_root, app_config):
+    """Root with a service-owned database: records every id change and every SQLite open."""
+    from strugglebus import operator_local
+
+    state = {"euid": 0, "egid": 0, "calls": [], "opened_as": [], "store": _schema_26(app_config)}
+
+    def change(name, key=None):
+        def apply(value):
+            state["calls"].append((name, value))
+            if key:
+                state[key] = value
+        return apply
+
+    for name, key in [("seteuid", "euid"), ("setuid", "euid"), ("setegid", "egid"), ("setgid", "egid"),
+                      ("setgroups", None)]:
+        monkeypatch.setattr(os, name, change(name, key), raising=False)
+    monkeypatch.setattr(os, "geteuid", lambda: state["euid"], raising=False)
+    monkeypatch.setattr(os, "getegid", lambda: state["egid"], raising=False)
+    monkeypatch.setattr(operator_local, "_running_as_root", lambda: state["euid"] == 0)
+    monkeypatch.setattr(operator_local, "_database_owner", lambda path: (SERVICE_UID, SERVICE_GID))
+    connect = sqlite3.connect
+
+    def opened(*args, **kwargs):
+        state["opened_as"].append(state["euid"])
+        return connect(*args, **kwargs)
+
+    monkeypatch.setattr(sqlite3, "connect", opened)
+    monkeypatch.setattr(
+        SQLiteStore, "initialize", lambda *args, **kwargs: pytest.fail("the reset must never migrate"),
+    )
+    monkeypatch.setattr(AppConfig, "from_env", lambda: app_config)
+    monkeypatch.setattr("sys.stdin", SyntheticTerminal())
+    monkeypatch.setattr(getpass, "getpass", lambda *args, **kwargs: OTHER_PASSWORD)
+    return state
+
+
+def test_the_root_reset_works_as_the_database_owner_and_never_migrates(app_config, simulated_root):
+    store = simulated_root["store"]
+
+    assert cli.main(["operator", "password", "--reset"], stdout=io.StringIO(), stderr=io.StringIO()) == 0
+
+    # Every file SQLite creates beside the database is created by the owner, never by root.
+    assert simulated_root["opened_as"] and set(simulated_root["opened_as"]) == {SERVICE_UID}
+    assert simulated_root["calls"][-3:] == [
+        ("setgroups", []), ("setgid", SERVICE_GID), ("setuid", SERVICE_UID),
+    ]
+    assert _stored(store).verify(OTHER_PASSWORD)
+
+
+def test_the_root_reset_refuses_a_root_owned_database(app_config, simulated_root, monkeypatch):
+    from strugglebus import operator_local
+
+    store = simulated_root["store"]
+    before = store.human_password_verifier()
+    monkeypatch.setattr(operator_local, "_database_owner", lambda path: (0, 0))
+    stderr = io.StringIO()
+
+    assert cli.main(["operator", "password", "--reset"], stdout=io.StringIO(), stderr=stderr) != 0
+
+    assert "owned by root" in stderr.getvalue()
+    assert not [name for name, _ in simulated_root["calls"] if name in {"setuid", "seteuid"}]
+    assert store.human_password_verifier() == before
 
 
 # ---- every human's author row is guarded, not only human:operator -------------------------
