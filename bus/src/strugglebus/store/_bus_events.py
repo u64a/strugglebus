@@ -129,6 +129,28 @@ class BusEventsMixin:
             _keep_newest(connection, event.source, None, cap)
         return new
 
+    def record_bus_event_unless_recent(
+        self, event: Event, *, received_at: datetime, cap: int, gap: timedelta,
+    ) -> bool:
+        """
+        Stores an event unless one of the same source, type and subject was stored within
+        ``gap`` before ``received_at``. Returns whether it was stored.
+        """
+        with self._transaction() as connection:
+            recent = connection.execute(
+                """
+                SELECT 1 FROM bus_events
+                WHERE source = ? AND type = ? AND subject = ? AND received_at > ?
+                LIMIT 1
+                """,
+                (event.source, event.type, event.subject, _format_utc(received_at - gap)),
+            ).fetchone()
+            if recent is not None:
+                return False
+            new = _insert(connection, event, _format_utc(received_at))
+            _keep_newest(connection, event.source, None, cap)
+        return new
+
     def recent_bus_events(self, sources: tuple[str, ...], limit: int) -> list[StoredEvent]:
         """The newest events of the sources named, newest first."""
         wanted = [source for source in ("host", "update", "security", "bus") if source in sources]

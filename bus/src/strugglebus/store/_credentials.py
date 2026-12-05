@@ -292,6 +292,25 @@ class CredentialMixin:
             return None
         return matched
 
+    def retired_agent_matching(
+        self, *, kind: str, credential_id: str, candidate_digest: str,
+    ) -> str | None:
+        """
+        The agent's name when the presented credential is its real one and the agent is retired;
+        otherwise None. Asked only after a refusal. The digest comparison always runs, against a
+        dummy verifier when nothing was found, so it costs the same whatever the answer.
+        """
+
+        with self._connection() as connection:
+            row = _credential_auth_row(
+                connection, kind=kind, credential_id=credential_id,
+            )
+        stored_digest = _DUMMY_KEY_HASH if row is None else row["secret_hash"]
+        digest_matches = hmac.compare_digest(candidate_digest, stored_digest)
+        if not digest_matches or row is None or row["agent_revoked_at"] is None:
+            return None
+        return str(row["agent_name"])
+
     def _liveness_is_fresh(
         self,
         matched: sqlite3.Row,

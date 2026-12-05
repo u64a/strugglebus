@@ -228,6 +228,15 @@ class ServicePrincipalService:
             seen_at=self._clock(),
         )
 
+    def revoked_name(self, secret: str) -> str | None:
+        """After a refusal: the revoked service principal whose real secret this is, if any."""
+        parsed = parse_spn_credential(secret)
+        if parsed is None:
+            return None
+        return self.store.revoked_spn_matching(
+            credential_id=parsed[0], candidate_digest=parsed[1],
+        )
+
     def identity_is_active(
         self, identity: ServicePrincipalIdentity,
     ) -> bool:

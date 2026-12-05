@@ -22,6 +22,7 @@ from strugglebus.store._humans import HUMAN_ONE_ID, Human, HumansMixin
 from strugglebus.store._lifecycle import LifecycleMixin
 from strugglebus.store._messages import MessagesMixin
 from strugglebus.store._mobile import MobileMixin
+from strugglebus.store._offboarding import OffboardingMixin
 from strugglebus.store._retention import RetentionMixin
 from strugglebus.store._roe import RoeMixin
 from strugglebus.store._service_principals import ServicePrincipalMixin
@@ -40,6 +41,7 @@ class SQLiteStore(
     HostEnrollmentMixin,
     HostsMixin,
     BusEventsMixin,
+    OffboardingMixin,
     CredentialMixin,
     MessagesMixin,
     TaskClaimsMixin,
