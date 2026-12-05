@@ -91,6 +91,8 @@ CLEANUP_SCHEMA_VERSIONS = {11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 2
 SESSION_ROOT = Path("/run")
 SESSION_COOKIE = "__Host-strugglebus-operator"
 LOGIN_COOKIE = "__Host-strugglebus-login"
+#: The smoke signs in as human 1, the bus's first human.
+SMOKE_HUMAN = "operator"
 SESSION_FIELDS = {
     "version", "origin", "ca_path", "ca_sha256", "token", "csrf", "actor_id",
     "issued_at", "expires_at",
@@ -437,7 +439,7 @@ async def prepare_operator_session(value: dict[str, Any]) -> dict[str, Any]:
             except OperatorFormError:
                 raise SmokeError("authentication") from None
             response = await client.post(
-                "/login", data={"csrf": csrf, "password": password},
+                "/login", data={"csrf": csrf, "name": SMOKE_HUMAN, "password": password},
                 headers={"Origin": origin},
             )
         finally:
