@@ -53,6 +53,8 @@ _KINDS = {
     "tool-version": re.compile(r"[0-9]+(?:\.[0-9]+){1,3}(?:-[0-9A-Za-z.]+)?"),
     # A worker's short name on its host.
     "worker": re.compile(r"[A-Za-z0-9_-]+"),
+    # A client's network address as the bus saw it: IPv4, IPv6 or a test client's name.
+    "address": re.compile(r"[0-9A-Za-z.:%_\[\]-]+"),
 }
 _SHORT = 64
 _UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
@@ -143,11 +145,14 @@ HOST_TYPES: dict[str, tuple[tuple[str, ...], str]] = {
 #: ``by`` names who acted (a human's name, or ``root``); ``via`` is where they acted from.
 BUS_FIELDS = {
     "version": "bus-version", "previous": "bus-version", "reason": "code", "schema": "int",
-    "by": "code", "via": "code",
+    "by": "code", "via": "code", "address": "address",
 }
 #: Where a person acted from: the App, the web console, or root on the server.
 HUMAN_VIAS = ("app", "console", "root")
 _HUMAN = ("by", "via")
+#: A refused sign-in: where from, and the bus's short code for why (``password``,
+#: ``unknown-name``, ``locked``). Never the password.
+_HUMAN_LOGIN = ("via", "address", "reason")
 BUS_TYPES: dict[str, dict[str, tuple[tuple[str, ...], str]]] = {
     "update": {
         "update-check-failed": (("reason",), "warning"),
@@ -173,9 +178,13 @@ BUS_TYPES: dict[str, dict[str, tuple[tuple[str, ...], str]]] = {
         # L10, or L12 when set as root on the server (see ``_ROOT_LEVELS``).
         "human-password-set": (_HUMAN, "warning"),
         "human-removed-key-still-trusted": (_HUMAN, "warning"),
-        # The name that was tried, never the password.
-        "human-login-failed": (_HUMAN, "warning"),
-        "human-locked": (_HUMAN, "warning"),
+        # L3: a human changed their own display name.
+        "human-updated": (_HUMAN, "info"),
+        # The name that was tried, never the password. An unknown name is kept as typed,
+        # cut to the name rules' length and escaped.
+        "human-login-failed": (_HUMAN_LOGIN, "warning"),
+        # A (name, address) pair refused for a while after repeated failures.
+        "human-locked": (_HUMAN_LOGIN, "warning"),
         "last-human-refused": (_HUMAN, "warning"),
     },
     "bus": {

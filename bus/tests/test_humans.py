@@ -107,7 +107,7 @@ def _managed(config: AppConfig, password: str = PASSWORD) -> Path:
 
 
 def _stored(store: SQLiteStore) -> PasswordVerifier | None:
-    _, text = store.human_password_verifier()
+    text = store.human_password_verifier().verifier
     return None if text is None else PasswordVerifier.parse(text.encode("ascii"))
 
 
@@ -134,7 +134,7 @@ def _login(client, password: str = PASSWORD):
     page = client.get("/login")
     assert page.status_code == 200, page.headers.get("location")
     return client.post(
-        "/login", data={"csrf": _csrf(page), "password": password},
+        "/login", data={"csrf": _csrf(page), "name": "operator", "password": password},
         headers={"Origin": "https://bus.lan"},
     )
 
@@ -667,10 +667,13 @@ def test_only_one_store_function_reads_the_verifier_column():
     for path in source.rglob("*.py"):
         for match in re.finditer(r"SELECT[^;\"]*\bverifier\b[^;\"]*FROM humans", path.read_text("utf-8")):
             readers.append((path.name, match.group(0)))
-    # The one reader of the text, and a yes/no probe that never returns it.
+    # The one reader of the text (by id or by name, both in ``human_password_verifier``), and
+    # yes/no probes that never return it.
     assert sorted(readers) == [
+        ("_humans.py", "SELECT id, name, version, verifier FROM humans"),
+        ("_humans.py", "SELECT id, name, version, verifier FROM humans"),
+        ("_humans.py", "SELECT id, version, verifier IS NOT NULL FROM humans"),
         ("_humans.py", "SELECT verifier IS NOT NULL FROM humans"),
-        ("_humans.py", "SELECT version, verifier FROM humans"),
     ]
 
 
@@ -694,6 +697,7 @@ def test_no_console_or_api_response_carries_the_verifier(app_config, monkeypatch
 @pytest.mark.parametrize("event_type", [
     "human-invited", "human-invite-redeemed", "human-added", "human-removed", "human-password-set",
     "human-removed-key-still-trusted", "human-login-failed", "human-locked", "last-human-refused",
+    "human-updated",
 ])
 def test_the_human_events_carry_who_and_how(event_type):
     assert event_type in bus_events.BUS_TYPES["security"]
@@ -720,6 +724,6 @@ def test_operator_auth_follows_the_database(app_config):
         verifier = PasswordVerifier.parse(create_password_verifier(OTHER_PASSWORD)).text()
         store.set_human_password(verifier, by="root", via="root", at=datetime.now(UTC), only_if_unset=False)
         authority.refresh()
-        assert authority._verifier.verify(OTHER_PASSWORD)
+        assert authority._credential_for(name="operator").verifier.verify(OTHER_PASSWORD)
     finally:
         authority.close()

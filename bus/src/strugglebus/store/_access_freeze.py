@@ -4,7 +4,7 @@ import hmac
 from datetime import datetime
 
 from strugglebus.errors import StorageError
-from strugglebus.models import AccessFreezeState
+from strugglebus.models import AccessFreezeState, device_actor_id
 from strugglebus.store._common import (
     _DUMMY_KEY_HASH,
     _access_freeze_from_connection,
@@ -73,7 +73,7 @@ class AccessFreezeMixin:
         with self._transaction() as connection:
             row = connection.execute(
                 """
-                SELECT g.id, g.secret_hash
+                SELECT g.id, g.secret_hash, d.human_id
                 FROM mobile_devices AS d
                 JOIN mobile_device_credentials AS c
                   ON c.device_id = d.id AND c.id = ?
@@ -113,6 +113,6 @@ class AccessFreezeMixin:
                 )
                 VALUES ('unfreeze', ?, ?, 'remote-admin', ?)
                 """,
-                (timestamp, reason, f"device:{device_id}"),
+                (timestamp, reason, device_actor_id(device_id, row["human_id"])),
             )
             return _access_freeze_from_connection(connection), True

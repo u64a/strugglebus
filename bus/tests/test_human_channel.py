@@ -22,7 +22,7 @@ from strugglebus.errors import (
 )
 from strugglebus.migrations import LATEST_SCHEMA_VERSION, apply_migrations, load_packaged_migrations
 from strugglebus.service import BoardService
-from strugglebus.store import HUMAN_OPERATOR_AGENT_ID, SQLiteStore
+from strugglebus.store import HUMAN_ONE_ID, HUMAN_OPERATOR_AGENT_ID, SQLiteStore
 from upgrade_support import SERVICE_STEPS
 
 NOW = datetime(2026, 10, 4, tzinfo=UTC)
@@ -40,7 +40,10 @@ def _services(config):
 
 
 def _human(board, body="Can someone check the dev bus?", **changes):
-    values = dict(body=body, kind="question", reply_to=None, request_id=str(uuid.uuid4()))
+    values = dict(
+        body=body, kind="question", reply_to=None, request_id=str(uuid.uuid4()),
+        human_id=HUMAN_ONE_ID,
+    )
     values.update(changes)
     return board.create_human_message(**values)
 

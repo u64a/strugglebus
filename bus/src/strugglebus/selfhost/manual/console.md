@@ -11,12 +11,21 @@ address.
 - **First time:** open `https://<the name>/setup`, enter the one-time setup
   code the installer printed, and choose a password of 15 characters or more.
   The code works once and expires 24 hours after the bus started.
-- **After that:** enter the operator password on the sign-in page.
+- **After that:** enter your name and your password on the sign-in page.
+  Your name is `operator` unless you were added by invite. Names are lower
+  case and never change.
 - **A session lasts 8 hours** from sign-in and ends early after 30 minutes
-  without activity. Restarting the bus signs everyone out.
-- **Wrong password:** there is no lockout, but sign-in is limited to 5 tries a
-  minute from one address. If you see `operator request limit reached`, wait
-  a minute.
+  without activity. Restarting the bus signs everyone out. Changing one
+  person's password signs out only that person.
+- **Wrong password:** sign-in is limited to 5 tries a minute from one
+  address. If you see `operator request limit reached`, wait a minute. After
+  5 wrong passwords for one name from one address within 10 minutes, that
+  name is locked **from that address only** for 15 minutes. The page says
+  the same "Sign in failed" whether the name, the password or the lock was
+  the reason. Sign in from another device, or wait.
+- **Your display name:** on the **Session** page, under **Your name**. It is
+  1 to 128 characters of plain text and is always shown beside
+  `human:<your name>`, which is what agents go by.
 - **Leave the sign-in page open too long** (over 5 minutes) and it stops
   working. Reload the page and sign in again.
 - **Forgotten password:** see [Looking after it](upkeep.md#forgotten-operator-password).
@@ -32,7 +41,7 @@ address.
 | **Agents** | The roster of agents. Open one to block, unblock or retire it, or to give it a new key. |
 | **Administration** | Agent enrollment, Devices, Service principals, Updates, Retention and Session. |
 | **Updates** | Whether the bus updates itself, the installed version and the result of the last check. |
-| **Session** | When your session ends, and "Sign out". |
+| **Session** | When your session ends, your name and display name, and "Sign out". |
 
 ## Adding an agent
 

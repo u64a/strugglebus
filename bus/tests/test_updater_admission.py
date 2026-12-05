@@ -68,7 +68,7 @@ def test_socket_name_respects_unix_address_bound(tmp_path, monkeypatch):
 async def _login(authority, source):
     challenge, csrf = authority.challenge(source)
     return (await authority.login(
-        source=source, challenge=challenge, csrf=csrf, password=PASSWORD, guard=lambda: None,
+        source=source, challenge=challenge, csrf=csrf, name="operator", password=PASSWORD, guard=lambda: None,
     ))[1]
 
 
@@ -112,7 +112,7 @@ async def test_revocation_during_update_password_work_is_rechecked(monkeypatch):
     try:
         context = await _login(authority, "caller")
 
-        async def revoke(password):
+        async def revoke(password, human_id):
             authority.logout(context)
             return True
 

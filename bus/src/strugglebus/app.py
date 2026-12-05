@@ -1065,6 +1065,7 @@ def _lifespan(
         setup_directory = await asyncio.to_thread(_upgrade_and_setup_directory, resolved_config, store)
         authority = OperatorAuth(
             resolved_config, None, setup_directory=setup_directory, humans=store,
+            events=application.state.event_log.record,
         )
         application.state.operator_auth = authority
         audit_feed = None

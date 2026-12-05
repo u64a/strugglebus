@@ -59,7 +59,7 @@ def operator_client(application, *, base_url="https://bus.lan"):
         give_human_one_the_test_password(application.state.agent_service.store)
         challenge = csrf(client.get("/login"))
         response = client.post(
-            "/login", data={"csrf": challenge, "password": PASSWORD},
+            "/login", data={"csrf": challenge, "name": "operator", "password": PASSWORD},
             headers={"Origin": base_url},
         )
         assert response.status_code == 303, response.text

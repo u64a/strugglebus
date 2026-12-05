@@ -23,6 +23,7 @@ from strugglebus.mobile import MobileService
 from strugglebus.operator_auth import create_password_verifier, operator_password_import
 from strugglebus.service import BoardService
 from strugglebus.store import SQLiteStore
+from strugglebus.store._humans import HUMAN_ONE_ID
 
 OPERATOR_PASSWORD = "correct horse battery staple"
 
@@ -351,7 +352,7 @@ def test_mobile_freeze_records_the_deciding_device(surface) -> None:
         assert connection.execute(
             "SELECT actor_type, actor_id FROM agent_access_audit "
             "WHERE transition = 'freeze'"
-        ).fetchone() == ("remote-admin", "device:dev-1")
+        ).fetchone() == ("remote-admin", f"device:dev-1;human:{HUMAN_ONE_ID}")
 
 
 def test_live_device_and_grant_can_clear_freeze(surface) -> None:
@@ -382,7 +383,7 @@ def test_live_device_and_grant_can_clear_freeze(surface) -> None:
         assert connection.execute(
             "SELECT actor_type, actor_id FROM agent_access_audit "
             "WHERE transition = 'unfreeze'"
-        ).fetchone() == ("remote-admin", "device:dev-1")
+        ).fetchone() == ("remote-admin", f"device:dev-1;human:{HUMAN_ONE_ID}")
 
 
 def test_revoked_device_cannot_clear_freeze_after_initial_validation(
@@ -939,7 +940,7 @@ def test_device_blocks_unblocks_and_retires_an_agent(surface) -> None:
 
     events = agents.store.list_agent_lifecycle_events(agent.id, require_access=False)
     assert [event.action for event in events][-3:] == ["block", "unblock", "retire"]
-    assert {event.actor_id for event in events[-3:]} == {"device:phone-one"}
+    assert {event.actor_id for event in events[-3:]} == {f"device:phone-one;human:{HUMAN_ONE_ID}"}
 
 
 def test_device_agent_control_needs_the_grant_and_the_exact_target(surface) -> None:

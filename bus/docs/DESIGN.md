@@ -3510,3 +3510,66 @@ and leaves `verifier` out, and one store method alone reads it, for checking a
 password in-process. It is now in every copy of the database, including
 backups, nightlies and pre-migration copies, which are service-account `0600`
 in a `0700` directory.
+
+### Each human is themselves (B-121b)
+
+The second piece makes everything a person does belong to that person. It
+needs no schema change.
+
+**Sign-in by name.** The sign-in page asks for a name and a password. The name
+is trimmed and lower-cased, then the active human with that name is read
+through the same single verifier read, now by id or by name. An unknown name,
+a removed human, a locked pair and a wrong password all give the same message
+and status after exactly one KDF run: anyone not checkable is checked against
+a random dummy verifier made at start. A session (`OperatorContext`) carries
+`human_id` and `human_name`; its `actor_id` keeps the `operator:owner:<uuid>`
+form. `refresh()` compares every active human's `(version, has password)` and
+ends only the sessions of a human whose record changed or who is no longer
+active. Reauthentication and a device's write grant check that human's own
+password.
+
+**Lockout.** On top of the global and per-address login limits, which stay:
+after `LOCK_FAILURES` (5) wrong passwords for one (human, client address) pair
+within `LOCK_WINDOW_SECONDS` (10 minutes), that pair is refused for
+`LOCK_SECONDS` (15 minutes). The key includes the address, so nobody can lock
+a person out from somewhere else; they lock only their own address. The
+address is the request's real client address, as the other security events
+take it. Every failure records `human-login-failed` (subject the name; fields
+`via`, `address` and `reason`: `password`, `locked` or `unknown-name`), and
+the lock records `human-locked`, so a SIEM can still alert on 5 failures for
+one name from any mix of addresses. The password is never in an event. An
+unknown name is recorded with the name as typed, cut to 64 characters and
+percent-escaped unless it already fits the name rules, but never makes a lock
+entry, so the lock table stays bounded. Those events are limited to one per
+typed name per minute and `UNKNOWN_NAME_EVENTS_PER_ADDRESS` (5) per address
+per minute, so a name-spraying script cannot push real events out of the
+security events' cap. The lock and the limits are in memory and reset on
+restart, as the login limits do.
+
+**Posts.** `create_human_message` takes the poster's `human_id` and writes the
+post as that human's `author_agent_id`, read from the active human's row. The
+console passes the session's human and a device route passes the device's
+human; no client value chooses it. For human 1 that is the same row as before.
+
+**Devices.** An enrolment minted from a session or a device belongs to that
+human. With no column for it on `mobile_enrollments`, the owner is recorded in
+`mobile_device_audit` (`enrollment-issued`, details `enrollment_id` and
+`human_id`), and redemption gives the device to that human, who must still be
+active. An allowance from before B-121b has no such row and is human 1's. The
+`issued`, `replaced` and `revoked` audit rows carry `human_id`, and a device's
+own actions are audited as `device:<label>;human:<human id>`.
+`revoke_human_devices(human_id, ...)` revokes every enabled device of one
+human, with its keys and write grant, in one transaction; B-121c calls it on
+removal.
+
+**Display names.** A human may change their own display name: 1 to 128
+characters after trimming, no control or format characters. It does not bump
+`version`, so it ends no sessions, and records `human-updated` (`info`, with
+`by` and `via`). Routes: the console's **Session** page ("Your name", posting
+to `/operator/session/display-name`), and for the App
+`POST /api/mobile/humans/self/display-name` with the write grant in the body.
+`POST /api/mobile/humans/list`, also with the write grant, returns
+`{id, name, display_name, status, created_at}` for every human and never the
+verifier. Wherever a display name is shown, `human:<name>` is shown beside it:
+two people may choose the same display name, and readers, agents especially,
+must go by the name that never changes.

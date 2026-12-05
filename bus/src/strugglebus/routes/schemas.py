@@ -539,6 +539,32 @@ class MobileGrantRequest(StrictModel):
     grant_secret: str = Field(min_length=1, max_length=256)
 
 
+class MobileHuman(StrictModel):
+    """A human as the App sees them, never their password verifier.
+
+    Two people may pick the same display name, so wherever ``display_name`` is
+    shown, ``human:<name>`` is shown beside it: ``name`` never changes.
+    """
+
+    id: str
+    name: str
+    display_name: str
+    status: str
+    #: UTC, ISO 8601, as the bus stored it.
+    created_at: str
+
+
+class MobileHumansResponse(StrictModel):
+    humans: list[MobileHuman]
+
+
+class MobileDisplayNameRequest(StrictModel):
+    """Change the device's own human's display name. The bus checks the text."""
+
+    grant_secret: str = Field(min_length=1, max_length=256)
+    display_name: str = Field(min_length=1, max_length=256)
+
+
 class MobileHostMarkRequest(StrictModel):
     """Mark an agent as a worker host, or take the mark away, naming the agent displayed."""
 

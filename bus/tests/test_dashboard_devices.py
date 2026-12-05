@@ -16,6 +16,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from operator_test_support import PASSWORD, operator_client
+from strugglebus.store._humans import HUMAN_ONE_ID
 from strugglebus.app import create_app
 from strugglebus.auth import AgentService
 from strugglebus.config import AppConfig, OPERATOR_SETTING_BOUNDS
@@ -472,7 +473,7 @@ def test_replacement_is_recorded_in_the_device_audit(console: TestClient) -> Non
         ).fetchall()
     assert [row[0] for row in rows] == ["issued", "replaced"]
     assert rows[1][1] == "left on a train"
-    assert json.loads(rows[1][2]) == {"replacement_label": "owner-phone-two"}
+    assert json.loads(rows[1][2]) == {"human_id": HUMAN_ONE_ID, "replacement_label": "owner-phone-two"}
 
 
 def test_device_pages_require_an_operator_session(app_config: AppConfig) -> None:

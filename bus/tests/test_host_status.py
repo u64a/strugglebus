@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+from strugglebus.store._humans import HUMAN_ONE_ID
 from strugglebus import host_status
 from strugglebus.errors import AgentNotFoundError, CredentialConflictError, DomainValidationError
 from strugglebus.migrations import LATEST_SCHEMA_VERSION
@@ -756,8 +757,8 @@ def test_an_administrator_marks_and_unmarks_a_host_and_both_are_recorded(hosts) 
         left = [connection.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]  # noqa: S608
                 for table in ("host_agents", "host_status", "host_status_samples")]
     assert records == [
-        ("marked", "remote-admin", "device:phone-one", "enrolled before host codes"),
-        ("unmarked", "remote-admin", "device:phone-one", "retired"),
+        ("marked", "remote-admin", f"device:phone-one;human:{HUMAN_ONE_ID}", "enrolled before host codes"),
+        ("unmarked", "remote-admin", f"device:phone-one;human:{HUMAN_ONE_ID}", "retired"),
     ]
     assert left == [0, 0, 0]
 
@@ -836,7 +837,7 @@ def test_marks_reach_the_audit_feed_and_the_devices_log(hosts) -> None:
 
     [line] = [json.loads(text.removeprefix("strugglebus-audit ")) for text in feed_lines if "host_agent_audit" in text]
     assert (line["event"], line["agent_name"], line["agent_id"], line["actor_id"], line["request_bytes"]) == (
-        "host-unmarked", HOST, target, "device:phone-one", None,
+        "host-unmarked", HOST, target, f"device:phone-one;human:{HUMAN_ONE_ID}", None,
     )
     assert "retired" not in json.dumps(line)
     shown = client.get("/api/mobile/admin/logs", headers=_auth(secret)).json()["entries"]

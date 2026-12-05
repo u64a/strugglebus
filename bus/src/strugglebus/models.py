@@ -182,6 +182,18 @@ class MobileIdentity:
     device_label: str
     credential_id: str
     credential_kind: str
+    #: The human the device belongs to. Everything the device does is that human's.
+    human_id: str
+
+    @property
+    def actor_id(self) -> str:
+        """How the audit names this device's actions: the device, and beside it its human."""
+        return device_actor_id(self.device_label, self.human_id)
+
+
+def device_actor_id(device: str, human_id: str | None) -> str:
+    """``device:<label or id>``, with ``;human:<id>`` when the device's human is known."""
+    return f"device:{device}" if human_id is None else f"device:{device};human:{human_id}"
 
 
 @dataclass(frozen=True, slots=True)
