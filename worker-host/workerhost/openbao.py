@@ -271,6 +271,11 @@ class Store:
         with self.client.session() as s:
             return s.read(SPN_PATH) is not None
 
+    def remove_spn(self) -> None:
+        """The SPN's entry destroyed (a host being removed, B-30 part 2b); its revocation is the bus's, centrally."""
+        with self.client.session() as s:
+            s.destroy(SPN_PATH)
+
     # identities
     def has(self, agent: str) -> bool:
         with self.client.session() as s:

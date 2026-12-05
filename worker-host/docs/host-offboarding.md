@@ -174,6 +174,33 @@ As built (B-30 part 2a, u64-security 35665.2):
 - **Credential Manager entries** live in the account's profile, so they go with it (or after a reboot, if the profile
   was loaded). The report says so rather than claim a check it didn't make.
 
+### Step 3 as built: the host's signed `offboard` (B-30 part 2b; u64-security 35690, bus-dev 35691)
+
+- **The command:** `verb: "offboard"` with one field, `record` (the offboarding record's UUID), and nothing else: no
+  path, program or list (`unknown-field`). It's refused `not-drained`, with nothing touched, unless the host is paused
+  with no worker running or claimed. The App's `drain` comes first.
+- **Then the host is permanently `offboarding`:** it takes no work again. `resume`, `update` and every sign-in are
+  refused `offboarding`, a second `offboard` is `already-offboarding`, a local `resume` is refused, and no update is
+  ever started. It keeps sending its heartbeat and status.
+- **One step a tick, kept in its state** (a restart carries on):
+  1. the unsaved-work report (`workerhost/offboard.py`, through `safegit`; a clone it can't check is listed
+     `unchecked`, and a name the removal can't take or more than 256 clones marks the report `truncated`, which the
+     removal treats as missing);
+  2. each worker identity it minted and still holds is retired, one every 7 seconds (under the SPN's ~10 a minute).
+     The bus goes first, then the copy. A 404 or a failure is **unconfirmed, never counted as retired**;
+  3. its own KV is deleted: the unconfirmed identities' copies (the App's bus step revokes them centrally), the Claude
+     and GitHub tokens, its sealing key and its SPN copy. **Never its own agent's entry:** it still reports, and the
+     App retires it;
+  4. the four sign-outs, each read back: `gh auth logout` until `gh auth status` fails; the Copilot CLI, which has no
+     sign-out command, by deleting its two generic credentials (`copilot-cli/https://github.com:<login>` and
+     `https://github.com:<login>.copilot-cli`, exact forms only) from the account's own vault; Claude (its token
+     gone, and any `.claude\.credentials.json` in the profile); the GitHub token (gone);
+  5. `host-offboarded`: `record`, `unsaved_folders`, `unchecked_folders`, `agents_retired`, `agents_unconfirmed`,
+     `kv_deleted`, `signed_out` (of 4) and `sign_out_failed` (the first that didn't take). Counts and codes only.
+- **The contract** is document-only: `contracts/host-command/cmd-offboard.json` and `offboard-composed.json`. The
+  set's signer was a throwaway nobody holds, so the host's test signs the App's exact bytes at test time with an
+  in-memory hardware-shaped key.
+
 ## 4. The lost way (B)
 
 Steps 1 and 5 only, plus the report. Without the PC, local removal is impossible, so the central revocation is what

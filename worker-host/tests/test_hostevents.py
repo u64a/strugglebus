@@ -120,8 +120,8 @@ def test_every_type_and_field_is_in_the_fixed_lists():
     # engine updater's tool-updated and tool-update-failed (#humans 29444), plus command-refused (#humans 30190), plus limits-cannot-admit (#humans-work 30385), plus github-token-stored and
     # copilot-auth (B-94, bus-dev 30797).
     # ... plus clone-unsafe-config (B-98, u64-security 31231), plus worker-stopped (B-101), plus self-check-failed
-    # (B-104, bus first as B-104a).
-    assert len(hostevents.TYPES) == 36
+    # (B-104, bus first as B-104a), plus host-offboarded (B-30 part 2b, bus first as PR 293).
+    assert len(hostevents.TYPES) == 37
     assert all(f in hostevents.FIELDS for fields in hostevents.TYPES.values() for f in fields)
 
 

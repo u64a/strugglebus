@@ -1866,15 +1866,21 @@ function Get-JsonField($o, [string]$name) {
 
 function Read-HostReportedWork([string]$homeDir) {
     # The host's own statement of its unsaved work (state\offboard-unsaved.json, written by the host as its account in
-    # the signed offboard step): strict and bounded, labelled host-reported. $null when it's missing or malformed.
+    # the signed offboard step, workerhost/offboard.py): strict and bounded, labelled host-reported. $null when it's
+    # missing, malformed or truncated (then every folder counts as possibly unsaved). A folder the host couldn't check
+    # is marked unchecked, and counts as unsaved.
     try { $text = Read-OffboardSmallFile (Join-Path $homeDir 'state\offboard-unsaved.json') } catch { return $null }
     if (-not $text) { return $null }
     try { $j = $text | ConvertFrom-Json } catch { return $null }
     if ((Get-JsonField $j 'v') -ne 1 -or $null -eq (Get-JsonField $j 'folders')) { return $null }
+    if ((Get-JsonField $j 'truncated') -ne $false) { return $null }
+    $all = @(Get-JsonField $j 'folders')
+    if ($all.Count -gt 256) { return $null }
     $out = @()
-    foreach ($f in @(Get-JsonField $j 'folders') | Select-Object -First 32) {
+    foreach ($f in $all) {
         $name, $remote, $branch, $head = "$(Get-JsonField $f 'folder')", "$(Get-JsonField $f 'remote')", "$(Get-JsonField $f 'branch')", "$(Get-JsonField $f 'head')"
         if ($name -cnotmatch $OffboardNameRe) { continue }
+        if ((Get-JsonField $f 'unchecked') -eq $true) { $out += @{ folder = $name; unchecked = $true; remote = ''; branch = ''; head = ''; unpushed = @(); unpushed_count = 0; uncommitted = 0 }; continue }
         $ids = @(@(Get-JsonField $f 'unpushed') | Where-Object { "$_" -cmatch $OffboardIdRe } | Select-Object -First 32)
         $out += @{ folder = $name; remote = $(if ($remote -cmatch '^https://[A-Za-z0-9.-]+(?::[0-9]+)?/[A-Za-z0-9._/-]{1,200}$') { $remote } else { '' })
                    branch = $(if ($branch -cmatch '^[A-Za-z0-9._/-]{1,200}$') { $branch } else { '' })
@@ -2018,7 +2024,7 @@ function New-OffboardPlan($facts, [bool]$discardUnsaved, [bool]$lastHost) {
     $checked = @(& $F 'admin_checked' | Where-Object { $_ })
     $reportedAll = & $F 'host_reported'
     $atRisk = @($checked | Where-Object { "$(Get-JsonField $_ 'finding')" -cne 'in-sync' })
-    $reported = @(@($reportedAll) | Where-Object { $_ -and (@(Get-JsonField $_ 'unpushed').Count -or [int](Get-JsonField $_ 'unpushed_count') -gt 0 -or [int](Get-JsonField $_ 'uncommitted') -gt 0) })
+    $reported = @(@($reportedAll) | Where-Object { $_ -and ((Get-JsonField $_ 'unchecked') -eq $true -or @(Get-JsonField $_ 'unpushed').Count -or [int](Get-JsonField $_ 'unpushed_count') -gt 0 -or [int](Get-JsonField $_ 'uncommitted') -gt 0) })
     $unsaved = if ($null -eq $reportedAll) { $checked } else { @($atRisk) + @($reported) }
     if (@($unsaved).Count -and -not $discardUnsaved) { $problems.Add("unsaved-work: $(@($unsaved).Count) folder(s); rerun with -DiscardUnsaved to discard it") }
     $tasks = @(& $F 'tasks' | Where-Object { $_ })
@@ -2231,8 +2237,14 @@ function Remove-OffboardWorkers([string]$root, [string]$sid, [string]$account) {
 
 function Remove-SidFromWorkersRoot([string]$root, [string]$sid) {
     # install.ps1 granted the account full control on the shared workers root, inherited by every folder below it:
-    # that grant is removed from the root, and the change propagates to the inherited copies. Propagation goes through
-    # real folders only, never a junction (a standard account can make junctions, not symbolic links): a test holds it.
+    # that grant is removed from the root, and the change propagates to the inherited copies. Two layers keep the walk
+    # from leaving the root (u64-security 35686, sbworkerhost-project 35687): propagation goes through real folders
+    # only, never a junction (a standard account can make junctions, not symbolic links; a test holds it), and this
+    # runs only AFTER the account's own top-level entries have left the root: deleted (Remove-OffboardWorkers, a host
+    # from before B-127) or moved into its own folder (Move-HostWorkers, B-127; a link it made at the top is left there
+    # and reported, so propagation passes it by). It can still have made a junction inside another host's folder (the
+    # shared root's grant gave it write there), which is why the first layer is the one that matters. Keep both calls
+    # after their deletion or move.
     if (-not $root -or -not (Test-Path -LiteralPath $root -PathType Container)) { return 'no workers root' }
     if ((Get-Item -LiteralPath $root -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "$root became a link: stopped" }
     $raw = New-Object Security.AccessControl.RawSecurityDescriptor (Get-DaclSddl $root)
@@ -2411,6 +2423,9 @@ function Get-OffboardUnsavedSummaries($unsaved) {
             $s['finding'] = "$finding"
             if ("$(Get-JsonField $u 'branch')") { $s['branch'] = "$(Get-JsonField $u 'branch')" }
             if ("$(Get-JsonField $u 'local')") { $s['head'] = "$(Get-JsonField $u 'local')" }
+        } elseif ((Get-JsonField $u 'unchecked') -eq $true) {
+            $s['source'] = 'host-reported'
+            $s['unchecked'] = $true   # the host couldn't check it: nothing more is claimed
         } else {
             $s['source'] = 'host-reported'
             foreach ($k in 'remote', 'branch', 'head') { if ("$(Get-JsonField $u $k)") { $s[$k] = "$(Get-JsonField $u $k)" } }

@@ -107,6 +107,9 @@ PINNED = {
     "host-command/cmd-pin-only.json": "d4a51ff5b0c718aac513fb031b3bd7dc148a98a45424c3bc93f9b1189b7077b2",  # gitleaks:allow
     "host-command/cmd-extra-flags.json.sig": "b3cd91c5cdcd2e33d39fcd20998209d714f20867618b341bf3064acb481e1997",  # gitleaks:allow
     "host-command/cmd-extra-flags.json": "6b596e8f3b2810fa3bf51793cc3844e23606c41dc0f8b7d86983c1996801638a",  # gitleaks:allow
+    # B-30 part 2b: the offboard document, no signature (bus-dev 35691): signed at test time (test_host_offboard.py)
+    "host-command/cmd-offboard.json": "975a21ca9a22b7dd17354a8045a65fafaf67538d6d77080360faa5ebd411293c",  # gitleaks:allow
+    "host-command/offboard-composed.json": "5c6cec93b889b3475f7615f92384bef943cbdb2d3a0ab2010558cd8a7e9bb8df",  # gitleaks:allow
     "host-enrol/sbhost-enrol.json": "42d75e14b586793374addfa1e22f1627bb887fea0eb88af7f16fdb06d61e9782",
     "host-events/batch-21-events.json": "fd6829da23ad0ef0b08dcbe31b3e4892552cbd5098c274392d892e20a8a7dac6",
     "host-events/batch-free-text.json": "57c7d53c20999b248d6bcd54e7c176d02f7e3b6b588d88490201e66a460cf4d7",

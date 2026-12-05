@@ -32,7 +32,7 @@ METADATA_KEY = "sb_host_command"
 # sign-in-gh / sign-in-copilot (section 4a): the host signs itself in with a device code shown in the App. Like the
 # others they carry no field of their own: the tool's command line is fixed in workerhost/signin.py.
 VERBS = ("pause", "resume", "drain", "update", "sign-in-gh", "sign-in-copilot", "sign-in-claude", "sign-in-github-token",
-         "stop-worker")
+         "stop-worker", "offboard")
 FIELDS = frozenset({"v", "type", "host", "verb", "nonce", "issued_at", "expires_at"})
 # The one verb with fields of its own: both required, nothing else (section 4a). epk: base64 of 32 bytes; ct: base64
 # of IV + ciphertext + tag (sealed.py checks them precisely).
@@ -54,6 +54,9 @@ VERB_FIELDS = {
     "stop-worker": {"task_id": lambda v: isinstance(v, str) and bool(UUID_RE.fullmatch(v)),
                     "worker": lambda v: isinstance(v, str) and bool(WORKER_RE.fullmatch(v)),
                     "launched_at": lambda v: type(v) is int and 1 <= v <= 9_999_999_999},
+    # offboard (B-30 part 2b, u64-security 35690): ONE field, the bus's offboarding record id. Nothing to run, no path,
+    # no list: what the host removes is fixed in workerhost/offboard.py.
+    "offboard": {"record": lambda v: isinstance(v, str) and bool(UUID_RE.fullmatch(v))},
 }
 MAX_DOC, MAX_SIG = 1024, 4096
 MAX_LIFETIME, MAX_AHEAD, NONCE_DAYS = 600, 120, 1
@@ -63,6 +66,9 @@ REASONS = ("bad-document", "bad-signature", "duplicate-key", "not-this-host", "e
            "unknown-field", "bad-verb",
            # decided after the signature, when the command is carried out (stop-worker, B-101)
            "not-running", "mismatch", "kill-failed", "rate-limited",
+           # offboard (B-30 part 2b): a worker still runs or the host isn't paused; the host is being removed (resume and
+           # update refused); a second offboard
+           "not-drained", "offboarding", "already-offboarding",
            # a coordinator's cancel of a started task (B-101): refused, reported, nothing touched
            "not-pending", "not-ready", "stale", "not-owner")
 

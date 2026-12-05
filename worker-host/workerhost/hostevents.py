@@ -35,12 +35,16 @@ KINDS = {
     "type-name": re.compile(r"[A-Za-z_][A-Za-z0-9_.]*"),
     "tool-version": re.compile(r"[0-9]+(?:\.[0-9]+){1,3}(?:-[0-9A-Za-z.]+)?"),  # an agent program's own version
     "worker": re.compile(r"[A-Za-z0-9_-]+"),  # a worker name, as the bus's own kind of that name (B-100)
+    "uuid": re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"),   # the bus's own (B-30 part 2b)
 }
 SHORT = 64
 SEQ_MAX = 2 ** 53 - 1   # command_seq's bound, the same on the bus
 FIELDS = {"version": "version", "previous": "version", "reason": "code", "code": "code", "step": "code",
           "error": "type-name", "exit_code": "int", "attempt": "int", "tool_version": "tool-version",
-          "command_seq": "seq", "worker": "worker"}
+          "command_seq": "seq", "worker": "worker",
+          # host-offboarded (B-30 part 2b): the offboarding record it belongs to, counts, the first sign-out that failed
+          "record": "uuid", "unsaved_folders": "int", "unchecked_folders": "int", "agents_retired": "int",
+          "agents_unconfirmed": "int", "kv_deleted": "int", "signed_out": "int", "sign_out_failed": "code"}
 
 # type -> the fields it may carry (all optional). The order here is the contract's.
 TYPES = {
@@ -100,6 +104,11 @@ TYPES = {
     # coordinator (the task's own coordinator; command_seq is the seq of its cancel message: the audit link). Sent only once that task's Job is seen ended (prox-manager
     # 31469). Bus first (B-101a, bus-dev 31478).
     "worker-stopped": ("worker", "command_seq", "reason"),
+    # The host carried out its signed `offboard` command (B-30 part 2b): its unsaved-work report written, its agents
+    # retired (unconfirmed never counted as retired), its own KV deleted, and `signed_out` of its 4 sign-ins, the first
+    # failure in `sign_out_failed`. Counts and codes only. Bus first (PR 293, bus-dev 35691).
+    "host-offboarded": ("record", "unsaved_folders", "unchecked_folders", "agents_retired", "agents_unconfirmed",
+                        "kv_deleted", "signed_out", "sign_out_failed"),
 }
 # Dropped last when the queue is full: what an operator most needs to see afterwards.
 KEEP_LONGEST = frozenset({"update-failed", "update-rolled-back", "fatal", "restarted-after-crash",
@@ -265,7 +274,7 @@ PARK_RETRY = 86400             # offered again at least this often, and whenever
 # clone-unsafe-config: a worker planted a command-bearing git setting in its clone (B-98, u64-security 31231).
 SECURITY = frozenset({"tool-update-failed", "update-failed", "update-rolled-back", "release-redirect-refused", "fatal",
                       "sign-in-failed", "command-refused", "clone-unsafe-config", "worker-stopped",
-                      "self-check-failed"})
+                      "self-check-failed", "host-offboarded"})
 
 
 class Park:
@@ -431,6 +440,9 @@ SIMPLE = {
     "limits-cannot-admit": ("limits-cannot-admit", {"reason": "reason"}),
     "clone-unsafe-config": ("clone-unsafe-config", {"worker": "worker", "reason": "reason"}),
     "worker-stopped": ("worker-stopped", {"worker": "worker", "command_seq": "seq", "reason": "reason"}),
+    "host-offboarded": ("host-offboarded", {k: k for k in ("record", "unsaved_folders", "unchecked_folders",
+                                                           "agents_retired", "agents_unconfirmed", "kv_deleted",
+                                                           "signed_out", "sign_out_failed")}),
 }
 
 

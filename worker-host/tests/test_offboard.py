@@ -139,7 +139,7 @@ def shell_any():
 def test_the_hosts_own_report_is_read_strictly(shell, tmp_path):
     home = tmp_path / "home"
     (home / "state").mkdir(parents=True)
-    (home / "state" / "offboard-unsaved.json").write_text(json.dumps({"v": 1, "folders": [
+    (home / "state" / "offboard-unsaved.json").write_text(json.dumps({"v": 1, "truncated": False, "folders": [
         {"folder": "core14", "remote": "https://github.com/u64a/x", "branch": "main", "head": A, "unpushed": [A, "bad"],
          "uncommitted": 3},
         {"folder": "../escape", "remote": "x", "unpushed": []},
@@ -149,8 +149,35 @@ def test_the_hosts_own_report_is_read_strictly(shell, tmp_path):
     assert [g["folder"] for g in got] == ["core14", "core15"]
     assert got[0]["unpushed"] == [A] and got[0]["uncommitted"] == 3 and got[0]["remote"] == "https://github.com/u64a/x"
     assert (got[1]["remote"], got[1]["branch"], got[1]["head"], got[1]["uncommitted"]) == ("", "", "", 7)
-    (home / "state" / "offboard-unsaved.json").write_text("{not json", encoding="utf-8")
-    assert run(f"ConvertTo-Json -Compress @($null -eq (Read-HostReportedWork '{home}'))", shell) == [True]
+    for bad in ("{not json", json.dumps({"v": 1, "truncated": True, "folders": []}), json.dumps({"v": 1, "folders": []}),
+                json.dumps({"v": 1, "truncated": False, "folders": [{"folder": f"c{i}"} for i in range(257)]})):
+        (home / "state" / "offboard-unsaved.json").write_text(bad, encoding="utf-8")
+        assert run(f"ConvertTo-Json -Compress @($null -eq (Read-HostReportedWork '{home}'))", shell) == [True], bad[:40]
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_the_hosts_own_writer_and_the_admins_reader_agree(shell, remote_and_clone, tmp_path):
+    """workerhost/offboard.py writes it as the host's account; bootstrap.ps1 -Offboard reads it as an administrator."""
+    from conftest import git
+    from workerhost import offboard
+    _, clone = remote_and_clone
+    (clone / "a.txt").write_text("a\n")
+    git(clone, "add", "a.txt")
+    git(clone, "commit", "-q", "-m", "local")
+    (clone / "b.txt").write_text("b\n")
+    bad = clone.parent / "core15"
+    (bad / ".git").mkdir(parents=True)                      # no config: safegit refuses, so it's unchecked
+    home = tmp_path / "home"
+    offboard.write_report(clone.parent, home / "state")
+    got = run(f"ConvertTo-Json -Compress -Depth 4 -InputObject (Read-HostReportedWork '{home}')", shell)
+    by = {g["folder"]: g for g in got}
+    assert (by["core14"]["unpushed_count"], by["core14"]["uncommitted"], by["core14"]["branch"]) == (1, 1, "work")
+    assert by["core15"]["unchecked"] is True
+    plan = run("$p = New-OffboardPlan @{ record = @{ account = 'sbworker'; sid = 'S-1-5-21-1-2-3-1002'; "
+               "created_by_bootstrap = $true }; sid_now = 'S-1-5-21-1-2-3-1002'; home_exists = $true; admin_checked = @(); "
+               f"host_reported = (Read-HostReportedWork '{home}') }} $false $false; "
+               "ConvertTo-Json -Compress @(@($p.problems), @(Get-OffboardUnsavedSummaries $p.unsaved).Count)", shell)
+    assert plan[0] == ["unsaved-work: 2 folder(s); rerun with -DiscardUnsaved to discard it"] and plan[1] == 2
 
 
 @pytest.mark.parametrize("shell", SHELLS)
