@@ -24,7 +24,12 @@ REPORT_NAME = "offboard-unsaved.json"
 MAX_FOLDERS = 256          # more than this and the report says truncated: the removal then treats it as missing
 MAX_IDS = 32
 FOLDER_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
-REMOTE_RE = re.compile(r"https://[A-Za-z0-9.-]+(?::[0-9]+)?/[A-Za-z0-9._/-]{1,200}")
+# The bus's own form for a remote (bus/src/strugglebus/offboarding.py _REMOTES, https only here): lower-case host
+# labels, an optional port, path segments with none empty and no trailing "/". Anything else isn't written: the App's
+# import takes only this form, and the address is optional (sbworkerhost-project 35889).
+_LABEL = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+REMOTE_RE = re.compile(rf"https://{_LABEL}(?:\.{_LABEL})*(?::[0-9]{{1,5}})?/[A-Za-z0-9._~-]+(?:/[A-Za-z0-9._~-]+)*")
+REMOTE_MAX = 255
 BRANCH_RE = re.compile(r"[A-Za-z0-9._/-]{1,200}")
 ID_RE = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 
@@ -51,7 +56,7 @@ def folder_summary(clone: Path, git_exe: str = "git") -> dict:
     ids = [i for i in ahead.split() if ID_RE.fullmatch(i)]
     return {
         "folder": name,
-        "remote": remote if remote and REMOTE_RE.fullmatch(remote) else "",
+        "remote": remote if remote and len(remote) <= REMOTE_MAX and REMOTE_RE.fullmatch(remote) else "",
         "branch": branch if branch and BRANCH_RE.fullmatch(branch) else "",
         "head": head if head and ID_RE.fullmatch(head) else "",
         "unpushed": ids[:MAX_IDS],

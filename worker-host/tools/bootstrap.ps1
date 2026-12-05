@@ -1770,6 +1770,9 @@ $OffboardEntryMax = 10000   # entries walked under a worker's refs, so a huge re
 $OffboardIdRe = '^(?:[0-9a-f]{40}|[0-9a-f]{64})$'
 $OffboardRefRe = '^refs/(?:heads|remotes)/[A-Za-z0-9._/-]{1,240}$'
 $OffboardNameRe = '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$'
+# A remote in the bus's own form (offboarding.py _REMOTES, https only; workerhost/offboard.py REMOTE_RE): lower-case host
+# labels, an optional port, path segments with none empty. Anything else is left out (sbworkerhost-project 35889).
+$OffboardRemoteRe = '^https://[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*(?::[0-9]{1,5})?/[A-Za-z0-9._~-]+(?:/[A-Za-z0-9._~-]+)*$'
 
 function Test-OffboardRefName([string]$ref) {
     # Pure: git's ref-name rules, narrowly: only refs/heads/ and refs/remotes/, no "..", no component starting with "."
@@ -1882,7 +1885,7 @@ function Read-HostReportedWork([string]$homeDir) {
         if ($name -cnotmatch $OffboardNameRe) { continue }
         if ((Get-JsonField $f 'unchecked') -eq $true) { $out += @{ folder = $name; unchecked = $true; remote = ''; branch = ''; head = ''; unpushed = @(); unpushed_count = 0; uncommitted = 0 }; continue }
         $ids = @(@(Get-JsonField $f 'unpushed') | Where-Object { "$_" -cmatch $OffboardIdRe } | Select-Object -First 32)
-        $out += @{ folder = $name; remote = $(if ($remote -cmatch '^https://[A-Za-z0-9.-]+(?::[0-9]+)?/[A-Za-z0-9._/-]{1,200}$') { $remote } else { '' })
+        $out += @{ folder = $name; remote = $(if ($remote.Length -le 255 -and $remote -cmatch $OffboardRemoteRe) { $remote } else { '' })
                    branch = $(if ($branch -cmatch '^[A-Za-z0-9._/-]{1,200}$') { $branch } else { '' })
                    head = $(if ($head -cmatch $OffboardIdRe) { $head } else { '' }); unpushed = $ids
                    unpushed_count = [Math]::Max($ids.Count, (ConvertTo-OffboardCount (Get-JsonField $f 'unpushed_count')))
