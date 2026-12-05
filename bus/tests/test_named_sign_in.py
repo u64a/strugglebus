@@ -197,6 +197,23 @@ async def test_five_failures_lock_one_name_at_one_address(named, clock):
     await _sign_in(authority, "operator", PASSWORD, source="203.0.113.9", clock=clock)
 
 
+async def test_a_new_password_from_root_ends_a_lockout(named, clock):
+    authority, store, recorder = named
+    for _ in range(LOCK_FAILURES):
+        with pytest.raises(OperatorAuthError):
+            await _sign_in(authority, "second-person", "wrong synthetic password", source="203.0.113.9", clock=clock)
+    assert recorder.events[-1][0] == "human-locked"
+    new_password = "a synthetic password set by root"
+    assert store.set_human_password(
+        _verifier_text(new_password), by="root", via="root", at=datetime.now(UTC),
+        only_if_unset=False, human_id=SECOND_ID,
+    )
+
+    _, context = await _sign_in(authority, "second-person", new_password, source="203.0.113.9", clock=clock)
+
+    assert context.human_id == SECOND_ID
+
+
 async def test_failures_spread_beyond_the_window_never_lock(named, clock):
     authority, _store, recorder = named
     for _ in range(LOCK_FAILURES * 2):
@@ -412,6 +429,9 @@ def test_the_app_lists_humans_without_a_verifier_and_names_only_its_own(second_d
     ]
     for human in humans:
         assert set(human) == {"id", "name", "display_name", "status", "created_at"}
+    # "you" is the human this device belongs to: the second person, never the first.
+    assert set(listed.json()) == {"humans", "you"}
+    assert listed.json()["you"] == SECOND_ID
     assert "sbop1" not in listed.text and "verifier" not in listed.text
     assert listed.headers["cache-control"] == "no-store"
     assert client.post(

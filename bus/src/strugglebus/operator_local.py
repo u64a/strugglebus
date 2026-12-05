@@ -327,12 +327,12 @@ def _existing_verifier(path: Path, *, reset: bool) -> os.stat_result | None:
     return None
 
 
-def _prompt_new_verifier(stderr: TextIO) -> bytes:
+def _prompt_new_verifier(stderr: TextIO, *, subject: str = "operator password") -> bytes:
     with warnings.catch_warnings():
         warnings.simplefilter("error", getpass.GetPassWarning)
         try:
-            password = getpass.getpass("New operator password: ", stream=stderr)
-            confirmation = getpass.getpass("Confirm operator password: ", stream=stderr)
+            password = getpass.getpass(f"New {subject}: ", stream=stderr)
+            confirmation = getpass.getpass(f"Confirm {subject}: ", stream=stderr)
         except (getpass.GetPassWarning, EOFError):
             raise ConfigurationError("a working no-echo terminal is required") from None
     if not hmac.compare_digest(password_bytes(password), password_bytes(confirmation)):
@@ -466,4 +466,93 @@ def setup_human_password(
         "password: if it is running, it ends the operator's browser sessions now; if it is "
         "stopped, it uses the new password when it starts. No freeze or agent state was "
         "changed.\n"
+    )
+
+
+# ---- the emergency menu's people choices (B-121d) ----------------------------------------
+#
+# Both run only inside ``strugglebus operator emergency``, as the service account in its
+# sandbox, under the release lock and the control fence. They print names and outcomes,
+# never a password or a verifier, and write nothing until the typed confirmation.
+
+
+def require_terminals(stdin: TextIO, stdout: TextIO) -> None:
+    require_terminal(stdin)
+    if not stdout.isatty():
+        raise ConfigurationError("operator controls require a real interactive terminal")
+
+
+def _new_verifier_for(name: str, *, stdin: TextIO, stdout: TextIO, stderr: TextIO) -> str:
+    require_terminals(stdin, stdout)
+    _refuse_environment_passwords()
+    return PasswordVerifier.parse(
+        _prompt_new_verifier(stderr, subject=f"password for {name}"),
+    ).text()
+
+
+def _confirmed(word: str, *, stdin: TextIO, stdout: TextIO) -> bool:
+    return terminal_line(stdin, stdout, f"Type {word} to confirm: ", maximum=8) == word
+
+
+def emergency_add_person(
+    store: SQLiteStore, *, stdin: TextIO, stdout: TextIO, stderr: TextIO,
+) -> None:
+    """Menu choice 4: a new person with a password, created by root. No device, no invite."""
+    from strugglebus.errors import DuplicateAgentNameError
+    from strugglebus.store import utc_now
+    from strugglebus.store._humans import MAX_DISPLAY_NAME, display_name_text
+
+    require_terminals(stdin, stdout)
+    name = terminal_line(stdin, stdout, "Name: ", maximum=64)
+    if store.human_name_taken(name):
+        raise DuplicateAgentNameError("that name is taken")
+    display_name = display_name_text(
+        terminal_line(stdin, stdout, "Display name: ", maximum=MAX_DISPLAY_NAME),
+    )
+    verifier = _new_verifier_for(name, stdin=stdin, stdout=stdout, stderr=stderr)
+    if not _confirmed("ADD", stdin=stdin, stdout=stdout):
+        stderr.write("Cancelled; nobody was added.\n")
+        return
+    store.add_human(
+        name=name, display_name=display_name, verifier=verifier, human_id=str(uuid4()),
+        author_agent_id=str(uuid4()), by="root", via="root", at=utc_now(),
+    )
+    stdout.write(
+        f"Added {name}. They sign in by name in the web console. "
+        "No device or invite was made.\n"
+    )
+
+
+def emergency_set_password(
+    store: SQLiteStore, *, stdin: TextIO, stdout: TextIO, stderr: TextIO,
+) -> None:
+    """Menu choice 5: a new password for one active person, which ends their sessions."""
+    from strugglebus.errors import DomainValidationError
+    from strugglebus.store import utc_now
+
+    require_terminals(stdin, stdout)
+    people = {human.name: human for human in store.list_humans()}
+    stdout.write("Active people:\n")
+    for human in people.values():
+        if human.status == "active":
+            stdout.write(f"  {human.name} ({human.display_name})\n")
+    name = terminal_line(stdin, stdout, "Name: ", maximum=64)
+    human = people.get(name)
+    if human is None:
+        raise DomainValidationError("nobody has that name")
+    if human.status != "active":
+        raise DomainValidationError(
+            "that person was removed, and removal is final; add a new person instead"
+        )
+    verifier = _new_verifier_for(name, stdin=stdin, stdout=stdout, stderr=stderr)
+    if not _confirmed("SET", stdin=stdin, stdout=stdout):
+        stderr.write("Cancelled; no password was changed.\n")
+        return
+    if not store.set_human_password(
+        verifier, by="root", via="root", at=utc_now(), only_if_unset=False, human_id=human.id,
+    ):
+        raise DomainValidationError("that person was removed meanwhile")
+    stdout.write(
+        f"Password set for {name}. The service ends their sessions at its next request; "
+        "if it is stopped, it uses the new password when it starts.\n"
     )

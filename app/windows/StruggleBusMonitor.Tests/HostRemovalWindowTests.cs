@@ -112,6 +112,8 @@ public sealed class HostRemovalWindowTests(StaWindowAdminFixture sta)
     private static void Start(StaWindowAdminScene scene)
     {
         scene.Window.RemovalLeafSan.Text = "office2.example.lan";
+        scene.Window.RemovalAccount.Text = Account;
+        scene.Window.RemovalSid.Text = HostReportLogicTests.Sid;
         var button = new Button();
         scene.Window.RemovalStart_Click(button, new RoutedEventArgs());
         StaWindowAdminScene.WaitFor(button);
@@ -149,13 +151,14 @@ public sealed class HostRemovalWindowTests(StaWindowAdminFixture sta)
         scene.Platform.HelloAnswer = true;
         Start(scene);
         Assert.Equal(
-            $$"""{"host_name":"host-office2","spn":"host-office2","agent_ids":["{{HostId}}","{{WorkerId}}"],"leaf_san":"office2.example.lan","leaf_serials":[],"ca_serials":[],"mode":"normal"}""",
+            $$"""{"host_name":"host-office2","spn":"host-office2","agent_ids":["{{HostId}}","{{WorkerId}}"],"leaf_san":"office2.example.lan","leaf_serials":[],"ca_serials":[],"mode":"normal","account":"{{Account}}","sid":"{{HostReportLogicTests.Sid}}"}""",
             Assert.Single(Posted(scene, StartRoute)));
-        Assert.Equal("rec-1", window.OpenRemoval!.Id);
+        Assert.True(window.OpenRemoval is { Id: "rec-1", Account: Account, Sid: HostReportLogicTests.Sid });
         Assert.Equal(13, window.RemovalRows.Count);
         Assert.Equal(Visibility.Visible, window.RemovalChecklistCard.Visibility);
         Assert.Equal(Visibility.Visible, window.RemovalFinishCard.Visibility);
-        Assert.False(window.RemovalImportButton.IsEnabled);
+        Assert.Equal(Visibility.Visible, window.RemovalImportButton.Visibility);
+        Assert.Equal(Visibility.Visible, window.RemovalFinishNoReportButton.Visibility);
         Assert.True(window.RemovalLeftTicks.Single(tick => tick.Code == "local-not-removed") is { IsChecked: true, CanChange: false });
     });
 
@@ -169,21 +172,31 @@ public sealed class HostRemovalWindowTests(StaWindowAdminFixture sta)
         StaWindowAdminScene.WaitFor(button);
 
         Assert.Contains("leaf certificate name", scene.Notice);
+
+        scene.Window.RemovalLeafSan.Text = "office2.example.lan";
+        scene.Window.RemovalStart_Click(button, new RoutedEventArgs());
+        StaWindowAdminScene.WaitFor(button);
+        Assert.Contains("Windows account", scene.Notice);
+        scene.Window.RemovalAccount.Text = Account;
+        scene.Window.RemovalStart_Click(button, new RoutedEventArgs());
+        StaWindowAdminScene.WaitFor(button);
+        Assert.Contains("SID", scene.Notice);
         Assert.Empty(scene.Platform.HelloPrompts);
         Assert.Empty(scene.Bus.RequestsTo(StartRoute));
+
+        scene.Window.RemovalModeLost.IsChecked = true;
+        Assert.Equal(Visibility.Collapsed, scene.Window.RemovalPcFields.Visibility);
+        scene.Window.RemovalStart_Click(button, new RoutedEventArgs());
+        StaWindowAdminScene.WaitFor(button);
+        Assert.DoesNotContain("\"account\"", Assert.Single(Posted(scene, StartRoute)));
     });
 
     [Fact]
-    public void StepsNotAvailableYetAndOwnersTicksPostExactlyWhatTheBusAccepts() => sta.Run(() =>
+    public void OwnersTicksPostExactlyWhatTheBusAccepts() => sta.Run(() =>
     {
         using var scene = OpenRemoval();
         Start(scene);
-        Assert.True(RowFor(scene, "unsaved-work") is { State: RemovalState.NotAvailable, Note: HostRemovalLogic.HostSideNotYet });
-
-        Act(scene, "unsaved-work", "skip");
-        Act(scene, "host-tidy", "skip");
-        Act(scene, "local-removal", "skip");
-        Act(scene, "leftovers-check", "skip");
+        Assert.True(RowFor(scene, "unsaved-work") is { State: RemovalState.ToDo, Hint: HostRemovalLogic.FromReport });
         RowFor(scene, "openbao-revoked").ProofText = "35640";
         Act(scene, "openbao-revoked", "done");
         Act(scene, "old-leaf-refused", "failed");
@@ -195,17 +208,13 @@ public sealed class HostRemovalWindowTests(StaWindowAdminFixture sta)
         Act(scene, "device-revoked", "device");
 
         var posted = Posted(scene);
-        Assert.Equal("""{"step":"unsaved-work","outcome":"skipped"}""", posted[0]);
-        Assert.Equal("""{"step":"host-tidy","outcome":"skipped"}""", posted[1]);
-        Assert.Equal(HostRemovalLogic.LocalRemoval.Select(part => $$"""{"step":"local-removal","outcome":"skipped","detail":"{{part}}"}"""), posted[2..10]);
-        Assert.Equal("""{"step":"leftovers-check","outcome":"skipped"}""", posted[10]);
-        Assert.Equal("""{"step":"openbao-revoked","outcome":"done","detail":{"proof":"seq-35640"}}""", posted[11]);
-        Assert.Equal("""{"step":"old-leaf-refused","outcome":"failed"}""", posted[12]);
-        Assert.Equal("""{"step":"ca-revoked","outcome":"done","detail":{"serials":2,"backup":"ca-backup-1","provisioner_absent":true,"token_mint_refused":true,"health_ok":true,"proof":"seq-35641"}}""", posted[13]);
-        Assert.Equal("""{"step":"outside-services","outcome":"done"}""", posted[14]);
-        Assert.Equal("""{"step":"device-revoked","outcome":"skipped"}""", posted[15]);
-        Assert.Equal(16, posted.Count);
-        Assert.Equal(RemovalState.Skipped, RowFor(scene, "local-removal").State);
+        Assert.Equal("""{"step":"openbao-revoked","outcome":"done","detail":{"proof":"seq-35640"}}""", posted[0]);
+        Assert.Equal("""{"step":"old-leaf-refused","outcome":"failed"}""", posted[1]);
+        Assert.Equal("""{"step":"ca-revoked","outcome":"done","detail":{"serials":2,"backup":"ca-backup-1","provisioner_absent":true,"token_mint_refused":true,"health_ok":true,"proof":"seq-35641"}}""", posted[2]);
+        Assert.Equal("""{"step":"outside-services","outcome":"done"}""", posted[3]);
+        Assert.Equal("""{"step":"device-revoked","outcome":"skipped"}""", posted[4]);
+        Assert.Equal(5, posted.Count);
+        Assert.Equal(RemovalState.Skipped, RowFor(scene, "device-revoked").State);
         Assert.Equal(RemovalState.Done, RowFor(scene, "ca-revoked").State);
         Assert.Equal(RemovalState.Failed, RowFor(scene, "old-leaf-refused").State);
     });
@@ -371,7 +380,7 @@ public sealed class HostRemovalWindowTests(StaWindowAdminFixture sta)
         Assert.Equal(Visibility.Collapsed, window.RemovalFinishCard.Visibility);
         Assert.Equal(Visibility.Visible, window.RemovalTrailCard.Visibility);
         Assert.Contains("finished, code NONE, left: local-not-removed", window.RemovalTrail.Text);
-        Assert.All(window.RemovalRows, row => Assert.False(row.IsOpen || row.ShowsSkip));
+        Assert.All(window.RemovalRows, row => Assert.False(row.IsOpen || row.ShowsOffboard));
     });
 
     [Fact]
@@ -421,7 +430,7 @@ public sealed class HostRemovalWindowTests(StaWindowAdminFixture sta)
 
         Assert.Equal(Visibility.Collapsed, window.RemovalFinishCard.Visibility);
         Assert.All(window.RemovalRows, row => Assert.True(row.ReadOnly));
-        Act(scene, "host-tidy", "skip");
+        Act(scene, "host-tidy", "offboard");
         Press(scene, button => window.RemovalFinishNoReport_Click(button, new RoutedEventArgs()), "");
 
         Assert.Equal(HostRemovalLogic.RecordFinished, scene.Notice);
@@ -429,15 +438,296 @@ public sealed class HostRemovalWindowTests(StaWindowAdminFixture sta)
         Assert.Empty(scene.Bus.RequestsTo(FinishRoute));
     });
 
+    // ---- host-tidy: the signed offboard command --------------------------------------------------
+
+    private const string BusRecord = "3f2c9a1e-5b7d-4c8e-9a10-2b3c4d5e6f70";
+    private const string BusRecordSteps = $"POST /api/mobile/offboarding/{BusRecord}/steps";
+    private const string CommandRoute = "POST /api/mobile/hosts/commands";
+    private const string FullLogRoute = "POST /api/mobile/admin/logs/full";
+
+    private static string Log(params string[] details) =>
+        "{\"version\":\"0.2.80\",\"started_at\":null,\"entries\":[" + string.Join(",", details.Select(detail =>
+            "{\"ts\":\"2030-12-05T06:00:00Z\",\"source\":\"host\",\"level\":\"info\",\"event\":\"host-offboarded\",\"subject\":\"host-office2-host\",\"detail\":\"" + detail + "\"}")) + "]}";
+
+    private static string Tidied(int unconfirmed, int signedOut, string failed = "") =>
+        $"agents_retired=2 agents_unconfirmed={unconfirmed} kv_deleted=3 record={BusRecord}{(failed.Length > 0 ? " sign_out_failed=" + failed : "")} signed_out={signedOut} unchecked_folders=0 unsaved_folders=1 at=2030-12-05T06:00:00Z";
+
+    /// <summary>A removal with the bus's own kind of record id, its host drained.</summary>
+    private static StaWindowAdminScene Drained()
+    {
+        var scene = OpenRemoval();
+        var bus = scene.Bus;
+        bus.On(StartRoute, _ => StaWindowAdminBus.Ok($$"""{"record":"{{BusRecord}}"}"""));
+        bus.On(BusRecordSteps, _ => StaWindowAdminBus.Ok("""{"seq":200}"""));
+        bus.On(StatusRoute, _ => StaWindowAdminBus.Ok(HostsStatus("draining", 0)));
+        bus.On(CommandRoute, _ => StaWindowAdminBus.Ok(
+            """{"seq":41,"channel":"worker-hosts","agent_name":"human:operator","body":"signed host command; see metadata","kind":"question","created_at":"2026-11-27T04:00:21Z"}"""));
+        bus.On(FullLogRoute, _ => StaWindowAdminBus.Ok(Log()));
+        scene.Platform.HardwareKey = _ => SshSignatureMaker.File(Key, purpose: HostCommandLogic.Namespace);
+        Start(scene);
+        return scene;
+    }
+
     [Fact]
-    public void TheHostsReportCannotBeImportedYetAndBackReturnsToHosts() => sta.Run(() =>
+    public void TheOffboardCommandIsSignedOnlyAfterDrainAndHostTidyFollowsTheHostsEvent() => sta.Run(() =>
+    {
+        using var scene = Drained();
+        var bus = scene.Bus;
+        Assert.True(RowFor(scene, "host-tidy") is { ShowsOffboard: false, Hint: HostOffboardLogic.DrainFirst });
+        Act(scene, "host-tidy", "offboard");
+        Assert.Equal(HostOffboardLogic.DrainFirst, scene.Notice);
+
+        Act(scene, "drain", "drain");
+        Assert.True(RowFor(scene, "host-tidy") is { ShowsOffboard: true, Hint: "" });
+
+        scene.Platform.ConfirmAnswer = false;
+        Act(scene, "host-tidy", "offboard");
+        Assert.Empty(bus.RequestsTo(CommandRoute));
+        Assert.Equal(HostOffboardLogic.Caption, scene.Platform.Confirmations[^1].Caption);
+
+        scene.Platform.ConfirmAnswer = true;
+        Act(scene, "host-tidy", "offboard");
+        var signed = JsonDocument.Parse(scene.Platform.Signed[^1].Document).RootElement;
+        Assert.Equal(("host-office2-host", "offboard", BusRecord),
+            (signed.GetProperty("host").GetString(), signed.GetProperty("verb").GetString(), signed.GetProperty("record").GetString()));
+        Assert.Equal(HostOffboardLogic.HelloPrompt("host-office2-host"), scene.Platform.HelloPrompts[^1]);
+        Assert.Single(bus.RequestsTo(CommandRoute));
+        Assert.True(RowFor(scene, "host-tidy") is { State: RemovalState.Waiting, ShowsOffboardCheck: true, Note: HostOffboardLogic.Waiting });
+
+        var nonce = signed.GetProperty("nonce").GetString();
+        bus.On(StatusRoute, _ => StaWindowAdminBus.Ok(HostsStatus("draining", 0).Replace("\"last_command\": null",
+            $$"""
+            "last_command": {"nonce":"{{nonce}}","verb":"offboard","result":"refused","reason":"not-drained"}
+            """)));
+        Act(scene, "host-tidy", "offboard-check");
+        Assert.True(RowFor(scene, "host-tidy") is { State: RemovalState.ToDo, ShowsOffboard: true });
+        Assert.Contains("isn't drained yet", RowFor(scene, "host-tidy").Note);
+        Assert.Equal(["""{"step":"drain","outcome":"done"}"""], Posted(scene, BusRecordSteps));
+
+        Act(scene, "host-tidy", "offboard");
+        Assert.Equal(2, bus.RequestsTo(CommandRoute).Count);
+        Act(scene, "host-tidy", "offboard-check");
+        Assert.Equal(HostOffboardLogic.Waiting, RowFor(scene, "host-tidy").Note);
+
+        bus.On(FullLogRoute, _ => StaWindowAdminBus.Ok(Log(Tidied(1, 3, "copilot"))));
+        Act(scene, "host-tidy", "offboard-check");
+        Assert.Equal("""{"step":"host-tidy","outcome":"failed"}""", Posted(scene, BusRecordSteps)[^1]);
+        Assert.True(RowFor(scene, "host-tidy") is { State: RemovalState.Failed, Note: "1 agent not confirmed retired; Copilot sign-out didn't take (3 of 4 signed out)." });
+        Assert.Equal(RemovalState.ToDo, RowFor(scene, "unsaved-work").State);
+    });
+
+    [Fact]
+    public void AnOffboardTheBusDidNotTakeIsSaidPlainlyAndATidyAlreadyReportedIsRecordedWithoutSigning() => sta.Run(() =>
+    {
+        using var scene = Drained();
+        var bus = scene.Bus;
+        Act(scene, "drain", "drain");
+        bus.On(CommandRoute, _ => StaWindowAdminBus.Fail(500, "down"));
+        Act(scene, "host-tidy", "offboard");
+        Assert.StartsWith(HostOffboardLogic.NotSent, scene.Notice);
+        Assert.Equal(RemovalState.ToDo, RowFor(scene, "host-tidy").State);
+
+        var signatures = scene.Platform.Signed.Count;
+        bus.On(FullLogRoute, _ => StaWindowAdminBus.Ok(Log(Tidied(0, 4))));
+        Act(scene, "host-tidy", "offboard");
+        Assert.Equal(signatures, scene.Platform.Signed.Count);
+        Assert.Equal("""{"step":"host-tidy","outcome":"done"}""", Posted(scene, BusRecordSteps)[^1]);
+        Assert.True(RowFor(scene, "host-tidy") is { State: RemovalState.Done, Note: "" });
+    });
+
+    [Fact]
+    public void AHostThatSaysEveryAgentIsRetiredStillHasEachOneRetiredAndReadBackOnTheBus() => sta.Run(() =>
+    {
+        using var scene = Drained();
+        var bus = scene.Bus;
+        Act(scene, "drain", "drain");
+        bus.On(FullLogRoute, _ => StaWindowAdminBus.Ok(Log(Tidied(0, 4))));
+        Act(scene, "host-tidy", "offboard");
+        Assert.Equal(RemovalState.Done, RowFor(scene, "host-tidy").State);
+        Assert.True(RowFor(scene, "bus-revoked") is { State: RemovalState.ToDo, ShowsBusRevoke: true });
+
+        string Control(string state) => JsonSerializer.Serialize(new { applied = true, detail = "Done.", target_label = "x", state });
+        bus.On($"POST /api/mobile/admin/agents/{HostId}/control", _ => StaWindowAdminBus.Ok(Control("retired")));
+        bus.On($"POST /api/mobile/admin/agents/{WorkerId}/control", _ => StaWindowAdminBus.Ok(Control("retired")));
+        bus.On(SpnRoute, _ =>
+        {
+            bus.On("GET /api/mobile/admin/agents", _ => StaWindowAdminBus.Ok(Agents("retired")));
+            bus.On("GET /api/mobile/admin/service-principals", _ => StaWindowAdminBus.Ok(Principals("revoked")));
+            return StaWindowAdminBus.Ok(Control("revoked"));
+        });
+        Act(scene, "bus-revoked", "bus");
+
+        Assert.Contains("Retired, permanently: host-office2-host, host-office2-w1.", scene.Platform.Confirmations[^1].Message);
+        foreach (var id in new[] { HostId, WorkerId })
+            Assert.Equal("retire", JsonDocument.Parse(Assert.Single(bus.RequestsTo($"POST /api/mobile/admin/agents/{id}/control")).Body).RootElement.GetProperty("action").GetString());
+        Assert.Single(bus.RequestsTo(SpnRoute));
+        Assert.Equal("""{"step":"bus-revoked","outcome":"done"}""", Posted(scene, BusRecordSteps)[^1]);
+    });
+
+    // ---- The host's report -------------------------------------------------------------------
+
+    private const string Account = "sb-office2";
+
+    private static readonly string OpenTrail = "{\"record\":{\"record\":\"rec-1\"},\"trail\":[" +
+        Started.Replace("\"via\":\"app\"", $"\"via\":\"app\",\"account\":\"{Account}\",\"sid\":\"{HostReportLogicTests.Sid}\"") + "]}";
+
+    /// <summary>A started removal whose record names the account, a report file for it, and the clock an hour after the start.</summary>
+    private static StaWindowAdminScene WithReport(string folder, string text, out string code)
+    {
+        var scene = OpenRemoval();
+        var bus = scene.Bus;
+        Start(scene);
+        bus.On(TrailRoute, _ => StaWindowAdminBus.Ok(OpenTrail));
+        bus.On(FinishRoute, _ =>
+        {
+            bus.On(TrailRoute, _ => StaWindowAdminBus.Ok(Trail(FinishedEntry)));
+            return StaWindowAdminBus.Ok("""{"seq":300}""");
+        });
+        var path = Path.Combine(folder, $"offboard-report-{Account}-20301201T103000Z.json");
+        File.WriteAllBytes(path, HostReportLogicTests.Bytes(text));
+        code = HostReportLogic.Code(File.ReadAllBytes(path));
+        scene.Platform.OffboardReportPath = path;
+        scene.Window.ReportClock = () => DateTimeOffset.Parse("2030-12-01T11:00:00Z");
+        return scene;
+    }
+
+    private static void Import(StaWindowAdminScene scene) =>
+        Press(scene, button => scene.Window.RemovalImport_Click(button, new RoutedEventArgs()), "");
+
+    private static void InTempFolder(Action<string> test)
+    {
+        var folder = Directory.CreateTempSubdirectory("sb-report-");
+        try
+        {
+            test(folder.FullName);
+        }
+        finally
+        {
+            folder.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public void TheReportIsCheckedThenWindowsHelloThenItsStepsArePostedAndTheRecordFinishedWithItsCode() => sta.Run(() => InTempFolder(folder =>
+    {
+        using var scene = WithReport(folder, HostReportLogicTests.Text(), out var code);
+        var window = scene.Window;
+        var platform = scene.Platform;
+        var hellos = platform.HelloPrompts.Count;
+
+        platform.ConfirmAnswer = false;
+        Import(scene);
+        Assert.Equal(HostReportLogic.CaptionImport, platform.Confirmations[^1].Caption);
+        Assert.Contains($"Confirmation code worked out from the file: {code}", platform.Confirmations[^1].Message);
+        Assert.Equal(hellos, platform.HelloPrompts.Count);
+
+        platform.ConfirmAnswer = true;
+        platform.HelloAnswer = false;
+        Import(scene);
+        Assert.Equal(HostReportLogic.HelloPrompt("host-office2"), platform.HelloPrompts[^1]);
+        Assert.Empty(scene.Bus.RequestsTo(StepRoute));
+
+        platform.HelloAnswer = true;
+        var postedAtHello = -1;
+        platform.WhileHello = () => postedAtHello = scene.Bus.RequestsTo(StepRoute).Count;
+        platform.ConfirmAnswers.Enqueue(true);
+        platform.ConfirmAnswers.Enqueue(false);
+        Import(scene);
+        Assert.Equal(0, postedAtHello);
+        var expected = HostReportLogic.Bodies(HostReportLogic.Read(HostReportLogicTests.Bytes(HostReportLogicTests.Text()))).Select(body => body.ToJsonString());
+        Assert.Equal(expected, Posted(scene));
+        Assert.Equal(14, Posted(scene).Count);
+        Assert.Equal(HostRemovalLogic.FinishCaption, platform.Confirmations[^1].Caption);
+        Assert.Empty(scene.Bus.RequestsTo(FinishRoute));
+        Assert.Equal(code, window.RemovalCode.Text);
+        Assert.Equal(["tools", "profile-loaded"], window.RemovalLeftTicks.Where(tick => tick.IsChecked).Select(tick => tick.Code));
+        Assert.Equal(Visibility.Collapsed, window.RemovalImportButton.Visibility);
+        Assert.Equal(Visibility.Collapsed, window.RemovalFinishNoReportButton.Visibility);
+        Assert.Contains($"confirmation code {code}", window.RemovalReportInfo.Text);
+        Assert.Contains("Isolation check: 1 exec finding, 2 info findings.", window.RemovalReportInfo.Text);
+        Assert.Equal("From the host's report: unsaved-work: 5 summaries, without folder names.", RowFor(scene, "unsaved-work").Note);
+        Assert.Equal("Leftovers: isolation-exec:1.", RowFor(scene, "leftovers-check").Note);
+        Assert.True(RowFor(scene, "leftovers-check") is { State: RemovalState.Failed });
+
+        Import(scene);
+        Assert.Equal(HostReportLogic.AlreadyImportedWith(code), scene.Notice);
+        Assert.Equal(14, Posted(scene).Count);
+
+        window.RemovalCode.Text = code == "0A1B2C3D" ? "0A1B2C3E" : "0A1B2C3D";
+        Press(scene, button => window.RemovalFinish_Click(button, new RoutedEventArgs()), "");
+        Assert.Equal(HostReportLogic.OtherCode(code), scene.Notice);
+        Assert.Empty(scene.Bus.RequestsTo(FinishRoute));
+
+        window.RemovalCode.Text = code;
+        Press(scene, button => window.RemovalFinish_Click(button, new RoutedEventArgs()), "");
+        Assert.Equal($$"""{"confirmation":"{{code}}","left":["tools","profile-loaded"]}""", Assert.Single(Posted(scene, FinishRoute)));
+        Assert.True(window.OpenRemoval!.IsFinished);
+        Assert.Contains($"confirmation code {code}", window.RemovalReportInfo.Text);
+    }));
+
+    [Fact]
+    public void ImportingFinishesWithTheReportsCodeWhenTheOwnerSaysYes() => sta.Run(() => InTempFolder(folder =>
+    {
+        using var scene = WithReport(folder, HostReportLogicTests.Text(unsaved: "", leftovers: "", left: "", hostReported: "missing"), out var code);
+
+        Import(scene);
+
+        Assert.Equal("""{"step":"unsaved-work","outcome":"skipped"}""", Posted(scene)[0]);
+        Assert.Equal("""{"step":"leftovers-check","outcome":"done"}""", Posted(scene)[^1]);
+        Assert.Equal($$"""{"confirmation":"{{code}}","left":[]}""", Assert.Single(Posted(scene, FinishRoute)));
+        Assert.Equal(HostReportLogic.HostCouldNotReport, RowFor(scene, "unsaved-work").Note);
+        Assert.True(scene.Window.OpenRemoval!.IsFinished);
+    }));
+
+    [Fact]
+    public void ABadOrForeignReportPostsNothingAndSaysWhy() => sta.Run(() => InTempFolder(folder =>
+    {
+        using var scene = WithReport(folder, HostReportLogicTests.Text(extra: "\n  \"extra\": 1,"), out _);
+        var window = scene.Window;
+        var hellos = scene.Platform.HelloPrompts.Count;
+        var asked = scene.Platform.Confirmations.Count;
+        void Refused(string text, string why)
+        {
+            File.WriteAllBytes(scene.Platform.OffboardReportPath!, HostReportLogicTests.Bytes(text));
+            Import(scene);
+            Assert.Contains(why, scene.Notice);
+            Assert.Contains("Nothing was posted.", scene.Notice);
+        }
+
+        Refused(HostReportLogicTests.Text(extra: "\n  \"extra\": 1,"), "holds a field this app doesn't know");
+        Refused(HostReportLogicTests.Text(mode: "lost"), "isn't from a normal removal");
+        Refused(HostReportLogicTests.Text(sid: HostReportLogicTests.Sid[..^1] + "2"), "another Windows account");
+        Refused(HostReportLogicTests.Text(writtenAt: "2030-12-01T09:59:00Z"), "before this removal started");
+        window.ReportClock = () => DateTimeOffset.Parse("2030-12-09T11:00:00Z");
+        Refused(HostReportLogicTests.Text(), "more than 7 days old");
+        window.ReportClock = () => DateTimeOffset.Parse("2030-12-01T11:00:00Z");
+        window.RemovalCode.Text = HostReportLogic.Code(HostReportLogicTests.Bytes(HostReportLogicTests.Text()));
+        Refused(HostReportLogicTests.Text().Replace("\n", "\r\n"), "changed its line endings");
+        using (var big = File.Create(scene.Platform.OffboardReportPath!)) big.SetLength(HostReportLogic.MaxBytes + 1);
+        Import(scene);
+        Assert.Contains("bigger than 1 MB", scene.Notice);
+
+        scene.Platform.OffboardReportPath = null;
+        Import(scene);
+
+        scene.Platform.OffboardReportPath = Path.Combine(folder, "older.json");
+        File.WriteAllBytes(scene.Platform.OffboardReportPath, HostReportLogicTests.Bytes(HostReportLogicTests.Text()));
+        window.RemovalCode.Clear();
+        scene.Bus.On(TrailRoute, _ => StaWindowAdminBus.Ok(Trail()));
+        Import(scene);
+        Assert.Equal(HostReportLogic.NoAccountOnRecord, scene.Notice);
+
+        Assert.Empty(scene.Bus.RequestsTo(StepRoute));
+        Assert.Empty(scene.Bus.RequestsTo(FinishRoute));
+        Assert.Equal(hellos, scene.Platform.HelloPrompts.Count);
+        Assert.Equal(asked, scene.Platform.Confirmations.Count);
+    }));
+
+    [Fact]
+    public void BackReturnsToHosts() => sta.Run(() =>
     {
         using var scene = OpenRemoval();
         var window = scene.Window;
-        window.RemovalImport_Click(window.RemovalImportButton, new RoutedEventArgs());
-        StaWindowAdminScene.Until(() => scene.Notice.Length > 0, "the import's answer");
-        Assert.Equal(HostRemovalLogic.ImportNotYet + ".", scene.Notice);
-
         window.RemovalBack_Click(new Button(), new RoutedEventArgs());
         Assert.Equal(Visibility.Visible, window.AdminHostsPanel.Visibility);
         Assert.Equal(Visibility.Collapsed, window.AdminRemoveHostPanel.Visibility);

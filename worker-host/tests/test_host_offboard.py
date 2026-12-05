@@ -183,7 +183,8 @@ def test_the_host_tidies_itself_in_order_and_reports_counts_only(host, monkeypat
     assert host.store.has(host.cfg.host_agent)            # its own agent stays: it still reports; the App retires it
     done = [f for name, f in host.log.lines if name == "host-offboarded"]
     assert done == [{"record": RECORD, "unsaved_folders": 1, "unchecked_folders": 0, "agents_retired": 1,
-                     "agents_unconfirmed": 1, "kv_deleted": 4, "signed_out": 3, "sign_out_failed": "copilot"}]
+                     "agents_unconfirmed": 1, "kv_deleted": 4, "signed_out": 3, "sign_outs": 4,
+                     "sign_out_failed": "copilot"}]
     event = hostevents.make("host-offboarded", **done[0])
     assert set(event) - {"id", "type", "at"} == set(done[0]) and hostevents.event_problem(event) is None
     host.offboard_tick(time.time() + 999)                 # done is done: nothing more happens

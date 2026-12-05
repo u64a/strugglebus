@@ -49,6 +49,7 @@ public sealed class RemovalRow : Notifier
     private bool _provisionerAbsent;
     private bool _tokenMintRefused;
     private bool _healthOk;
+    private bool _offboardOffered;
 
     public RemovalRow(RemovalStep step, int number)
     {
@@ -98,7 +99,7 @@ public sealed class RemovalRow : Notifier
         _ => "Off"
     };
 
-    /// <summary>What the step last said: not available yet, waiting on the host, or what didn't read back.</summary>
+    /// <summary>What the step last said: waiting on the host, what the host reported, or what didn't read back.</summary>
     public string Note
     {
         get => _note;
@@ -146,7 +147,30 @@ public sealed class RemovalRow : Notifier
     public bool ShowsDrainCheck => ShowsDrain && _state == RemovalState.Waiting;
     public bool ShowsBusRevoke => IsOpen && Step.Work == RemovalWork.BusRevoke;
     public bool ShowsDeviceRevoke => IsOpen && Step.Work == RemovalWork.DeviceRevoke;
-    public bool ShowsSkip => !_readOnly && _state == RemovalState.NotAvailable;
+
+    /// <summary>The signed offboard command is offered only once the record says the host is drained.</summary>
+    public bool OffboardOffered
+    {
+        get => _offboardOffered;
+        set
+        {
+            if (Set(ref _offboardOffered, value)) RaiseAll();
+        }
+    }
+
+    public bool ShowsOffboard => !_readOnly && _state == RemovalState.ToDo && Step.Work == RemovalWork.Offboard && _offboardOffered;
+    public bool ShowsOffboardCheck => !_readOnly && _state == RemovalState.Waiting && Step.Work == RemovalWork.Offboard;
+
+    /// <summary>Where a step still to do gets its outcome from, when that isn't a button on the row.</summary>
+    public string Hint => _readOnly || _state != RemovalState.ToDo ? string.Empty : HintToDo;
+
+    private string HintToDo => Step.Work switch
+    {
+        RemovalWork.Report => HostRemovalLogic.FromReport,
+        RemovalWork.Offboard when !_offboardOffered => HostOffboardLogic.DrainFirst,
+        _ => string.Empty
+    };
+
     public bool ShowsTick => IsOpen && Step.Work is RemovalWork.OwnerTick or RemovalWork.CaTick or RemovalWork.OutsideTick;
     public bool ShowsProofBox => ShowsTick && Step.Work is RemovalWork.OwnerTick or RemovalWork.CaTick;
     public bool ShowsCa => ShowsTick && Step.Work == RemovalWork.CaTick;
@@ -169,7 +193,8 @@ public sealed class RemovalRow : Notifier
     {
         foreach (var name in (string[])
                  [nameof(StateLabel), nameof(Tone), nameof(IsOpen), nameof(ShowsFleet), nameof(ShowsDrain), nameof(ShowsDrainCheck),
-                  nameof(ShowsBusRevoke), nameof(ShowsDeviceRevoke), nameof(ShowsSkip), nameof(ShowsTick), nameof(ShowsProofBox),
+                  nameof(ShowsBusRevoke), nameof(ShowsDeviceRevoke), nameof(ShowsOffboard), nameof(ShowsOffboardCheck), nameof(Hint),
+                  nameof(ShowsTick), nameof(ShowsProofBox),
                   nameof(ShowsCa), nameof(ShowsOutside)])
             Raise(name);
     }

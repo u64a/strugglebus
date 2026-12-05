@@ -44,7 +44,8 @@ BUS_FIRST_TYPES = {
 }
 BUS_FIRST_FIELDS = {
     "command_seq", "worker", "count", "test_host", "outcome", "record", "unsaved_folders",
-    "unchecked_folders", "agents_retired", "agents_unconfirmed", "kv_deleted", "signed_out", "sign_out_failed",
+    "unchecked_folders", "agents_retired", "agents_unconfirmed", "kv_deleted", "signed_out", "sign_outs",
+    "sign_out_failed",
 }
 EVENTS = "/api/hosts/events"
 LOG = "/api/mobile/admin/logs"
@@ -150,8 +151,15 @@ def test_the_bus_and_the_host_agree_on_every_type() -> None:
     # Once the host sends what the bus took first, the two lists are equal again.
     for name in BUS_FIRST_TYPES - set(assigned["TYPES"]):
         del bus_types[name]
-    for name in BUS_FIRST_FIELDS - set(assigned["FIELDS"]):
+    host_first = BUS_FIRST_FIELDS - set(assigned["FIELDS"])
+    for name in host_first:
         del bus_fields[name]
+    # A field the bus takes first may also be new in a type the host already sends (sign_outs in
+    # host-offboarded): until the host sends it, compare that type without it.
+    bus_types = {
+        name: tuple(field for field in fields if field not in host_first)
+        for name, fields in bus_types.items()
+    }
     assert bus_types == assigned["TYPES"]
     assert bus_fields == assigned["FIELDS"]
     assert {level for _, level in bus_events.HOST_TYPES.values()} == {"info", "warning", "error"}
@@ -660,6 +668,11 @@ def test_the_offboarded_contract_is_accepted() -> None:
 
 def test_an_offboarded_event_with_its_counts_and_a_failed_sign_out_is_accepted() -> None:
     assert bus_events.host_batch_refusal(offboarded(**OFFBOARDED, sign_out_failed="claude"), HOST) is None
+
+
+def test_an_offboarded_event_may_say_how_many_sign_outs_it_tried() -> None:
+    assert bus_events.host_batch_refusal(offboarded(**OFFBOARDED, sign_outs=5), HOST) is None
+    assert bus_events.host_batch_refusal(offboarded(**OFFBOARDED, sign_outs="5"), HOST) == "bad-value"
 
 
 @pytest.mark.parametrize("field,value", [

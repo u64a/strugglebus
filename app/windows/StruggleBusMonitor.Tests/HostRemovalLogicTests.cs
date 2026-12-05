@@ -42,19 +42,17 @@ public class HostRemovalLogicTests
     }
 
     [Fact]
-    public void StepsWaitingOnTheHostSideShowAsNotAvailableYetUntilRecorded()
+    public void EveryStepIsToDoUntilRecordedAndTheReportIsImportedOnceAnyOfItsStepsIs()
     {
         var record = Record();
         var states = HostRemovalLogic.Steps(RemovalMode.Normal).ToDictionary(step => step.Code, step => HostRemovalLogic.StateOf(step, record, false));
 
-        Assert.Equal(RemovalState.ToDo, states["out-of-fleet"]);
-        Assert.All(["unsaved-work", "host-tidy", "local-removal", "leftovers-check"], code => Assert.Equal(RemovalState.NotAvailable, states[code]));
+        Assert.All(WayA, code => Assert.Equal(RemovalState.ToDo, states[code]));
+        Assert.False(HostRemovalLogic.ReportImported(HostRemovalLogic.With(record, "host-tidy", "done")));
+        Assert.True(HostRemovalLogic.ReportImported(HostRemovalLogic.With(record, "leftovers-check", "failed")));
         Assert.Equal(RemovalState.Waiting, HostRemovalLogic.StateOf(HostRemovalLogic.Step("drain"), record, true));
         Assert.Equal(RemovalState.Skipped, HostRemovalLogic.StateOf(HostRemovalLogic.Step("host-tidy"), HostRemovalLogic.With(record, "host-tidy", "skipped"), false));
         Assert.Equal(RemovalState.Failed, HostRemovalLogic.StateOf(HostRemovalLogic.Step("drain"), HostRemovalLogic.With(record, "drain", "failed"), true));
-        Assert.Equal(HostRemovalLogic.HostSideNotYet, HostRemovalLogic.NotYet(HostRemovalLogic.Step("unsaved-work")));
-        Assert.Equal(HostRemovalLogic.OffboardNotYet, HostRemovalLogic.NotYet(HostRemovalLogic.Step("leftovers-check")));
-        Assert.Equal("", HostRemovalLogic.NotYet(HostRemovalLogic.Step("drain")));
     }
 
     // ---- The start --------------------------------------------------------------------------
@@ -88,6 +86,18 @@ public class HostRemovalLogicTests
         Assert.Equal([Agent1, Agent2, "33333333-3333-4333-8333-333333333333"], HostRemovalLogic.HostAgentIds(agents, "office1"));
         Assert.Equal(32, HostRemovalLogic.AgentIds(Enumerable.Range(0, 40).Select(n => $"{n:00000000}-0000-4000-8000-000000000000")).Count);
         Assert.Empty(HostRemovalLogic.HostAgentIds(agents, ""));
+    }
+
+    [Fact]
+    public void WithThePcHereTheStartNeedsTheAccountAndSidFromThePlanAndALostPcNeither()
+    {
+        const string sid = "S-1-5-21-1000000001-1000000002-1000000003-1001";
+        Assert.Null(HostRemovalLogic.PcProblem(RemovalMode.Normal, "sb-office1", sid));
+        Assert.Null(HostRemovalLogic.PcProblem(RemovalMode.Lost, "", ""));
+        Assert.Contains("Windows account", HostRemovalLogic.PcProblem(RemovalMode.Normal, "", sid));
+        Assert.Contains("Windows account", HostRemovalLogic.PcProblem(RemovalMode.Normal, "sb-office1-is-far-too-long", sid));
+        Assert.Contains("SID", HostRemovalLogic.PcProblem(RemovalMode.Normal, "sb-office1", ""));
+        Assert.Contains("SID", HostRemovalLogic.PcProblem(RemovalMode.Normal, "sb-office1", "S-1-5-21-x"));
     }
 
     [Fact]
@@ -152,17 +162,6 @@ public class HostRemovalLogicTests
         Assert.Throws<InvalidOperationException>(() => HostRemovalLogic.OutsideBody([true, true, false, true]));
         Assert.Throws<InvalidOperationException>(() => HostRemovalLogic.OutsideBody([true]));
         Assert.Equal(4, HostRemovalLogic.OutsideServices.Count);
-    }
-
-    [Fact]
-    public void StepsNotAvailableYetRecordSkipped()
-    {
-        Assert.Equal("""{"step":"unsaved-work","outcome":"skipped"}""", Json(Assert.Single(HostRemovalLogic.NotAvailableBodies("unsaved-work"))));
-        Assert.Equal("""{"step":"host-tidy","outcome":"skipped"}""", Json(Assert.Single(HostRemovalLogic.NotAvailableBodies("host-tidy"))));
-        Assert.Equal("""{"step":"leftovers-check","outcome":"skipped"}""", Json(Assert.Single(HostRemovalLogic.NotAvailableBodies("leftovers-check"))));
-        var local = HostRemovalLogic.NotAvailableBodies("local-removal");
-        Assert.Equal(HostRemovalLogic.LocalRemoval, local.Select(body => (string)body["detail"]!));
-        Assert.All(local, body => Assert.Equal(("local-removal", "skipped"), ((string)body["step"]!, (string)body["outcome"]!)));
     }
 
     [Fact]
@@ -361,7 +360,7 @@ public class HostRemovalLogicTests
     {
         var fleet = new RemovalRow(HostRemovalLogic.Step("out-of-fleet"), 1);
         Assert.True(fleet.ShowsFleet);
-        Assert.False(fleet.ShowsDrain || fleet.ShowsTick || fleet.ShowsSkip);
+        Assert.False(fleet.ShowsDrain || fleet.ShowsTick || fleet.ShowsOffboard);
         fleet.State = RemovalState.Done;
         Assert.False(fleet.ShowsFleet);
         Assert.Equal(("done", "Ok"), (fleet.StateLabel, fleet.Tone));
@@ -370,15 +369,27 @@ public class HostRemovalLogicTests
         Assert.True(drain.ShowsDrainCheck);
         Assert.Equal("Warn", drain.Tone);
 
-        var tidy = new RemovalRow(HostRemovalLogic.Step("host-tidy"), 4) { State = RemovalState.NotAvailable };
-        Assert.True(tidy.ShowsSkip);
-        Assert.Equal("not available yet", tidy.StateLabel);
+        var tidy = new RemovalRow(HostRemovalLogic.Step("host-tidy"), 4);
+        Assert.False(tidy.ShowsOffboard);
+        Assert.Equal(HostOffboardLogic.DrainFirst, tidy.Hint);
+        tidy.OffboardOffered = true;
+        Assert.True(tidy.ShowsOffboard);
+        Assert.Equal("", tidy.Hint);
+        tidy.State = RemovalState.Waiting;
+        Assert.True(tidy.ShowsOffboardCheck && !tidy.ShowsOffboard);
+        tidy.State = RemovalState.Skipped;
+        Assert.Equal("skipped", tidy.StateLabel);
+        var report = new RemovalRow(HostRemovalLogic.Step("local-removal"), 12);
+        Assert.Equal(HostRemovalLogic.FromReport, report.Hint);
+        report.State = RemovalState.Done;
+        Assert.Equal("", report.Hint);
 
         var bus = new RemovalRow(HostRemovalLogic.Step("bus-revoked"), 5) { State = RemovalState.Failed };
         Assert.True(bus.ShowsBusRevoke);
         bus.ReadOnly = true;
+        tidy.State = RemovalState.Waiting;
         tidy.ReadOnly = true;
-        Assert.False(bus.ShowsBusRevoke || bus.IsOpen || tidy.ShowsSkip);
+        Assert.False(bus.ShowsBusRevoke || bus.IsOpen || tidy.ShowsOffboardCheck);
         Assert.True(new RemovalRow(HostRemovalLogic.Step("device-revoked"), 9).ShowsDeviceRevoke);
         Assert.True(new RemovalRow(HostRemovalLogic.Step("ca-revoked"), 8).ShowsCa);
         Assert.Equal(("8. The CA removal", "Who: prox-manager"), (new RemovalRow(HostRemovalLogic.Step("ca-revoked"), 8).Heading, new RemovalRow(HostRemovalLogic.Step("ca-revoked"), 8).Who));
@@ -395,5 +406,98 @@ public class HostRemovalLogicTests
         tick.IsChecked = false;
         Assert.True(tick.IsChecked);
         Assert.Equal(1, changes);
+    }
+
+    // ---- host-tidy: the offboard command and the host's event --------------------------------
+
+    private static BusLogEntry Offboarded(string subject, string detail) => new(DateTimeOffset.Parse("2030-12-05T06:00:00Z"), "host", "info", HostOffboardLogic.Event, subject, null, null, null, detail);
+
+    [Fact]
+    public void TheOffboardCommandIsOfferedOnlyOnceDrainIsDone()
+    {
+        Assert.False(HostOffboardLogic.Offered(Record()));
+        Assert.False(HostOffboardLogic.Offered(HostRemovalLogic.With(Record(), "drain", "failed")));
+        Assert.True(HostOffboardLogic.Offered(HostRemovalLogic.With(Record(), "drain", "done")));
+        Assert.Equal("Send the command to offboard office1-host", HostOffboardLogic.HelloPrompt("office1-host"));
+    }
+
+    [Fact]
+    public void HostTidyIsDoneOnlyWithEveryAgentConfirmedAndAllFourSignOuts()
+    {
+        // contracts/host-events/batch-host-offboarded.json's two events, as the bus writes them in its event log.
+        var log = new BusLog("x", null, [
+            Offboarded("host-box1-host", "agents_retired=1 agents_unconfirmed=1 kv_deleted=1 record=rec-2 sign_out_failed=copilot signed_out=3 unchecked_folders=2 unsaved_folders=0 at=2026-12-05T06:10:00Z"),
+            Offboarded("host-box1-host", "agents_retired=3 agents_unconfirmed=0 kv_deleted=4 record=rec-1 signed_out=4 unchecked_folders=0 unsaved_folders=1 at=2026-12-05T06:00:00Z"),
+            Offboarded("host-box1-host", "record=rec-3 signed_out=many"),
+            Offboarded("host-other-host", "agents_retired=0 agents_unconfirmed=0 kv_deleted=0 record=rec-4 signed_out=4 unchecked_folders=0 unsaved_folders=0")
+        ]);
+
+        var done = HostOffboardLogic.Find(log, "host-box1-host", "rec-1")!;
+        Assert.Equal(new HostOffboarded(1, 0, 3, 0, 4, 4, ""), done);
+        Assert.Equal(("done", ""), (HostOffboardLogic.Outcome(done), HostOffboardLogic.Note(done)));
+
+        var failed = HostOffboardLogic.Find(log, "host-box1-host", "rec-2")!;
+        Assert.Equal("failed", HostOffboardLogic.Outcome(failed));
+        Assert.Equal("1 agent not confirmed retired; Copilot sign-out didn't take (3 of 4 signed out).", HostOffboardLogic.Note(failed));
+        Assert.Equal("2 agents not confirmed retired.", HostOffboardLogic.Note(done with { AgentsUnconfirmed = 2 }));
+        Assert.Equal("failed", HostOffboardLogic.Outcome(done with { SignedOut = 2, SignOutFailed = "" }));
+        Assert.Equal("2 of 4 sign-outs didn't take.", HostOffboardLogic.Note(done with { SignedOut = 2, SignOutFailed = "" }));
+        Assert.Equal("the GitHub token wasn't removed (3 of 4 signed out).", HostOffboardLogic.Note(done with { SignedOut = 3, SignOutFailed = "github-token" }));
+
+        Assert.Null(HostOffboardLogic.Find(log, "host-box1-host", "rec-3"));
+        Assert.Null(HostOffboardLogic.Find(log, "host-box1-host", "rec-4"));
+        Assert.Null(HostOffboardLogic.Find(new BusLog("x", null, []), "host-box1-host", "rec-1"));
+    }
+
+    [Fact]
+    public void HostTidyComparesWithTheSignOutsTheHostTriedWhenItSaysHowMany()
+    {
+        // bus PR 310: a host with more engines (Codex, B-111) says how many sign-outs it tried.
+        const string Counts = "agents_retired=2 agents_unconfirmed=0 kv_deleted=3 unchecked_folders=0 unsaved_folders=0";
+        var log = new BusLog("x", null, [
+            Offboarded("host-box1-host", $"{Counts} record=five sign_outs=5 signed_out=5"),
+            Offboarded("host-box1-host", $"{Counts} record=four-of-five sign_outs=5 signed_out=4 sign_out_failed=codex"),
+            Offboarded("host-box1-host", $"{Counts} record=zero sign_outs=0 signed_out=0"),
+            Offboarded("host-box1-host", $"{Counts} record=one sign_outs=1 signed_out=1"),
+            Offboarded("host-box1-host", $"{Counts} record=too-many sign_outs=99 signed_out=99"),
+            Offboarded("host-box1-host", $"{Counts} record=old signed_out=4")
+        ]);
+
+        var five = HostOffboardLogic.Find(log, "host-box1-host", "five")!;
+        Assert.Equal(5, five.SignOuts);
+        Assert.Equal(("done", ""), (HostOffboardLogic.Outcome(five), HostOffboardLogic.Note(five)));
+
+        var fourOfFive = HostOffboardLogic.Find(log, "host-box1-host", "four-of-five")!;
+        Assert.Equal("failed", HostOffboardLogic.Outcome(fourOfFive));
+        Assert.Equal("Codex sign-out didn't take (4 of 5 signed out).", HostOffboardLogic.Note(fourOfFive));
+
+        // Fewer than the four every host tries, or more than any host makes, isn't believed: the
+        // event can't be read, so a host claiming "1 of 1" is never taken as clean.
+        Assert.Null(HostOffboardLogic.Find(log, "host-box1-host", "zero"));
+        Assert.Null(HostOffboardLogic.Find(log, "host-box1-host", "one"));
+        Assert.Null(HostOffboardLogic.Find(log, "host-box1-host", "too-many"));
+
+        // A host that doesn't say keeps the four it always made.
+        var old = HostOffboardLogic.Find(log, "host-box1-host", "old")!;
+        Assert.Equal((HostOffboardLogic.DefaultSignOuts, "done"), (old.SignOuts, HostOffboardLogic.Outcome(old)));
+    }
+
+    [Fact]
+    public void TheHostsAnswerIsShownAndARefusalOffersTheCommandAgain()
+    {
+        var sent = HostCommandLogic.ComposeOffboard("a-1", "office1-host", "worker-hosts", DateTimeOffset.UtcNow, "7c3e1a9b5d2f4e8a9b0c1d2e3f4a5b6c", "3f2c9a1e-5b7d-4c8e-9a10-2b3c4d5e6f70");
+        HostLastCommand Last(string result, string reason = "", string nonce = "7c3e1a9b5d2f4e8a9b0c1d2e3f4a5b6c") => new(nonce, "offboard", result, reason);
+
+        Assert.True(HostOffboardLogic.Refused(sent, Last("refused", "not-drained")));
+        Assert.Equal("The host refused the command to offboard: it isn't drained yet: it is still running or holding work. Drain it first and wait until no worker is busy.",
+            HostOffboardLogic.CheckNote(sent, Last("refused", "not-drained")));
+        Assert.True(HostOffboardLogic.Refused(sent, Last("refused", "offboarding")));
+        Assert.False(HostOffboardLogic.Refused(sent, Last("refused", "already-offboarding")));
+        Assert.EndsWith(HostOffboardLogic.Waiting, HostOffboardLogic.CheckNote(sent, Last("refused", "already-offboarding")));
+        Assert.StartsWith("The host took the offboard command", HostOffboardLogic.CheckNote(sent, Last("done")));
+        Assert.False(HostOffboardLogic.Refused(sent, Last("refused", "not-drained", "0000")));
+        Assert.Equal(HostOffboardLogic.Waiting, HostOffboardLogic.CheckNote(sent, Last("refused", "not-drained", "0000")));
+        Assert.False(HostOffboardLogic.Refused(null, Last("refused", "not-drained")));
+        Assert.Equal(HostOffboardLogic.Waiting, HostOffboardLogic.CheckNote(null, null));
     }
 }

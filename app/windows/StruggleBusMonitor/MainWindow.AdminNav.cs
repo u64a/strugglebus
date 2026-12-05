@@ -86,7 +86,8 @@ public partial class MainWindow
             HostsNeedingALook: needingALook,
             Coordinators: _fleetCoordinators,
             SigningKeys: FleetPublishLogic.Signers(HostSigners.Text).Count,
-            Frozen: _freezeKnown ? _isFrozen : null));
+            Frozen: _freezeKnown ? _isFrozen : null,
+            ActivePeople: ActivePeople));
     }
 
     /// <summary>Notes whether agent access is frozen, as the live feed last said.</summary>

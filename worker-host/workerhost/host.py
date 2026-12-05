@@ -1492,11 +1492,12 @@ class Host:
             o["kv_deleted"] = self.offboard_delete_kv(o["unconfirmed"])
             o["phase"] = "sign-out"
         elif phase == "sign-out":
-            signed_out, failed = offboard_mod.sign_out_result(self.offboard_sign_outs())
+            results = self.offboard_sign_outs()
+            signed_out, failed = offboard_mod.sign_out_result(results)
             self.log("host-offboarded", record=o["record"], unsaved_folders=o["unsaved_folders"],
                      unchecked_folders=o["unchecked_folders"], agents_retired=o["retired"],
                      agents_unconfirmed=len(o["unconfirmed"]), kv_deleted=o["kv_deleted"], signed_out=signed_out,
-                     sign_out_failed=failed)
+                     sign_outs=len(results), sign_out_failed=failed)
             o.update(phase="done", signed_out=signed_out, sign_out_failed=failed, done_at=now)
         self.st.save()
 

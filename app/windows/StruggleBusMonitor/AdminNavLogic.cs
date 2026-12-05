@@ -1,10 +1,10 @@
 namespace StruggleBusMonitor;
 
 /// <summary>
-/// The places on the Admin page. Each shows one panel, as each tab did before. Eleven are listed;
+/// The places on the Admin page. Each shows one panel, as each tab did before. Twelve are listed;
 /// <see cref="RemoveHost"/> is reached only from a host's details.
 /// </summary>
-public enum AdminPlace { Agents, Devices, ServicePrincipals, Enroll, Hosts, AddHost, WhoMayTask, SigningKeys, Access, Export, Tools, RemoveHost }
+public enum AdminPlace { Agents, Devices, ServicePrincipals, Enroll, Hosts, AddHost, WhoMayTask, SigningKeys, Access, Export, Tools, RemoveHost, People }
 
 /// <summary>
 /// What the app already knows about each place, without asking the bus again. Null means it does
@@ -18,7 +18,8 @@ internal sealed record AdminFacts(
     int? HostsNeedingALook = null,
     int? Coordinators = null,
     int? SigningKeys = null,
-    bool? Frozen = null);
+    bool? Frozen = null,
+    int? ActivePeople = null);
 
 /// <summary>The short figure on the right of an item. Empty text shows nothing.</summary>
 internal sealed record AdminFigure(string Text, bool IsWarning)
@@ -76,7 +77,7 @@ internal static class AdminNavLogic
 
     private static readonly (string Group, (AdminPlace Place, string Label)[] Items)[] Layout =
     [
-        (WhoIsOnTheBus, [(AdminPlace.Agents, "Agents"), (AdminPlace.Devices, "Devices"), (AdminPlace.ServicePrincipals, "Service principals"), (AdminPlace.Enroll, "Enroll someone new")]),
+        (WhoIsOnTheBus, [(AdminPlace.Agents, "Agents"), (AdminPlace.People, "People"), (AdminPlace.Devices, "Devices"), (AdminPlace.ServicePrincipals, "Service principals"), (AdminPlace.Enroll, "Enroll someone new")]),
         (WorkerHosts, [(AdminPlace.Hosts, "Hosts"), (AdminPlace.AddHost, "Add a host"), (AdminPlace.WhoMayTask, "Who may task the hosts"), (AdminPlace.Tools, "Host tools")]),
         (KeepingItSafe, [(AdminPlace.SigningKeys, "Signing keys"), (AdminPlace.Access, "Access and freeze")]),
         (Records, [(AdminPlace.Export, "Export")])
@@ -119,6 +120,7 @@ internal static class AdminNavLogic
     private static readonly Dictionary<AdminPlace, Func<AdminFacts, AdminFigure>> Figures = new()
     {
         [AdminPlace.Agents] = facts => AdminFigure.Count(facts.ActiveAgents),
+        [AdminPlace.People] = facts => AdminFigure.Count(facts.ActivePeople),
         [AdminPlace.Devices] = facts => AdminFigure.Count(facts.Devices),
         [AdminPlace.ServicePrincipals] = facts => AdminFigure.Count(facts.ServicePrincipals),
         [AdminPlace.Hosts] = facts => HostsFigure(facts.Hosts, facts.HostsNeedingALook),
@@ -182,7 +184,7 @@ internal static class AdminNavLogic
     /// </summary>
     public static bool HasOwnInputs(AdminPlace place) =>
         place is AdminPlace.Enroll or AdminPlace.Export or AdminPlace.Hosts or AdminPlace.AddHost or AdminPlace.WhoMayTask or AdminPlace.SigningKeys or AdminPlace.Tools
-            or AdminPlace.RemoveHost;
+            or AdminPlace.RemoveHost or AdminPlace.People;
 
     /// <summary>The places that read the worker hosts: Hosts lists them, and Who may task the hosts compares their fleet serials with the fleet on the bus.</summary>
     public static bool ReadsHosts(AdminPlace place) => place is AdminPlace.Hosts or AdminPlace.WhoMayTask;

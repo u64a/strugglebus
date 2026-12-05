@@ -72,7 +72,8 @@ HOST_FIELDS = {
     "test_host": "code", "outcome": "code",
     # A host's own removal (B-30 part 2b): the offboarding record it belongs to, and counts.
     "record": "uuid", "unsaved_folders": "int", "unchecked_folders": "int", "agents_retired": "int",
-    "agents_unconfirmed": "int", "kv_deleted": "int", "signed_out": "int", "sign_out_failed": "code",
+    "agents_unconfirmed": "int", "kv_deleted": "int", "signed_out": "int", "sign_outs": "int",
+    "sign_out_failed": "code",
 }
 #: A host's event types: the fields each may carry, and the level the bus gives it. A host sends
 #: no level; how much an event matters is the bus's judgement.
@@ -139,10 +140,12 @@ HOST_TYPES: dict[str, tuple[tuple[str, ...], str]] = {
     # The host carried out its signed `offboard` command (B-30 part 2b): it reported its unsaved
     # work, retired its agents (an unconfirmed one is never counted as retired), deleted its own
     # vault entries and signed out of gh, Copilot, Claude and its stored GitHub token
-    # (`signed_out` of 4, the first failure in `sign_out_failed`). Counts and codes only.
+    # (`signed_out` of the `sign_outs` it tried, the first failure in `sign_out_failed`). Counts and
+    # codes only. `sign_outs` grows with the host's engines (B-111 adds Codex), so a reader compares
+    # the two rather than assuming four.
     "host-offboarded": ((
         "record", "unsaved_folders", "unchecked_folders", "agents_retired", "agents_unconfirmed",
-        "kv_deleted", "signed_out", "sign_out_failed",
+        "kv_deleted", "signed_out", "sign_outs", "sign_out_failed",
     ), "warning"),
     # Release rings (B-108, worker-host/docs/release-rings.md 7a): a main-ring host held a due
     # release because a test-ring host reported `update-failed`, `update-rolled-back` or
@@ -191,6 +194,7 @@ BUS_TYPES: dict[str, dict[str, tuple[tuple[str, ...], str]]] = {
         # L5: an unused invite revoked by its creator, or with its creator's removal.
         "human-invite-revoked": (_HUMAN, "info"),
         "human-invite-redeemed": (_HUMAN, "warning"),
+        # L10, or L12 when added as root on the server.
         "human-added": (_HUMAN, "warning"),
         "human-removed": (_HUMAN, "warning"),
         # L8: a second removal by the same human within ten minutes, held for confirmation.
@@ -220,8 +224,9 @@ BUS_TYPES: dict[str, dict[str, tuple[tuple[str, ...], str]]] = {
     },
 }
 
-#: Events raised one level when done as root on the server.
-_ROOT_LEVELS = {"human-password-set": "error"}
+#: Events raised to L12 when done as root on the server, from its emergency menu, so that
+#: u64-security sees every use.
+_ROOT_LEVELS = {"human-added": "error", "human-password-set": "error"}
 
 
 def _value_fits(kind: str | None, value: object) -> bool:

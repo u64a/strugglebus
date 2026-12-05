@@ -42,6 +42,7 @@ MAX_REMOVAL_REASON = 256
 # A human's name follows the agent naming rules, without needing a hyphen.
 _HUMAN_NAME = re.compile(r"[0-9a-z]+(?:-[0-9a-z]+)*")
 _MAX_HUMAN_NAME = 64
+RESERVED_HUMAN_NAMES = frozenset({"root", "system"})
 
 # The one read of ``verifier``, by id or by name. The column is chosen from these two
 # fixed texts, never built from input.
@@ -195,7 +196,10 @@ def removal_reason_text(value: object) -> str:
 
 
 def _name_is_taken(connection: sqlite3.Connection, name: str) -> bool:
-    """Whether an agent or a human, active or removed, has or had the name."""
+    """Whether the name is reserved, or an agent or a human, active or removed, has or had it."""
+    # Events and created_by use these for the root menu and the bus itself.
+    if name in RESERVED_HUMAN_NAMES:
+        return True
     return connection.execute(
         """
         SELECT 1 FROM agents WHERE name IN (?, ?)
@@ -262,12 +266,11 @@ class _RedemptionRefused(Exception):
     """The schema refused a redemption's writes; raised inside the transaction so it rolls back."""
 
 
-def _make_invited_human(
-    connection: sqlite3.Connection, row: sqlite3.Row, *, creator: str, verifier: str,
-    human_id: str, author_agent_id: str, timestamp: str,
+def _insert_human(
+    connection: sqlite3.Connection, *, name: str, display_name: str, verifier: str,
+    human_id: str, author_agent_id: str, created_by: str, timestamp: str,
 ) -> None:
-    """Makes the author row and the human, marks the invite redeemed and records both events."""
-    name = row["name"]
+    """Makes the author row ``human:<name>``, with no credential, and the active human."""
     connection.execute(
         "INSERT INTO agents (id, name, created_at) VALUES (?, ?, ?)",
         (author_agent_id, f"human:{name}", timestamp),
@@ -280,7 +283,19 @@ def _make_invited_human(
         )
         VALUES (?, ?, ?, 'active', ?, ?, ?, ?)
         """,
-        (human_id, name, name, author_agent_id, verifier, timestamp, creator),
+        (human_id, name, display_name, author_agent_id, verifier, timestamp, created_by),
+    )
+
+
+def _make_invited_human(
+    connection: sqlite3.Connection, row: sqlite3.Row, *, creator: str, verifier: str,
+    human_id: str, author_agent_id: str, timestamp: str,
+) -> None:
+    """Makes the author row and the human, marks the invite redeemed and records both events."""
+    name = row["name"]
+    _insert_human(
+        connection, name=name, display_name=name, verifier=verifier, human_id=human_id,
+        author_agent_id=author_agent_id, created_by=creator, timestamp=timestamp,
     )
     connection.execute(
         "UPDATE human_invites SET status = 'redeemed', redeemed_at = ? "
@@ -593,6 +608,44 @@ class HumansMixin:
         except _RedemptionRefused:
             return False
         return True
+
+    # ---- root on the server (B-121d) ---------------------------------------------------------
+
+    def human_name_taken(self, name: str) -> bool:
+        """Whether a valid name is taken by an agent or a human, now or ever."""
+        name = human_name_text(name)
+        with self._read_transaction() as connection:
+            return _name_is_taken(connection, name)
+
+    def add_human(
+        self, *, name: str, display_name: str, verifier: str, human_id: str,
+        author_agent_id: str, by: str, via: str, at: datetime,
+    ) -> Human:
+        """
+        Adds a person without an invite, for root's emergency menu on the server. In one
+        transaction, as a redemption does: the same name checks across agents and humans,
+        the author row ``human:<name>`` with no credential, and the human with this
+        verifier, created by ``by``. Records ``human-added``. Makes no device and no invite.
+        """
+        if via not in HUMAN_VIAS:
+            raise ValueError("unknown via")
+        name = human_name_text(name)
+        text = display_name_text(display_name)
+        timestamp = _format_utc(at)
+        with self._transaction() as connection:
+            if _name_is_taken(connection, name):
+                raise DuplicateAgentNameError("that name is taken")
+            try:
+                _insert_human(
+                    connection, name=name, display_name=text, verifier=verifier,
+                    human_id=human_id, author_agent_id=author_agent_id, created_by=by,
+                    timestamp=timestamp,
+                )
+            except sqlite3.IntegrityError:
+                raise DuplicateAgentNameError("that name is taken") from None
+            _record(connection, "human-added", name, by=by, via=via, at=timestamp)
+            row = connection.execute(_HUMAN_COLUMNS + " WHERE id = ?", (human_id,)).fetchone()
+        return _human_from_row(row)
 
     def remove_human(
         self, *, remover_id: str, target_id: str, reason: str,

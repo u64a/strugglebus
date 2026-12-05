@@ -557,6 +557,9 @@ class MobileHuman(StrictModel):
 
 class MobileHumansResponse(StrictModel):
     humans: list[MobileHuman]
+    #: The id of the human this device belongs to, so the App can mark "this is you" and
+    #: not offer to remove its own person when they are the last one.
+    you: str
 
 
 class MobileDisplayNameRequest(StrictModel):

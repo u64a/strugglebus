@@ -48,6 +48,8 @@ public partial class MainWindow
         RemovalLeftList.ItemsSource = _removalLeft;
         RemovalHostTitle.Text = _removalHost;
         RemovalLeafSan.Clear();
+        RemovalAccount.Clear();
+        RemovalSid.Clear();
         RemovalCode.Clear();
         RemovalModeNormal.IsChecked = true;
         ShowAdminPlace(AdminPlace.RemoveHost);
@@ -59,7 +61,9 @@ public partial class MainWindow
 
     internal void RemovalMode_Checked(object sender, RoutedEventArgs e)
     {
-        if (_ready) RemovalEffects.Text = HostRemovalLogic.Effects(ChosenRemovalMode, _removalHost);
+        if (!_ready) return;
+        RemovalEffects.Text = HostRemovalLogic.Effects(ChosenRemovalMode, _removalHost);
+        RemovalPcFields.Visibility = VisibleWhen(ChosenRemovalMode == RemovalMode.Normal);
     }
 
     private async Task LoadRemovalRecordsAsync()
@@ -73,24 +77,35 @@ public partial class MainWindow
 
     /// <summary>
     /// Fills the record from what the bus knows (the host's name, its service principal and its
-    /// agents) and the leaf's name the owner typed, then Windows Hello, then opens it on the bus.
-    /// The host reports no SID, so the account and SID are left out, as the bus allows.
+    /// agents), the leaf's name the owner typed and, with the PC here, the account and SID the
+    /// owner copied from the removal script's plan; then Windows Hello, then opens it on the bus.
     /// </summary>
     private async Task StartRemovalAsync()
     {
         if (!_api.HasOperatorGrant()) throw new InvalidOperationException(AdminFlow.GrantNeeded);
         var mode = ChosenRemovalMode;
         var leaf = RemovalLeafSan.Text.Trim();
+        var (account, sid) = PcAccountFor(mode);
         var principal = (await _api.GetManagedServicePrincipalsAsync(CancellationToken.None)).FirstOrDefault(found => found.Name == _removalHost);
-        if (HostRemovalLogic.StartProblem(_removalHost, principal?.Name, leaf) is { } problem) throw new InvalidOperationException(problem);
+        RequireStartable(principal?.Name, leaf, mode, account, sid);
         var ids = HostRemovalLogic.HostAgentIds(await _api.GetManagedAgentsAsync(includeRetired: true, CancellationToken.None), principal!.AgentNamePrefix);
         await RequireHelloAsync(HostRemovalLogic.StartHelloPrompt(_removalHost, mode));
 
-        var id = await _api.StartOffboardingAsync(HostRemovalLogic.StartBody(_removalHost, principal.Name, ids, leaf, mode), CancellationToken.None);
-        _removal = HostRemovalLogic.Started(id, _removalHost, principal.Name, mode, ids);
+        var id = await _api.StartOffboardingAsync(HostRemovalLogic.StartBody(_removalHost, principal.Name, ids, leaf, mode, account, sid), CancellationToken.None);
+        _removal = HostRemovalLogic.Started(id, _removalHost, principal.Name, mode, ids) with { Account = account, Sid = sid };
         _removalWaiting.Clear();
         ShowRemoval();
         await LoadRemovalRecordsAsync();
+    }
+
+    /// <summary>The account and SID the owner copied from the plan, with the PC here; neither when it's lost.</summary>
+    private (string Account, string Sid) PcAccountFor(RemovalMode mode) =>
+        mode == RemovalMode.Normal ? (RemovalAccount.Text.Trim(), RemovalSid.Text.Trim()) : (string.Empty, string.Empty);
+
+    private void RequireStartable(string? spn, string leaf, RemovalMode mode, string account, string sid)
+    {
+        if ((HostRemovalLogic.StartProblem(_removalHost, spn, leaf) ?? HostRemovalLogic.PcProblem(mode, account, sid)) is { } problem)
+            throw new InvalidOperationException(problem);
     }
 
     internal async void RemovalOpen_Click(object sender, RoutedEventArgs e)
@@ -117,8 +132,10 @@ public partial class MainWindow
         RemovalFinishCard.Visibility = VisibleWhen(record is { IsFinished: false });
         RemovalTrailCard.Visibility = VisibleWhen(record is { IsFinished: true });
         RemovalEffects.Text = HostRemovalLogic.Effects(ChosenRemovalMode, _removalHost);
+        RemovalPcFields.Visibility = VisibleWhen(ChosenRemovalMode == RemovalMode.Normal);
         if (record is null) return;
         RemovalStillOnPc.Visibility = VisibleWhen(record.Finished?.Left.Contains(HostRemovalLogic.LocalNotRemoved) == true);
+        ShowReportImport(record);
         RemovalRecordTitle.Text = HostRemovalLogic.ChecklistText(record, _removalWaiting).Split('\n')[0];
         ShowRemovalRows(record);
     }
@@ -129,25 +146,26 @@ public partial class MainWindow
         {
             _removalRows.Clear();
             foreach (var (step, index) in HostRemovalLogic.Steps(record.Mode).Select((step, index) => (step, index)))
-                _removalRows.Add(new RemovalRow(step, index + 1) { Note = HostRemovalLogic.NotYet(step) });
-            ShowLeftChoices(record.Mode);
+                _removalRows.Add(new RemovalRow(step, index + 1));
+            ShowLeftChoices(record.Mode, HostRemovalLogic.ReportImported(record));
             _removalRowsFor = record.Id;
         }
         foreach (var row in _removalRows)
         {
             row.ReadOnly = record.IsFinished;
+            row.OffboardOffered = HostOffboardLogic.Offered(record);
             row.State = HostRemovalLogic.StateOf(row.Step, record, _removalWaiting.Contains(row.Code));
         }
     }
 
     /// <summary>What the removal can say it left. In way A, "not removed from the PC" is ticked and locked.</summary>
-    private void ShowLeftChoices(RemovalMode mode)
+    private void ShowLeftChoices(RemovalMode mode, bool withReport)
     {
         _removalLeft.Clear();
         foreach (var (code, words) in HostRemovalLogic.LeftOffered(mode))
             _removalLeft.Add(new RemovalTick(code, words, () => { })
             {
-                IsLocked = code == HostRemovalLogic.LocalNotRemoved && HostRemovalLogic.MustSayNotRemoved(mode, withReport: false)
+                IsLocked = code == HostRemovalLogic.LocalNotRemoved && HostRemovalLogic.MustSayNotRemoved(mode, withReport)
             });
         RemovalNothingLeft.Visibility = VisibleWhen(_removalLeft.Count == 0);
     }
@@ -189,7 +207,8 @@ public partial class MainWindow
         ["fleet"] = _ => TakeOutOfFleetAsync(),
         ["drain"] = DrainForRemovalAsync,
         ["drain-check"] = CheckDrainedAsync,
-        ["skip"] = RecordNotAvailableAsync,
+        ["offboard"] = OffboardForRemovalAsync,
+        ["offboard-check"] = CheckOffboardedAsync,
         ["bus"] = RevokeOnBusAsync,
         ["device"] = _ => RevokeHostDevicesAsync(),
         ["done"] = done => TickAsync(done, HostRemovalLogic.Done)
@@ -341,51 +360,6 @@ public partial class MainWindow
         _ => HostRemovalLogic.TickBody(row.Code, outcome, row.ProofText)
     });
 
-    // ---- The seams for the host-side removal -----------------------------------------------
-
-    private Task RecordNotAvailableAsync(RemovalRow row) => row.Code switch
-    {
-        "unsaved-work" => RecordUnsavedWorkAsync(),
-        "host-tidy" => RecordHostTidyAsync(),
-        "local-removal" => RecordLocalRemovalAsync(),
-        _ => RecordLeftoversCheckAsync()
-    };
-
-    /// <summary>Seam: once the signed <c>offboard</c> command exists, the host's report of work it would lose is recorded here.</summary>
-    private Task RecordUnsavedWorkAsync() => RecordSkippedAsync("unsaved-work");
-
-    /// <summary>Seam: once the signed <c>offboard</c> command exists, it is sent here and the host's tidy-up recorded.</summary>
-    private Task RecordHostTidyAsync() => RecordSkippedAsync("host-tidy");
-
-    /// <summary>Seam: once <c>bootstrap.ps1 -Offboard</c> exists, its report's eight sub-steps are recorded here.</summary>
-    private Task RecordLocalRemovalAsync() => RecordSkippedAsync("local-removal");
-
-    /// <summary>Seam: once <c>bootstrap.ps1 -Offboard</c> exists, its leftovers check is recorded here.</summary>
-    private Task RecordLeftoversCheckAsync() => RecordSkippedAsync("leftovers-check");
-
-    private async Task RecordSkippedAsync(string code)
-    {
-        foreach (var body in HostRemovalLogic.NotAvailableBodies(code)) await PostRemovalStepAsync(body);
-    }
-
-    internal async void RemovalImport_Click(object sender, RoutedEventArgs e) => await RunBusy(ImportHostReportAsync);
-
-    /// <summary>
-    /// Seam: importing the host's report, which comes with the host-side removal
-    /// (sbworkerhost-project's part 2, <c>offboard-report-&lt;account&gt;-&lt;UTC stamp&gt;.json</c>).
-    /// When it lands, this will:
-    /// 1. read the file;
-    /// 2. check it strictly: v, account, sid, home, mode, steps [{code, outcome, detail}], unsaved
-    ///    (each labelled host-reported or admin-checked), left, leftovers and written_at, with the
-    ///    step and detail codes exactly B-30a's, and nothing else;
-    /// 3. recompute its confirmation code: the first 8 hex digits of the SHA-256 of the file's exact bytes;
-    /// 4. show that code for the owner to compare with the one the script printed, behind Windows Hello;
-    /// 5. post the four host steps from it (unsaved-work, host-tidy, local-removal, leftovers-check);
-    /// 6. finish the record with that code, upper-cased.
-    /// Until then the button is disabled and this says so.
-    /// </summary>
-    private static Task ImportHostReportAsync() => throw new InvalidOperationException(HostRemovalLogic.ImportNotYet + ".");
-
     // ---- The finish -------------------------------------------------------------------------
 
     internal async void RemovalFinish_Click(object sender, RoutedEventArgs e) => await RunBusy(() => FinishRemovalAsync(withReport: true), sender);
@@ -400,9 +374,7 @@ public partial class MainWindow
     private async Task FinishRemovalAsync(bool withReport)
     {
         var record = RequireOpenRemoval();
-        var code = withReport
-            ? HostRemovalLogic.ConfirmationOf(RemovalCode.Text) ?? throw new InvalidOperationException(HostRemovalLogic.CodeNeeded)
-            : HostRemovalLogic.NoReportCode;
+        var code = FinishCode(record, withReport);
         var left = HostRemovalLogic.LeftFor(record.Mode, withReport, _removalLeft.Where(tick => tick.IsChecked).Select(tick => tick.Code));
         if (!_platform.Confirm(this, HostRemovalLogic.FinishReview(record, code, left), HostRemovalLogic.FinishCaption)) return;
         if (!withReport) await RequireHelloAsync(HostRemovalLogic.NoReportHelloPrompt(record.HostName));
@@ -410,5 +382,13 @@ public partial class MainWindow
         await _api.FinishOffboardingAsync(record.Id, HostRemovalLogic.FinishBody(code, left), CancellationToken.None);
         await OpenRemovalRecordAsync(record.Id);
         await LoadRemovalRecordsAsync();
+    }
+
+    /// <summary>The code typed in, or NONE without the report; once a report is imported, only its code.</summary>
+    private string FinishCode(RemovalRecord record, bool withReport)
+    {
+        if (!withReport) return HostRemovalLogic.NoReportCode;
+        var code = HostRemovalLogic.ConfirmationOf(RemovalCode.Text) ?? throw new InvalidOperationException(HostRemovalLogic.CodeNeeded);
+        return ImportedCodeProblem(record, code) is { } problem ? throw new InvalidOperationException(problem) : code;
     }
 }
