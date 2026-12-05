@@ -44,7 +44,8 @@ FIELDS = {"version": "version", "previous": "version", "reason": "code", "code":
           "command_seq": "seq", "worker": "worker",
           # host-offboarded (B-30 part 2b): the offboarding record it belongs to, counts, the first sign-out that failed
           "record": "uuid", "unsaved_folders": "int", "unchecked_folders": "int", "agents_retired": "int",
-          "agents_unconfirmed": "int", "kv_deleted": "int", "signed_out": "int", "sign_out_failed": "code"}
+          "agents_unconfirmed": "int", "kv_deleted": "int", "signed_out": "int", "sign_outs": "int",
+          "sign_out_failed": "code"}
 
 # type -> the fields it may carry (all optional). The order here is the contract's.
 TYPES = {
@@ -107,8 +108,9 @@ TYPES = {
     # The host carried out its signed `offboard` command (B-30 part 2b): its unsaved-work report written, its agents
     # retired (unconfirmed never counted as retired), its own KV deleted, and `signed_out` of its 4 sign-ins, the first
     # failure in `sign_out_failed`. Counts and codes only. Bus first (PR 293, bus-dev 35691).
+    # `sign_outs` (bus PR 310): how many it tried, so clean is signed_out == sign_outs, whatever its engines.
     "host-offboarded": ("record", "unsaved_folders", "unchecked_folders", "agents_retired", "agents_unconfirmed",
-                        "kv_deleted", "signed_out", "sign_out_failed"),
+                        "kv_deleted", "signed_out", "sign_outs", "sign_out_failed"),
 }
 # Dropped last when the queue is full: what an operator most needs to see afterwards.
 KEEP_LONGEST = frozenset({"update-failed", "update-rolled-back", "fatal", "restarted-after-crash",
@@ -442,7 +444,7 @@ SIMPLE = {
     "worker-stopped": ("worker-stopped", {"worker": "worker", "command_seq": "seq", "reason": "reason"}),
     "host-offboarded": ("host-offboarded", {k: k for k in ("record", "unsaved_folders", "unchecked_folders",
                                                            "agents_retired", "agents_unconfirmed", "kv_deleted",
-                                                           "signed_out", "sign_out_failed")}),
+                                                           "signed_out", "sign_outs", "sign_out_failed")}),
 }
 
 
