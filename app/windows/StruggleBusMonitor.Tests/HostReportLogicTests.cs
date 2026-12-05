@@ -120,7 +120,7 @@ public sealed class HostReportLogicTests
     [InlineData("\"home\": \"C:\\\\ProgramData\\\\strugglebus\\\\host\\\\sb-office2\"", "\"home\": \"C:\\\\Users\\\\sb-office2\"")]
     [InlineData("\"account\": \"sb-office2\"", "\"account\": [\"sb-office2\"]")]
     [InlineData("\"sid\": \"S-1-5-21", "\"sid\": \"X-1-5-21")]
-    [InlineData("\"remote\": \"https://github.com/example/widgets\"", "\"remote\": \"git@github.com:example/widgets\"")]
+    [InlineData("\"remote\": \"https://github.com/example/widgets\"", "\"remote\": 7")]
     [InlineData("\"branch\": \"feature/tidy\"", "\"branch\": \"feature/../tidy\"")]
     [InlineData("\"folder\": \"app1\"", "\"folder\": \"..\\\\app1\"")]
     [InlineData("\"source\": \"host-reported\", \"unchecked\"", "\"source\": \"the-admin\", \"unchecked\"")]
@@ -223,7 +223,9 @@ public sealed class HostReportLogicTests
     {
         var report = Read(Text());
         Assert.Null(HostReportLogic.BindProblem(report, Record(), Now));
-        Assert.Null(HostReportLogic.BindProblem(report, Record(account: "", sid: ""), Now));
+        Assert.Equal(HostReportLogic.NoAccountOnRecord, HostReportLogic.BindProblem(report, Record(account: "", sid: ""), Now));
+        Assert.Equal(HostReportLogic.NoAccountOnRecord, HostReportLogic.BindProblem(report, Record(account: ""), Now));
+        Assert.Equal(HostReportLogic.NoAccountOnRecord, HostReportLogic.BindProblem(report, Record(sid: ""), Now));
         Assert.Null(HostReportLogic.BindProblem(report, Record(account: "SB-OFFICE2"), Now));
         Assert.Contains("is for account sb-office2", HostReportLogic.BindProblem(report, Record(account: "sb-office3"), Now));
         Assert.Contains("another Windows account", HostReportLogic.BindProblem(report, Record(sid: Sid[..^1] + "2"), Now));
@@ -280,6 +282,21 @@ public sealed class HostReportLogicTests
             """{"step":"unsaved-work","outcome":"done","detail":{"source":"admin-checked","finding":"detached"}}"""
         ], HostReportLogic.UnsavedBodies(report).Select(body => body.ToJsonString()));
         Assert.StartsWith("This report can't be imported", Refusal(Text(unsaved: """{"folder": "a", "source": "admin-checked", "finding": "detached", "head": 0}""")));
+    }
+
+    [Theory]
+    [InlineData("https://github.com/example/widgets/")]
+    [InlineData("https://GitHub.com/example/widgets")]
+    [InlineData("https://github.com//example/widgets")]
+    [InlineData("git@github.com:example/widgets")]
+    public void ARemoteNotInTheBusesFormIsLeftOutAndTheRestImports(string remote)
+    {
+        var report = Read(Text().Replace("https://github.com/example/widgets", remote));
+
+        Assert.Equal(
+            $$$"""{"step":"unsaved-work","outcome":"done","detail":{"source":"host-reported","branch":"feature/tidy","head":"{{{HeadA}}}","unpushed_count":3,"unpushed":["{{{IdB}}}","{{{IdC}}}"],"uncommitted_count":1}}""",
+            HostReportLogic.UnsavedBodies(report).First().ToJsonString());
+        Assert.Equal(5, report.Unsaved.Count);
     }
 
     [Fact]

@@ -112,6 +112,8 @@ public sealed class HostRemovalWindowTests(StaWindowAdminFixture sta)
     private static void Start(StaWindowAdminScene scene)
     {
         scene.Window.RemovalLeafSan.Text = "office2.example.lan";
+        scene.Window.RemovalAccount.Text = Account;
+        scene.Window.RemovalSid.Text = HostReportLogicTests.Sid;
         var button = new Button();
         scene.Window.RemovalStart_Click(button, new RoutedEventArgs());
         StaWindowAdminScene.WaitFor(button);
@@ -149,9 +151,9 @@ public sealed class HostRemovalWindowTests(StaWindowAdminFixture sta)
         scene.Platform.HelloAnswer = true;
         Start(scene);
         Assert.Equal(
-            $$"""{"host_name":"host-office2","spn":"host-office2","agent_ids":["{{HostId}}","{{WorkerId}}"],"leaf_san":"office2.example.lan","leaf_serials":[],"ca_serials":[],"mode":"normal"}""",
+            $$"""{"host_name":"host-office2","spn":"host-office2","agent_ids":["{{HostId}}","{{WorkerId}}"],"leaf_san":"office2.example.lan","leaf_serials":[],"ca_serials":[],"mode":"normal","account":"{{Account}}","sid":"{{HostReportLogicTests.Sid}}"}""",
             Assert.Single(Posted(scene, StartRoute)));
-        Assert.Equal("rec-1", window.OpenRemoval!.Id);
+        Assert.True(window.OpenRemoval is { Id: "rec-1", Account: Account, Sid: HostReportLogicTests.Sid });
         Assert.Equal(13, window.RemovalRows.Count);
         Assert.Equal(Visibility.Visible, window.RemovalChecklistCard.Visibility);
         Assert.Equal(Visibility.Visible, window.RemovalFinishCard.Visibility);
@@ -170,8 +172,23 @@ public sealed class HostRemovalWindowTests(StaWindowAdminFixture sta)
         StaWindowAdminScene.WaitFor(button);
 
         Assert.Contains("leaf certificate name", scene.Notice);
+
+        scene.Window.RemovalLeafSan.Text = "office2.example.lan";
+        scene.Window.RemovalStart_Click(button, new RoutedEventArgs());
+        StaWindowAdminScene.WaitFor(button);
+        Assert.Contains("Windows account", scene.Notice);
+        scene.Window.RemovalAccount.Text = Account;
+        scene.Window.RemovalStart_Click(button, new RoutedEventArgs());
+        StaWindowAdminScene.WaitFor(button);
+        Assert.Contains("SID", scene.Notice);
         Assert.Empty(scene.Platform.HelloPrompts);
         Assert.Empty(scene.Bus.RequestsTo(StartRoute));
+
+        scene.Window.RemovalModeLost.IsChecked = true;
+        Assert.Equal(Visibility.Collapsed, scene.Window.RemovalPcFields.Visibility);
+        scene.Window.RemovalStart_Click(button, new RoutedEventArgs());
+        StaWindowAdminScene.WaitFor(button);
+        Assert.DoesNotContain("\"account\"", Assert.Single(Posted(scene, StartRoute)));
     });
 
     [Fact]
@@ -518,6 +535,35 @@ public sealed class HostRemovalWindowTests(StaWindowAdminFixture sta)
         Assert.True(RowFor(scene, "host-tidy") is { State: RemovalState.Done, Note: "" });
     });
 
+    [Fact]
+    public void AHostThatSaysEveryAgentIsRetiredStillHasEachOneRetiredAndReadBackOnTheBus() => sta.Run(() =>
+    {
+        using var scene = Drained();
+        var bus = scene.Bus;
+        Act(scene, "drain", "drain");
+        bus.On(FullLogRoute, _ => StaWindowAdminBus.Ok(Log(Tidied(0, 4))));
+        Act(scene, "host-tidy", "offboard");
+        Assert.Equal(RemovalState.Done, RowFor(scene, "host-tidy").State);
+        Assert.True(RowFor(scene, "bus-revoked") is { State: RemovalState.ToDo, ShowsBusRevoke: true });
+
+        string Control(string state) => JsonSerializer.Serialize(new { applied = true, detail = "Done.", target_label = "x", state });
+        bus.On($"POST /api/mobile/admin/agents/{HostId}/control", _ => StaWindowAdminBus.Ok(Control("retired")));
+        bus.On($"POST /api/mobile/admin/agents/{WorkerId}/control", _ => StaWindowAdminBus.Ok(Control("retired")));
+        bus.On(SpnRoute, _ =>
+        {
+            bus.On("GET /api/mobile/admin/agents", _ => StaWindowAdminBus.Ok(Agents("retired")));
+            bus.On("GET /api/mobile/admin/service-principals", _ => StaWindowAdminBus.Ok(Principals("revoked")));
+            return StaWindowAdminBus.Ok(Control("revoked"));
+        });
+        Act(scene, "bus-revoked", "bus");
+
+        Assert.Contains("Retired, permanently: host-office2-host, host-office2-w1.", scene.Platform.Confirmations[^1].Message);
+        foreach (var id in new[] { HostId, WorkerId })
+            Assert.Equal("retire", JsonDocument.Parse(Assert.Single(bus.RequestsTo($"POST /api/mobile/admin/agents/{id}/control")).Body).RootElement.GetProperty("action").GetString());
+        Assert.Single(bus.RequestsTo(SpnRoute));
+        Assert.Equal("""{"step":"bus-revoked","outcome":"done"}""", Posted(scene, BusRecordSteps)[^1]);
+    });
+
     // ---- The host's report -------------------------------------------------------------------
 
     private const string Account = "sb-office2";
@@ -663,6 +709,13 @@ public sealed class HostRemovalWindowTests(StaWindowAdminFixture sta)
 
         scene.Platform.OffboardReportPath = null;
         Import(scene);
+
+        scene.Platform.OffboardReportPath = Path.Combine(folder, "older.json");
+        File.WriteAllBytes(scene.Platform.OffboardReportPath, HostReportLogicTests.Bytes(HostReportLogicTests.Text()));
+        window.RemovalCode.Clear();
+        scene.Bus.On(TrailRoute, _ => StaWindowAdminBus.Ok(Trail()));
+        Import(scene);
+        Assert.Equal(HostReportLogic.NoAccountOnRecord, scene.Notice);
 
         Assert.Empty(scene.Bus.RequestsTo(StepRoute));
         Assert.Empty(scene.Bus.RequestsTo(FinishRoute));

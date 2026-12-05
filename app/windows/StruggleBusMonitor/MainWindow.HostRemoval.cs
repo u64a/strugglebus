@@ -48,6 +48,8 @@ public partial class MainWindow
         RemovalLeftList.ItemsSource = _removalLeft;
         RemovalHostTitle.Text = _removalHost;
         RemovalLeafSan.Clear();
+        RemovalAccount.Clear();
+        RemovalSid.Clear();
         RemovalCode.Clear();
         RemovalModeNormal.IsChecked = true;
         ShowAdminPlace(AdminPlace.RemoveHost);
@@ -59,7 +61,9 @@ public partial class MainWindow
 
     internal void RemovalMode_Checked(object sender, RoutedEventArgs e)
     {
-        if (_ready) RemovalEffects.Text = HostRemovalLogic.Effects(ChosenRemovalMode, _removalHost);
+        if (!_ready) return;
+        RemovalEffects.Text = HostRemovalLogic.Effects(ChosenRemovalMode, _removalHost);
+        RemovalPcFields.Visibility = VisibleWhen(ChosenRemovalMode == RemovalMode.Normal);
     }
 
     private async Task LoadRemovalRecordsAsync()
@@ -73,24 +77,35 @@ public partial class MainWindow
 
     /// <summary>
     /// Fills the record from what the bus knows (the host's name, its service principal and its
-    /// agents) and the leaf's name the owner typed, then Windows Hello, then opens it on the bus.
-    /// The host reports no SID, so the account and SID are left out, as the bus allows.
+    /// agents), the leaf's name the owner typed and, with the PC here, the account and SID the
+    /// owner copied from the removal script's plan; then Windows Hello, then opens it on the bus.
     /// </summary>
     private async Task StartRemovalAsync()
     {
         if (!_api.HasOperatorGrant()) throw new InvalidOperationException(AdminFlow.GrantNeeded);
         var mode = ChosenRemovalMode;
         var leaf = RemovalLeafSan.Text.Trim();
+        var (account, sid) = PcAccountFor(mode);
         var principal = (await _api.GetManagedServicePrincipalsAsync(CancellationToken.None)).FirstOrDefault(found => found.Name == _removalHost);
-        if (HostRemovalLogic.StartProblem(_removalHost, principal?.Name, leaf) is { } problem) throw new InvalidOperationException(problem);
+        RequireStartable(principal?.Name, leaf, mode, account, sid);
         var ids = HostRemovalLogic.HostAgentIds(await _api.GetManagedAgentsAsync(includeRetired: true, CancellationToken.None), principal!.AgentNamePrefix);
         await RequireHelloAsync(HostRemovalLogic.StartHelloPrompt(_removalHost, mode));
 
-        var id = await _api.StartOffboardingAsync(HostRemovalLogic.StartBody(_removalHost, principal.Name, ids, leaf, mode), CancellationToken.None);
-        _removal = HostRemovalLogic.Started(id, _removalHost, principal.Name, mode, ids);
+        var id = await _api.StartOffboardingAsync(HostRemovalLogic.StartBody(_removalHost, principal.Name, ids, leaf, mode, account, sid), CancellationToken.None);
+        _removal = HostRemovalLogic.Started(id, _removalHost, principal.Name, mode, ids) with { Account = account, Sid = sid };
         _removalWaiting.Clear();
         ShowRemoval();
         await LoadRemovalRecordsAsync();
+    }
+
+    /// <summary>The account and SID the owner copied from the plan, with the PC here; neither when it's lost.</summary>
+    private (string Account, string Sid) PcAccountFor(RemovalMode mode) =>
+        mode == RemovalMode.Normal ? (RemovalAccount.Text.Trim(), RemovalSid.Text.Trim()) : (string.Empty, string.Empty);
+
+    private void RequireStartable(string? spn, string leaf, RemovalMode mode, string account, string sid)
+    {
+        if ((HostRemovalLogic.StartProblem(_removalHost, spn, leaf) ?? HostRemovalLogic.PcProblem(mode, account, sid)) is { } problem)
+            throw new InvalidOperationException(problem);
     }
 
     internal async void RemovalOpen_Click(object sender, RoutedEventArgs e)
@@ -117,6 +132,7 @@ public partial class MainWindow
         RemovalFinishCard.Visibility = VisibleWhen(record is { IsFinished: false });
         RemovalTrailCard.Visibility = VisibleWhen(record is { IsFinished: true });
         RemovalEffects.Text = HostRemovalLogic.Effects(ChosenRemovalMode, _removalHost);
+        RemovalPcFields.Visibility = VisibleWhen(ChosenRemovalMode == RemovalMode.Normal);
         if (record is null) return;
         RemovalStillOnPc.Visibility = VisibleWhen(record.Finished?.Left.Contains(HostRemovalLogic.LocalNotRemoved) == true);
         ShowReportImport(record);

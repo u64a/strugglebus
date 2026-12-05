@@ -130,6 +130,8 @@ internal static class HostRemovalLogic
     private static readonly Regex Name = new("^[a-z0-9]+(-[a-z0-9]+)*$", RegexOptions.CultureInvariant);
     private static readonly Regex Uuid = new("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", RegexOptions.CultureInvariant);
     private static readonly Regex San = new(@"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$", RegexOptions.CultureInvariant);
+    private static readonly Regex WindowsAccount = new("^[A-Za-z0-9][A-Za-z0-9._-]{0,19}$", RegexOptions.CultureInvariant);
+    private static readonly Regex WindowsSid = new("^S-1-[0-9]{1,13}(-[0-9]{1,10}){1,15}$", RegexOptions.CultureInvariant);
     private static readonly Regex PostNumber = new("^[1-9][0-9]{0,11}$", RegexOptions.CultureInvariant);
     private static readonly Regex ReportCode = new("^[0-9a-fA-F]{8}$", RegexOptions.CultureInvariant);
     private static readonly Regex Backup = new("^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$", RegexOptions.CultureInvariant);
@@ -171,8 +173,8 @@ internal static class HostRemovalLogic
 
     /// <summary>
     /// The fields of <c>offboarding-started</c>. Account and SID go together or not at all, as the
-    /// bus requires; a host that reports no SID sends neither. The serial lists are empty until a
-    /// host reports its leaf's serials.
+    /// bus requires: the owner gives both with the PC here (<see cref="PcProblem"/>), neither when
+    /// it's lost. The serial lists are empty until a host reports its leaf's serials.
     /// </summary>
     public static JsonObject StartBody(string host, string spn, IReadOnlyList<string> agentIds, string leafSan, RemovalMode mode, string? account = null, string? sid = null)
     {
@@ -200,6 +202,21 @@ internal static class HostRemovalLogic
         if (!Name.IsMatch(host) || host.Length > 64) return $"The host's name {host} isn't one the bus records.";
         if (spn is null) return $"The bus lists no service principal for {host}, so the removal can't be recorded. Reload Admin, Hosts and try again.";
         return LeafProblem(leafSan);
+    }
+
+    /// <summary>
+    /// With the PC here, the record names the host's Windows account and its SID, copied from the
+    /// plan <c>bootstrap.ps1 -Offboard &lt;account&gt; -PlanOnly</c> prints, so the host's report can
+    /// be tied to it. A lost PC needs neither. Null when they're right.
+    /// </summary>
+    public static string? PcProblem(RemovalMode mode, string account, string sid)
+    {
+        if (mode == RemovalMode.Lost) return null;
+        if (!WindowsAccount.IsMatch(account))
+            return "Enter the host's Windows account as the plan from bootstrap.ps1 -Offboard <account> -PlanOnly shows it: up to 20 letters, digits, dots, dashes and underscores.";
+        return sid.Length <= 184 && WindowsSid.IsMatch(sid)
+            ? null
+            : "Enter the account's SID as the plan from bootstrap.ps1 -Offboard <account> -PlanOnly shows it, for example S-1-5-21-…-1001.";
     }
 
     /// <summary>The leaf certificate's name: one DNS name in lower case, as the CA issued it.</summary>

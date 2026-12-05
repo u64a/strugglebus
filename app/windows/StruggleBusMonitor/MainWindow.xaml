@@ -925,6 +925,13 @@
                                         <TextBlock x:Name="RemovalEffects" Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,10,0,0"/>
                                         <TextBlock Text="The host's leaf certificate name, as the CA issued it" Style="{StaticResource FieldLabel}"/>
                                         <TextBox x:Name="RemovalLeafSan" FontFamily="{StaticResource Mono}" Tag="for example office1.example.lan"/>
+                                        <StackPanel x:Name="RemovalPcFields">
+                                            <TextBlock Text="The host's Windows account, from the removal script's plan" Style="{StaticResource FieldLabel}"/>
+                                            <TextBox x:Name="RemovalAccount" FontFamily="{StaticResource Mono}" Tag="for example sb-office1"/>
+                                            <TextBlock Text="That account's SID, from the same plan" Style="{StaticResource FieldLabel}"/>
+                                            <TextBox x:Name="RemovalSid" FontFamily="{StaticResource Mono}" Tag="S-1-5-21-…"/>
+                                            <TextBlock Text="On the PC, bootstrap.ps1 -Offboard &lt;account&gt; -PlanOnly prints both and changes nothing. The host's report is tied to them." Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                                        </StackPanel>
                                         <Button x:Name="RemovalStartButton" Content="Start the removal" Style="{StaticResource BtnDanger}" Click="RemovalStart_Click" HorizontalAlignment="Left" Margin="0,14,0,0"/>
                                         <TextBlock Text="Windows Hello confirms first. Starting changes nothing yet: it opens a record on the bus." Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,4,0,0"/>
                                     </StackPanel>

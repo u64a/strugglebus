@@ -253,7 +253,7 @@ internal static class HostReportLogic
     {
         RequireKeys(entry, HostKeys, HostRequired, "a host-reported entry");
         var summary = new JsonObject { ["source"] = HostReported };
-        if (Given(entry, "remote")) summary["remote"] = Text(entry, "remote", Remote, 255);
+        if (Given(entry, "remote")) AddRemote(summary, entry.GetProperty("remote"));
         AddBranchAndHead(summary, entry);
         var unpushed = List(entry, "unpushed", MaxIds).Select(id => Item(id, Commit, 64, NotACommit)).ToList();
         var count = Number(entry, "unpushed_count", 0, MaxCount);
@@ -270,6 +270,17 @@ internal static class HostReportLogic
         entry.TryGetProperty(name, out var value) && !(value.ValueKind == JsonValueKind.String && value.GetString()!.Length == 0);
 
     private const string NotACommit = "a commit id in it isn't 40 or 64 lower-case hex digits.";
+
+    /// <summary>
+    /// A remote in the bus's exact form is posted; any other text (a capital in the host, a
+    /// trailing slash) is treated as not given and left out, so an older script's stray slash
+    /// doesn't block the trail. Anything but text still refuses the file.
+    /// </summary>
+    private static void AddRemote(JsonObject summary, JsonElement remote)
+    {
+        if (remote.ValueKind != JsonValueKind.String) throw Refused("its remote isn't in the form the removal script writes.");
+        if (TextFits(remote, Remote, 255)) summary["remote"] = remote.GetString();
+    }
 
     private static void AddBranchAndHead(JsonObject summary, JsonElement entry)
     {
@@ -395,12 +406,16 @@ internal static class HostReportLogic
 
     private static string? AccountProblem(HostRemovalReport report, RemovalRecord record)
     {
-        if (record.Account.Length > 0 && !string.Equals(record.Account, report.Account, StringComparison.OrdinalIgnoreCase))
+        if (record.Account.Length == 0 || record.Sid.Length == 0) return NoAccountOnRecord;
+        if (!string.Equals(record.Account, report.Account, StringComparison.OrdinalIgnoreCase))
             return $"This report is for account {Clean(report.Account, 64)}, but this removal recorded account {record.Account}. Nothing was posted.";
-        return record.Sid.Length > 0 && !string.Equals(record.Sid, report.Sid, StringComparison.OrdinalIgnoreCase)
+        return !string.Equals(record.Sid, report.Sid, StringComparison.OrdinalIgnoreCase)
             ? $"This report is for another Windows account (SID {Clean(report.Sid, 184)}) than this removal recorded ({record.Sid}). Nothing was posted."
             : null;
     }
+
+    public const string NoAccountOnRecord =
+        "This removal was started without the PC's account and SID, so no report can be tied to it. Start a new removal with the account and SID that bootstrap.ps1 -Offboard <account> -PlanOnly prints. Nothing was posted.";
 
     private static string? TimeProblem(HostRemovalReport report, RemovalRecord record, DateTimeOffset now)
     {

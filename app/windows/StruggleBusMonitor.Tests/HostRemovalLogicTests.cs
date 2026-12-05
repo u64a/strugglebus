@@ -89,6 +89,18 @@ public class HostRemovalLogicTests
     }
 
     [Fact]
+    public void WithThePcHereTheStartNeedsTheAccountAndSidFromThePlanAndALostPcNeither()
+    {
+        const string sid = "S-1-5-21-1000000001-1000000002-1000000003-1001";
+        Assert.Null(HostRemovalLogic.PcProblem(RemovalMode.Normal, "sb-office1", sid));
+        Assert.Null(HostRemovalLogic.PcProblem(RemovalMode.Lost, "", ""));
+        Assert.Contains("Windows account", HostRemovalLogic.PcProblem(RemovalMode.Normal, "", sid));
+        Assert.Contains("Windows account", HostRemovalLogic.PcProblem(RemovalMode.Normal, "sb-office1-is-far-too-long", sid));
+        Assert.Contains("SID", HostRemovalLogic.PcProblem(RemovalMode.Normal, "sb-office1", ""));
+        Assert.Contains("SID", HostRemovalLogic.PcProblem(RemovalMode.Normal, "sb-office1", "S-1-5-21-x"));
+    }
+
+    [Fact]
     public void ARemovalStartsOnlyForARecordableHostWithItsPrincipalAndLeafName()
     {
         Assert.Null(HostRemovalLogic.StartProblem("office1", "office1", "office1.example.lan"));
