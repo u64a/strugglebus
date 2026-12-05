@@ -42,12 +42,12 @@ public partial class MainWindow
     /// <summary>Opens a place's panel, as choosing it in the list does. Buttons elsewhere that open a place use this.</summary>
     internal void ShowAdminPlace(AdminPlace place)
     {
-        var item = _adminNavItems.First(candidate => candidate.Place == place);
+        var item = _adminNavItems.First(candidate => candidate.Place == AdminNavLogic.ListedAs(place));
         var changed = place != _adminPlace;
         if (changed && !LeaveOneTimeSecret())
         {
             // The operator chose to stay: the list and drop-down go back to this section.
-            var stay = _adminNavItems.First(candidate => candidate.Place == _adminPlace);
+            var stay = _adminNavItems.First(candidate => candidate.Place == AdminNavLogic.ListedAs(_adminPlace));
             AdminNavList.SelectedItem = stay;
             AdminNavDrop.SelectedItem = stay;
             return;
@@ -61,7 +61,7 @@ public partial class MainWindow
 
     internal void AdminNav_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if ((sender as Selector)?.SelectedItem is AdminNavItem item && item.Place != _adminPlace) ShowAdminPlace(item.Place);
+        if ((sender as Selector)?.SelectedItem is AdminNavItem item && item.Place != AdminNavLogic.ListedAs(_adminPlace)) ShowAdminPlace(item.Place);
     }
 
     /// <summary>Below <see cref="AdminNavLogic.DropDownBelow"/> the list makes way for a drop-down, so the panel keeps its room.</summary>

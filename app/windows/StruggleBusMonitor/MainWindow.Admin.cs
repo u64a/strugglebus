@@ -385,6 +385,7 @@ public partial class MainWindow
         AdminDevicesPanel.Visibility = VisibleWhen(place == AdminPlace.Devices);
         AdminSpnPanel.Visibility = VisibleWhen(place == AdminPlace.ServicePrincipals);
         AdminHostsPanel.Visibility = VisibleWhen(place == AdminPlace.Hosts);
+        AdminRemoveHostPanel.Visibility = VisibleWhen(place == AdminPlace.RemoveHost);
         AdminAddHostPanel.Visibility = VisibleWhen(place == AdminPlace.AddHost);
         AdminFleetAccessPanel.Visibility = VisibleWhen(place == AdminPlace.WhoMayTask);
         AdminSecurityPanel.Visibility = VisibleWhen(place == AdminPlace.SigningKeys);

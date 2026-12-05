@@ -6,6 +6,7 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 
 namespace StruggleBusMonitor;
@@ -477,6 +478,30 @@ public sealed class BusApi
         return MapControl(value);
     }
 
+    /// <summary>Starts the record of a host's removal and returns its id. The body holds names and serials only.</summary>
+    public async Task<string> StartOffboardingAsync(JsonObject offboarding, CancellationToken cancellationToken) =>
+        (await PostAsync<OffboardingStartResponse>("api/mobile/offboarding",
+            new { grant_secret = RequireGrant(), @event = offboarding }, cancellationToken)).Record;
+
+    /// <summary>Records one step of a removal.</summary>
+    public async Task PostOffboardingStepAsync(string record, JsonObject step, CancellationToken cancellationToken) =>
+        await PostAsync<JsonElement>($"api/mobile/offboarding/{Uri.EscapeDataString(record)}/steps",
+            new { grant_secret = RequireGrant(), @event = step }, cancellationToken);
+
+    /// <summary>Closes a removal's record; the bus refuses anything after this.</summary>
+    public async Task FinishOffboardingAsync(string record, JsonObject finish, CancellationToken cancellationToken) =>
+        await PostAsync<JsonElement>($"api/mobile/offboarding/{Uri.EscapeDataString(record)}/finish",
+            new { grant_secret = RequireGrant(), @event = finish }, cancellationToken);
+
+    /// <summary>The removal records the bus holds for one host, as the bus sent them.</summary>
+    public async Task<JsonElement> GetOffboardingRecordsAsync(string host, CancellationToken cancellationToken) =>
+        await PostAsync<JsonElement>("api/mobile/offboarding/records", new { grant_secret = RequireGrant(), host }, cancellationToken);
+
+    /// <summary>One removal record with its whole trail, as the bus sent it.</summary>
+    public async Task<JsonElement> GetOffboardingTrailAsync(string record, CancellationToken cancellationToken) =>
+        await PostAsync<JsonElement>($"api/mobile/offboarding/{Uri.EscapeDataString(record)}/trail",
+            new { grant_secret = RequireGrant() }, cancellationToken);
+
     internal static List<ManagedAgent> ParseManagedAgents(string json) =>
         (JsonSerializer.Deserialize<List<ManagedAgentResponse>>(json, JsonOptions) ?? []).Select(MapManagedAgent).ToList();
 
@@ -878,6 +903,7 @@ public sealed class BusApi
     private sealed record FleetOfferResponse([property: JsonPropertyName("agent_id")] string AgentId, string Agent, long Serial, string Fleet, string Sig);
 
     private sealed record SiteDocumentResponse(string Name, long Serial, string Body, string Signature, [property: JsonPropertyName("signer_fingerprint")] string? SignerFingerprint, [property: JsonPropertyName("stored_at")] DateTimeOffset StoredAt);
+    private sealed record OffboardingStartResponse(string Record);
     private sealed record GrantResponse([property: JsonPropertyName("grant_secret")] string GrantSecret);
     private sealed record ConfirmationResponse([property: JsonPropertyName("confirmation_id")] string ConfirmationId, string Action, [property: JsonPropertyName("target_id")] string TargetId, [property: JsonPropertyName("target_label")] string TargetLabel, string Effect);
     private sealed record ActionResponse(bool Applied, string Detail, [property: JsonPropertyName("target_label")] string TargetLabel);
