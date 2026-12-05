@@ -50,6 +50,7 @@ _KINDS = {
     "version": re.compile(r"[0-9]{4}\.[0-9]{2}\.[0-9]{2}(?:\.[0-9]{1,3})?|manual"),
     "bus-version": re.compile(r"(?:0|[1-9][0-9]{0,8})\.(?:0|[1-9][0-9]{0,8})\.(?:0|[1-9][0-9]{0,8})"),
     "code": re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*"),
+    "uuid": re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"),
     "type-name": re.compile(r"[A-Za-z_][A-Za-z0-9_.]*"),
     "tool-version": re.compile(r"[0-9]+(?:\.[0-9]+){1,3}(?:-[0-9A-Za-z.]+)?"),
     # A worker's short name on its host.
@@ -69,6 +70,9 @@ HOST_FIELDS = {
     "command_seq": "seq", "worker": "worker", "count": "int",
     # B-108: the test-ring host a held host waited on (an agent name), and how it did.
     "test_host": "code", "outcome": "code",
+    # A host's own removal (B-30 part 2b): the offboarding record it belongs to, and counts.
+    "record": "uuid", "unsaved_folders": "int", "unchecked_folders": "int", "agents_retired": "int",
+    "agents_unconfirmed": "int", "kv_deleted": "int", "signed_out": "int", "sign_out_failed": "code",
 }
 #: A host's event types: the fields each may carry, and the level the bus gives it. A host sends
 #: no level; how much an event matters is the bus's judgement.
@@ -132,6 +136,14 @@ HOST_TYPES: dict[str, tuple[tuple[str, ...], str]] = {
     # it has done so in the last 24 hours: a host restored again and again is a worker persisting.
     # Sent beside `self-check-failed` with the reason `restored`. Never healed quietly.
     "app-restored": (("count",), "error"),
+    # The host carried out its signed `offboard` command (B-30 part 2b): it reported its unsaved
+    # work, retired its agents (an unconfirmed one is never counted as retired), deleted its own
+    # vault entries and signed out of gh, Copilot, Claude and its stored GitHub token
+    # (`signed_out` of 4, the first failure in `sign_out_failed`). Counts and codes only.
+    "host-offboarded": ((
+        "record", "unsaved_folders", "unchecked_folders", "agents_retired", "agents_unconfirmed",
+        "kv_deleted", "signed_out", "sign_out_failed",
+    ), "warning"),
     # Release rings (B-108, worker-host/docs/release-rings.md 7a): a main-ring host held a due
     # release because a test-ring host reported `update-failed`, `update-rolled-back` or
     # `self-check-failed` for it. Once per version. Only ever a wait: it never makes a host
