@@ -242,7 +242,10 @@ def _check_detail(step: str, fields: dict[str, Any]) -> None:
         if not _one_of(LOCAL_REMOVAL)(fields.get("detail")):
             raise _refuse("bad-value detail")
     elif step == "unsaved-work":
-        fields["detail"] = _check_unsaved(fields.get("detail"))
+        # A summary is required for ``done``. ``skipped`` or ``failed`` may come without one:
+        # the App records "not checked" honestly rather than inventing a summary (B-30b).
+        if "detail" in fields or fields["outcome"] == "done":
+            fields["detail"] = _check_unsaved(fields.get("detail"))
     elif step == "ca-revoked":
         _check_ca_revoked(fields)
     elif step in PROVED_STEPS:

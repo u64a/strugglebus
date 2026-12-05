@@ -716,6 +716,24 @@
     }
    },
    "result": "bad-value source"
+  },
+  {
+   "name": "step-unsaved-work-skipped-without-summary",
+   "type": "offboarding-step",
+   "event": {
+    "step": "unsaved-work",
+    "outcome": "skipped"
+   },
+   "result": "accept"
+  },
+  {
+   "name": "step-unsaved-work-done-without-summary",
+   "type": "offboarding-step",
+   "event": {
+    "step": "unsaved-work",
+    "outcome": "done"
+   },
+   "result": "not-an-object"
   }
  ],
  "retired_identity_used": [
