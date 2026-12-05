@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import getpass
 import io
+import json
 import logging
 import os
 import re
@@ -742,3 +743,240 @@ def test_operator_auth_follows_the_database(app_config):
         assert authority._credential_for(name="operator").verifier.verify(OTHER_PASSWORD)
     finally:
         authority.close()
+
+
+# ---- the root menu: add a person, set a person's password (B-121d) ------------------------
+
+ROOT_PASSWORD = "a synthetic password typed at the root menu"
+MENU_TEXT = "1 Status   2 Freeze   3 Unfreeze   4 Add a person   5 Set a person's password   0 Exit"
+
+
+class TerminalOutput(io.StringIO):
+    def isatty(self) -> bool:
+        return True
+
+
+@pytest.fixture
+def menu(app_config, monkeypatch):
+    """Runs ``operator emergency`` as the wrapper does, through a fake terminal."""
+    from contextlib import nullcontext
+
+    monkeypatch.setattr(AppConfig, "from_env", lambda: app_config)
+    monkeypatch.setattr("strugglebus.operator_fence.delegated_release_fence", nullcontext)
+    for name in [name for name in os.environ if "PASSWORD" in name.upper()]:
+        monkeypatch.delenv(name)
+
+    def run(lines, passwords=(), *, tty=True):
+        typed = iter(passwords)
+
+        def prompt(*args, **kwargs):
+            answer = next(typed)
+            if answer is KeyboardInterrupt:
+                raise KeyboardInterrupt
+            return answer
+
+        monkeypatch.setattr(getpass, "getpass", prompt)
+        monkeypatch.setattr("sys.stdin", SyntheticTerminal("".join(f"{line}\n" for line in lines)))
+        stdout, stderr = TerminalOutput() if tty else io.StringIO(), io.StringIO()
+        code = cli.main(["operator", "emergency"], stdout=stdout, stderr=stderr)
+        assert next(typed, None) is None, "a password prompt was skipped"
+        output = stdout.getvalue() + stderr.getvalue()
+        for password in passwords:
+            if isinstance(password, str):
+                assert password not in output
+        assert "sbop1$" not in output
+        return code, stdout.getvalue(), stderr.getvalue()
+
+    return run
+
+
+def _rows(config: AppConfig, statement: str, *values) -> list[tuple]:
+    with closing(sqlite3.connect(config.database_path)) as database:
+        return database.execute(statement, values).fetchall()
+
+
+def _events(config: AppConfig, type_name: str) -> list[tuple]:
+    return [
+        (level, subject, json.loads(fields))
+        for level, subject, fields in _rows(
+            config, "SELECT level, subject, fields FROM bus_events WHERE type = ? ORDER BY seq", type_name,
+        )
+    ]
+
+
+def _sign_in(client, name: str, password: str):
+    page = client.get("/login")
+    return client.post(
+        "/login", data={"csrf": _csrf(page), "name": name, "password": password},
+        headers={"Origin": "https://bus.lan"},
+    )
+
+
+def test_the_root_menu_adds_a_person_who_then_signs_in_by_name(app_config, menu):
+    _schema_26(app_config)
+
+    code, output, diagnostics = menu(
+        ["4", "new-person", "  New Person  ", "ADD", "0"], (ROOT_PASSWORD, ROOT_PASSWORD),
+    )
+
+    assert (code, diagnostics) == (0, "")
+    assert MENU_TEXT in output
+    assert "Added new-person." in output
+    (human_id, display_name, created_by, author, verifier), = _rows(
+        app_config,
+        "SELECT id, display_name, created_by, author_agent_id, verifier FROM humans WHERE name = 'new-person'",
+    )
+    assert (display_name, created_by) == ("New Person", "root")
+    assert PasswordVerifier.parse(verifier.encode("ascii")).verify(ROOT_PASSWORD)
+    assert verifier not in output
+    assert _rows(app_config, "SELECT name FROM agents WHERE id = ?", author) == [("human:new-person",)]
+    assert _rows(app_config, "SELECT COUNT(*) FROM agent_credentials WHERE agent_id = ?", author) == [(0,)]
+    # No device, no enrolment and no invite: they sign in as anyone does.
+    assert _rows(app_config, "SELECT COUNT(*) FROM mobile_devices WHERE human_id = ?", human_id) == [(0,)]
+    assert _rows(app_config, "SELECT COUNT(*) FROM mobile_enrollments WHERE human_id = ?", human_id) == [(0,)]
+    assert _rows(app_config, "SELECT COUNT(*) FROM human_invites") == [(0,)]
+    # L12, so u64-security sees it.
+    assert _events(app_config, "human-added") == [("error", "new-person", {"by": "root", "via": "root"})]
+    with _console(app_config) as client:
+        assert _sign_in(client, "new-person", ROOT_PASSWORD).headers["location"] == "/"
+
+
+@pytest.mark.parametrize(("lines", "passwords", "refusal"), [
+    (["4", "operator", "0"], (), "Refused: that name is taken."),
+    (["4", "Not A Name", "0"], (), "Refused: a name is 1 to 64 lower-case letters"),
+    (["4", "new-person", "   ", "0"], (), "Refused: a display name is 1 to 128 characters"),
+    (["4", "new-person", "Zero\u200bWidth", "0"], (), "Refused: a display name is 1 to 128 characters"),
+    (["4", "new-person", "New Person", "0"], (ROOT_PASSWORD, "a different synthetic password"),
+     "Refused: operator passwords did not match."),
+    (["4", "new-person", "New Person", "0"], ("too short", "too short"),
+     "Refused: a password is 15 characters or more."),
+    (["4", "new-person", "New Person", "add", "0"], (ROOT_PASSWORD, ROOT_PASSWORD),
+     "Cancelled; nobody was added."),
+], ids=["human-name", "bad-name", "blank-display-name", "control-display-name", "mismatch", "short", "no-add"])
+def test_the_root_menu_adds_nobody_when_refused(app_config, menu, lines, passwords, refusal):
+    _schema_26(app_config)
+
+    code, _output, diagnostics = menu(lines, passwords)
+
+    assert code == 0 and refusal in diagnostics
+    assert _rows(app_config, "SELECT name FROM humans") == [("operator",)]
+    assert _rows(app_config, "SELECT COUNT(*) FROM agents WHERE name = 'human:new-person'") == [(0,)]
+    assert _events(app_config, "human-added") == []
+
+
+def test_a_name_an_agent_has_had_is_refused_by_the_menu_as_by_an_invite(app_config, menu, agent_service):
+    agent = agent_service.create_agent("build-agent").agent
+    agent_service.revoke_agent(agent.id)
+    store = SQLiteStore(app_config.database_path, backup_dir=app_config.backup_dir)
+    with pytest.raises(DuplicateAgentNameError) as invite_refused:
+        store.create_human_invite(
+            creator_id=HUMAN_ONE_ID, name="build-agent", invite_id="hin_synthetic",
+            secret_hash="a" * 64, lifetime_seconds=60, at=datetime.now(UTC),
+        )
+
+    code, _output, diagnostics = menu(["4", "build-agent", "0"])
+
+    assert code == 0
+    assert f"Refused: {invite_refused.value}. Nothing was changed." in diagnostics
+    # And the store refuses it the same way, whoever calls it.
+    with pytest.raises(DuplicateAgentNameError, match=str(invite_refused.value)):
+        store.add_human(
+            name="build-agent", display_name="Build", verifier="unused", human_id="h", author_agent_id="a",
+            by="root", via="root", at=datetime.now(UTC),
+        )
+    assert _rows(app_config, "SELECT COUNT(*) FROM humans WHERE name = 'build-agent'") == [(0,)]
+
+
+def test_ctrl_c_at_the_root_menu_changes_nothing(app_config, menu):
+    _schema_26(app_config)
+
+    code, _output, diagnostics = menu(["4", "new-person", "New Person"], (KeyboardInterrupt,))
+
+    assert code == cli.EXIT_INTERRUPTED and "interrupted" in diagnostics
+    assert _rows(app_config, "SELECT name FROM humans") == [("operator",)]
+
+
+def test_the_people_choices_need_a_terminal_for_output_too(app_config, menu):
+    _schema_26(app_config)
+
+    code, _output, diagnostics = menu(["4", "5", "0"], tty=False)
+
+    assert code == 0
+    assert diagnostics.count("Refused: operator controls require a real interactive terminal.") == 2
+
+
+def test_the_people_choices_never_migrate(app_config, menu, monkeypatch):
+    _schema_25(app_config)
+    monkeypatch.setattr(SQLiteStore, "initialize", lambda *args, **kwargs: pytest.fail("the menu migrated"))
+
+    code, _output, diagnostics = menu(["4", "5", "0"])
+
+    assert code == 0
+    assert diagnostics.count(f"Refused: {REFUSAL}.") == 2
+    assert _version(app_config.database_path) == 25
+
+
+def _signed_in(client, name: str, password: str) -> dict:
+    client.cookies.clear()
+    assert _sign_in(client, name, password).headers["location"] == "/"
+    return dict(client.cookies)
+
+
+def _still_signed_in(client, cookies: dict) -> bool:
+    client.cookies.clear()
+    client.cookies.update(cookies)
+    return client.get("/").status_code == 200
+
+
+def test_the_root_menu_sets_one_persons_password_and_ends_only_their_sessions(app_config, menu):
+    store = _schema_26(app_config)
+    store.add_human(
+        name="second-person", display_name="Second", verifier=PasswordVerifier.parse(
+            create_password_verifier(OTHER_PASSWORD)).text(),
+        human_id=str(uuid.uuid4()), author_agent_id=str(uuid.uuid4()), by="operator", via="app",
+        at=datetime.now(UTC),
+    )
+    with _console(app_config) as client:
+        first = _signed_in(client, "operator", PASSWORD)
+        second = _signed_in(client, "second-person", OTHER_PASSWORD)
+
+        code, output, diagnostics = menu(
+            ["5", "second-person", "SET", "0"], (ROOT_PASSWORD, ROOT_PASSWORD),
+        )
+
+        assert (code, diagnostics) == (0, "")
+        assert "Active people:\n" in output
+        assert "\n  operator (Operator)\n" in output and "\n  second-person (Second)\n" in output
+        assert "Password set for second-person." in output
+        assert _still_signed_in(client, first)
+        assert not _still_signed_in(client, second)
+        client.cookies.clear()
+        assert _sign_in(client, "second-person", OTHER_PASSWORD).status_code == 401
+        assert _sign_in(client, "second-person", ROOT_PASSWORD).headers["location"] == "/"
+    assert _events(app_config, "human-password-set")[-1] == (
+        "error", "second-person", {"by": "root", "via": "root"},
+    )
+
+
+@pytest.mark.parametrize(("name", "confirmation", "passwords", "refusal"), [
+    ("nobody-here", None, (), "Refused: nobody has that name."),
+    ("second-person", None, (), "Refused: that person was removed, and removal is final; add a new person"),
+    ("operator", "set", (ROOT_PASSWORD, ROOT_PASSWORD), "Cancelled; no password was changed."),
+    ("operator", None, ("too short", "too short"), "Refused: a password is 15 characters or more."),
+], ids=["unknown", "removed", "no-set", "short"])
+def test_the_root_menu_sets_no_password_when_refused(app_config, menu, name, confirmation, passwords, refusal):
+    store = _schema_26(app_config)
+    with closing(sqlite3.connect(app_config.database_path)) as database, database:
+        _second_human(database)
+        database.execute(
+            "UPDATE humans SET status = 'removed', removed_at = ?, removed_by = 'test' WHERE id = 'human-two'",
+            (NOW,),
+        )
+    before = (store.human_password_verifier(), _events(app_config, "human-password-set"))
+
+    code, output, diagnostics = menu(["5", name, *([confirmation] if confirmation else []), "0"], passwords)
+
+    assert code == 0 and refusal in diagnostics
+    # Only active people are listed.
+    assert "second-person" not in output
+    assert (store.human_password_verifier(), _events(app_config, "human-password-set")) == before

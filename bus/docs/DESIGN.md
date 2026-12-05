@@ -3461,7 +3461,8 @@ The human security events (`human-invited`, `human-invite-redeemed`,
 `last-human-refused`) are defined now so later pieces only use them. Each
 carries `by` and `via` (`app`, `console` or `root`). The design's levels map to
 this module's as the other security events do: L5 is `info`, L8 and L10 are
-`warning`, and a password set through `root` (L12) is `error`.
+`warning`, and a person added or a password set through `root` (L12) is
+`error`.
 
 ### The migration hook
 
@@ -3670,6 +3671,50 @@ sent. A removed human cannot sign in, redeem, enrol or post. Their name
 stays taken for good, so it is never reused. `human-removed-key-still-trusted`
 waits for phase 3, which links keys to people; a comment in `_remove` marks
 where it goes.
+
+### The root menu: add a person, set a person's password (B-121d)
+
+When nobody can sign in, root on the bus machine uses the emergency menu
+(`/usr/local/sbin/strugglebus-operator`, which runs `strugglebus operator
+emergency` as the service account in its sandbox, under the release lock and
+the control fence). The wrapper is unchanged; the choices ship in the release:
+
+```text
+1 Status   2 Freeze   3 Unfreeze   4 Add a person   5 Set a person's password   0 Exit
+```
+
+- **4, Add a person:** a name (the human name rules, refused if any agent or
+  human has ever had it, with the invite's own check), a display name (1 to
+  128 characters, no control characters), the password twice, then `ADD`.
+  `store.add_human` makes, in one transaction as a redemption does, the
+  author row `human:<name>` (no credentials) and the human with the verifier,
+  `created_by = "root"`, and records `human-added` (`by=root`, `via=root`).
+  No device, no invite.
+- **5, Set a person's password:** lists the active humans, asks for a name,
+  the password twice, then `SET`. `set_human_password` (`by=root`,
+  `via=root`) writes the verifier and bumps the record's `version`, and
+  records `human-password-set`. A removed human is refused: removal is final.
+
+Both prompt with the root reset's no-echo prompt (15 characters or more, the
+same KDF and `sbop1` format, never from the environment), need stdin and
+stdout to be a terminal, and write nothing until the typed confirmation, so
+Ctrl-C or any other answer changes nothing. They print names and outcomes,
+never a password or verifier. Both events are L12 (`error`) through root, so
+u64-security sees every use.
+
+They never migrate. Each reads `user_version` read-only and refuses ("start
+the service first") unless it is this release's latest schema; the store is
+never initialised. A run between a release flip and the service start can't
+become the upgrade.
+
+Sessions end on the database side only: the sandbox has no network beyond
+`AF_UNIX` and no `/run` write, and the service may be stopped. The running
+service's `refresh()` sees the changed `version` at its next request and ends
+only that person's sessions. The sign-in lockout is keyed by the human's
+record `version` too, so a new password also ends a lockout.
+
+The standalone `strugglebus operator password --reset` stays, for human 1, as
+the documented recovery.
 
 ## 28. Decision: the offboarding trail and `retired-identity-used` (schema 27)
 

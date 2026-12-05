@@ -191,6 +191,7 @@ BUS_TYPES: dict[str, dict[str, tuple[tuple[str, ...], str]]] = {
         # L5: an unused invite revoked by its creator, or with its creator's removal.
         "human-invite-revoked": (_HUMAN, "info"),
         "human-invite-redeemed": (_HUMAN, "warning"),
+        # L10, or L12 when added as root on the server.
         "human-added": (_HUMAN, "warning"),
         "human-removed": (_HUMAN, "warning"),
         # L8: a second removal by the same human within ten minutes, held for confirmation.
@@ -220,8 +221,9 @@ BUS_TYPES: dict[str, dict[str, tuple[tuple[str, ...], str]]] = {
     },
 }
 
-#: Events raised one level when done as root on the server.
-_ROOT_LEVELS = {"human-password-set": "error"}
+#: Events raised to L12 when done as root on the server, from its emergency menu, so that
+#: u64-security sees every use.
+_ROOT_LEVELS = {"human-added": "error", "human-password-set": "error"}
 
 
 def _value_fits(kind: str | None, value: object) -> bool:
