@@ -365,7 +365,10 @@ def test_application_release_is_built_in_staging_then_renamed(installer, config,
             str(staging / f"strugglebus-{VERSION}-py3-none-any.whl"),
         ], 180),
     ]
-    assert all(kwargs == {} for _, _, kwargs in build.commands)
+    # Each step is named, so a failure reports which one without its message text.
+    assert [kwargs for _, _, kwargs in build.commands] == [
+        {"failure_step": "venv"}, {"failure_step": "uv-sync"}, {"failure_step": "uv-install"},
+    ]
     # Every entry, including the staging root, goes to root and the service group.
     assert set(build.owners.values()) == {(0, 997)}
     assert staging in build.owners

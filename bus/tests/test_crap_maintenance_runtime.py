@@ -382,6 +382,65 @@ def test_run_gives_the_child_a_hermetic_environment_and_discards_stderr(monkeypa
     assert not set(kwargs["env"]) & {"HOME", "PYTHONPATH", "LD_PRELOAD"}
 
 
+def test_run_bounds_the_threads_uv_may_start(monkeypatch):
+    # The maintenance run's unit allows 64 tasks; an unbounded uv pip sync reached 64 and aborted.
+    calls = _child(monkeypatch, SimpleNamespace(returncode=0, stdout=b""))
+    runtime._run(["/usr/bin/example"])
+    env = calls[0][1]["env"]
+    assert env["UV_CONCURRENT_DOWNLOADS"] == "4"
+    assert env["UV_CONCURRENT_INSTALLS"] == "2"
+    assert env["UV_CONCURRENT_BUILDS"] == "1"
+    assert env["RAYON_NUM_THREADS"] == "2"
+
+
+def test_run_captures_stderr_to_name_a_failed_install_step(monkeypatch):
+    calls = _child(monkeypatch, SimpleNamespace(returncode=0, stdout=b""))
+    runtime._run(["/usr/bin/example"], failure_step="uv-sync")
+    assert calls[0][1]["stderr"] == subprocess.PIPE
+
+
+@pytest.mark.parametrize(
+    ("outcome", "report"),
+    [
+        pytest.param(
+            SimpleNamespace(
+                returncode=-6, stdout=b"",
+                stderr=b"thread 'main' panicked at threading.rs: secret /opt/path\n",
+            ),
+            "maintenance_install_failure=uv-sync:signal=6\n",
+            id="signal",
+        ),
+        pytest.param(
+            SimpleNamespace(returncode=2, stdout=b"", stderr=b"error: secret detail\n"),
+            "maintenance_install_failure=uv-sync:rc=2\n",
+            id="exit-status",
+        ),
+        pytest.param(
+            SimpleNamespace(returncode=0, stdout=b"x" * 65537, stderr=b""),
+            "maintenance_install_failure=uv-sync:oversized-output\n",
+            id="oversized-output",
+        ),
+        pytest.param(
+            subprocess.TimeoutExpired("/usr/bin/example", 5),
+            "maintenance_install_failure=uv-sync:TIMEOUT\n",
+            id="timeout",
+        ),
+        pytest.param(
+            FileNotFoundError("/usr/bin/example"),
+            "maintenance_install_failure=uv-sync:EXECUTION_ERROR\n",
+            id="not-started",
+        ),
+    ],
+)
+def test_run_names_the_failed_install_step_without_message_text(monkeypatch, capsys, outcome, report):
+    _child(monkeypatch, outcome)
+    with pytest.raises(MaintenanceError, match="installation_failed"):
+        runtime._run(["/usr/bin/example"], failure_step="uv-sync")
+    err = capsys.readouterr().err
+    assert err == report
+    assert "secret" not in err
+
+
 def test_run_captures_stderr_only_to_classify_a_notice_failure(monkeypatch):
     calls = _child(monkeypatch, SimpleNamespace(returncode=0, stdout=b""))
     runtime._run(["/usr/bin/example"], report_failure=True)
