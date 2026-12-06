@@ -249,6 +249,11 @@ class CapabilityResolver:
         entry = self._match(method, path)
         return None if entry is None else entry.template
 
+    def knows_path(self, path: str) -> bool:
+        """Whether any declared route, for any method, has this path (B-132)."""
+
+        return any(entry.pattern.fullmatch(path) for entry in self._entries)
+
     def _match(self, method: str, path: str) -> _Entry | None:
         for entry in self._entries:
             if method in entry.methods and entry.pattern.fullmatch(path):
