@@ -605,22 +605,30 @@ def _run(
         )
     except (OSError, subprocess.SubprocessError) as error:
         cause = "TIMEOUT" if isinstance(error, subprocess.TimeoutExpired) else "EXECUTION_ERROR"
-        if report_failure:
-            _report_notice_failure(cause)
-        if failure_step is not None:
-            _report_install_failure(failure_step, ":" + cause)
+        _report_failed_child(cause, report_failure=report_failure, failure_step=failure_step)
         raise MaintenanceError("installation_failed") from None
     if result.returncode != 0 or len(result.stdout) > 65536:
-        if report_failure:
-            _report_notice_failure(_notice_failure_code(result))
-        if failure_step is not None:
-            _report_install_failure(
-                failure_step,
-                _child_failure_detail(result.returncode, result.stderr)
-                if result.returncode != 0 else ":oversized-output",
-            )
+        _report_failed_child(result, report_failure=report_failure, failure_step=failure_step)
         raise MaintenanceError("installation_failed")
     return result.stdout
+
+
+def _report_failed_child(
+    outcome: str | subprocess.CompletedProcess[bytes], *,
+    report_failure: bool, failure_step: str | None,
+) -> None:
+    """Report a failed child as asked: ``outcome`` is its result, or why it could not complete."""
+    if report_failure:
+        _report_notice_failure(outcome if isinstance(outcome, str) else _notice_failure_code(outcome))
+    if failure_step is None:
+        return
+    if isinstance(outcome, str):
+        detail = ":" + outcome
+    elif outcome.returncode != 0:
+        detail = _child_failure_detail(outcome.returncode, outcome.stderr)
+    else:
+        detail = ":oversized-output"
+    _report_install_failure(failure_step, detail)
 
 
 def _operation_succeeded(status: UpdateStatus, operation_id: str, action: str) -> bool:
