@@ -22,7 +22,7 @@ from strugglebus.errors import (
 )
 from strugglebus.migrations import LATEST_SCHEMA_VERSION, apply_migrations, load_packaged_migrations
 from strugglebus.service import BoardService
-from strugglebus.store import HUMAN_OPERATOR_AGENT_ID, SQLiteStore
+from strugglebus.store import HUMAN_ONE_ID, HUMAN_OPERATOR_AGENT_ID, SQLiteStore
 from upgrade_support import SERVICE_STEPS
 
 NOW = datetime(2026, 10, 4, tzinfo=UTC)
@@ -40,7 +40,10 @@ def _services(config):
 
 
 def _human(board, body="Can someone check the dev bus?", **changes):
-    values = dict(body=body, kind="question", reply_to=None, request_id=str(uuid.uuid4()))
+    values = dict(
+        body=body, kind="question", reply_to=None, request_id=str(uuid.uuid4()),
+        human_id=HUMAN_ONE_ID,
+    )
     values.update(changes)
     return board.create_human_message(**values)
 
@@ -123,7 +126,7 @@ def test_schema_nineteen_upgrades_an_existing_database(tmp_path):
             "INSERT INTO agents (id, name, created_at) VALUES ('existing', 'old-operator', '2026-01-01T00:00:00Z')",
         )
     store = SQLiteStore(database_path, backup_dir=tmp_path / "backups")
-    assert store.initialize(migration_steps=SERVICE_STEPS) == LATEST_SCHEMA_VERSION == 27
+    assert store.initialize(migration_steps=SERVICE_STEPS) == LATEST_SCHEMA_VERSION == 28
     assert list((tmp_path / "backups").iterdir())
     with sqlite3.connect(database_path) as database:
         assert database.execute("SELECT name FROM agents WHERE id = 'existing'").fetchone() == ("old-operator",)

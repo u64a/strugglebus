@@ -30,7 +30,7 @@ from test_mobile_write_path import _auth, _enabled_agent, _grant, surface  # noq
 from test_spn_onboarding import _actor, _create_spn, _issue, spn_client  # noqa: F401
 
 VECTOR = Path(__file__).resolve().parents[2] / "contracts" / "bus-events" / "offboarding.json"
-VECTOR_SHA256 = "b70137530898cbd59da8e3eaa6d29f335e62789eae15a73beb90e125f1da8e19"
+VECTOR_SHA256 = "ca2b0e4fdaa5892ebf9a872118fa06f7661b87eac094072f32d59baef8aeda83"
 CHECKS = {
     "offboarding-started": checked_start,
     "offboarding-step": checked_step,
@@ -214,7 +214,7 @@ def test_a_device_with_its_write_grant_records_a_removal_in_order(surface) -> No
     first = body["trail"][0]
     assert first["fields"]["record"] == record
     assert (first["fields"]["by"], first["fields"]["via"]) == ("operator", "app")
-    assert first["actor"] == "device:phone-one"
+    assert first["actor"] == f"device:phone-one;human:{HUMAN_ONE_ID}"
     assert body["trail"][2]["fields"]["detail"]["unpushed_count"] == 2
 
     # Each is a security event as well, for the SIEM feed, and an admin read only.
@@ -360,7 +360,7 @@ def test_a_schema_26_database_upgrades_to_27_and_keeps_what_it_had(app_config) -
         )
     store = SQLiteStore(app_config.database_path, backup_dir=app_config.backup_dir)
 
-    assert store.initialize() == 27
+    assert store.initialize() == 28
 
     with closing(sqlite3.connect(app_config.database_path)) as database:
         assert database.execute("SELECT id, human_id FROM mobile_devices").fetchall() == [("dev-1", HUMAN_ONE_ID)]

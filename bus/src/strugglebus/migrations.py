@@ -48,6 +48,7 @@ MIGRATION_FILES = (
     "0025_hosts_and_events.sql",
     "0026_humans.sql",
     "0027_offboarding.sql",
+    "0028_human_invites.sql",
 )
 LATEST_SCHEMA_VERSION = len(MIGRATION_FILES)
 
@@ -61,7 +62,7 @@ MigrationStep = Callable[[sqlite3.Connection], None]
 #: only the service can read it, so every other process refuses and leaves the
 #: database where it is.
 SERVICE_ONLY_VERSIONS = {
-    26: "start the service first, which upgrades the database to schema 26",
+    26: "start the service first, which upgrades the database to the current schema",
 }
 
 #: Row counts a version must keep: the tables it rebuilds.

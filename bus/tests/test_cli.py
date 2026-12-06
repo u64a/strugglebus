@@ -91,7 +91,7 @@ def test_cli_shows_version(capsys):
         main(["--version"])
 
     assert error.value.code == 0
-    assert "strugglebus 0.2.86" in capsys.readouterr().out
+    assert "strugglebus 0.2.88" in capsys.readouterr().out
 
 
 def test_agent_lifecycle_prints_key_once_without_persisting_plaintext(
@@ -286,7 +286,7 @@ def test_agent_enroll_list_distinguishes_dashboard_exact_and_cli_prefix_without_
     try:
         _, operator = asyncio.run(authority.login(
             source="127.0.0.1", challenge=challenge, csrf=csrf,
-            password=password, guard=unfrozen,
+            name="operator", password=password, guard=unfrozen,
         ))
         dashboard = service.create_dashboard_enrollment(
             name="dashboard-cli-win", operator=operator,

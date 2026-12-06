@@ -88,7 +88,7 @@ def test_an_upgraded_bus_starts_with_retention_off(tmp_path, row):
             )
     store = SQLiteStore(database_path, backup_dir=tmp_path / "backups")
 
-    assert store.initialize(migration_steps=SERVICE_STEPS) == 27
+    assert store.initialize(migration_steps=SERVICE_STEPS) == 28
 
     settings = store.get_retention()
     assert (settings.message_days, settings.idle_agent_days) == (None, None)

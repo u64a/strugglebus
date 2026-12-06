@@ -30,7 +30,14 @@ param(
     [ValidateSet('', 'device', 'browser')][string]$SignIn = '',  # how the sign-ins are approved; asked if not given
     [switch]$EngineUpdater,   # only the machine's updater and its tools key, on a PC that has a host (see .EXAMPLE)
     [string]$HostHome = '',   # with -EngineUpdater: an owner-account host's home for the updater to serve (the Surface)
-    [switch]$AdminOwnedHome   # with -EngineUpdater: make each dedicated host's home admin-owned (B-104 part 2, P3b)
+    [switch]$AdminOwnedHome,  # with -EngineUpdater: make each dedicated host's home admin-owned (B-104 part 2, P3b)
+    [string]$Offboard = '',   # remove the host whose account this is, the PC side (B-30, docs/host-offboarding.md)
+    [switch]$DiscardUnsaved,  # with -Offboard: discard unsaved work in its worker folders (each listed in the report)
+    [switch]$LastHost,        # with -Offboard: also the machine's updater and pins (refused if another host remains)
+    [switch]$PlanOnly,        # with -Offboard: print the plan and change nothing
+    [string]$WorkersRoot = '', # with -Offboard: where its worker folders are, when an admin says so (else its record)
+    [string]$ConfirmAccount = '', # with -Offboard: the account's name, for a script (else it's typed); -Yes never confirms
+    [switch]$PerAccountWorkers   # with -EngineUpdater: move each dedicated host into its own workers folder (B-127)
 )
 
 Set-StrictMode -Version Latest
@@ -460,6 +467,9 @@ function Install-EngineUpdateTask([string]$stage) {
     if (Test-UserWritable $dir) { throw "$dir can be written by users: refused" }
     $script = Join-Path $dir 'Update-Engines.ps1'
     Copy-Item -LiteralPath (Join-Path $stage 'setup\Update-Engines.ps1') -Destination $script -Force
+    # u64-security's isolation check too, from the same verified stage: -Offboard runs it once more for the account it
+    # removes, and must never run it from the host's own folder (B-30, 35665.2).
+    Copy-Item -LiteralPath (Join-Path $stage 'setup\Get-WorkerIsolationHits.ps1') -Destination (Join-Path $dir 'Get-WorkerIsolationHits.ps1') -Force
     $a = Get-EngineUpdateAction $script
     $action = New-ScheduledTaskAction -Execute $a.execute -Argument $a.arguments
     # The window (every 15 min, 04:00-06:00), and every 5 minutes all day: recovery (only on an interrupted marker), the
@@ -963,7 +973,157 @@ function Get-AccountSid([string]$account) {
     return (New-Object Security.Principal.NTAccount([Environment]::MachineName, $account)).Translate([Security.Principal.SecurityIdentifier]).Value
 }
 
-function Invoke-EngineUpdaterMode([string]$hostHome, [bool]$yes, [bool]$adminOwnedHome = $false) {
+# --- B-127: one workers folder per host account (u64-security 35690/35695, sbworkerhost-project 35694) ---------------
+# Before B-127 each dedicated host's clones sat directly in the shared root, C:\sb-workers, which granted the account
+# full control, inherited by everything in it: with two dedicated hosts on one PC, each could change the other's
+# clones. Now each has <root>\<account> (owner Administrators, cut from inheritance, the account, SYSTEM and
+# Administrators full), and the root is Administrators and SYSTEM only. -EngineUpdater -PerAccountWorkers moves a host
+# from before: its top-level entries renamed into its folder (never copied), config.toml and its record pointed there,
+# its grant taken off the root.
+
+function Get-WorkersMovePlan([string]$hostHome) {
+    # Read-only: moving one dedicated host into its own workers folder. @{ problem; skip; account; sid; root; target;
+    # moves (names); refused (why, per entry); config }. A problem stops the whole run, before anything changes.
+    $account = Split-Path -Leaf $hostHome
+    $p = @{ problem = ''; skip = ''; account = $account; sid = ''; root = ''; target = ''; moves = @(); refused = @()
+            config = (Join-Path $hostHome 'config.toml') }
+    $recPath = Get-AccountRecordPath $account
+    if (-not (Test-Path -LiteralPath $recPath -PathType Leaf)) { $p.problem = "no account record for $account"; return $p }
+    $rec = Get-Content -LiteralPath $recPath -Raw | ConvertFrom-Json
+    if (-not (Get-JsonField $rec 'created_by_bootstrap')) { $p.problem = "$account wasn't made by the bootstrap"; return $p }
+    $p.sid = "$(Get-JsonField $rec 'sid')"
+    $now = try { Get-AccountSid $account } catch { '' }
+    if ($now -cne $p.sid) { $p.problem = "${account}: its SID isn't its record's"; return $p }
+    $recorded = "$(Get-JsonField $rec 'workers_root')"
+    $root = $(if ($recorded) { $recorded } else { $BootstrapWorkersRoot }).TrimEnd('\')
+    if ((Split-Path -Leaf $root) -ieq $account) { $p.skip = "already in its own folder ($root)"; return $p }
+    $p.root = $root
+    $cfg = try { Read-OffboardSmallFile $p.config } catch { $null }
+    $m = [regex]::Match("$cfg", "(?m)^workers_root\s*=\s*['""]([^'""]+)['""]")
+    if (-not $m.Success -or $m.Groups[1].Value.TrimEnd('\') -ne $root) { $p.problem = "${account}: its config.toml doesn't say workers_root = $root"; return $p }
+    $why = Get-WorkersRootProblem $root ''
+    if ($why) { $p.problem = "${root}: $why"; return $p }
+    if (-not (Test-Path -LiteralPath $root -PathType Container)) { $p.problem = "$root doesn't exist"; return $p }
+    $p.target = Join-Path $root $account
+    if ($p.target.Contains("'")) { $p.problem = "$($p.target) can't be written in config.toml"; return $p }
+    if (Test-Path -LiteralPath $p.target) { $p.problem = "$($p.target) exists already: refused (it's made here, never taken over)"; return $p }
+    $volume = [IO.Path]::GetPathRoot($p.target)
+    foreach ($e in @(Get-ChildItem -LiteralPath $root -Force)) {
+        if ($e.Attributes -band [IO.FileAttributes]::ReparsePoint) { $p.refused += "$($e.Name): a link, left where it is"; continue }
+        $owner = try { (Get-DaclSecurity $e.FullName).GetOwner([Security.Principal.SecurityIdentifier]).Value } catch { $null }
+        if ($null -eq $owner) { $p.refused += "$($e.Name): its owner can't be read"; continue }
+        if ($owner -cne $p.sid) { continue }                       # not this host's
+        # a rename never leaves the volume (u64-security 35695.1): Move-NoCopy refuses rather than copy anyway
+        if ([IO.Path]::GetPathRoot($e.FullName) -ne $volume) { $p.refused += "$($e.Name): on another volume"; continue }
+        $p.moves += $e.Name
+    }
+    return $p
+}
+
+function Move-NoCopy([string]$from, [string]$to) {
+    # One rename, never a copy: MoveFileEx with no flags fails across volumes rather than copy and delete, and fails if
+    # the destination exists. A link is renamed as a link.
+    if ([IO.Path]::GetPathRoot($from) -ne [IO.Path]::GetPathRoot($to)) { throw "$from and $to are on different volumes: refused" }
+    Initialize-OffboardNative
+    $e = [SbOffboardNative]::MoveNoCopy($from, $to)
+    if ($e) { throw "could not move $from to $to (win32 $e)" }
+}
+
+function New-AccountWorkersFolder([string]$target, [string]$sid) {
+    # The host's own workers folder: owner Administrators, cut from inheritance; the account, SYSTEM and Administrators
+    # full control (as install.ps1 makes it). Made empty, so icacls touches it alone.
+    $icacls = Join-Path ([Environment]::GetFolderPath('Windows')) 'System32\icacls.exe'
+    New-Item -ItemType Directory -Path $target | Out-Null
+    & $icacls $target /setowner '*S-1-5-32-544' /Q | Out-Null
+    & $icacls $target /inheritance:r /grant:r "*${sid}:(OI)(CI)F" '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' /Q | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "could not set $target's ACL" }
+}
+
+function Set-ConfigWorkersRoot([string]$config, [string]$target) {
+    # Pure on the file: config.toml's workers_root line, and nothing else, pointed at the host's own folder.
+    $text = [IO.File]::ReadAllText($config)
+    $new = [regex]::Replace($text, "(?m)^workers_root\s*=\s*['""][^'""]+['""]", "workers_root = '$target'", 1)
+    if ($new -ceq $text) { throw "${config}: no workers_root line changed" }
+    Write-FileReplacing $config $new
+}
+
+function Set-RecordWorkersRoot([string]$account, [string]$target) {
+    # The account record (admin-only) says where its workers folder is: -Offboard takes it from there (35631.2).
+    $path = Get-AccountRecordPath $account
+    $rec = [ordered]@{}
+    foreach ($prop in (Get-Content -LiteralPath $path -Raw | ConvertFrom-Json).PSObject.Properties) { $rec[$prop.Name] = $prop.Value }
+    $rec['workers_root'] = $target
+    Write-FileReplacing $path ((ConvertTo-Json $rec) + "`n")
+}
+
+function Get-WorkersRootLeftovers([string]$root) {
+    # After a move (u64-security 35695.2): the root should hold only per-account folders. Anything else a host account
+    # owns there, any link, and any grant the root still gives beyond Administrators and SYSTEM is reported, never kept
+    # silently.
+    $hostSids = @{}
+    foreach ($f in @(Get-ChildItem -LiteralPath $SbRoot -Filter 'host-account-*.json' -File -ErrorAction SilentlyContinue)) {
+        $r = try { Get-Content -LiteralPath $f.FullName -Raw | ConvertFrom-Json } catch { $null }
+        if ($r -and (Get-JsonField $r 'sid')) { $hostSids["$($r.sid)"] = "$(Get-JsonField $r 'account')" }
+    }
+    $out = @()
+    foreach ($e in @(Get-ChildItem -LiteralPath $root -Force)) {
+        if ($e.Attributes -band [IO.FileAttributes]::ReparsePoint) { $out += "$($e.Name): a link"; continue }
+        $owner = try { (Get-DaclSecurity $e.FullName).GetOwner([Security.Principal.SecurityIdentifier]).Value } catch { '?' }
+        if ($hostSids.ContainsKey($owner)) {
+            if ($e.PSIsContainer -and $e.Name -ieq $hostSids[$owner]) { continue }   # its own per-account folder: as it should be
+            $out += "$($e.Name): owned by host account $($hostSids[$owner])"
+        }
+    }
+    foreach ($a in (Get-DaclSecurity $root).GetAccessRules($true, $false, [Security.Principal.SecurityIdentifier])) {
+        if (@('S-1-5-32-544', 'S-1-5-18') -notcontains $a.IdentityReference.Value) { $out += "the root grants $($a.IdentityReference.Value)" }
+    }
+    return $out
+}
+
+function Move-HostWorkers([string]$hostHome) {
+    # One host's move, with its code stopped (as the flip: its task stopped, a bounded wait until nothing runs as the
+    # account, the task started again whatever happens). The plan is made again once it's stopped. A failure before
+    # config.toml points at the new folder moves everything back. Returns what's left at the root (reported).
+    $first = Get-WorkersMovePlan $hostHome
+    if ($first.problem) { throw "$($first.problem): nothing changed" }
+    if ($first.skip) { return @() }
+    $task = Get-HostTask $hostHome
+    if (-not $task) { throw "${hostHome}: its scheduled task isn't the bootstrap's: nothing changed" }
+    Stop-ScheduledTask -InputObject $task
+    try {
+        $end = (Get-Date).AddSeconds($AccountStopSeconds)
+        while (Test-AccountRunning $first.sid) {
+            if ((Get-Date) -gt $end) { throw "${hostHome}: something still runs as its account: nothing changed" }
+            Start-Sleep -Seconds 3
+        }
+        $p = Get-WorkersMovePlan $hostHome
+        if ($p.problem) { throw "$($p.problem): nothing changed" }
+        New-AccountWorkersFolder $p.target $p.sid
+        $moved = New-Object Collections.Generic.List[string]
+        try {
+            foreach ($n in $p.moves) { Move-NoCopy (Join-Path $p.root $n) (Join-Path $p.target $n); $moved.Add($n) }
+            Set-ConfigWorkersRoot $p.config $p.target
+        } catch {
+            $moved.Reverse()
+            foreach ($n in $moved) {
+                try { Move-NoCopy (Join-Path $p.target $n) (Join-Path $p.root $n) } catch { Say "COULD NOT move $n back to $($p.root): move it by hand" }
+            }
+            try { [IO.Directory]::Delete($p.target, $false) } catch { Say "$($p.target) is left behind" }
+            throw
+        }
+        Set-RecordWorkersRoot $p.account $p.target
+        Say "$($p.account): $($moved.Count) entries moved into $($p.target); config.toml and its record point there"
+        Say "$($p.account): $(Remove-SidFromWorkersRoot $p.root $p.sid)"
+        foreach ($r in $p.refused) { Say "  NOT MOVED: $r" }
+        $left = @(Get-WorkersRootLeftovers $p.root)
+        foreach ($l in $left) { Say "  STILL AT THE ROOT: $l" }
+        return $left
+    } finally {
+        Start-ScheduledTask -InputObject $task
+    }
+}
+
+function Invoke-EngineUpdaterMode([string]$hostHome, [bool]$yes, [bool]$adminOwnedHome = $false, [bool]$perAccountWorkers = $false) {
     # Everything is checked and shown before anything changes; the operator compares the fingerprints with the App's.
     if (Test-UserWritable $SbRoot) { throw "$SbRoot can be written by users: refused" }
     if (-not (Test-Path -LiteralPath $PinnedSigners -PathType Leaf)) { throw "this PC has no pinned signers ($PinnedSigners): install a host with the App's data file instead" }
@@ -982,6 +1142,16 @@ function Invoke-EngineUpdaterMode([string]$hostHome, [bool]$yes, [bool]$adminOwn
             $flips += @{ home = $d.FullName; sid = (Get-AccountSid $d.Name); plan = $plan }
         }
         if (-not $flips.Count) { throw '-AdminOwnedHome: no dedicated host home on this PC' }
+    }
+    # -PerAccountWorkers (B-127): every dedicated host's move, planned before anything changes; any problem stops it all.
+    $moves = @()
+    if ($perAccountWorkers) {
+        foreach ($d in @(Get-ChildItem -LiteralPath (Join-Path $SbRoot 'host') -Directory -ErrorAction SilentlyContinue)) {
+            $mp = Get-WorkersMovePlan $d.FullName
+            if ($mp.problem) { throw "$($mp.problem): nothing changed" }
+            $moves += @{ home = $d.FullName; plan = $mp }
+        }
+        if (-not $moves.Count) { throw '-PerAccountWorkers: no dedicated host home on this PC' }
     }
     $work = New-AdminOnlyFolder (Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) ('strugglebus\bootstrap-' + [guid]::NewGuid().ToString('n')))
     try {
@@ -1004,10 +1174,20 @@ function Invoke-EngineUpdaterMode([string]$hostHome, [bool]$yes, [bool]$adminOwn
         foreach ($f in $flips) {
             Say "will make $($f.home) admin-owned, with its host stopped meanwhile: its account ($($f.sid)) reads it, with full control of $($f.plan.make -join ', ') only (existing ones kept as they are, creds untouched); every ACL it changes saved first and restored if it fails; reset to the home's ACL and owned by Administrators: $($f.plan.reset -join ', '); removed: $(@($f.plan.remove) -join ', ')"
         }
+        foreach ($mv in $moves) {
+            $mp = $mv.plan
+            if ($mp.skip) { Say "$($mp.account): $($mp.skip): nothing to move"; continue }
+            Say "will move $($mp.account)'s $($mp.moves.Count) entries from $($mp.root) into its own $($mp.target) (renamed, never copied), with its host stopped meanwhile; then point config.toml and its record there and take its grant off $($mp.root)"
+            foreach ($r in $mp.refused) { Say "  will NOT move $r" }
+        }
         Say 'compare the fingerprints with the site keys the App shows.'
         if (-not $yes) { Read-Host '[bootstrap] press Enter to continue, or close this window to stop' | Out-Null }
         Install-EngineUpdateTask $verified.stage
         if (-not (Test-SameBytes $installed $signed)) { throw "$installed is not the signed release's script after the copy: check this PC" }
+        $isolation = [byte[]]$verified.installer['setup/Get-WorkerIsolationHits.ps1']
+        if (-not $isolation -or -not (Test-SameBytes (Join-Path $SbRoot 'engine-update\Get-WorkerIsolationHits.ps1') $isolation)) {
+            throw "the isolation check beside the updater is not the signed release's after the copy: check this PC"
+        }
         if ($pin.added.Count) {
             Write-PinnedSignersText $pin.text
             Say "pinned $ToolsNamespace for $($pin.added.Count) key(s) in $PinnedSigners"
@@ -1022,6 +1202,7 @@ function Invoke-EngineUpdaterMode([string]$hostHome, [bool]$yes, [bool]$adminOwn
             Invoke-HomeFlip $f.home $f.sid
             Say "$($f.home) is admin-owned (read back: the home, $($f.plan.reset -join ', '), and the two folders above it)"
         }
+        foreach ($mv in $moves) { if (-not $mv.plan.skip) { [void](Move-HostWorkers $mv.home) } }
         Say 'The tools stay on DRY RUNS until an administrator has read result.json and set "tools_dry_run": false.'
     } finally {
         Remove-WorkFolder $work
@@ -1133,6 +1314,7 @@ function Get-VerifiedRelease([string]$git, [string]$work, [string]$repo = $Relea
 # groups, and (after the engine sign-in, step 7) denied every logon but the scheduled task's.
 
 $SbRoot = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'strugglebus'
+$BootstrapWorkersRoot = 'C:\sb-workers'   # the shared root (install.ps1's -WorkersRoot); each host has <root>\<account> (B-127)
 function Get-AccountRecordPath([string]$account, [string]$root = $SbRoot) {
     # Pure: one offboarding record PER ACCOUNT. One shared host-account.json was overwritten by a second host's install
     # on the same PC (seen on the test VM, 28 Nov), losing the first host's record.
@@ -1198,6 +1380,7 @@ function New-HostAccount([string]$hostPrefix, $password) {
     New-Item -Path $list -Force | Out-Null
     New-ItemProperty -Path $list -Name $name -Value 0 -PropertyType DWord -Force | Out-Null
     $record = [ordered]@{ account = $name; sid = $user.SID.Value; created_by_bootstrap = $true; host_prefix = $hostPrefix
+                          workers_root = (Join-Path $BootstrapWorkersRoot $name)   # its own folder (B-127); admin-owned, for offboarding (35631.2)
                           created_at = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ') }
     [IO.File]::WriteAllText((Get-AccountRecordPath $name), ((ConvertTo-Json $record) + "`n"), (New-Object Text.UTF8Encoding($false)))
     Say "created the host's account $name (standard user, hidden from sign-in, password random and never stored)"
@@ -1577,16 +1760,812 @@ function Remove-DataFileOffer([string]$dataFile, [bool]$yes) {
     }
 }
 
+# --- -Offboard: removing a host, the PC side (B-30, docs/host-offboarding.md) ----------------------------------------
+# Part 1 is read-only: it finds what would be removed and prints the plan (-PlanOnly). It never runs git in a worker's
+# repository as an administrator (its .git/config could make git run a program the worker chose: filters, fsmonitor,
+# hooks; u64-security 35610): the host reports its own unsaved work as its account, and this only reads refs as files.
+
+$OffboardFileMax = 1MB
+$OffboardEntryMax = 10000   # entries walked under a worker's refs, so a huge refs tree can't stall the plan
+$OffboardIdRe = '^(?:[0-9a-f]{40}|[0-9a-f]{64})$'
+$OffboardRefRe = '^refs/(?:heads|remotes)/[A-Za-z0-9._/-]{1,240}$'
+$OffboardNameRe = '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$'
+# A remote in the bus's own form (offboarding.py _REMOTES, https only; workerhost/offboard.py REMOTE_RE): lower-case host
+# labels, an optional port, path segments with none empty. Anything else is left out (sbworkerhost-project 35889).
+$OffboardRemoteRe = '^https://[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*(?::[0-9]{1,5})?/[A-Za-z0-9._~-]+(?:/[A-Za-z0-9._~-]+)*$'
+
+function Test-OffboardRefName([string]$ref) {
+    # Pure: git's ref-name rules, narrowly: only refs/heads/ and refs/remotes/, no "..", no component starting with "."
+    # or ending in ".lock", no "//", no trailing "/" or ".".
+    if ($ref -cnotmatch $OffboardRefRe) { return $false }
+    if ($ref.Contains('..') -or $ref.Contains('//') -or $ref.EndsWith('/') -or $ref.EndsWith('.')) { return $false }
+    foreach ($part in $ref.Split('/')) { if ($part.StartsWith('.') -or $part.EndsWith('.lock')) { return $false } }
+    return $true
+}
+
+function Read-OffboardSmallFile([string]$path) {
+    # A file's text, or $null: never through a link, never over the cap.
+    $item = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+    if (-not $item -or $item.PSIsContainer) { return $null }
+    if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "a-link:$($item.Name)" }
+    if ($item.Length -gt $OffboardFileMax) { throw "too-big:$($item.Name)" }
+    return [IO.File]::ReadAllText($item.FullName, [Text.Encoding]::ASCII)
+}
+
+function Get-OffboardLooseRefs([string]$dir, [string]$prefix, [ref]$walked) {
+    # Loose refs under $dir as @{ ref = id }, walked by hand so a link is never entered (it throws instead), $dir itself
+    # included (u64-security 35631), and at most $OffboardEntryMax entries in all.
+    $out = @{}
+    $self = Get-Item -LiteralPath $dir -Force -ErrorAction SilentlyContinue
+    if (-not $self) { return $out }
+    if ($self.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "a-link:$prefix" }
+    if (-not $self.PSIsContainer) { return $out }
+    foreach ($e in @(Get-ChildItem -LiteralPath $dir -Force)) {
+        $walked.Value++
+        if ($walked.Value -gt $OffboardEntryMax) { throw 'too-many-refs' }
+        if ($e.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "a-link:$prefix" }
+        $ref = "$prefix/$($e.Name)"
+        if ($e.PSIsContainer) { foreach ($k in (Get-OffboardLooseRefs $e.FullName $ref $walked).GetEnumerator()) { $out[$k.Key] = $k.Value } }
+        elseif (Test-OffboardRefName $ref) {
+            $id = (Read-OffboardSmallFile $e.FullName).Trim()
+            if ($id -cmatch $OffboardIdRe) { $out[$ref] = $id }
+        }
+    }
+    return $out
+}
+
+function Get-OffboardGitRefs([string]$folder) {
+    # A worker folder's branch and tips from its .git, read as FILES (nothing executed), u64-security 35610:
+    # @{ finding; branch; local; remotes }. finding: in-sync, differs, no-remote-ref, detached, possibly-unsaved
+    # (no .git directory, or a .git FILE, a worktree pointer that isn't followed), refused:<why> (a link anywhere read).
+    $r = @{ finding = ''; branch = ''; local = ''; remotes = @() }
+    try {
+        $f = Get-Item -LiteralPath $folder -Force
+        if ($f.Attributes -band [IO.FileAttributes]::ReparsePoint) { $r.finding = 'refused:folder-is-a-link'; return $r }
+        $git = Get-Item -LiteralPath (Join-Path $folder '.git') -Force -ErrorAction SilentlyContinue
+        if (-not $git) { $r.finding = 'possibly-unsaved:no-git'; return $r }
+        if ($git.Attributes -band [IO.FileAttributes]::ReparsePoint) { $r.finding = 'refused:git-is-a-link'; return $r }
+        if (-not $git.PSIsContainer) { $r.finding = 'possibly-unsaved:git-file'; return $r }
+        # the refs folders themselves: a junction there would have the admin walk some other folder (u64-security 35631)
+        foreach ($sub in 'refs', 'refs\heads', 'refs\remotes') {
+            $d = Get-Item -LiteralPath (Join-Path $git.FullName $sub) -Force -ErrorAction SilentlyContinue
+            if ($d -and ($d.Attributes -band [IO.FileAttributes]::ReparsePoint)) { $r.finding = 'refused:refs-is-a-link'; return $r }
+        }
+        $refs = @{}
+        $walked = 0
+        $packed = Read-OffboardSmallFile (Join-Path $git.FullName 'packed-refs')
+        if ($packed) {
+            foreach ($line in ($packed -split "`n")) {
+                $p = $line.Trim().Split(' ')
+                if ($p.Count -eq 2 -and $p[0] -cmatch $OffboardIdRe -and (Test-OffboardRefName $p[1])) { $refs[$p[1]] = $p[0] }
+            }
+        }
+        foreach ($k in (Get-OffboardLooseRefs (Join-Path $git.FullName 'refs\heads') 'refs/heads' ([ref]$walked)).GetEnumerator()) { $refs[$k.Key] = $k.Value }
+        foreach ($k in (Get-OffboardLooseRefs (Join-Path $git.FullName 'refs\remotes') 'refs/remotes' ([ref]$walked)).GetEnumerator()) { $refs[$k.Key] = $k.Value }
+        $head = Read-OffboardSmallFile (Join-Path $git.FullName 'HEAD')
+        $head = if ($head) { $head.Trim() } else { '' }
+        if ($head -cmatch $OffboardIdRe) { $r.finding = 'detached'; $r.local = $head; return $r }
+        if ($head -cnotmatch '^ref: (refs/heads/.+)$' -or -not (Test-OffboardRefName $Matches[1])) { $r.finding = 'possibly-unsaved:head-unreadable'; return $r }
+        $branch = $Matches[1].Substring('refs/heads/'.Length)
+        $r.branch = $branch
+        $r.local = if ($refs.ContainsKey("refs/heads/$branch")) { $refs["refs/heads/$branch"] } else { '' }
+        $r.remotes = @($refs.Keys | Where-Object { $_ -like 'refs/remotes/*' -and $_.EndsWith("/$branch") } | Sort-Object | ForEach-Object { "$_=$($refs[$_])" })
+        if (-not $r.local) { $r.finding = 'possibly-unsaved:no-local-tip' }
+        elseif (-not $r.remotes.Count) { $r.finding = 'no-remote-ref' }
+        elseif (@($r.remotes | Where-Object { $_.EndsWith("=$($r.local)") }).Count) { $r.finding = 'in-sync' }
+        else { $r.finding = 'differs' }
+    } catch { $r.finding = 'refused:' + ($_.Exception.Message -replace '[^A-Za-z0-9:._/-]', '') }
+    return $r
+}
+
+function Get-JsonField($o, [string]$name) {
+    # A field of a parsed JSON object or a hashtable, or $null if it's missing (StrictMode throws on a missing one).
+    if ($null -eq $o) { return $null }
+    if ($o -is [Collections.IDictionary]) { if ($o.Contains($name)) { return $o[$name] }; return $null }
+    $p = $o.PSObject.Properties[$name]
+    if ($p) { return $p.Value }
+    return $null
+}
+
+function Read-HostReportedWork([string]$homeDir) {
+    # The host's own statement of its unsaved work (state\offboard-unsaved.json, written by the host as its account in
+    # the signed offboard step, workerhost/offboard.py): strict and bounded, labelled host-reported. $null when it's
+    # missing, malformed or truncated (then every folder counts as possibly unsaved). A folder the host couldn't check
+    # is marked unchecked, and counts as unsaved.
+    try { $text = Read-OffboardSmallFile (Join-Path $homeDir 'state\offboard-unsaved.json') } catch { return $null }
+    if (-not $text) { return $null }
+    try { $j = $text | ConvertFrom-Json } catch { return $null }
+    if ((Get-JsonField $j 'v') -ne 1 -or $null -eq (Get-JsonField $j 'folders')) { return $null }
+    if ((Get-JsonField $j 'truncated') -ne $false) { return $null }
+    $all = @(Get-JsonField $j 'folders')
+    if ($all.Count -gt 256) { return $null }
+    $out = @()
+    foreach ($f in $all) {
+        $name, $remote, $branch, $head = "$(Get-JsonField $f 'folder')", "$(Get-JsonField $f 'remote')", "$(Get-JsonField $f 'branch')", "$(Get-JsonField $f 'head')"
+        if ($name -cnotmatch $OffboardNameRe) { continue }
+        if ((Get-JsonField $f 'unchecked') -eq $true) { $out += @{ folder = $name; unchecked = $true; remote = ''; branch = ''; head = ''; unpushed = @(); unpushed_count = 0; uncommitted = 0 }; continue }
+        $ids = @(@(Get-JsonField $f 'unpushed') | Where-Object { "$_" -cmatch $OffboardIdRe } | Select-Object -First 32)
+        $out += @{ folder = $name; remote = $(if ($remote.Length -le 255 -and $remote -cmatch $OffboardRemoteRe) { $remote } else { '' })
+                   branch = $(if ($branch -cmatch '^[A-Za-z0-9._/-]{1,200}$') { $branch } else { '' })
+                   head = $(if ($head -cmatch $OffboardIdRe) { $head } else { '' }); unpushed = $ids
+                   unpushed_count = [Math]::Max($ids.Count, (ConvertTo-OffboardCount (Get-JsonField $f 'unpushed_count')))
+                   uncommitted = (ConvertTo-OffboardCount (Get-JsonField $f 'uncommitted')) }
+    }
+    return , $out
+}
+
+function ConvertTo-OffboardCount($value) {
+    # Pure: a count from the host's report, 0 to 1,000,000; anything else is 0.
+    $digits = "$value" -replace '\D', ''
+    if (-not $digits -or $digits.Length -gt 7) { return 0 }
+    return [Math]::Min(1000000, [int]$digits)
+}
+
+function Remove-JsonHostEntry([string]$text, [string]$account) {
+    # Pure: an engine-update record (apply-record.json, app-check.json) without this host's entry under "hosts";
+    # $null if there is nothing to remove.
+    $j = $text | ConvertFrom-Json
+    if (-not $j -or -not (Get-JsonField $j 'hosts') -or -not ($j.hosts.PSObject.Properties.Name -ccontains $account)) { return $null }
+    $j.hosts.PSObject.Properties.Remove($account)
+    return ($j | ConvertTo-Json -Depth 20)
+}
+
+function Remove-JsonHostHome([string]$text, [string]$homeDir) {
+    # Pure: settings.json without this home in host_homes; $null if it isn't there.
+    $j = $text | ConvertFrom-Json
+    if (-not $j -or $null -eq (Get-JsonField $j 'host_homes') -or -not (@($j.host_homes) -contains $homeDir)) { return $null }
+    $j.host_homes = @(@($j.host_homes) | Where-Object { $_ -ne $homeDir })
+    return ($j | ConvertTo-Json -Depth 20)
+}
+
+function Get-RightsNamingSid([string]$sid) {
+    # The user rights that name $sid (read-only: secedit's export). Each is output on its own: callers count with @().
+    $cfg = Join-Path ([IO.Path]::GetTempPath()) ('sb-rights-' + [guid]::NewGuid().ToString('n') + '.inf')
+    try {
+        & (Join-Path ([Environment]::GetFolderPath('System')) 'secedit.exe') /export /areas USER_RIGHTS /cfg $cfg /quiet | Out-Null
+        return @(Get-Content -LiteralPath $cfg | Where-Object { $_ -match "^(Se\w+)\s*=.*\*$([regex]::Escape($sid))(,|$)" } | ForEach-Object { ($_ -split '\s*=')[0] })
+    } finally { Remove-Item -LiteralPath $cfg -Force -ErrorAction SilentlyContinue }
+}
+
+$UserListKey = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon\SpecialAccounts\UserList'
+$OffboardPathRe = '^[A-Za-z]:\\[^\\/:*?"<>|]+(?:\\[^\\/:*?"<>|]+)*\\?$'
+
+function Get-SafeNote([string]$text) {
+    # Pure: printable ASCII, at most 200 characters, for a report note or a message that repeats something read.
+    $t = ($text -replace '[^\x20-\x7E]', ' ').Trim()
+    if ($t.Length -gt 200) { $t = $t.Substring(0, 200) }
+    return $t
+}
+
+function Get-WorkersRootProblem([string]$root, [string]$fromConfig) {
+    # Where this host's worker folders are, checked (u64-security 35631.2): a full path; the same as config.toml says if
+    # it says (on a home that isn't admin-owned the account can write that file, so it's only a cross-check, never the
+    # source); not a link; a folder if it exists. '' if it's fine.
+    if ($root -cnotmatch $OffboardPathRe) { return 'workers-root-not-a-full-path' }
+    if ($fromConfig -and $fromConfig.TrimEnd('\') -ne $root.TrimEnd('\')) {
+        return "workers-root-differs: config.toml says $(Get-SafeNote $fromConfig); give -WorkersRoot to confirm the folder"
+    }
+    $item = Get-Item -LiteralPath $root -Force -ErrorAction SilentlyContinue
+    if ($item -and ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return 'workers-root-is-a-link' }
+    if ($item -and -not $item.PSIsContainer) { return 'workers-root-not-a-folder' }
+    return ''
+}
+
+function Get-OffboardWorkerFolders([string]$root, [string]$sid) {
+    # The folders directly under the workers root that this account owns (the root is shared by the PC's hosts; each
+    # host's own are told apart by owner). @{ owned; unreadable }: one whose owner can't be read could be anyone's.
+    $r = @{ owned = @(); unreadable = @() }
+    if (-not $root -or -not (Test-Path -LiteralPath $root -PathType Container)) { return $r }
+    foreach ($d in @(Get-ChildItem -LiteralPath $root -Directory -Force)) {
+        $owner = try { (Get-DaclSecurity $d.FullName).GetOwner([Security.Principal.SecurityIdentifier]).Value } catch { $null }
+        if ($null -eq $owner) { $r.unreadable += $d.Name }
+        elseif ($owner -ceq $sid) { $r.owned += $d.Name }
+    }
+    return $r
+}
+
+function Get-TaskPrincipalSid([string]$userId, [hashtable]$cache) {
+    # A task's principal as a SID, or '' if it can't be resolved (then it's no match). Never compared by name: on a
+    # domain-joined PC, DOMAIN\sbworker is another account with the same short name (u64-security 35665.1).
+    if (-not $userId) { return '' }
+    if (-not $cache.ContainsKey($userId)) {
+        $cache[$userId] = if ($userId -cmatch '^S-1-[0-9]+(?:-[0-9]+)+$') { $userId } else {
+            try { (New-Object Security.Principal.NTAccount $userId).Translate([Security.Principal.SecurityIdentifier]).Value } catch { '' } }
+    }
+    return $cache[$userId]
+}
+
+function Get-AccountTasks([string]$sid) {
+    # Every scheduled task, in any folder, that runs as this SID: the host's own and any other (callers use @()).
+    $cache = @{}
+    return @(Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { (Get-TaskPrincipalSid "$($_.Principal.UserId)" $cache) -ceq $sid })
+}
+
+function Get-AccountProcessIds([string]$sid) {
+    # The ids of every process, of any image, running as this account.
+    $ids = @()
+    foreach ($p in @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue)) {
+        $o = Invoke-CimMethod -InputObject $p -MethodName GetOwnerSid -ErrorAction SilentlyContinue
+        if ($o -and $o.Sid -eq $sid) { $ids += $p.ProcessId }
+    }
+    return $ids
+}
+
+function Get-OffboardMachineRecordNames([string]$account, [string]$homeDir) {
+    # The SYSTEM updater's records that still name this host (read-only).
+    $eu = Join-Path $SbRoot 'engine-update'
+    $names = @()
+    foreach ($n in 'apply-record.json', 'app-check.json', 'settings.json') {
+        $p = Join-Path $eu $n
+        if (-not (Test-Path -LiteralPath $p -PathType Leaf)) { continue }
+        $text = [IO.File]::ReadAllText($p)
+        $new = if ($n -eq 'settings.json') { Remove-JsonHostHome $text $homeDir } else { Remove-JsonHostEntry $text $account }
+        if ($null -ne $new) { $names += $n }
+    }
+    $re = '^acl-before-flip-' + [regex]::Escape($account) + '-[0-9]{8}-[0-9]{6}\.json$'
+    $names += @(Get-ChildItem -LiteralPath $eu -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -cmatch $re } | ForEach-Object Name)
+    return $names
+}
+
+function New-OffboardPlan($facts, [bool]$discardUnsaved, [bool]$lastHost) {
+    # Pure: the ordered plan from the facts gathered on the PC (Get-OffboardFacts). @{ problems; steps; left; unsaved }.
+    # A problem stops everything; steps are in the order the VM taught (host-offboarding.md, section 3 step 6).
+    $F = { param($n) Get-JsonField $facts $n }
+    $rec = & $F 'record'
+    $sid = "$(Get-JsonField $rec 'sid')"
+    $problems = New-Object Collections.Generic.List[string]
+    if (-not $rec) { $problems.Add('no-account-record') }
+    elseif (-not (Get-JsonField $rec 'created_by_bootstrap')) { $problems.Add('not-created-by-the-bootstrap') }
+    elseif ("$(& $F 'sid_now')" -cne $sid) { $problems.Add('sid-mismatch') }
+    if (-not (& $F 'home_exists')) { $problems.Add('no-home') }
+    $others = @(& $F 'other_homes' | Where-Object { $_ })
+    if ($lastHost -and $others.Count) { $problems.Add("not-the-last-host: $($others -join ',')") }
+    $rootProblem = "$(& $F 'workers_root_problem')"
+    if ($rootProblem) { $problems.Add($rootProblem) }
+    $unreadable = @(& $F 'unreadable_folders' | Where-Object { $_ })
+    if ($unreadable.Count) { $problems.Add("worker-folders-unreadable: $($unreadable -join ',') (whose they are can't be told; see to them by hand)") }
+    $checked = @(& $F 'admin_checked' | Where-Object { $_ })
+    $reportedAll = & $F 'host_reported'
+    $atRisk = @($checked | Where-Object { "$(Get-JsonField $_ 'finding')" -cne 'in-sync' })
+    $reported = @(@($reportedAll) | Where-Object { $_ -and ((Get-JsonField $_ 'unchecked') -eq $true -or @(Get-JsonField $_ 'unpushed').Count -or [int](Get-JsonField $_ 'unpushed_count') -gt 0 -or [int](Get-JsonField $_ 'uncommitted') -gt 0) })
+    $unsaved = if ($null -eq $reportedAll) { $checked } else { @($atRisk) + @($reported) }
+    if (@($unsaved).Count -and -not $discardUnsaved) { $problems.Add("unsaved-work: $(@($unsaved).Count) folder(s); rerun with -DiscardUnsaved to discard it") }
+    $tasks = @(& $F 'tasks' | Where-Object { $_ })
+    $steps = @(
+        @{ code = 'stopped'; what = "disable every task that runs as $sid, stop it and every process of it" }
+        @{ code = 'task'; what = "unregister: $(if ($tasks.Count) { $tasks -join ', ' } else { '(none found)' })" }
+        @{ code = 'workers'; what = "delete $(@(& $F 'worker_folders' | Where-Object { $_ }).Count) worker folder(s) under $(& $F 'workers_root') ($(& $F 'workers_root_source')), not following links" }
+        @{ code = 'home'; what = "delete $(& $F 'home'), logs included, not following links (creds taken over first)" }
+        @{ code = 'machine-records'; what = "remove this host from: $(@(& $F 'machine_records') -join ', ')" }
+        @{ code = 'profile'; what = "remove the profile $(& $F 'profile')" }
+        @{ code = 'user-rights'; what = "remove $sid from: $(@(& $F 'rights') -join ', '); its sign-in-screen entry" }
+        @{ code = 'account'; what = "Remove-LocalUser $(Get-JsonField $rec 'account'), then its record" }
+    )
+    $left = @('tools', 'setup-policy')
+    if (-not $lastHost) { $left += 'updater', 'signers' }
+    return @{ problems = $problems.ToArray(); steps = $steps; left = $left; unsaved = @($unsaved)
+              host_reported = $(if ($null -eq $reportedAll) { 'missing' } else { 'present' }) }
+}
+
+function Get-OffboardFacts([string]$account, [string]$workersRootGiven = '') {
+    # Read-only: everything the plan needs, from this PC.
+    if ($account -cnotmatch $OffboardNameRe) { throw "-Offboard ${account}: not an account name" }
+    $f = @{ record = $null; sid_now = ''; other_homes = @(); worker_folders = @(); unreadable_folders = @(); admin_checked = @()
+            rights = @(); tasks = @(); profile = '(none)'; workers_root_problem = '' }
+    $rec = Get-AccountRecordPath $account
+    if (Test-Path -LiteralPath $rec) { $f.record = Get-Content -LiteralPath $rec -Raw | ConvertFrom-Json }
+    try { $f.sid_now = (New-Object Security.Principal.NTAccount($account)).Translate([Security.Principal.SecurityIdentifier]).Value } catch { }
+    $f.home = Join-Path $SbRoot "host\$account"
+    $f.home_exists = Test-Path -LiteralPath $f.home -PathType Container
+    $f.other_homes = @(Get-ChildItem -LiteralPath (Join-Path $SbRoot 'host') -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -cne $account } | ForEach-Object Name)
+    # Where the worker folders are: from an admin-owned source (u64-security 35631.2): the account record, or for a
+    # host installed before the record held it, the folder the bootstrap gives every host; -WorkersRoot when an admin
+    # says otherwise. config.toml is only a cross-check.
+    $f.config_workers_root = ''
+    $cfg = Join-Path $f.home 'config.toml'
+    if (Test-Path -LiteralPath $cfg) {
+        $m = [regex]::Match((Read-OffboardSmallFile $cfg), "(?m)^workers_root\s*=\s*['""]([^'""]+)['""]")
+        if ($m.Success) { $f.config_workers_root = $m.Groups[1].Value }
+    }
+    $recorded = "$(Get-JsonField $f.record 'workers_root')"
+    if ($workersRootGiven) { $f.workers_root = $workersRootGiven; $f.workers_root_source = 'given' }
+    elseif ($recorded) { $f.workers_root = $recorded; $f.workers_root_source = 'the account record' }
+    else { $f.workers_root = $BootstrapWorkersRoot; $f.workers_root_source = 'the bootstrap''s own' }
+    $f.workers_root_problem = Get-WorkersRootProblem $f.workers_root $f.config_workers_root
+    if ($f.record) {
+        $sid = "$($f.record.sid)"
+        $f.tasks = @(Get-AccountTasks $sid | ForEach-Object { "$($_.TaskPath)$($_.TaskName)" })
+        if (-not $f.workers_root_problem) {
+            $w = Get-OffboardWorkerFolders $f.workers_root $sid
+            $f.worker_folders = $w.owned
+            $f.unreadable_folders = $w.unreadable
+            foreach ($name in $w.owned) {
+                $g = Get-OffboardGitRefs (Join-Path $f.workers_root $name)
+                $f.admin_checked += @{ folder = $name; finding = $g.finding; branch = $g.branch; local = $g.local; remotes = $g.remotes }
+            }
+        }
+        $p = @(Get-CimInstance Win32_UserProfile -ErrorAction SilentlyContinue | Where-Object { $_.SID -ceq $sid })
+        if ($p.Count) { $f.profile = "$($p[0].LocalPath)$(if ($p[0].Loaded) { ' (loaded now)' })" }
+        $f.rights = Get-RightsNamingSid $sid
+    }
+    $f.host_reported = if ($f.home_exists) { Read-HostReportedWork $f.home } else { $null }
+    $f.machine_records = Get-OffboardMachineRecordNames $account $f.home
+    return $f
+}
+
+# --- part 2: the removal itself (B-30 part 2a). Nothing here runs git, and nothing follows a link.
+
+$AdminOnlySddl = 'O:BAD:P(A;;FA;;;BA)(A;;FA;;;SY)'
+$OffboardNativeSource = @'
+using System;
+using System.Runtime.InteropServices;
+public static class SbOffboardNative {
+    [StructLayout(LayoutKind.Sequential, Pack = 4)] struct LuidAttr { public long Luid; public uint Attributes; }
+    [StructLayout(LayoutKind.Sequential, Pack = 4)] struct TokenPrivileges { public uint Count; public LuidAttr Privilege; }
+    [StructLayout(LayoutKind.Sequential)] struct LsaObjectAttributes { public int Length; public IntPtr RootDirectory, ObjectName; public uint Attributes; public IntPtr SecurityDescriptor, SecurityQualityOfService; }
+    [DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
+    [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+    [DllImport("advapi32.dll", SetLastError = true)] static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
+    [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)] static extern bool LookupPrivilegeValue(string system, string name, out long luid);
+    [DllImport("advapi32.dll", SetLastError = true)] static extern bool AdjustTokenPrivileges(IntPtr token, bool disableAll, ref TokenPrivileges state, uint length, IntPtr previous, IntPtr returned);
+    [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)] static extern bool SetFileSecurity(string name, uint information, byte[] descriptor);
+    [DllImport("advapi32.dll")] static extern uint LsaOpenPolicy(IntPtr system, ref LsaObjectAttributes attributes, uint access, out IntPtr policy);
+    [DllImport("advapi32.dll")] static extern uint LsaRemoveAccountRights(IntPtr policy, byte[] sid, bool all, IntPtr rights, uint count);
+    [DllImport("advapi32.dll")] static extern uint LsaClose(IntPtr policy);
+    [DllImport("advapi32.dll")] static extern int LsaNtStatusToWinError(uint status);
+    // 0 when the privilege is enabled; 1300 (not all assigned) when this token doesn't hold it.
+    public static int EnablePrivilege(string name) {
+        IntPtr token;
+        if (!OpenProcessToken(GetCurrentProcess(), 0x28, out token)) return Marshal.GetLastWin32Error();
+        try {
+            TokenPrivileges state = new TokenPrivileges();
+            state.Count = 1;
+            state.Privilege.Attributes = 2;
+            if (!LookupPrivilegeValue(null, name, out state.Privilege.Luid)) return Marshal.GetLastWin32Error();
+            if (!AdjustTokenPrivileges(token, false, ref state, 0, IntPtr.Zero, IntPtr.Zero)) return Marshal.GetLastWin32Error();
+            return Marshal.GetLastWin32Error();
+        } finally { CloseHandle(token); }
+    }
+    // The owner and DACL of ONE entry, by name: unlike SetNamedSecurityInfo (what .NET's ACL setters call), nothing
+    // below it is walked to propagate inheritance.
+    public static int SetOwnerAndDacl(string path, byte[] descriptor) {
+        return SetFileSecurity(path, 0x1 | 0x4 | 0x80000000, descriptor) ? 0 : Marshal.GetLastWin32Error();
+    }
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)] static extern bool MoveFileEx(string from, string to, uint flags);
+    // A rename, never a copy: no MOVEFILE_COPY_ALLOWED, so another volume fails; no REPLACE_EXISTING (B-127).
+    public static int MoveNoCopy(string from, string to) {
+        return MoveFileEx(from, to, 0) ? 0 : Marshal.GetLastWin32Error();
+    }
+    // Every user right of the SID removed (LsaRemoveAccountRights, all); 2 when it held none.
+    public static int RemoveAllRights(byte[] sid) {
+        LsaObjectAttributes attributes = new LsaObjectAttributes();
+        attributes.Length = Marshal.SizeOf(attributes);
+        IntPtr policy;
+        uint status = LsaOpenPolicy(IntPtr.Zero, ref attributes, 0x000F0FFF, out policy);
+        if (status != 0) return LsaNtStatusToWinError(status);
+        try { return LsaNtStatusToWinError(LsaRemoveAccountRights(policy, sid, true, IntPtr.Zero, 0)); } finally { LsaClose(policy); }
+    }
+}
+'@
+
+function Initialize-OffboardNative {
+    if (-not ('SbOffboardNative' -as [type])) { Add-Type -TypeDefinition $OffboardNativeSource }
+}
+
+function Set-AdminOnlyItem([string]$path) {
+    # ONE entry, never a link, given to Administrators: owner Administrators, DACL Administrators and SYSTEM full, cut
+    # from inheritance (the account's creds, or a worker's own ACLs, may keep administrators out). The owner can be set
+    # with SeRestorePrivilege, which an elevated administrator holds; it's enabled here.
+    $item = Get-Item -LiteralPath $path -Force -ErrorAction Stop
+    if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "$path is a link: never taken over" }
+    Initialize-OffboardNative
+    foreach ($p in 'SeRestorePrivilege', 'SeTakeOwnershipPrivilege') {
+        $e = [SbOffboardNative]::EnablePrivilege($p)
+        if ($e) { throw "could not enable $p (win32 $e)" }
+    }
+    $sd = New-Object Security.AccessControl.RawSecurityDescriptor $AdminOnlySddl
+    $bytes = New-Object byte[] $sd.BinaryLength
+    $sd.GetBinaryForm($bytes, 0)
+    $e = [SbOffboardNative]::SetOwnerAndDacl($item.FullName, $bytes)
+    if ($e) { throw "could not take over $path (win32 $e)" }
+}
+
+function Remove-TreeTakenOver([string]$path) {
+    # The bootstrap's no-follow walk, for a tree administrators may be kept out of: an entry that can't be listed or deleted
+    # is taken over first (Set-AdminOnlyItem). A link is never taken over or entered: it's removed AS a link (its
+    # parent taken over if that's what it needs), its target untouched.
+    try { $item = Get-Item -LiteralPath $path -Force -ErrorAction Stop } catch [Management.Automation.ItemNotFoundException] { return }
+    if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+        $unlink = { if ($item.PSIsContainer) { [IO.Directory]::Delete($item.FullName, $false) } else { [IO.File]::Delete($item.FullName) } }
+        try { & $unlink } catch { Set-AdminOnlyItem (Split-Path -Parent $item.FullName); & $unlink }
+        return
+    }
+    if ($item.PSIsContainer) {
+        $children = try { @(Get-ChildItem -LiteralPath $item.FullName -Force -ErrorAction Stop) } catch {
+            Set-AdminOnlyItem $item.FullName
+            @(Get-ChildItem -LiteralPath $item.FullName -Force -ErrorAction Stop)
+        }
+        foreach ($c in $children) { Remove-TreeTakenOver $c.FullName }
+        $remove = { $item.Attributes = [IO.FileAttributes]::Directory; [IO.Directory]::Delete($item.FullName, $false) }
+    } else {
+        $remove = { $item.Attributes = [IO.FileAttributes]::Normal; [IO.File]::Delete($item.FullName) }
+    }
+    try { & $remove } catch { Set-AdminOnlyItem $item.FullName; & $remove }
+}
+
+function Stop-OffboardAccount([string]$sid) {
+    # Step stopped: every task that runs as the account disabled (so nothing starts it again) and stopped, then its
+    # processes, until none is left, within $AccountStopSeconds.
+    $tasks = @(Get-AccountTasks $sid)
+    foreach ($t in $tasks) {
+        Disable-ScheduledTask -TaskName $t.TaskName -TaskPath $t.TaskPath -ErrorAction Stop | Out-Null
+        Stop-ScheduledTask -TaskName $t.TaskName -TaskPath $t.TaskPath -ErrorAction SilentlyContinue
+    }
+    $end = (Get-Date).AddSeconds($AccountStopSeconds)
+    while ($true) {
+        $ids = @(Get-AccountProcessIds $sid)
+        if (-not $ids.Count) { return "$($tasks.Count) task(s) disabled and stopped; nothing runs as the account" }
+        if ((Get-Date) -gt $end) { throw "$($ids.Count) process(es) still run as the account after $AccountStopSeconds s" }
+        foreach ($id in $ids) { Stop-Process -Id $id -Force -ErrorAction SilentlyContinue }
+        Start-Sleep -Seconds 3
+    }
+}
+
+function Remove-OffboardTasks([string]$sid) {
+    # Step task: every task that runs as the account, unregistered.
+    $names = @()
+    foreach ($t in @(Get-AccountTasks $sid)) {
+        Unregister-ScheduledTask -TaskName $t.TaskName -TaskPath $t.TaskPath -Confirm:$false -ErrorAction Stop
+        $names += "$($t.TaskPath)$($t.TaskName)"
+    }
+    return "unregistered: $(if ($names.Count) { $names -join ', ' } else { 'none left' })"
+}
+
+function Remove-OffboardWorkers([string]$root, [string]$sid, [string]$account) {
+    # Step workers: the host's own workers folder whole (B-127, <root>\<account>); before B-127, this account's folders
+    # under the shared root, found again now by owner, and its grant on the root.
+    if ($root -and (Split-Path -Leaf $root.TrimEnd('\')) -ieq $account) {
+        if (-not (Test-Path -LiteralPath $root)) { return "no workers folder at $root" }
+        if ((Get-Item -LiteralPath $root -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "$root became a link: stopped" }
+        Remove-TreeTakenOver $root
+        return "removed its workers folder $root"
+    }
+    if ($root -and (Test-Path -LiteralPath $root)) {
+        if ((Get-Item -LiteralPath $root -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "$root became a link: stopped" }
+    }
+    $w = Get-OffboardWorkerFolders $root $sid
+    foreach ($n in @($w.owned)) { Remove-TreeTakenOver (Join-Path $root $n) }
+    return "removed $(@($w.owned).Count) worker folder(s) under $root; $(Remove-SidFromWorkersRoot $root $sid)"
+}
+
+function Remove-SidFromWorkersRoot([string]$root, [string]$sid) {
+    # install.ps1 granted the account full control on the shared workers root, inherited by every folder below it:
+    # that grant is removed from the root, and the change propagates to the inherited copies. Two layers keep the walk
+    # from leaving the root (u64-security 35686, sbworkerhost-project 35687): propagation goes through real folders
+    # only, never a junction (a standard account can make junctions, not symbolic links; a test holds it), and this
+    # runs only AFTER the account's own top-level entries have left the root: deleted (Remove-OffboardWorkers, a host
+    # from before B-127) or moved into its own folder (Move-HostWorkers, B-127; a link it made at the top is left there
+    # and reported, so propagation passes it by). It can still have made a junction inside another host's folder (the
+    # shared root's grant gave it write there), which is why the first layer is the one that matters. Keep both calls
+    # after their deletion or move.
+    if (-not $root -or -not (Test-Path -LiteralPath $root -PathType Container)) { return 'no workers root' }
+    if ((Get-Item -LiteralPath $root -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "$root became a link: stopped" }
+    $raw = New-Object Security.AccessControl.RawSecurityDescriptor (Get-DaclSddl $root)
+    $removed = 0
+    for ($i = $raw.DiscretionaryAcl.Count - 1; $i -ge 0; $i--) {
+        $ace = $raw.DiscretionaryAcl[$i]
+        if ($ace -is [Security.AccessControl.KnownAce] -and $ace.SecurityIdentifier.Value -ceq $sid -and
+            -not $ace.IsInherited) { $raw.DiscretionaryAcl.RemoveAce($i); $removed++ }
+    }
+    if (-not $removed) { return 'the workers root grants it nothing' }
+    Set-DaclSddl $root $raw.GetSddlForm([Security.AccessControl.AccessControlSections]::Access)
+    return "its grant on $root removed"
+}
+
+$OffboardScanMax = 200000   # entries the leftovers check reads under each tree; reaching it is reported
+
+function Find-SidInTree([string]$root, [string]$sid) {
+    # Leftovers (host-offboarding.md section 7): every entry under $root whose owner or ACL names $sid, by a no-follow
+    # walk (a link isn't entered and isn't read). @{ count; paths (the first 20); unreadable; capped }.
+    $r = @{ count = 0; paths = @(); unreadable = 0; capped = $false }
+    if (-not $root -or -not (Test-Path -LiteralPath $root -PathType Container)) { return $r }
+    $todo = New-Object Collections.Generic.Stack[IO.DirectoryInfo]
+    $top = New-Object IO.DirectoryInfo $root
+    if ($top.Attributes -band [IO.FileAttributes]::ReparsePoint) { return $r }
+    $todo.Push($top)
+    $seen = 0
+    $check = {
+        param($e)
+        try {
+            $sec = Get-DaclSecurity $e.FullName
+            $named = $sec.GetOwner([Security.Principal.SecurityIdentifier]).Value -ceq $sid -or
+                @($sec.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]) | Where-Object { $_.IdentityReference.Value -ceq $sid }).Count
+            if ($named) { $r.count++; if ($r.paths.Count -lt 20) { $r.paths += $e.FullName } }
+        } catch { $r.unreadable++ }
+    }
+    & $check $top
+    while ($todo.Count) {
+        $d = $todo.Pop()
+        $entries = try { @($d.EnumerateFileSystemInfos()) } catch { $r.unreadable++; @() }
+        foreach ($e in $entries) {
+            if (++$seen -gt $OffboardScanMax) { $r.capped = $true; return $r }
+            if ($e.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
+            & $check $e
+            if ($e -is [IO.DirectoryInfo]) { $todo.Push($e) }
+        }
+    }
+    return $r
+}
+
+function Invoke-OffboardIsolationCheck([string]$account) {
+    # u64-security's isolation check once more for the account (section 7), while it still exists (the check finds it
+    # by name), from the updater's admin-only folder, never the host's. @{ exec; info }, -1 when it couldn't run. Paths
+    # are shown here only, as at install.
+    $dir = Join-Path $SbRoot 'engine-update'
+    $check = Join-Path $dir 'Get-WorkerIsolationHits.ps1'
+    if (-not (Test-Path -LiteralPath $check -PathType Leaf) -or (Test-UserWritable $dir)) {
+        Say 'the isolation check isn''t on this PC yet (it comes with bootstrap -EngineUpdater from this release): not run'
+        return @{ exec = -1; info = -1 }
+    }
+    try {
+        . $check
+        $hits = @(Get-WorkerIsolationHits -Account $account)
+        $exec = @($hits | Where-Object { $_.Severity -eq 'exec' })
+        foreach ($h in $exec) { Say "  ISOLATION: $($h.Kind) $($h.Path): $($h.Why)" }
+        return @{ exec = $exec.Count; info = @($hits | Where-Object { $_.Severity -ne 'exec' }).Count }
+    } catch {
+        Say "ISOLATION CHECK FAILED: $(Get-SafeNote $_.Exception.Message)"
+        return @{ exec = -1; info = -1 }
+    }
+}
+
+function Get-OffboardAclLeftovers([string]$sid, [string]$root) {
+    # Pure on its scans: the leftover codes for the two trees section 7 names, the paths shown here.
+    $l = @()
+    foreach ($tree in @(@{ name = 'strugglebus'; path = $SbRoot }, @{ name = 'workers'; path = $root })) {
+        $s = Find-SidInTree $tree.path $sid
+        foreach ($p in $s.paths) { Say "  still names it: $p" }
+        if ($s.count) { $l += "acl-or-owner:$($tree.name):$($s.count)" }
+        if ($s.unreadable) { $l += "acl-unreadable:$($tree.name):$($s.unreadable)" }
+        if ($s.capped) { $l += "acl-scan-capped:$($tree.name)" }
+    }
+    return $l
+}
+
+function Write-FileReplacing([string]$path, [string]$text) {
+    # The file's new text written beside it and swapped in, so a reader never sees half of it.
+    $tmp = "$path.offboard-tmp"
+    [IO.File]::WriteAllText($tmp, $text, (New-Object Text.UTF8Encoding($false)))
+    [IO.File]::Replace($tmp, $path, [NullString]::Value)   # no backup ($null would be passed as '')
+}
+
+function Update-OffboardMachineRecords([string]$account, [string]$homeDir) {
+    # Step machine-records: this host taken out of the SYSTEM updater's records; its saved pre-flip ACLs deleted.
+    $eu = Join-Path $SbRoot 'engine-update'
+    $done = @()
+    foreach ($n in @(Get-OffboardMachineRecordNames $account $homeDir)) {
+        $p = Join-Path $eu $n
+        if ($n -like 'acl-before-flip-*') { Remove-Item -LiteralPath $p -Force -ErrorAction Stop; $done += $n; continue }
+        $text = [IO.File]::ReadAllText($p)
+        $new = if ($n -eq 'settings.json') { Remove-JsonHostHome $text $homeDir } else { Remove-JsonHostEntry $text $account }
+        Write-FileReplacing $p ($new + "`n")
+        $done += $n
+    }
+    return "updated: $(if ($done.Count) { $done -join ', ' } else { 'none named this host' })"
+}
+
+function Remove-OffboardProfile([string]$sid) {
+    # Step profile: the account's profile, folder and registry, by SID. A loaded one is left for a reboot, which this
+    # never does by itself (left: profile-loaded).
+    $p = @(Get-CimInstance Win32_UserProfile -ErrorAction Stop | Where-Object { $_.SID -ceq $sid })
+    if (-not $p.Count) { return 'no profile' }
+    if ($p[0].Loaded) { return @{ outcome = 'skipped'; note = "$($p[0].LocalPath) is loaded: it goes after a reboot"; left = 'profile-loaded' } }
+    Remove-CimInstance -InputObject $p[0] -ErrorAction Stop
+    return "removed $($p[0].LocalPath)"
+}
+
+function Remove-OffboardRights([string]$sid, [string]$account) {
+    # Step user-rights: the SID out of every user right (LsaRemoveAccountRights, as the VM's orphan clean-up did), read
+    # back; and the account's entry hiding it from the sign-in screen.
+    Initialize-OffboardNative
+    $s = New-Object Security.Principal.SecurityIdentifier $sid
+    $b = New-Object byte[] $s.BinaryLength
+    $s.GetBinaryForm($b, 0)
+    $e = [SbOffboardNative]::RemoveAllRights($b)
+    if ($e -and $e -ne 2) { throw "could not remove its user rights (win32 $e)" }
+    $still = @(Get-RightsNamingSid $sid)
+    if ($still.Count) { throw "user rights still name it: $($still -join ', ')" }
+    if (Get-ItemProperty -LiteralPath $UserListKey -Name $account -ErrorAction SilentlyContinue) {
+        Remove-ItemProperty -LiteralPath $UserListKey -Name $account -ErrorAction Stop
+    }
+    return 'in no user right; off the sign-in screen''s list'
+}
+
+function Remove-OffboardAccount([string]$account, [string]$sid) {
+    # Step account: the local user, by SID, only if it still has this name; then the record the bootstrap wrote.
+    $u = Get-LocalUser -SID $sid -ErrorAction SilentlyContinue
+    if ($u) {
+        if ($u.Name -cne $account) { throw "that SID is now $($u.Name), not ${account}: stopped" }
+        Remove-LocalUser -SID $sid -ErrorAction Stop
+    }
+    Remove-Item -LiteralPath (Get-AccountRecordPath $account) -Force -ErrorAction Stop
+    return "removed $account and its record"
+}
+
+function Get-OffboardLeftovers([string]$account, [string]$sid, [string]$homeDir, [string]$root, [bool]$profileLoaded, $isolation) {
+    # Step 7, the leftovers check: what of this host is still on the PC (read-only). Empty is clean. Credential
+    # Manager entries live in the profile and go with it: the report says so rather than claim them.
+    $l = @()
+    if (Get-LocalUser -SID $sid -ErrorAction SilentlyContinue) { $l += 'account' }
+    if (Test-Path -LiteralPath (Get-AccountRecordPath $account)) { $l += 'account-record' }
+    if (Test-Path -LiteralPath $homeDir) { $l += 'home' }
+    $own = $root -and (Split-Path -Leaf $root.TrimEnd('\')) -ieq $account
+    if (($own -and (Test-Path -LiteralPath $root)) -or @((Get-OffboardWorkerFolders $root $sid).owned).Count) { $l += 'workers' }
+    if (@(Get-AccountTasks $sid).Count) { $l += 'tasks' }
+    if (@(Get-AccountProcessIds $sid).Count) { $l += 'processes' }
+    if (-not $profileLoaded -and @(Get-CimInstance Win32_UserProfile -ErrorAction SilentlyContinue | Where-Object { $_.SID -ceq $sid }).Count) { $l += 'profile' }
+    if (@(Get-RightsNamingSid $sid).Count) { $l += 'user-rights' }
+    if (Get-ItemProperty -LiteralPath $UserListKey -Name $account -ErrorAction SilentlyContinue) { $l += 'sign-in-list' }
+    if (@(Get-OffboardMachineRecordNames $account $homeDir).Count) { $l += 'machine-records' }
+    $l += @(Get-OffboardAclLeftovers $sid $(if ($own) { Split-Path -Parent $root.TrimEnd('\') } else { $root }))
+    $exec = [int](Get-JsonField $isolation 'exec')
+    if ($null -eq $isolation -or $exec -lt 0) { $l += 'isolation-unchecked' } elseif ($exec) { $l += "isolation-exec:$exec" }
+    return $l
+}
+
+$OffboardFindingCodes = @('in-sync', 'differs', 'no-remote-ref', 'detached', 'possibly-unsaved:no-git',
+    'possibly-unsaved:git-file', 'possibly-unsaved:head-unreadable', 'possibly-unsaved:no-local-tip',
+    'refused:folder-is-a-link', 'refused:git-is-a-link', 'refused:refs-is-a-link', 'refused:a-link', 'refused:too-big',
+    'refused:too-many-refs')
+
+function ConvertTo-OffboardFindingCode([string]$finding) {
+    # Pure: a finding as one of a fixed set of codes, for the report and the bus. Get-OffboardGitRefs's own refusals
+    # carry a detail after them (a-link:refs/heads, too-big:HEAD), and an unexpected exception's message can name a
+    # path, so only the first two words are kept, and anything not in the set is refused:other (sbworkerhost-project
+    # 35811). The full text is shown on the admin's console only.
+    $parts = $finding.Split(':')
+    $code = if ($parts.Count -ge 2) { "$($parts[0]):$($parts[1])" } else { $finding }
+    if ($OffboardFindingCodes -ccontains $code) { return $code }
+    return 'refused:other'   # the one catch-all, as the bus takes it (bus PR 300's FINDINGS)
+}
+
+function Get-OffboardUnsavedSummaries($unsaved) {
+    # Pure: each folder whose work is discarded, for the report and the bus's unsaved-work steps: B-30a's fields and
+    # their source, never file names, diffs or content (u64-security 35408). The admin's file-only read can't know the
+    # remote's address or count uncommitted files, so its summaries don't claim them.
+    $out = @()
+    foreach ($u in @($unsaved | Where-Object { $_ })) {
+        $s = [ordered]@{ folder = "$(Get-JsonField $u 'folder')" }
+        $finding = Get-JsonField $u 'finding'
+        if ($null -ne $finding) {
+            $s['source'] = 'admin-checked'
+            $s['finding'] = ConvertTo-OffboardFindingCode "$finding"   # a fixed code, never the reader's text
+            if ("$(Get-JsonField $u 'branch')") { $s['branch'] = "$(Get-JsonField $u 'branch')" }
+            if ("$(Get-JsonField $u 'local')") { $s['head'] = "$(Get-JsonField $u 'local')" }
+        } elseif ((Get-JsonField $u 'unchecked') -eq $true) {
+            $s['source'] = 'host-reported'
+            $s['unchecked'] = $true   # the host couldn't check it: nothing more is claimed
+        } else {
+            $s['source'] = 'host-reported'
+            foreach ($k in 'remote', 'branch', 'head') { if ("$(Get-JsonField $u $k)") { $s[$k] = "$(Get-JsonField $u $k)" } }
+            $ids = @(@(Get-JsonField $u 'unpushed') | Where-Object { $_ })
+            $s['unpushed_count'] = [Math]::Max($ids.Count, [int](Get-JsonField $u 'unpushed_count'))
+            $s['unpushed'] = $ids
+            $s['uncommitted_count'] = [int](Get-JsonField $u 'uncommitted')
+        }
+        $out += $s
+    }
+    return $out
+}
+
+function ConvertTo-OffboardReportBytes($report) {
+    # Pure: the report file's exact bytes (UTF-8, LF). No secrets are ever put in it.
+    $text = ((ConvertTo-Json $report -Depth 8) -replace "`r`n", "`n") + "`n"
+    return (New-Object Text.UTF8Encoding($false)).GetBytes($text)
+}
+
+function Get-OffboardReportCode([byte[]]$bytes) {
+    # Pure: the confirmation code: the first 8 hex digits, in capitals (the bus's form), of the SHA-256 of the report's
+    # bytes. The App recomputes it from the file it imports, and the human compares it with what this printed.
+    $hash = [Security.Cryptography.SHA256]::Create().ComputeHash($bytes)
+    return (-join ($hash[0..3] | ForEach-Object { $_.ToString('X2') }))
+}
+
+function Invoke-OffboardRemoval($facts, $plan) {
+    # The eight local-removal steps in order, each with its outcome; after a failure the rest are skipped. Then the
+    # leftovers check, and the report (written whatever happened) with its confirmation code.
+    $account = "$($facts.record.account)"
+    $sid = "$($facts.record.sid)"
+    $report = [ordered]@{ v = 1; account = $account; sid = $sid; home = $facts.home; workers_root = $facts.workers_root
+                          mode = 'normal'; host_reported = $plan.host_reported; unsaved = @(Get-OffboardUnsavedSummaries $plan.unsaved)
+                          local_removal = @(); leftovers = @(); left = @($plan.left); isolation = $null
+                          credential_manager = 'in the profile: removed with it (or after a reboot, if the profile was loaded)'
+                          written_at = '' }
+    $steps = [ordered]@{
+        'stopped' = { Stop-OffboardAccount $sid }
+        'task' = { Remove-OffboardTasks $sid }
+        'workers' = { Remove-OffboardWorkers $facts.workers_root $sid $account }
+        'home' = { Remove-TreeTakenOver $facts.home; "removed $($facts.home)" }
+        'machine-records' = { Update-OffboardMachineRecords $account $facts.home }
+        'profile' = { Remove-OffboardProfile $sid }
+        'user-rights' = { Remove-OffboardRights $sid $account }
+        'account' = { Remove-OffboardAccount $account $sid }
+    }
+    $failed = $false
+    $profileLoaded = $false
+    $isolation = $null
+    try {
+        $i = 0
+        foreach ($code in @($steps.Keys)) {
+            $i++
+            $entry = [ordered]@{ detail = $code; outcome = 'skipped'; note = 'not run: an earlier step failed' }
+            if ($code -eq 'account' -and -not $failed) {
+                $isolation = Invoke-OffboardIsolationCheck $account   # while the account still exists (by name)
+                $report['isolation'] = [ordered]@{ exec = $isolation.exec; info = $isolation.info }
+            }
+            if (-not $failed) {
+                try {
+                    $res = & $steps[$code]
+                    if ($res -is [hashtable]) {
+                        $entry.outcome = $res.outcome
+                        $entry.note = Get-SafeNote $res.note
+                        if ($res.ContainsKey('left')) { $report['left'] = @($report['left']) + $res.left; $profileLoaded = $true }
+                    } else { $entry.outcome = 'done'; $entry.note = Get-SafeNote "$res" }
+                } catch { $entry.outcome = 'failed'; $entry.note = Get-SafeNote $_.Exception.Message; $failed = $true }
+            }
+            Say "  6.$i ${code}: $($entry.outcome): $($entry.note)"
+            $report['local_removal'] = @($report['local_removal']) + @($entry)
+        }
+        $report['leftovers'] = @(Get-OffboardLeftovers $account $sid $facts.home $facts.workers_root $profileLoaded $isolation)
+    } finally {
+        $report['written_at'] = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+        $dir = Join-Path $SbRoot 'offboard-reports'
+        New-Item -ItemType Directory -Force -Path $dir | Out-Null
+        $file = Join-Path $dir ("offboard-report-$account-" + (Get-Date).ToUniversalTime().ToString('yyyyMMddTHHmmssZ') + '.json')
+        $bytes = ConvertTo-OffboardReportBytes $report
+        [IO.File]::WriteAllBytes($file, $bytes)
+        Say "report: $file (no secrets in it)"
+        Say "leftovers: $(if (@($report['leftovers']).Count) { @($report['leftovers']) -join ', ' } else { 'none' })"
+        Say "CONFIRMATION CODE: $(Get-OffboardReportCode $bytes)  (the App shows the same when it imports the report)"
+    }
+    if ($failed) { throw 'a removal step failed: see the report; nothing after it ran' }
+}
+
+function Invoke-OffboardMode([string]$account, [bool]$discardUnsaved, [bool]$lastHost, [bool]$planOnly, [string]$workersRoot = '', [string]$confirmAccount = '') {
+    # B-30: the plan printed first; nothing changes unless it has no problem and the operator confirms with the
+    # account's name: typed, or -ConfirmAccount for a script. -Yes never confirms a removal (u64-security 35665.3).
+    $facts = Get-OffboardFacts $account $workersRoot
+    $plan = New-OffboardPlan $facts $discardUnsaved $lastHost
+    Say "removing host account $account (home $($facts.home)); host-reported work: $($plan.host_reported)"
+    foreach ($c in @($facts.admin_checked | Where-Object { $_ })) { Say "  admin-checked: $($c.folder): $($c.finding) $($c.branch) $($c.local)" }
+    foreach ($w in @($facts.host_reported | Where-Object { $_ })) { Say "  host-reported: $($w.folder): $($w.branch) $($w.head) unpushed $($w.unpushed_count), uncommitted $($w.uncommitted)" }
+    $i = 0
+    foreach ($s in $plan.steps) { $i++; Say "  step 6.$i $($s.code): $($s.what)" }
+    Say "  left as they are: $($plan.left -join ', ')"
+    foreach ($p in $plan.problems) { Say "  PROBLEM: $p" }
+    if ($plan.problems.Count) { throw "nothing changed: $($plan.problems.Count) problem(s) above" }
+    if ($planOnly) { Say 'plan only: nothing changed'; return }
+    if ($lastHost) { throw 'not built yet: -LastHost (the machine''s updater and pins) comes later; nothing changed' }
+    $typed = if ($confirmAccount) { $confirmAccount } else { Read-Host "[bootstrap] to remove this host, type its account name ($account); anything else stops" }
+    if ($typed -cne $account) { throw 'not confirmed: nothing changed' }
+    Invoke-OffboardRemoval $facts $plan
+}
+
 if ($MyInvocation.InvocationName -eq '.') { return }
 
+if ($Offboard -and ($DataFile -or $EngineUpdater)) { throw '-Offboard goes alone: no data file, no -EngineUpdater' }
+if (($DiscardUnsaved -or $LastHost -or $PlanOnly -or $WorkersRoot -or $ConfirmAccount) -and -not $Offboard) { throw '-DiscardUnsaved, -LastHost, -PlanOnly, -WorkersRoot and -ConfirmAccount go with -Offboard' }
+if ($Offboard -and $Yes) { throw '-Yes never confirms a removal: type the account''s name when asked, or give -ConfirmAccount <name>' }
 if ($EngineUpdater -and $DataFile) { throw '-EngineUpdater takes no data file: it changes only the machine''s updater and its tools key' }
 if ($HostHome -and -not $EngineUpdater) { throw '-HostHome goes with -EngineUpdater' }
 if ($AdminOwnedHome -and -not $EngineUpdater) { throw '-AdminOwnedHome goes with -EngineUpdater' }
-if (-not $EngineUpdater -and -not $DataFile) { throw 'give the App''s data file: bootstrap.ps1 -DataFile .\sbhost-enrol.json' }
+if ($PerAccountWorkers -and -not $EngineUpdater) { throw '-PerAccountWorkers goes with -EngineUpdater' }
+if (-not $EngineUpdater -and -not $Offboard -and -not $DataFile) { throw 'give the App''s data file: bootstrap.ps1 -DataFile .\sbhost-enrol.json' }
 if (-not (Test-Windows11)) { throw 'this needs Windows 11' }
 if (-not (Test-Elevated)) { throw 'run this as administrator (right-click PowerShell, Run as administrator)' }
 if (-not (Test-Path -LiteralPath $Keygen -PathType Leaf)) { throw "Windows' own ssh-keygen is missing ($Keygen): add the optional feature OpenSSH Client" }
-if ($EngineUpdater) { Invoke-EngineUpdaterMode $HostHome ([bool]$Yes) ([bool]$AdminOwnedHome); return }
+if ($EngineUpdater) { Invoke-EngineUpdaterMode $HostHome ([bool]$Yes) ([bool]$AdminOwnedHome) ([bool]$PerAccountWorkers); return }
+if ($Offboard) { Invoke-OffboardMode $Offboard ([bool]$DiscardUnsaved) ([bool]$LastHost) ([bool]$PlanOnly) $WorkersRoot $ConfirmAccount; return }
 $bytes = [IO.File]::ReadAllBytes((Resolve-Path -LiteralPath $DataFile).Path)
 $SB = Read-SbData $bytes -SingleSigner:$SingleSigner
 Say "data file from device $($SB.device), $($SB.written_at), for host $($SB.host_prefix) on $($SB.bus_url)"
@@ -1613,7 +2592,7 @@ try {
     $hostHome = Join-Path $SbRoot "host\$($account.Name)"
     Write-ReleaseRecord $hostHome $verified.release
     Install-EngineUpdateTask $verified.stage                                         # before the isolation check sees it
-    Invoke-IsolationCheck $verified.stage $account.Name $hostHome 'C:\sb-workers'   # step 11, straight after the install
+    Invoke-IsolationCheck $verified.stage $account.Name $hostHome (Join-Path $BootstrapWorkersRoot $account.Name)   # step 11, straight after the install
     # Steps 8 and 7 run AS the account, which is an interactive logon (CreateProcessWithLogonW), so they come before
     # the denials; the finally applies the denials even when the enrolment or a sign-in fails. Enrolment first: the
     # App's code lasts 15 minutes, and the sign-ins take as long as the operator needs (on the test VM they outlasted it).

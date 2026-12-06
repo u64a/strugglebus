@@ -16,6 +16,7 @@ from datetime import UTC, datetime
 
 import pytest
 
+from strugglebus.store._humans import HUMAN_ONE_ID
 from strugglebus.errors import ConfigurationError
 from strugglebus.site_documents import (
     MAX_DOCUMENT_BYTES,
@@ -88,7 +89,7 @@ def test_a_published_document_comes_back_byte_for_byte(surface) -> None:
         audit = connection.execute(
             "SELECT name, serial, body_sha256, signer_fingerprint, actor_id, reason FROM site_document_audit",
         ).fetchall()
-    assert audit == [("fleet", 1, hashlib.sha256(BODY).hexdigest(), FINGERPRINT, "device:phone-one", "add a host")]
+    assert audit == [("fleet", 1, hashlib.sha256(BODY).hexdigest(), FINGERPRINT, f"device:phone-one;human:{HUMAN_ONE_ID}", "add a host")]
 
 
 def test_a_serial_must_rise(surface) -> None:

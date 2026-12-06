@@ -3461,7 +3461,8 @@ The human security events (`human-invited`, `human-invite-redeemed`,
 `last-human-refused`) are defined now so later pieces only use them. Each
 carries `by` and `via` (`app`, `console` or `root`). The design's levels map to
 this module's as the other security events do: L5 is `info`, L8 and L10 are
-`warning`, and a password set through `root` (L12) is `error`.
+`warning`, and a person added or a password set through `root` (L12) is
+`error`.
 
 ### The migration hook
 
@@ -3510,6 +3511,215 @@ and leaves `verifier` out, and one store method alone reads it, for checking a
 password in-process. It is now in every copy of the database, including
 backups, nightlies and pre-migration copies, which are service-account `0600`
 in a `0700` directory.
+
+### Each human is themselves (B-121b)
+
+The second piece makes everything a person does belong to that person. It
+needs no schema change.
+
+**Sign-in by name.** The sign-in page asks for a name and a password. The name
+is trimmed and lower-cased, then the active human with that name is read
+through the same single verifier read, now by id or by name. An unknown name,
+a removed human, a locked pair and a wrong password all give the same message
+and status after exactly one KDF run: anyone not checkable is checked against
+a random dummy verifier made at start. A session (`OperatorContext`) carries
+`human_id` and `human_name`; its `actor_id` keeps the `operator:owner:<uuid>`
+form. `refresh()` compares every active human's `(version, has password)` and
+ends only the sessions of a human whose record changed or who is no longer
+active. Reauthentication and a device's write grant check that human's own
+password.
+
+**Lockout.** On top of the global and per-address login limits, which stay:
+after `LOCK_FAILURES` (5) wrong passwords for one (human, client address) pair
+within `LOCK_WINDOW_SECONDS` (10 minutes), that pair is refused for
+`LOCK_SECONDS` (15 minutes). The key includes the address, so nobody can lock
+a person out from somewhere else; they lock only their own address. The
+address is the request's real client address, as the other security events
+take it. Every failure records `human-login-failed` (subject the name; fields
+`via`, `address` and `reason`: `password`, `locked` or `unknown-name`), and
+the lock records `human-locked`, so a SIEM can still alert on 5 failures for
+one name from any mix of addresses. The password is never in an event. An
+unknown name is recorded with the name as typed, cut to 64 characters and
+percent-escaped unless it already fits the name rules, but never makes a lock
+entry, so the lock table stays bounded. Those events are limited to one per
+typed name per minute and `UNKNOWN_NAME_EVENTS_PER_ADDRESS` (5) per address
+per minute, so a name-spraying script cannot push real events out of the
+security events' cap. The lock and the limits are in memory and reset on
+restart, as the login limits do.
+
+**Posts.** `create_human_message` takes the poster's `human_id` and writes the
+post as that human's `author_agent_id`, read from the active human's row. The
+console passes the session's human and a device route passes the device's
+human; no client value chooses it. For human 1 that is the same row as before.
+
+**Devices.** An enrolment minted from a session or a device belongs to that
+human. With no column for it on `mobile_enrollments`, the owner is recorded in
+`mobile_device_audit` (`enrollment-issued`, details `enrollment_id` and
+`human_id`), and redemption gives the device to that human, who must still be
+active. An allowance from before B-121b has no such row and is human 1's. The
+`issued`, `replaced` and `revoked` audit rows carry `human_id`, and a device's
+own actions are audited as `device:<label>;human:<human id>`.
+`revoke_human_devices(human_id, ...)` revokes every enabled device of one
+human, with its keys and write grant, in one transaction; B-121c calls it on
+removal.
+
+**Display names.** A human may change their own display name: 1 to 128
+characters after trimming, no control or format characters. It does not bump
+`version`, so it ends no sessions, and records `human-updated` (`info`, with
+`by` and `via`). Routes: the console's **Session** page ("Your name", posting
+to `/operator/session/display-name`), and for the App
+`POST /api/mobile/humans/self/display-name` with the write grant in the body.
+`POST /api/mobile/humans/list`, also with the write grant, returns
+`{id, name, display_name, status, created_at}` for every human and never the
+verifier. Wherever a display name is shown, `human:<name>` is shown beside it:
+two people may choose the same display name, and readers, agents especially,
+must go by the name that never changes.
+
+### Invites and removal (B-121c, schema 28)
+
+The third piece lets a human add another by invite and remove one. The rules
+are the "Agreed in review" list in `design/B-121-named-humans.md`.
+
+**Schema 28** (`0028_human_invites.sql`, additive):
+
+- `human_invites`: `id`, `name`, `secret_hash`, `created_by` (a human id),
+  `created_at`, `expires_at`, `status` (`pending`, `redeemed`, `revoked`,
+  `expired`), `redeemed_at`, `revoked_at`. CHECKs tie each status to its
+  timestamps. Triggers keep a status moving only forward, out of `pending`,
+  and forbid deletes.
+- `human_removal_confirmations`: the single-use re-confirmation ids, each
+  bound to its remover and target and lasting 10 minutes.
+- `humans.removal_reason`.
+- `mobile_enrollments.human_id`: the enrolment's owner as a column. It is
+  backfilled from the latest `enrollment-issued` audit row, or human 1 for
+  older enrolments. A trigger refuses an enrolment without an owner.
+  Redemption now reads the column, and the audit row stays as the record.
+
+The freeze inspector's row bound rises from 192 to 256, because schema 28 has
+194 schema objects.
+
+**The invite.** `POST /api/mobile/humans/invite` takes the write grant in the
+body, so only a human's own device can call it. The body also carries
+`name` and `lifetime_seconds` (default 3600, at most 86400). The token is
+`sbhi1_<22-character id>_<43-character secret>`. The secret is 256 bits from
+`secrets`, and `sbhi1_` is one of the reserved prefixes. Only
+`SHA-256("strugglebus-human-invite-v1\0" || id || "\0" || secret)` is kept.
+The token is in the `201` response (`Cache-Control: no-store`) and nowhere
+else: in no event, log line or audit row. The name must follow the human name
+rules and be free among agents and humans. Each human may have at most
+`MAX_PENDING_INVITES` (3) invites waiting; a fourth is refused with `409`.
+Creating one is refused while agent access is frozen. The bus records
+`human-invited` (`by`, `via=app`).
+
+`POST /api/mobile/humans/invites` lists the caller's own pending invites:
+`id`, `name`, `created_at`, `expires_at` and `status`, never a secret or
+hash. `POST /api/mobile/humans/invites/{id}/revoke` revokes an unused
+invite, by its creator only. It answers `204`, or `404` for anything else,
+and records `human-invite-revoked`.
+
+**Redemption: `/invite`, LAN console only.** The satellite edge still
+passes only `/api/*` and `/mcp*`. `GET /invite` shows a plain HTML form,
+because the edge CSP is `script-src 'none'`. It has fields for the invite,
+a new password and the password again, and carries the same challenge cookie
+and CSRF token as the sign-in page. A `GET` with any query string is refused,
+and nothing from it is echoed. The invite is only ever POSTed and never put
+in a URL, because a URL lands in history and logs. `POST /invite` is limited
+like sign-in, in its own buckets and by the real client address. In one
+transaction it:
+
+1. finds the invite and compares its hash in constant time, against a dummy
+   hash when the lookup misses;
+2. checks the invite is pending and unexpired, and that its creator is still
+   active;
+3. checks the name is still free;
+4. makes the author row `human:<name>` (no credentials) and the `humans` row
+   with the new verifier (15 characters or more, the console's KDF);
+5. marks the invite redeemed.
+
+It records `human-invite-redeemed` and `human-added`, then `refresh()`. An
+unknown, wrong, expired, revoked or used invite, a taken name and a password
+mismatch all get the same `401` page after the same work. Success is a `303`
+to `/login`. An invite grants only that page: no session, no API and no
+device enrolment. The person then signs in by name and enrols devices from
+their own session.
+
+**Removal.** `POST /api/mobile/humans/{id}/remove` takes the write grant and
+a `reason` (1 to 256 characters), plus an optional `confirmation_id`. It
+answers:
+
+- `409`, with `last-human-refused` recorded, when the removal would leave no
+  active human, self-removal included;
+- `202 confirm-needed` with a single-use `confirmation_id`, and
+  `human-removal-confirm-needed` recorded, when the same remover already
+  removed someone in the last 10 minutes. Only a second call carrying that id
+  for the same target goes ahead. A wrong or used id gets a fresh
+  `confirm-needed`;
+- `404` when there is no such active human;
+- otherwise `200`.
+
+On `200`, one transaction:
+
+- sets the human `removed` (`removed_at`, `removed_by` the remover's name,
+  `removal_reason`);
+- revokes their devices, keys and write grants, as `revoke_human_devices`
+  does;
+- revokes their pending invites;
+- records `human-removed`.
+
+Then `operator_auth.refresh()` ends their sessions before the response is
+sent. A removed human cannot sign in, redeem, enrol or post. Their name
+stays taken for good, so it is never reused. `human-removed-key-still-trusted`
+waits for phase 3, which links keys to people; a comment in `_remove` marks
+where it goes.
+
+### The root menu: add a person, set a person's password (B-121d)
+
+When nobody can sign in, root on the bus machine uses the emergency menu
+(`/usr/local/sbin/strugglebus-operator`, which runs `strugglebus operator
+emergency` as the service account in its sandbox, under the release lock and
+the control fence). The wrapper is unchanged; the choices ship in the release:
+
+```text
+1 Status   2 Freeze   3 Unfreeze   4 Add a person   5 Set a person's password   0 Exit
+```
+
+- **4, Add a person:** a name (the human name rules, refused if any agent or
+  human has ever had it, with the invite's own check), a display name (1 to
+  128 characters, no control characters), the password twice, then `ADD`.
+  `store.add_human` makes, in one transaction as a redemption does, the
+  author row `human:<name>` (no credentials) and the human with the verifier,
+  `created_by = "root"`, and records `human-added` (`by=root`, `via=root`).
+  No device, no invite.
+- **5, Set a person's password:** lists the active humans, asks for a name,
+  the password twice, then `SET`. `set_human_password` (`by=root`,
+  `via=root`) writes the verifier and bumps the record's `version`, and
+  records `human-password-set`. A removed human is refused: removal is final.
+
+Both prompt with the root reset's no-echo prompt (15 characters or more, the
+same KDF and `sbop1` format, never from the environment), need stdin and
+stdout to be a terminal, and write nothing until the typed confirmation, so
+Ctrl-C or any other answer changes nothing. They print names and outcomes,
+never a password or verifier. Both events are L12 (`error`) through root, so
+u64-security sees every use.
+
+They never migrate. Each reads `user_version` read-only and refuses ("start
+the service first") unless it is this release's latest schema; the store is
+never initialised. A run between a release flip and the service start can't
+become the upgrade.
+
+Sessions end on the database side only: the sandbox has no network beyond
+`AF_UNIX` and no `/run` write, and the service may be stopped. The running
+service's `refresh()` sees the changed `version` at its next request and ends
+only that person's sessions. The sign-in lockout is keyed by the human's
+record `version` too, so a new password also ends a lockout.
+
+The standalone `strugglebus operator password --reset` stays, for human 1, as
+the documented recovery.
+
+The names `root` and `system` are reserved: no human can have them, through an
+invite, a redemption or the menu, and the answer is "that name is taken".
+Otherwise a person called `root` would record `by=root`, and `created_by` on
+the people they add, just as the menu does.
 
 ## 28. Decision: the offboarding trail and `retired-identity-used` (schema 27)
 

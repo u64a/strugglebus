@@ -33,7 +33,7 @@ are in the table at the end of the [install guide](../INSTALL.md#when-something-
 | --- | --- | --- |
 | The setup page says the code is wrong or expired | The code works once and lasts 24 hours from when the bus started. | Restart the bus and read the new code with `strugglebus-info`. |
 | `operator access is unavailable` (503) | No operator password has been set yet. | Open `/setup` and set one. |
-| "Sign in failed. No new session was created." | Wrong password. | Try again. If it is forgotten, [reset it](upkeep.md#forgotten-operator-password). |
+| "Sign in failed. No new session was created." | Wrong name or password, or 5 wrong passwords for that name from this address in 10 minutes. | Your name is `operator` unless you were added by invite. If it may be locked, wait 15 minutes or sign in from another device. If the password is forgotten, [reset it](upkeep.md#forgotten-operator-password). |
 | `operator request limit reached` (429) | Too many sign-in tries in a minute. | Wait a minute. |
 | `invalid operator login` after typing the right password | The sign-in page was open for more than 5 minutes. | Reload the page and sign in again. |
 | `operator origin rejected` when sending a form | The address in the browser is not exactly the console address. | Use the name, not the IP address, and the same port. |

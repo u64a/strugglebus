@@ -240,10 +240,43 @@ least 15 characters. Anyone signed in is signed out. Agents and their keys are
 not affected. Any Windows app that had operator access saved must save it
 again with the new password. You run it as root, but it changes the database
 as the bus's own user, so the bus can still open its files afterwards.
+This resets the first operator's password. For any other person, use the
+emergency menu (see [When nobody can sign in](#when-nobody-can-sign-in)).
 
 Older versions kept the password in a file, `operator/password` in the data
 folder. Since the update that brought named humans the bus no longer reads
 that file. Deleting it does not reset the password, and you can delete it.
+
+## When nobody can sign in
+
+If a person has forgotten their password, or nobody who can sign in is left,
+root on the bus machine can set anyone's password or add a new person. On
+**Proxmox / Debian**, as root, open the emergency menu:
+
+```sh
+/usr/local/sbin/strugglebus-operator
+```
+
+```text
+1 Status   2 Freeze   3 Unfreeze   4 Add a person   5 Set a person's password   0 Exit
+```
+
+The bus must have started at least once since its last update, because the
+menu never upgrades the database. If it says "start the service first",
+start the bus and try again.
+
+- **5, Set a person's password.** It lists the people who can sign in. Type
+  the name, the new password twice (it is not shown, and needs at least 15
+  characters), then `SET`. That person is signed out everywhere; nobody else
+  is. A person locked out after wrong tries can sign in at once with the new
+  password. A removed person can't be brought back; add a new person instead.
+- **4, Add a person.** Type a name that no agent or person has ever had, a
+  display name, the password twice, then `ADD`. The person then signs in
+  with that name and password in the console, and enrols their own devices.
+
+Anything other than `ADD` or `SET`, or Ctrl-C, changes nothing. Both choices
+are recorded and alert the security reviewer, so every use is seen.
+On Docker, use the password reset above for the first operator.
 
 ## Logs and health
 

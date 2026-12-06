@@ -340,12 +340,13 @@ public partial class MainWindow : Window
 
     private void CopyToClipboard(string text) => TryCopyToClipboard(text);
 
-    /// <summary>False when the clipboard was busy, which the notice bar then says.</summary>
-    private bool TryCopyToClipboard(string text)
+    /// <summary>False when the clipboard was busy, which the notice bar then says. A secret is kept out of clipboard history and sync.</summary>
+    private bool TryCopyToClipboard(string text, bool asSecret = false)
     {
         try
         {
-            _platform.SetClipboardText(text);
+            if (asSecret) _platform.SetSecretClipboardText(text);
+            else _platform.SetClipboardText(text);
             return true;
         }
         catch (COMException)
@@ -415,6 +416,8 @@ public partial class MainWindow : Window
     private async Task ShutDownAsync()
     {
         _shutdownStarted = true;
+        // Quitting ends the session: a one-time secret on screen or on the clipboard goes with it.
+        LeaveOneTimeSecret(ask: false);
         SaveWindowPlacement();
         SystemEvents.UserPreferenceChanged -= OnWindowsPreferenceChanged;
         SystemEvents.SessionSwitch -= OnSessionSwitch;

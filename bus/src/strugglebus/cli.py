@@ -163,7 +163,8 @@ def _parser() -> _ArgumentParser:
     operator = commands.add_parser("operator", help="protected local human controls")
     operator_commands = operator.add_subparsers(dest="operator_command", required=True)
     emergency = operator_commands.add_parser(
-        "emergency", help="interactive local Status/Freeze/Unfreeze menu",
+        "emergency",
+        help="interactive local menu: status, freeze, unfreeze, add a person, set a person's password",
     )
     emergency.set_defaults(handler=_operator_emergency)
     connect = operator_commands.add_parser(
@@ -173,7 +174,9 @@ def _parser() -> _ArgumentParser:
     connect.add_argument("--validate-only", action="store_true")
     connect.set_defaults(handler=_operator_connect)
     password = operator_commands.add_parser(
-        "password", help="set or reset the operator's password at a root terminal",
+        "password",
+        help="set or reset the operator's password at a root terminal; for any person, "
+        "use `strugglebus operator emergency`, choice 5",
     )
     password.redact_errors = True
     # Only for a database still below schema 26; from 26 the password lives in the database.
@@ -805,7 +808,7 @@ def _operator_password(
             return EXIT_OK
         if args.credential_file is None:
             raise ConfigurationError(
-                "start the service first, which upgrades the database to schema 26"
+                "start the service first, which upgrades the database to the current schema"
             )
         setup_password(
             args.credential_file, reset=args.reset, stdin=sys.stdin, stderr=stderr,
@@ -882,6 +885,12 @@ def _operator_emergency(
         return _operator_emergency_menu(stdout=stdout, stderr=stderr)
 
 
+EMERGENCY_MENU = (
+    "\n1 Status   2 Freeze   3 Unfreeze   4 Add a person   5 Set a person's password   0 Exit"
+    "\nChoice: "
+)
+
+
 def _operator_emergency_menu(*, stdout: TextIO, stderr: TextIO) -> int:
     from strugglebus.operator_local import terminal_line
 
@@ -889,17 +898,17 @@ def _operator_emergency_menu(*, stdout: TextIO, stderr: TextIO) -> int:
     _authorize_local_admin(config)
     access = _access_freeze(config)
     while True:
-        choice = terminal_line(
-            sys.stdin, stdout, "\n1 Status   2 Freeze   3 Unfreeze   0 Exit\nChoice: ",
-            maximum=1,
-        )
+        choice = terminal_line(sys.stdin, stdout, EMERGENCY_MENU, maximum=1)
         if choice == "0":
             return EXIT_OK
         if choice == "1":
             _write_json(stdout, _access_freeze_payload(access.operator_status()))
             continue
+        if choice in {"4", "5"}:
+            _emergency_person(choice, config, stdout=stdout, stderr=stderr)
+            continue
         if choice not in {"2", "3"}:
-            stderr.write("Choose 1, 2, 3 or 0.\n")
+            stderr.write("Choose 1, 2, 3, 4, 5 or 0.\n")
             continue
         action = "FREEZE" if choice == "2" else "UNFREEZE"
         reason = normalize_access_freeze_reason(terminal_line(
@@ -916,6 +925,40 @@ def _operator_emergency_menu(*, stdout: TextIO, stderr: TextIO) -> int:
             else access.operator_unfreeze(reason)
         )
         _write_json(stdout, _access_freeze_payload(state, changed=changed))
+
+
+def _people_store(config: AppConfig) -> SQLiteStore:
+    """
+    The store for the menu's people choices, only at this release's schema. The version
+    is read read-only and the store is never initialised: the menu never migrates, so a
+    run between a release flip and the service start cannot become the upgrade.
+    """
+    if _schema_version(config.database_path) != LATEST_SCHEMA_VERSION:
+        raise ConfigurationError(
+            "start the service first, which upgrades the database to the current schema"
+        )
+    return SQLiteStore(
+        config.database_path,
+        backup_dir=config.backup_dir,
+        busy_timeout_ms=config.sqlite_busy_timeout_ms,
+    )
+
+
+def _emergency_person(
+    choice: str, config: AppConfig, *, stdout: TextIO, stderr: TextIO,
+) -> None:
+    """Menu choices 4 and 5. A refusal changes nothing and returns to the menu."""
+    from strugglebus.errors import DuplicateAgentNameError
+    from strugglebus.operator_auth import OperatorFormError
+    from strugglebus.operator_local import emergency_add_person, emergency_set_password
+
+    action = emergency_add_person if choice == "4" else emergency_set_password
+    try:
+        action(_people_store(config), stdin=sys.stdin, stdout=stdout, stderr=stderr)
+    except OperatorFormError:
+        stderr.write("Refused: a password is 15 characters or more. Nothing was changed.\n")
+    except (ConfigurationError, DomainValidationError, DuplicateAgentNameError) as error:
+        stderr.write(f"Refused: {error}. Nothing was changed.\n")
 
 
 def _operator_connect(

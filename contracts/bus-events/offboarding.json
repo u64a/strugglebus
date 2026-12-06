@@ -283,7 +283,10 @@
    "type": "offboarding-step",
    "event": {
     "step": "old-leaf-refused",
-    "outcome": "done"
+    "outcome": "done",
+    "detail": {
+     "proof": "seq-35700"
+    }
    },
    "result": "accept"
   },
@@ -505,7 +508,8 @@
      "backup": "ca.json.20261205T004500Z.bak",
      "provisioner_absent": true,
      "token_mint_refused": true,
-     "health_ok": true
+     "health_ok": true,
+     "proof": "seq-35701"
     }
    },
    "result": "accept"
@@ -589,6 +593,320 @@
     "left": []
    },
    "result": "bad-value confirmation"
+  },
+  {
+   "name": "step-old-leaf-refused-done-without-proof",
+   "type": "offboarding-step",
+   "event": {
+    "step": "old-leaf-refused",
+    "outcome": "done"
+   },
+   "result": "done-needs-proof"
+  },
+  {
+   "name": "step-openbao-revoked-done",
+   "type": "offboarding-step",
+   "event": {
+    "step": "openbao-revoked",
+    "outcome": "done",
+    "detail": {
+     "proof": "seq-35702"
+    }
+   },
+   "result": "accept"
+  },
+  {
+   "name": "step-openbao-revoked-bad-proof",
+   "type": "offboarding-step",
+   "event": {
+    "step": "openbao-revoked",
+    "outcome": "done",
+    "detail": {
+     "proof": "seq-0"
+    }
+   },
+   "result": "bad-value proof"
+  },
+  {
+   "name": "step-siem-removed-free-text-proof",
+   "type": "offboarding-step",
+   "event": {
+    "step": "siem-removed",
+    "outcome": "done",
+    "detail": {
+     "proof": "see the chat"
+    }
+   },
+   "result": "bad-value proof"
+  },
+  {
+   "name": "step-siem-removed-skipped",
+   "type": "offboarding-step",
+   "event": {
+    "step": "siem-removed",
+    "outcome": "skipped"
+   },
+   "result": "accept"
+  },
+  {
+   "name": "step-ca-revoked-done-without-proof",
+   "type": "offboarding-step",
+   "event": {
+    "step": "ca-revoked",
+    "outcome": "done",
+    "detail": {
+     "serials": 2,
+     "backup": "ca.json.20261205T004500Z.bak",
+     "provisioner_absent": true,
+     "token_mint_refused": true,
+     "health_ok": true
+    }
+   },
+   "result": "done-needs-proof"
+  },
+  {
+   "name": "finished-local-not-removed",
+   "type": "offboarding-finished",
+   "event": {
+    "confirmation": "NONE",
+    "left": [
+     "local-not-removed"
+    ]
+   },
+   "result": "accept"
+  },
+  {
+   "name": "step-unsaved-work-host-reported",
+   "type": "offboarding-step",
+   "event": {
+    "step": "unsaved-work",
+    "outcome": "done",
+    "detail": {
+     "remote": "https://github.com/u64a/strugglebus",
+     "branch": "b30a-bus-offboarding",
+     "head": "3f786850e387550fdab836ed7e6dc881de23001b",
+     "unpushed_count": 2,
+     "unpushed": [
+      "3f786850e387550fdab836ed7e6dc881de23001b",
+      "89e6c98d92887913cadf06b2adb97f26cde4849b"
+     ],
+     "uncommitted_count": 3,
+     "source": "host-reported"
+    }
+   },
+   "result": "accept"
+  },
+  {
+   "name": "step-unsaved-work-unknown-source",
+   "type": "offboarding-step",
+   "event": {
+    "step": "unsaved-work",
+    "outcome": "done",
+    "detail": {
+     "remote": "https://github.com/u64a/strugglebus",
+     "branch": "b30a-bus-offboarding",
+     "head": "3f786850e387550fdab836ed7e6dc881de23001b",
+     "unpushed_count": 2,
+     "unpushed": [
+      "3f786850e387550fdab836ed7e6dc881de23001b",
+      "89e6c98d92887913cadf06b2adb97f26cde4849b"
+     ],
+     "uncommitted_count": 3,
+     "source": "guessed"
+    }
+   },
+   "result": "bad-value source"
+  },
+  {
+   "name": "step-unsaved-work-skipped-without-summary",
+   "type": "offboarding-step",
+   "event": {
+    "step": "unsaved-work",
+    "outcome": "skipped"
+   },
+   "result": "accept"
+  },
+  {
+   "name": "step-unsaved-work-done-without-summary",
+   "type": "offboarding-step",
+   "event": {
+    "step": "unsaved-work",
+    "outcome": "done"
+   },
+   "result": "not-an-object"
+  },
+  {
+   "name": "step-unsaved-work-admin-checked-without-remote",
+   "type": "offboarding-step",
+   "event": {
+    "step": "unsaved-work",
+    "outcome": "done",
+    "detail": {
+     "branch": "b30a-bus-offboarding",
+     "head": "3f786850e387550fdab836ed7e6dc881de23001b",
+     "unpushed_count": 2,
+     "unpushed": [
+      "3f786850e387550fdab836ed7e6dc881de23001b",
+      "89e6c98d92887913cadf06b2adb97f26cde4849b"
+     ],
+     "source": "admin-checked"
+    }
+   },
+   "result": "accept"
+  },
+  {
+   "name": "step-unsaved-work-host-reported-without-remote",
+   "type": "offboarding-step",
+   "event": {
+    "step": "unsaved-work",
+    "outcome": "done",
+    "detail": {
+     "branch": "b30a-bus-offboarding",
+     "head": "3f786850e387550fdab836ed7e6dc881de23001b",
+     "unpushed_count": 2,
+     "unpushed": [
+      "3f786850e387550fdab836ed7e6dc881de23001b",
+      "89e6c98d92887913cadf06b2adb97f26cde4849b"
+     ],
+     "uncommitted_count": 3,
+     "source": "host-reported"
+    }
+   },
+   "result": "accept"
+  },
+  {
+   "name": "step-unsaved-work-admin-checked-finding-only",
+   "type": "offboarding-step",
+   "event": {
+    "step": "unsaved-work",
+    "outcome": "done",
+    "detail": {
+     "source": "admin-checked",
+     "finding": "possibly-unsaved:no-git"
+    }
+   },
+   "result": "accept"
+  },
+  {
+   "name": "step-unsaved-work-admin-checked-differs",
+   "type": "offboarding-step",
+   "event": {
+    "step": "unsaved-work",
+    "outcome": "done",
+    "detail": {
+     "source": "admin-checked",
+     "finding": "differs",
+     "branch": "main",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+   },
+   "result": "accept"
+  },
+  {
+   "name": "step-unsaved-work-admin-checked-finding-with-text",
+   "type": "offboarding-step",
+   "event": {
+    "step": "unsaved-work",
+    "outcome": "done",
+    "detail": {
+     "source": "admin-checked",
+     "finding": "refused:access to the path is denied"
+    }
+   },
+   "result": "bad-value finding"
+  },
+  {
+   "name": "step-unsaved-work-admin-checked-unchecked",
+   "type": "offboarding-step",
+   "event": {
+    "step": "unsaved-work",
+    "outcome": "done",
+    "detail": {
+     "source": "admin-checked",
+     "finding": "differs",
+     "unchecked": true
+    }
+   },
+   "result": "unknown-field"
+  },
+  {
+   "name": "step-unsaved-work-host-unchecked",
+   "type": "offboarding-step",
+   "event": {
+    "step": "unsaved-work",
+    "outcome": "done",
+    "detail": {
+     "source": "host-reported",
+     "unchecked": true
+    }
+   },
+   "result": "accept"
+  },
+  {
+   "name": "step-unsaved-work-host-unchecked-with-remote",
+   "type": "offboarding-step",
+   "event": {
+    "step": "unsaved-work",
+    "outcome": "done",
+    "detail": {
+     "source": "host-reported",
+     "unchecked": true,
+     "remote": "https://github.example/o/r"
+    }
+   },
+   "result": "unknown-field"
+  },
+  {
+   "name": "step-unsaved-work-host-unchecked-false",
+   "type": "offboarding-step",
+   "event": {
+    "step": "unsaved-work",
+    "outcome": "done",
+    "detail": {
+     "source": "host-reported",
+     "unchecked": false
+    }
+   },
+   "result": "bad-value unchecked"
+  },
+  {
+   "name": "step-unsaved-work-host-reported-unborn",
+   "type": "offboarding-step",
+   "event": {
+    "step": "unsaved-work",
+    "outcome": "done",
+    "detail": {
+     "branch": "b30a-bus-offboarding",
+     "unpushed_count": 2,
+     "unpushed": [
+      "3f786850e387550fdab836ed7e6dc881de23001b",
+      "89e6c98d92887913cadf06b2adb97f26cde4849b"
+     ],
+     "uncommitted_count": 3,
+     "source": "host-reported"
+    }
+   },
+   "result": "accept"
+  },
+  {
+   "name": "step-unsaved-work-host-reported-without-counts",
+   "type": "offboarding-step",
+   "event": {
+    "step": "unsaved-work",
+    "outcome": "done",
+    "detail": {
+     "remote": "https://github.com/u64a/strugglebus",
+     "branch": "b30a-bus-offboarding",
+     "head": "3f786850e387550fdab836ed7e6dc881de23001b",
+     "unpushed_count": 2,
+     "unpushed": [
+      "3f786850e387550fdab836ed7e6dc881de23001b",
+      "89e6c98d92887913cadf06b2adb97f26cde4849b"
+     ],
+     "source": "host-reported"
+    }
+   },
+   "result": "missing-field"
   }
  ],
  "retired_identity_used": [

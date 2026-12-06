@@ -275,7 +275,7 @@ def _ansible_changed_count(output: str) -> int:
 def run_helper_bootstrap_case(scenario: str) -> None:
     expected_sha256 = {
         "strugglebus-maintenance.py":
-            "a26b548e8cadb1ceea835890d7ecdd74433258c64284f85f1812c7919a1aabc2",
+            "f52a5f39864684d475b0892ade835dea29cc990eadc6b9e558e150da217f80ee",
         "strugglebus-validate-maintenance-config.py":
             "fa632aa6167ac0eed3ae493cd4bb9270ea6c24f4b45d94f04eab40e3a7bbab53",
         "strugglebus-release-lock.py":
@@ -285,7 +285,7 @@ def run_helper_bootstrap_case(scenario: str) -> None:
         "strugglebus-validate-backup.py":
             "aad645bf2ac983048b71cd6f973a2e3ee47e1ecdbb6b0571981050f1191a9150",
         "strugglebus-inspect-access-freeze.py":
-            "02ec87616a00e92888a3d3f3746bd0cd5953eb99265df09c94507c5a1cdea199",
+            "485a93c60572790335ec42d14d920339c8f7c611beada428666626662567e031",
         "strugglebus_inspector_contract.py":
             "7f9cad75f66e14aee399867d0e64fcf821f127c37d6f08d7114ba39cd2de1459",
         "sqlite_backup.py.j2":

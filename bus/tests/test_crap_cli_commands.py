@@ -141,7 +141,7 @@ def test_emergency_menu_confirms_each_change_and_reports_state(monkeypatch, loca
     assert cli._operator_emergency_menu(stdout=output, stderr=diagnostics) == EXIT_OK
 
     assert diagnostics.getvalue() == (
-        "Choose 1, 2, 3 or 0.\n"
+        "Choose 1, 2, 3, 4, 5 or 0.\n"
         "Cancelled; access state was not changed.\n"
     )
     status, frozen, unfrozen = [json.loads(line) for line in output.getvalue().splitlines()]

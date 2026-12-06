@@ -107,6 +107,9 @@ PINNED = {
     "host-command/cmd-pin-only.json": "d4a51ff5b0c718aac513fb031b3bd7dc148a98a45424c3bc93f9b1189b7077b2",  # gitleaks:allow
     "host-command/cmd-extra-flags.json.sig": "b3cd91c5cdcd2e33d39fcd20998209d714f20867618b341bf3064acb481e1997",  # gitleaks:allow
     "host-command/cmd-extra-flags.json": "6b596e8f3b2810fa3bf51793cc3844e23606c41dc0f8b7d86983c1996801638a",  # gitleaks:allow
+    # B-30 part 2b: the offboard document, no signature (bus-dev 35691): signed at test time (test_host_offboard.py)
+    "host-command/cmd-offboard.json": "975a21ca9a22b7dd17354a8045a65fafaf67538d6d77080360faa5ebd411293c",  # gitleaks:allow
+    "host-command/offboard-composed.json": "5c6cec93b889b3475f7615f92384bef943cbdb2d3a0ab2010558cd8a7e9bb8df",  # gitleaks:allow
     "host-enrol/sbhost-enrol.json": "42d75e14b586793374addfa1e22f1627bb887fea0eb88af7f16fdb06d61e9782",
     "host-events/batch-21-events.json": "fd6829da23ad0ef0b08dcbe31b3e4892552cbd5098c274392d892e20a8a7dac6",
     "host-events/batch-free-text.json": "57c7d53c20999b248d6bcd54e7c176d02f7e3b6b588d88490201e66a460cf4d7",
@@ -116,6 +119,7 @@ PINNED = {
     "host-events/batch-wrong-agent.json": "7d28fc908d328aabd9b7d19c1940436dd279071a4d9ed79efc3575a8b72b3c9a",
     "host-events/batch-worker-stopped.json": "f16dad77406a9be120797ef5112174ec8b5e1664ee9cd47fcb40fae235cf7587",
     "host-events/batch-self-check-failed.json": "b2d88c412d034841147f2fee40f898ab4df6b0e82dd5c6bcb9c6066d7e9a0112",
+    "host-events/batch-host-offboarded.json": "77b3a08cf47cdd86f3c1ffc98c1f027d9637a7740de120ab0fb640924fa0b05e",  # bus PR 293
     "host-status/snapshot-v2-running-tasks.json": "e78d77dbfeced3ab2a374b4c3c468ccff7e0aa72ef2d56f5c0996474cdcb6ff7",
     "host-status/snapshot-v2-tools.json": "6db9e27b63a056cbe88b9ec815427df24b71b560420485283179562bbf3ee833",
     "host-events/expected.json": "a5c9b063253c8bc1d88041caea1816993143fb99e955a5d4f368b815bd07f801",

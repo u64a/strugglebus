@@ -39,6 +39,7 @@ from strugglebus.store._common import (
     _post_message,
     _require_active_agent,
 )
+from strugglebus.store._humans import HUMAN_ONE_ID, human_author_agent_id
 
 
 def _hidden_as_stale(
@@ -715,16 +716,18 @@ class MessagesMixin:
         created_at: datetime,
         mentioned_names: tuple[str, ...],
         request_id: str,
+        human_id: str = HUMAN_ONE_ID,
     ) -> Message:
-        """Post as the shared credential-less operator author, only in #humans.
+        """Post as the human's own credential-less author row, only in #humans.
 
         This is an operator-plane write: the caller has already authenticated
-        an operator session, and the agent-access freeze does not apply.
+        a human's session or device, and the agent-access freeze does not
+        apply. The author is the server's choice, from the human's record.
         """
         with self._transaction() as connection:
             message = _post_message(
                 connection, message_id=message_id, channel_name=HUMAN_CHANNEL,
-                agent_id=HUMAN_OPERATOR_AGENT_ID, body=body, kind=kind,
+                agent_id=human_author_agent_id(connection, human_id), body=body, kind=kind,
                 reply_to=reply_to, metadata_json=metadata_json, created_at=created_at,
                 mentioned_names=mentioned_names, request_id=request_id,
             )

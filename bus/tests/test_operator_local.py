@@ -377,7 +377,7 @@ def test_clean_install_password_setup_enables_real_projected_browser_login(
         assert page.status_code == 200
         csrf = re.search(r'name="csrf" value="([^"]+)"', page.text)[1]
         response = browser.post(
-            "/login", data={"csrf": csrf, "password": password},
+            "/login", data={"csrf": csrf, "name": "operator", "password": password},
             headers={"Origin": "https://bus.lan"},
         )
         assert response.status_code == 303

@@ -540,7 +540,7 @@ def test_schema_sixteen_upgrades_with_backup_and_preserves_existing_data(
             ("legacy-agent", "legacy-agent", datetime.now(UTC).isoformat()),
         )
     store = SQLiteStore(path, backup_dir=backups)
-    assert store.initialize(migration_steps=SERVICE_STEPS) == LATEST_SCHEMA_VERSION == 27
+    assert store.initialize(migration_steps=SERVICE_STEPS) == LATEST_SCHEMA_VERSION == 28
     with sqlite3.connect(path) as database:
         assert database.execute(
             "SELECT name FROM agents WHERE id = 'legacy-agent'"

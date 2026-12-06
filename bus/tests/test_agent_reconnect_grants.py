@@ -424,7 +424,7 @@ async def test_registry_logout_between_enrollment_checks_rolls_back(
         challenge, csrf = authority.challenge("fixture")
         _, operator = await authority.login(
             source="fixture", challenge=challenge, csrf=csrf,
-            password=secret, guard=lambda: None,
+            name="operator", password=secret, guard=lambda: None,
         )
         enrolled = agent_service.create_dashboard_enrollment(
             name="first-copilot", operator=operator,

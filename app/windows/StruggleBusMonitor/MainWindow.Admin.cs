@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.Globalization;
 using System.IO;
 using System.Net.Http;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Windows;
@@ -44,8 +45,11 @@ public partial class MainWindow
 
     /// <summary>The section showing a package or secret the bus returns once, or null when none is on screen.</summary>
     private AdminPlace? _oneTimeSecretPlace;
-    private bool _oneTimeSecretIsPackage;
+    private OneTimeSecretKind _oneTimeSecretKind;
     private bool _oneTimeSecretCopied;
+
+    /// <summary>The one-time secret this App last put on the clipboard, while it may still be there; null otherwise.</summary>
+    private string? _clipboardSecret;
 
     private void InitializeAdmin()
     {
@@ -74,6 +78,7 @@ public partial class MainWindow
         SetExportWindow(DateTimeOffset.Now.AddDays(-1), DateTimeOffset.Now);
         InitializeAdminNav();
         InitializeTools();
+        InitializePeople();
     }
 
     /// <summary>
@@ -96,6 +101,7 @@ public partial class MainWindow
         if (AdminNavLogic.ReadsHosts(_adminPlace) && !_adminHostsLoaded) _ = RunBusy(LoadHostsAsync);
         LoadToolsWhenChosen();
         LoadHostNamesWhenChosen();
+        LoadPeopleWhenChosen();
     }
 
     private void LoadHostNamesWhenChosen()
@@ -382,9 +388,11 @@ public partial class MainWindow
     {
         var place = _adminPlace;
         AdminAgentsPanel.Visibility = VisibleWhen(place == AdminPlace.Agents);
+        AdminPeoplePanel.Visibility = VisibleWhen(place == AdminPlace.People);
         AdminDevicesPanel.Visibility = VisibleWhen(place == AdminPlace.Devices);
         AdminSpnPanel.Visibility = VisibleWhen(place == AdminPlace.ServicePrincipals);
         AdminHostsPanel.Visibility = VisibleWhen(place == AdminPlace.Hosts);
+        AdminRemoveHostPanel.Visibility = VisibleWhen(place == AdminPlace.RemoveHost);
         AdminAddHostPanel.Visibility = VisibleWhen(place == AdminPlace.AddHost);
         AdminFleetAccessPanel.Visibility = VisibleWhen(place == AdminPlace.WhoMayTask);
         AdminSecurityPanel.Visibility = VisibleWhen(place == AdminPlace.SigningKeys);
@@ -528,7 +536,7 @@ public partial class MainWindow
         var result = await SendControlAsync(action, reason);
         ShowAdminResult(AdminFlow.ControlResultText(result) + await FleetAfterRetireAsync(leaveFleet, result, action.Row.Name));
         if (result.Secret is not null)
-            ShowOneTimeSecret($"New credential for {result.TargetLabel}", "Shown once and not saved on this PC. The previous secret no longer works.", result.Secret, package: false);
+            ShowOneTimeSecret($"New credential for {result.TargetLabel}", "Shown once and not saved on this PC. The previous secret no longer works.", result.Secret, OneTimeSecretKind.Secret);
         await LoadAdminListsAsync();
         await RefreshAsync();
     }
@@ -704,7 +712,7 @@ public partial class MainWindow
         await RequireHelloAsync(AdminFlow.EnrollmentHelloPrompt(kind, name));
 
         var result = await RequestEnrollmentAsync(kind, name, second, reason);
-        ShowOneTimeSecret(result.Title, result.Detail, result.Secret, package: true);
+        ShowOneTimeSecret(result.Title, result.Detail, result.Secret, OneTimeSecretKind.Package);
         EnrollName.Clear();
         EnrollSecond.Clear();
     }
@@ -718,10 +726,35 @@ public partial class MainWindow
 
     internal void EnrollCopy_Click(object sender, RoutedEventArgs e)
     {
-        if (EnrollResultSecret.Text.Length == 0 || !TryCopyToClipboard(EnrollResultSecret.Text)) return;
+        var secret = EnrollResultSecret.Text;
+        if (secret.Length == 0 || !TryCopyToClipboard(secret, asSecret: true)) return;
         _oneTimeSecretCopied = true;
         EnrollCopiedNote.Text = AdminFlow.OneTimeSecretCopied;
         EnrollCopiedNote.Visibility = Visibility.Visible;
+        _clipboardSecret = secret;
+        _ = ClearClipboardLaterAsync(secret);
+    }
+
+    /// <summary>A copied secret stays on the clipboard for <see cref="SecretClipboard.ClearAfter"/> at most.</summary>
+    private async Task ClearClipboardLaterAsync(string secret)
+    {
+        await _platform.Delay(SecretClipboard.ClearAfter);
+        if (_clipboardSecret == secret) ClearSecretClipboard();
+    }
+
+    /// <summary>Empties the clipboard if it still holds the secret this App put there. A busy clipboard is left alone.</summary>
+    private void ClearSecretClipboard()
+    {
+        if (_clipboardSecret is not { } secret) return;
+        _clipboardSecret = null;
+        try
+        {
+            _platform.ClearClipboardIfHolds(secret);
+        }
+        catch (COMException)
+        {
+            // Another program holds the clipboard open; it cannot be read or emptied now.
+        }
     }
 
     /// <summary>The package or secret exists only in this box; clearing it is the only copy leaving the app.</summary>
@@ -731,8 +764,10 @@ public partial class MainWindow
     /// Shows a package or secret the bus returns once. It lives only in this box, and only while
     /// the section that made it is open: leaving that section wipes it.
     /// </summary>
-    private void ShowOneTimeSecret(string title, string detail, string? secret, bool package)
+    private void ShowOneTimeSecret(string title, string detail, string? secret, OneTimeSecretKind kind)
     {
+        ClearSecretClipboard();
+        _platform.ExcludeFromCapture(this, true);
         EnrollResultTitle.Text = title;
         EnrollResultDetail.Text = detail;
         EnrollResultSecret.Text = secret ?? string.Empty;
@@ -740,7 +775,7 @@ public partial class MainWindow
         EnrollCopyButton.Visibility = EnrollResultSecret.Visibility;
         EnrollCopiedNote.Visibility = Visibility.Collapsed;
         _oneTimeSecretPlace = _adminPlace;
-        _oneTimeSecretIsPackage = package;
+        _oneTimeSecretKind = kind;
         _oneTimeSecretCopied = false;
         EnrollResultPanel.Visibility = Visibility.Visible;
         AdminScroll.ScrollToTop();
@@ -757,6 +792,8 @@ public partial class MainWindow
         EnrollResultPanel.Visibility = Visibility.Collapsed;
         _oneTimeSecretPlace = null;
         _oneTimeSecretCopied = false;
+        ClearSecretClipboard();
+        _platform.ExcludeFromCapture(this, false);
     }
 
     /// <summary>
@@ -767,7 +804,7 @@ public partial class MainWindow
     {
         if (_oneTimeSecretPlace is null) return true;
         var uncopied = EnrollResultSecret.Text.Length > 0 && !_oneTimeSecretCopied;
-        if (ask && uncopied && !_platform.Confirm(this, AdminFlow.LeaveUncopied(_oneTimeSecretIsPackage), AdminFlow.LeaveUncopiedCaption)) return false;
+        if (ask && uncopied && !_platform.Confirm(this, AdminFlow.LeaveUncopied(_oneTimeSecretKind), AdminFlow.LeaveUncopiedCaption)) return false;
         ClearEnrollmentResult();
         return true;
     }

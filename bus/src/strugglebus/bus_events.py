@@ -50,10 +50,13 @@ _KINDS = {
     "version": re.compile(r"[0-9]{4}\.[0-9]{2}\.[0-9]{2}(?:\.[0-9]{1,3})?|manual"),
     "bus-version": re.compile(r"(?:0|[1-9][0-9]{0,8})\.(?:0|[1-9][0-9]{0,8})\.(?:0|[1-9][0-9]{0,8})"),
     "code": re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*"),
+    "uuid": re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"),
     "type-name": re.compile(r"[A-Za-z_][A-Za-z0-9_.]*"),
     "tool-version": re.compile(r"[0-9]+(?:\.[0-9]+){1,3}(?:-[0-9A-Za-z.]+)?"),
     # A worker's short name on its host.
     "worker": re.compile(r"[A-Za-z0-9_-]+"),
+    # A client's network address as the bus saw it: IPv4, IPv6 or a test client's name.
+    "address": re.compile(r"[0-9A-Za-z.:%_\[\]-]+"),
 }
 _SHORT = 64
 _UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
@@ -67,6 +70,10 @@ HOST_FIELDS = {
     "command_seq": "seq", "worker": "worker", "count": "int",
     # B-108: the test-ring host a held host waited on (an agent name), and how it did.
     "test_host": "code", "outcome": "code",
+    # A host's own removal (B-30 part 2b): the offboarding record it belongs to, and counts.
+    "record": "uuid", "unsaved_folders": "int", "unchecked_folders": "int", "agents_retired": "int",
+    "agents_unconfirmed": "int", "kv_deleted": "int", "signed_out": "int", "sign_outs": "int",
+    "sign_out_failed": "code",
 }
 #: A host's event types: the fields each may carry, and the level the bus gives it. A host sends
 #: no level; how much an event matters is the bus's judgement.
@@ -130,6 +137,16 @@ HOST_TYPES: dict[str, tuple[tuple[str, ...], str]] = {
     # it has done so in the last 24 hours: a host restored again and again is a worker persisting.
     # Sent beside `self-check-failed` with the reason `restored`. Never healed quietly.
     "app-restored": (("count",), "error"),
+    # The host carried out its signed `offboard` command (B-30 part 2b): it reported its unsaved
+    # work, retired its agents (an unconfirmed one is never counted as retired), deleted its own
+    # vault entries and signed out of gh, Copilot, Claude and its stored GitHub token
+    # (`signed_out` of the `sign_outs` it tried, the first failure in `sign_out_failed`). Counts and
+    # codes only. `sign_outs` grows with the host's engines (B-111 adds Codex), so a reader compares
+    # the two rather than assuming four.
+    "host-offboarded": ((
+        "record", "unsaved_folders", "unchecked_folders", "agents_retired", "agents_unconfirmed",
+        "kv_deleted", "signed_out", "sign_outs", "sign_out_failed",
+    ), "warning"),
     # Release rings (B-108, worker-host/docs/release-rings.md 7a): a main-ring host held a due
     # release because a test-ring host reported `update-failed`, `update-rolled-back` or
     # `self-check-failed` for it. Once per version. Only ever a wait: it never makes a host
@@ -144,7 +161,7 @@ HOST_TYPES: dict[str, tuple[tuple[str, ...], str]] = {
 #: ``by`` names who acted (a human's name, or ``root``); ``via`` is where they acted from.
 BUS_FIELDS = {
     "version": "bus-version", "previous": "bus-version", "reason": "code", "schema": "int",
-    "by": "code", "via": "code",
+    "by": "code", "via": "code", "address": "address",
     # retired-identity-used: the retired agent's or revoked service principal's name, and the
     # caller's address as the bus's other security records take it.
     "name": "identity-name", "source": "ip",
@@ -152,6 +169,9 @@ BUS_FIELDS = {
 #: Where a person acted from: the App, the web console, or root on the server.
 HUMAN_VIAS = ("app", "console", "root")
 _HUMAN = ("by", "via")
+#: A refused sign-in: where from, and the bus's short code for why (``password``,
+#: ``unknown-name``, ``locked``). Never the password.
+_HUMAN_LOGIN = ("via", "address", "reason")
 BUS_TYPES: dict[str, dict[str, tuple[tuple[str, ...], str]]] = {
     "update": {
         "update-check-failed": (("reason",), "warning"),
@@ -171,15 +191,24 @@ BUS_TYPES: dict[str, dict[str, tuple[tuple[str, ...], str]]] = {
         # password or a verifier is never part of an event. The design's levels map as the
         # release events do: L5 is info, L8 and L10 are warning, L12 is error.
         "human-invited": (_HUMAN, "info"),
+        # L5: an unused invite revoked by its creator, or with its creator's removal.
+        "human-invite-revoked": (_HUMAN, "info"),
         "human-invite-redeemed": (_HUMAN, "warning"),
+        # L10, or L12 when added as root on the server.
         "human-added": (_HUMAN, "warning"),
         "human-removed": (_HUMAN, "warning"),
+        # L8: a second removal by the same human within ten minutes, held for confirmation.
+        "human-removal-confirm-needed": (_HUMAN, "warning"),
         # L10, or L12 when set as root on the server (see ``_ROOT_LEVELS``).
         "human-password-set": (_HUMAN, "warning"),
         "human-removed-key-still-trusted": (_HUMAN, "warning"),
-        # The name that was tried, never the password.
-        "human-login-failed": (_HUMAN, "warning"),
-        "human-locked": (_HUMAN, "warning"),
+        # L3: a human changed their own display name.
+        "human-updated": (_HUMAN, "info"),
+        # The name that was tried, never the password. An unknown name is kept as typed,
+        # cut to the name rules' length and escaped.
+        "human-login-failed": (_HUMAN_LOGIN, "warning"),
+        # A (name, address) pair refused for a while after repeated failures.
+        "human-locked": (_HUMAN_LOGIN, "warning"),
         "last-human-refused": (_HUMAN, "warning"),
         # Someone holding a retired agent's real secret, or a revoked service principal's, tried
         # to authenticate. Never sent for a wrong secret. u64-security alerts on it at level 12.
@@ -195,8 +224,9 @@ BUS_TYPES: dict[str, dict[str, tuple[tuple[str, ...], str]]] = {
     },
 }
 
-#: Events raised one level when done as root on the server.
-_ROOT_LEVELS = {"human-password-set": "error"}
+#: Events raised to L12 when done as root on the server, from its emergency menu, so that
+#: u64-security sees every use.
+_ROOT_LEVELS = {"human-added": "error", "human-password-set": "error"}
 
 
 def _value_fits(kind: str | None, value: object) -> bool:

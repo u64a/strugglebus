@@ -33,10 +33,10 @@ No credentials, ever. Every later step is a bus event under the same record, so 
 |---|---|---|---|
 | 1 | **Out of the fleet** (signed fleet without the host) | App (B-114a) | the host logs `fleet-loaded` without itself, and stops claiming |
 | 2 | **Drain** (signed `drain`) | App, then the host | `workers=0` in its status |
-| 3 | **Unsaved work** in its worker folders (uncommitted, unpushed, held `git-failed`) | the removal script | listed; **refused** unless `-DiscardUnsaved`. Then, for each discarded folder, the report and the bus get the repo's remote URL, the branch, the HEAD commit id, the unpushed commits' count and ids, and the **count** of uncommitted files: never names, diffs or content (u64-security 35408) |
-| 4 | **The host tidies itself** (signed `offboard` command): retires its **agents** (one call each, `POST /api/spn/agents/{name}/retire`); deletes its own KV; signs out of gh, Copilot and Claude locally. **Not its SPN:** there is no self-revoke route, by design (bus-dev 35397) | the host, as its account | its events; checked again centrally in 5 |
+| 3 | **The host tidies itself** (signed `offboard` command), **first writing its own unsaved-work report** (below): retires its **agents** (one call each, `POST /api/spn/agents/{name}/retire`); deletes its own KV; signs out of gh, Copilot and Claude locally. **Not its SPN:** there is no self-revoke route, by design (bus-dev 35397) | the host, as its account | its events; checked again centrally in 5 |
+| 4 | **Unsaved work** in its worker folders (uncommitted, unpushed, held `git-failed`) | the removal script, from the host's report and its own file-only check | listed; **refused** unless `-DiscardUnsaved`. Then, for each discarded folder, the report and the bus get the repo's remote URL, the branch, the HEAD commit id, the unpushed commits' count and ids, and the **count** of uncommitted files: never names, diffs or content (u64-security 35408) |
 | 5 | **Central revocation** (below) | bus-dev, prox-manager | each read back (below) |
-| 6 | **Local removal** (below) | an admin, `offboard.ps1` | the leftovers check (7) |
+| 6 | **Local removal** (below) | an admin, `bootstrap.ps1 -Offboard` | the leftovers check (7) |
 | 7 | **The leftovers check** | the removal script | nothing found for the SID |
 | 8 | **The report and a confirmation code**, compared in the App | the script, then a human | `offboarding-finished` on the bus |
 
@@ -77,21 +77,66 @@ No credentials, ever. Every later step is a bus event under the same record, so 
 - **Outside services** (a checklist on the Remove screen, ticked by the human): GitHub (the host's token and any
   deploy keys), Copilot, Claude (its OAuth token at claude.ai), Forgejo.
 
-### 6. Local removal (`offboard.ps1`, normal way only)
+### The unsaved-work check: never git as an administrator (u64-security 35610)
 
-Run **elevated, from the signed release** (as the bootstrap is: downloaded into an admin-only folder, its SHA-256
-checked against `release.toml` before it runs, never from the host's own folder). It changes nothing until it has
-printed the whole plan and the operator has confirmed it, and it is `-WhatIf`-able.
+An administrator running git in a worker's repository runs what that repository's own `.git/config` names (filters,
+`core.fsmonitor`, hooks, `includeIf`, a pager): code execution as admin, chosen by the worker. `safe.directory` would
+defeat exactly the guard against it. So the removal **never runs git in a worker folder**:
+- **(a) host-reported:** the host, as its own account, writes `state\offboard-unsaved.json` in step 3: per folder, the
+  remote URL, branch, HEAD id, unpushed ids and uncommitted count. A lying host hides only its own loss.
+- **(b) admin-checked:** the script reads `.git` **as files**, with nothing executed: only `HEAD`, `refs/heads/*`,
+  `refs/remotes/*/*` and `packed-refs`, each capped at 1 MB; only 40- or 64-hex ids and git's ref-name rules are
+  accepted, and nothing else is echoed. **A link anywhere read is refused and reported** (the no-follow test, as
+  `Remove-TreeNoFollow`), and a `.git` **file** (a worktree's `gitdir:` pointer) isn't followed: that folder is
+  possibly unsaved. A folder whose local tip differs from every remote-tracking ref, or which the host didn't list,
+  is flagged. It can't count uncommitted files; that comes from (a).
+- **(c)** If (a) is missing or malformed (a broken host), **every** worker folder of the host is possibly unsaved, so
+  `-DiscardUnsaved` is required.
+
+The report labels each finding `host-reported` or `admin-checked`.
+
+### 6. Local removal (`bootstrap.ps1 -Offboard <account>`, normal way only)
+
+It's a **mode of the bootstrap**: already pinned by the signed release's `bootstrap_sha256` and shipped
+Authenticode-signed by the App, so there's no new pin or download path. It runs **elevated, never from the host's own
+folder**, and changes nothing until it has printed the whole plan and the operator has confirmed it. `-PlanOnly` prints
+the plan and changes nothing (B-30 part 1); `-DiscardUnsaved` and `-LastHost` are as below. In way A, its report file
+(no secrets) goes to the App's "import the host's report", which checks the schema and the confirmation code (the
+first 8 hex digits, in capitals, of the SHA-256 of the file's bytes) before posting the steps. The operator confirms by
+typing the account's name, or a script gives it as `-ConfirmAccount <name>`; **`-Yes` never confirms a removal** (it's
+refused with `-Offboard`: u64-security 35665.3). Each step's outcome is printed and recorded, and after a failure the
+rest are skipped. Tasks are matched to the account **by SID only**, never by name (on a domain-joined PC,
+`DOMAIN\sbworker` is another account).
+
+**The report** (`C:\ProgramData\strugglebus\offboard-reports\offboard-report-<account>-<UTC stamp>.json`, written
+whatever happened): `v`, `account`, `sid`, `home`, `workers_root`, `mode`, `host_reported` (`present` or `missing`),
+`unsaved` (one summary per discarded folder: `folder`, `source`, and B-30a's fields as far as that source knows them;
+an `admin-checked` one has no remote address and no uncommitted count, and says so by leaving them out), `local_removal`
+(`detail`, `outcome`, `note` per step), `leftovers` (step 7's findings), `left`, `isolation` (the check's `exec` and
+`info` counts, or null if the account step never came), `credential_manager` (a note: those entries live in the profile
+and go with it), `written_at`.
+
+**Where the worker folders are** comes from an admin-owned source (u64-security 35631.2): the account record's
+`workers_root` (written at install from now on), or for a host installed before that, `C:\sb-workers`, the folder the
+bootstrap gives every host. An admin can say otherwise with `-WorkersRoot`. The host's `config.toml` is only a
+cross-check: a different path there, a link, or anything but a full path refuses the plan.
+
+**Taking over what administrators are kept out of** (the account's `creds`, or a worker's own ACLs): the walk deletes
+whatever it can, and only an entry it can't list or delete is taken over: owner Administrators, DACL Administrators
+and SYSTEM, set on **that entry alone** (`SetFileSecurity`, with SeRestorePrivilege), never with `icacls /T` or
+`SetNamedSecurityInfo`, which walk the tree below to propagate inheritance and could walk through a worker's link. A
+link is never taken over or entered: it's removed as a link.
 
 1. **Stop the host:** `Stop-ScheduledTask`, then stop **every** process of the SID (any image), with a bounded wait.
    `Unregister-ScheduledTask` alone does **not** stop a running host (VM, 28 Nov), and a live process keeps the
    profile's hive loaded.
 2. **Unregister the host's task** (found exactly, as `Get-HostTask` finds it: name, account, Program Files
    Python, `--home`).
-3. **Worker folders:** delete them (after step 3's check), with a link-safe delete (`Remove-TreeNoFollow`: a
-   junction a worker made must never lead the delete outside its folder).
+3. **Worker folders:** the folders under the workers root that the account owns, found again at this point; delete
+   them (after step 4's check), link-safe (a junction a worker made must never lead the delete outside its folder).
+   A folder whose owner can't be read refuses the plan: whose it is can't be told.
 4. **The home:** delete it, link-safe, **logs included** (Chris). On an admin-owned home this needs no ownership
-   change; `creds` is the account's alone, so the script takes ownership of that folder first (it's being destroyed).
+   change; `creds` is the account's alone, so it's taken over as above (it's being destroyed).
 5. **The machine-wide records of this host only:** its entries in the SYSTEM updater's `apply-record.json`,
    `app-check.json` and `settings.json` (`host_homes`), and its `acl-before-flip-<name>-*.json` saves.
 6. **The account** (only if `created_by_bootstrap`), in this order, which the VM taught us:
@@ -105,13 +150,56 @@ printed the whole plan and the operator has confirmed it, and it is `-WhatIf`-ab
 7. **Left as they are, and listed in the report:** the tools installed machine-wide (Python, Git, PowerShell 7, gh,
    Copilot CLI, Claude Code), the machine policy from `setup\`, and, **unless this was the last host on the PC**, the
    SYSTEM updater's task and folder, the pinned `allowed_signers` and `bus-ca.crt`. With `-LastHost` (refused if any
-   other host's home remains under `host\`), those go too, with the same link-safe delete.
+   other host's home remains under `host\`), those go too, with the same link-safe delete. **(B-30 part 2a runs the
+   removal without `-LastHost`; with it, only the plan, until a later part.)** The workers root itself stays, but
+   **the account's grant on it is removed** (step 3): install.ps1 gave it full control there, inherited by every folder
+   below, other hosts' included. The change propagates to those inherited copies, and propagation goes through real
+   folders only, never through a junction (tested on Windows PowerShell 5.1 and 7, and pinned by a test; a standard
+   account can make junctions, not symbolic links).
 
 ### 7. The leftovers check
 
 Nothing may name the SID afterwards: no process, scheduled task, folder owner or ACE under `C:\ProgramData\strugglebus`
 or the workers root, user right, `UserList` entry, Credential Manager entry, or profile. `Get-WorkerIsolationHits`
 runs once more for the SID. Any hit is reported, never silently fixed.
+
+As built (B-30 part 2a, u64-security 35665.2):
+- **The two trees** are scanned by a no-follow walk (a link is neither entered nor read), each entry's owner and every
+  ACE, inherited ones included, at most 200,000 entries per tree. The codes are `acl-or-owner:<tree>:<count>`,
+  `acl-unreadable:<tree>:<count>` and `acl-scan-capped:<tree>`; the first 20 paths are printed, never put in the report.
+- **The isolation check** runs just before the account step, because it finds the account by name. It runs from the
+  SYSTEM updater's admin-only folder, where `-EngineUpdater` copies it from the verified stage from this release on,
+  **never from the host's own folder**. Its exec hits give `isolation-exec:<count>`; if it isn't there or fails, the
+  code is `isolation-unchecked`. Unknown is not clean.
+- **Credential Manager entries** live in the account's profile, so they go with it (or after a reboot, if the profile
+  was loaded). The report says so rather than claim a check it didn't make.
+
+### Step 3 as built: the host's signed `offboard` (B-30 part 2b; u64-security 35690, bus-dev 35691)
+
+- **The command:** `verb: "offboard"` with one field, `record` (the offboarding record's UUID), and nothing else: no
+  path, program or list (`unknown-field`). It's refused `not-drained`, with nothing touched, unless the host is paused
+  with no worker running or claimed. The App's `drain` comes first.
+- **Then the host is permanently `offboarding`:** it takes no work again. `resume`, `update` and every sign-in are
+  refused `offboarding`, a second `offboard` is `already-offboarding`, a local `resume` is refused, and no update is
+  ever started. It keeps sending its heartbeat and status.
+- **One step a tick, kept in its state** (a restart carries on):
+  1. the unsaved-work report (`workerhost/offboard.py`, through `safegit`; a clone it can't check is listed
+     `unchecked`, and a name the removal can't take or more than 256 clones marks the report `truncated`, which the
+     removal treats as missing);
+  2. each worker identity it minted and still holds is retired, one every 7 seconds (under the SPN's ~10 a minute).
+     The bus goes first, then the copy. A 404 or a failure is **unconfirmed, never counted as retired**;
+  3. its own KV is deleted: the unconfirmed identities' copies (the App's bus step revokes them centrally), the Claude
+     and GitHub tokens, its sealing key and its SPN copy. **Never its own agent's entry:** it still reports, and the
+     App retires it;
+  4. the four sign-outs, each read back: `gh auth logout` until `gh auth status` fails; the Copilot CLI, which has no
+     sign-out command, by deleting its two generic credentials (`copilot-cli/https://github.com:<login>` and
+     `https://github.com:<login>.copilot-cli`, exact forms only) from the account's own vault; Claude (its token
+     gone, and any `.claude\.credentials.json` in the profile); the GitHub token (gone);
+  5. `host-offboarded`: `record`, `unsaved_folders`, `unchecked_folders`, `agents_retired`, `agents_unconfirmed`,
+     `kv_deleted`, `signed_out` (of 4) and `sign_out_failed` (the first that didn't take). Counts and codes only.
+- **The contract** is document-only: `contracts/host-command/cmd-offboard.json` and `offboard-composed.json`. The
+  set's signer was a throwaway nobody holds, so the host's test signs the App's exact bytes at test time with an
+  in-memory hardware-shaped key.
 
 ## 4. The lost way (B)
 

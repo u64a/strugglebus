@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hmac
 import json
+import sqlite3
 import uuid
 from datetime import datetime, timedelta
 from collections.abc import Callable
@@ -23,6 +24,125 @@ from strugglebus.store._common import (
 )
 
 
+def _details(values: dict[str, object]) -> str:
+    return json.dumps(values, ensure_ascii=True, separators=(",", ":"), sort_keys=True)
+
+
+def _require_active_human(connection: sqlite3.Connection, human_id: str) -> None:
+    if connection.execute(
+        "SELECT 1 FROM humans WHERE id = ? AND status = 'active'", (human_id,),
+    ).fetchone() is None:
+        raise EnrollmentInvalidError("that person can no longer enrol a device")
+
+
+def _audit_enrollment_owner(
+    connection: sqlite3.Connection, enrollment_id: str, human_id: str,
+    *, actor_type: str, actor_id: str, at: str,
+) -> None:
+    """Record whose allowance this is, so redemption gives the device to that human."""
+    connection.execute(
+        """
+        INSERT INTO mobile_device_audit (
+            id, event_type, actor_type, actor_id, reason, occurred_at, details_json
+        )
+        VALUES (?, 'enrollment-issued', ?, ?, 'device enrollment issued', ?, ?)
+        """,
+        (
+            str(uuid.uuid4()), actor_type, actor_id, at,
+            _details({"enrollment_id": enrollment_id, "human_id": human_id}),
+        ),
+    )
+
+
+def _enrollment_owner(connection: sqlite3.Connection, enrollment_id: str) -> str:
+    """The human an allowance was issued to, who must still be active.
+
+    Read from the allowance's own ``human_id`` (schema 28). Migration 28 filled it
+    from the ``enrollment-issued`` audit rows, and with human 1 for an allowance
+    older than named humans, as every device then was.
+    """
+    row = connection.execute(
+        "SELECT human_id FROM mobile_enrollments WHERE id = ?", (enrollment_id,),
+    ).fetchone()
+    if row is None or row[0] is None:
+        raise EnrollmentInvalidError("that person can no longer enrol a device")
+    _require_active_human(connection, row[0])
+    return row[0]
+
+
+def _revoke_device(
+    connection: sqlite3.Connection, device_id: str, *, reason: str,
+    actor_type: str, actor_id: str, timestamp: str, human_id: str | None = None,
+) -> bool:
+    updated = connection.execute(
+        """
+        UPDATE mobile_devices
+        SET status = 'revoked', revoked_at = ?, revocation_reason = ?,
+            version = version + 1
+        WHERE id = ? AND status = 'enabled'
+        """,
+        (timestamp, reason, device_id),
+    )
+    if updated.rowcount != 1:
+        return False
+    connection.execute(
+        """
+        UPDATE mobile_device_credentials
+        SET status = 'revoked', revoked_at = ?, version = version + 1
+        WHERE device_id = ? AND status = 'active'
+        """,
+        (timestamp, device_id),
+    )
+    # The write grant dies with the device, in the same transaction.
+    # Containment is the whole justification for holding a second
+    # secret on a handset: if revoking the device left a live grant
+    # behind, the argument for storing a per-device secret instead of
+    # the operator password would collapse.
+    connection.execute(
+        """
+        UPDATE mobile_write_grants
+        SET status = 'revoked', revoked_at = ?,
+            revocation_reason = ?, version = version + 1
+        WHERE device_id = ? AND status = 'active'
+        """,
+        (timestamp, reason, device_id),
+    )
+    connection.execute(
+        """
+        INSERT INTO mobile_device_audit (
+            id, event_type, device_id, actor_type, actor_id,
+            reason, occurred_at, details_json
+        )
+        VALUES (?, 'revoked', ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            str(uuid.uuid4()), device_id, actor_type, actor_id, reason, timestamp,
+            "{}" if human_id is None else _details({"human_id": human_id}),
+        ),
+    )
+    return True
+
+
+def revoke_devices_of(
+    connection: sqlite3.Connection, human_id: str, *, reason: str,
+    actor_type: str, actor_id: str, timestamp: str,
+) -> int:
+    """Revoke every enabled device of one human inside an open transaction."""
+    devices = [
+        row[0] for row in connection.execute(
+            "SELECT id FROM mobile_devices WHERE human_id = ? AND status = 'enabled'",
+            (human_id,),
+        ).fetchall()
+    ]
+    return sum(
+        _revoke_device(
+            connection, device_id, reason=reason, actor_type=actor_type,
+            actor_id=actor_id, timestamp=timestamp, human_id=human_id,
+        )
+        for device_id in devices
+    )
+
+
 class MobileMixin:
     def create_mobile_enrollment(
         self,
@@ -35,16 +155,21 @@ class MobileMixin:
         actor_type: str,
         actor_id: str,
         creation_reason: str,
+        human_id: str = HUMAN_ONE_ID,
     ) -> None:
         """Mint one single-use allowance bound to an exact device label.
 
         The freeze read and the insert share one write transaction, so a freeze
         committed while a form body is still arriving denies the mint without
-        leaving a partial record.
+        leaving a partial record. The allowance belongs to ``human_id``, the
+        human whose session or device minted it, and so will the device. The
+        allowance keeps its owner in ``human_id``; the audit row written beside
+        it is the record.
         """
 
         with self._transaction() as connection:
             _require_agent_access(connection)
+            _require_active_human(connection, human_id)
             existing = connection.execute(
                 "SELECT 1 FROM mobile_devices WHERE label = ?", (device_label,),
             ).fetchone()
@@ -57,15 +182,19 @@ class MobileMixin:
                 INSERT INTO mobile_enrollments (
                     id, secret_hash, device_label, status, uses_allowed,
                     uses_remaining, created_at, expires_at, actor_type,
-                    actor_id, creation_reason
+                    actor_id, creation_reason, human_id
                 )
-                VALUES (?, ?, ?, 'pending', 1, 1, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, 'pending', 1, 1, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     enrollment_id, secret_hash, device_label,
                     _format_utc(created_at), _format_utc(expires_at),
-                    actor_type, actor_id, creation_reason,
+                    actor_type, actor_id, creation_reason, human_id,
                 ),
+            )
+            _audit_enrollment_owner(
+                connection, enrollment_id, human_id, actor_type=actor_type,
+                actor_id=actor_id, at=_format_utc(created_at),
             )
 
     def redeem_mobile_enrollment(
@@ -121,10 +250,11 @@ class MobileMixin:
             )
             if consumed.rowcount != 1:
                 raise EnrollmentInvalidError("enrollment token was already redeemed")
+            human_id = _enrollment_owner(connection, enrollment_id)
             connection.execute(
                 "INSERT INTO mobile_devices (id, label, status, created_at, human_id) "
                 "VALUES (?, ?, 'enabled', ?, ?)",
-                (device_id, label, timestamp, HUMAN_ONE_ID),
+                (device_id, label, timestamp, human_id),
             )
             connection.execute(
                 """
@@ -150,18 +280,22 @@ class MobileMixin:
                 """
                 INSERT INTO mobile_device_audit (
                     id, event_type, device_id, credential_id, actor_type,
-                    actor_id, reason, request_id, occurred_at
+                    actor_id, reason, request_id, occurred_at, details_json
                 )
                 VALUES (?, 'issued', ?, ?, 'system', 'mobile:enrollment',
-                        'device enrolled', ?, ?)
+                        'device enrolled', ?, ?, ?)
                 """,
-                (str(uuid.uuid4()), device_id, credential_id, request_id, timestamp),
+                (
+                    str(uuid.uuid4()), device_id, credential_id, request_id, timestamp,
+                    _details({"human_id": human_id}),
+                ),
             )
             return MobileIdentity(
                 device_id=device_id,
                 device_label=label,
                 credential_id=credential_id,
                 credential_kind="sbm1",
+                human_id=human_id,
             )
 
     def list_mobile_devices(self) -> tuple[dict[str, object], ...]:
@@ -200,50 +334,33 @@ class MobileMixin:
 
         timestamp = _format_utc(revoked_at)
         with self._transaction() as connection:
-            updated = connection.execute(
-                """
-                UPDATE mobile_devices
-                SET status = 'revoked', revoked_at = ?, revocation_reason = ?,
-                    version = version + 1
-                WHERE id = ? AND status = 'enabled'
-                """,
-                (timestamp, reason, device_id),
+            return _revoke_device(
+                connection, device_id, reason=reason, actor_type=actor_type,
+                actor_id=actor_id, timestamp=timestamp,
             )
-            if updated.rowcount != 1:
-                return False
-            connection.execute(
-                """
-                UPDATE mobile_device_credentials
-                SET status = 'revoked', revoked_at = ?, version = version + 1
-                WHERE device_id = ? AND status = 'active'
-                """,
-                (timestamp, device_id),
+
+    def revoke_human_devices(
+        self,
+        human_id: str,
+        *,
+        reason: str,
+        actor_type: str,
+        actor_id: str,
+        revoked_at: datetime,
+    ) -> int:
+        """Revoke every enabled device a human owns, with its keys and write grant.
+
+        One transaction, so no device of the human is left working beside the
+        others' revocation. Called when a human is removed. Returns how many
+        devices it revoked. The audit names the human beside each device.
+        """
+
+        timestamp = _format_utc(revoked_at)
+        with self._transaction() as connection:
+            return revoke_devices_of(
+                connection, human_id, reason=reason, actor_type=actor_type,
+                actor_id=actor_id, timestamp=timestamp,
             )
-            # The write grant dies with the device, in the same transaction.
-            # Containment is the whole justification for holding a second
-            # secret on a handset: if revoking the device left a live grant
-            # behind, the argument for storing a per-device secret instead of
-            # the operator password would collapse.
-            connection.execute(
-                """
-                UPDATE mobile_write_grants
-                SET status = 'revoked', revoked_at = ?,
-                    revocation_reason = ?, version = version + 1
-                WHERE device_id = ? AND status = 'active'
-                """,
-                (timestamp, reason, device_id),
-            )
-            connection.execute(
-                """
-                INSERT INTO mobile_device_audit (
-                    id, event_type, device_id, actor_type, actor_id,
-                    reason, occurred_at
-                )
-                VALUES (?, 'revoked', ?, ?, ?, ?, ?)
-                """,
-                (str(uuid.uuid4()), device_id, actor_type, actor_id, reason, timestamp),
-            )
-            return True
 
     def replace_mobile_device(
         self,
@@ -274,12 +391,15 @@ class MobileMixin:
         with self._transaction() as connection:
             _require_agent_access(connection)
             row = connection.execute(
-                "SELECT label FROM mobile_devices WHERE id = ? AND status = 'enabled'",
+                "SELECT label, human_id FROM mobile_devices WHERE id = ? AND status = 'enabled'",
                 (device_id,),
             ).fetchone()
             if row is None:
                 raise CredentialConflictError("device is not available for replacement")
             previous_label = row["label"]
+            # The successor belongs to the replaced device's human.
+            human_id = row["human_id"]
+            _require_active_human(connection, human_id)
             if connection.execute(
                 "SELECT 1 FROM mobile_devices WHERE label = ?", (new_label,),
             ).fetchone() is not None:
@@ -321,13 +441,13 @@ class MobileMixin:
                 INSERT INTO mobile_enrollments (
                     id, secret_hash, device_label, status, uses_allowed,
                     uses_remaining, created_at, expires_at, actor_type,
-                    actor_id, creation_reason
+                    actor_id, creation_reason, human_id
                 )
-                VALUES (?, ?, ?, 'pending', 1, 1, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, 'pending', 1, 1, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     enrollment_id, secret_hash, new_label, timestamp,
-                    _format_utc(expires_at), actor_type, actor_id, reason,
+                    _format_utc(expires_at), actor_type, actor_id, reason, human_id,
                 ),
             )
             connection.execute(
@@ -341,11 +461,12 @@ class MobileMixin:
                 (
                     str(uuid.uuid4()), device_id, actor_type, actor_id, reason,
                     timestamp,
-                    json.dumps(
-                        {"replacement_label": new_label},
-                        ensure_ascii=True, separators=(",", ":"),
-                    ),
+                    _details({"replacement_label": new_label, "human_id": human_id}),
                 ),
+            )
+            _audit_enrollment_owner(
+                connection, enrollment_id, human_id, actor_type=actor_type,
+                actor_id=actor_id, at=timestamp,
             )
             return previous_label
 
@@ -389,7 +510,8 @@ class MobileMixin:
                 """
                 SELECT c.id, c.device_id, c.kind, c.secret_hash, c.status,
                        c.created_at, c.last_used_at, c.version,
-                       d.label AS device_label, d.status AS device_status
+                       d.label AS device_label, d.status AS device_status,
+                       d.human_id AS human_id
                 FROM mobile_device_credentials AS c
                 JOIN mobile_devices AS d ON d.id = c.device_id
                 WHERE c.id = ?
@@ -412,6 +534,7 @@ class MobileMixin:
                 device_label=row["device_label"],
                 credential_id=row["id"],
                 credential_kind=row["kind"],
+                human_id=row["human_id"],
             )
 
         with self._read_transaction() as connection:

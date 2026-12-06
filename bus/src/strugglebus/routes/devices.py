@@ -206,6 +206,7 @@ def add_device_routes(router: APIRouter) -> None:
                 device_label=canonical,
                 ttl_seconds=config.mobile_enrollment_seconds,
                 actor_id=context_for(request).actor_id,
+                human_id=context_for(request).human_id,
             )
         except DuplicateAgentNameError:
             return await _devices_problem(

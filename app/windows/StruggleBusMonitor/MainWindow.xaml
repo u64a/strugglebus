@@ -783,6 +783,94 @@
                                 </StackPanel>
                             </Border>
 
+                            <!-- Admin > People (B-121e): every human on the site, your own display name, invites and removal. -->
+                            <StackPanel x:Name="AdminPeoplePanel">
+                                <StackPanel.Resources>
+                                    <DataTemplate x:Key="PersonInviteTemplate">
+                                        <DockPanel Margin="0,6,0,0">
+                                            <Button DockPanel.Dock="Right" Content="Revoke" Style="{StaticResource BtnGhost}" Tag="{Binding}" Click="InviteRevoke_Click" ToolTip="Cancel this invite so it no longer works. Windows Hello confirms it." AutomationProperties.HelpText="{Binding Text}"/>
+                                            <TextBlock Text="{Binding Text}" Style="{StaticResource MutedText}" TextWrapping="Wrap" VerticalAlignment="Center"/>
+                                        </DockPanel>
+                                    </DataTemplate>
+                                </StackPanel.Resources>
+                                <Border Style="{StaticResource Card}">
+                                    <StackPanel>
+                                        <DockPanel>
+                                            <Button x:Name="PeopleReload" DockPanel.Dock="Right" Content="Reload" Style="{StaticResource BtnGhost}" Click="PeopleReload_Click"/>
+                                            <TextBlock Text="PEOPLE" Style="{StaticResource Label}" VerticalAlignment="Center"/>
+                                        </DockPanel>
+                                        <TextBlock x:Name="PeopleSummary" Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,8,0,0"/>
+                                        <TextBlock Text="The humans who sign in to this bus. Each display name is shown with human:&lt;name&gt; beside it, because two people may choose the same display name and the name never changes." Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,4,0,6"/>
+                                        <ItemsControl x:Name="PeopleList" Focusable="False">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <Border BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" Padding="2,10">
+                                                        <StackPanel>
+                                                            <DockPanel>
+                                                                <Button DockPanel.Dock="Right" Content="Remove…" Style="{StaticResource BtnGhost}" Foreground="{DynamicResource Bad}" Tag="{Binding}" Click="PersonRemove_Click" VerticalAlignment="Center" AutomationProperties.HelpText="{Binding Label}" Visibility="{Binding CanRemove, Converter={StaticResource BoolToVisibility}}"/>
+                                                                <StackPanel VerticalAlignment="Center">
+                                                                    <WrapPanel>
+                                                                        <TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                                                        <TextBlock Text="{Binding Handle}" FontFamily="{StaticResource Mono}" Foreground="{DynamicResource Muted}" VerticalAlignment="Center" Margin="10,0,0,0"/>
+                                                                        <Border Style="{StaticResource KindBadge}" Margin="10,0,0,0">
+                                                                            <TextBlock Text="{Binding StatusLabel}" FontFamily="{StaticResource Mono}" FontSize="11" Foreground="{DynamicResource Muted}"/>
+                                                                        </Border>
+                                                                        <Border Style="{StaticResource KindBadge}" Margin="10,0,0,0" Visibility="{Binding IsYou, Converter={StaticResource BoolToVisibility}}">
+                                                                            <TextBlock Text="This is you" FontSize="11"/>
+                                                                        </Border>
+                                                                    </WrapPanel>
+                                                                    <TextBlock Text="{Binding Added}" Style="{StaticResource MutedText}" Margin="0,4,0,0"/>
+                                                                </StackPanel>
+                                                            </DockPanel>
+                                                            <ItemsControl ItemsSource="{Binding Invites}" ItemTemplate="{StaticResource PersonInviteTemplate}" Focusable="False" Margin="16,4,0,0" Visibility="{Binding HasInvites, Converter={StaticResource BoolToVisibility}}"/>
+                                                        </StackPanel>
+                                                    </Border>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </StackPanel>
+                                </Border>
+
+                                <Border x:Name="PeopleRemoveCard" Style="{StaticResource Card}" Visibility="Collapsed">
+                                    <StackPanel>
+                                        <TextBlock x:Name="PeopleRemoveTitle" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                                        <TextBlock Text="Say why. Continue shows what happens in the review panel, then Windows Hello confirms it." Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,4,0,8"/>
+                                        <TextBox x:Name="PeopleRemoveReason" Tag="Why this person is being removed" MaxLength="256" AutomationProperties.Name="Why this person is being removed"/>
+                                        <WrapPanel Margin="0,10,0,0">
+                                            <Button x:Name="PeopleRemoveGo" Content="Continue" Style="{StaticResource Btn}" Padding="14,6" Click="PeopleRemoveGo_Click" Margin="0,0,8,0"/>
+                                            <Button Content="Cancel" Style="{StaticResource BtnOutline}" Padding="14,6" Click="PeopleRemoveCancel_Click"/>
+                                        </WrapPanel>
+                                    </StackPanel>
+                                </Border>
+
+                                <Border Style="{StaticResource Card}">
+                                    <StackPanel>
+                                        <TextBlock Text="YOUR NAME" Style="{StaticResource Label}"/>
+                                        <TextBlock Text="The name people see beside your human:&lt;name&gt;. Only you can change yours: 1 to 128 characters of plain text. Windows Hello confirms it." Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,4,0,8"/>
+                                        <DockPanel>
+                                            <Button x:Name="PeopleSaveName" DockPanel.Dock="Right" Content="Save" Style="{StaticResource Btn}" Padding="14,6" Click="PeopleSaveName_Click" Margin="8,0,0,0"/>
+                                            <TextBox x:Name="PeopleDisplayName" Tag="Your display name, like Sam Smith" MaxLength="128" AutomationProperties.Name="Your display name"/>
+                                        </DockPanel>
+                                    </StackPanel>
+                                </Border>
+
+                                <Border Style="{StaticResource Card}">
+                                    <StackPanel>
+                                        <TextBlock Text="INVITE SOMEONE" Style="{StaticResource Label}"/>
+                                        <TextBlock Text="An invite lets one new person choose their own password and sign in as human:&lt;name&gt;. It is shown once, here, after Windows Hello, and wiped when you leave this section. You can have up to 3 waiting." Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,4,0,8"/>
+                                        <TextBlock Text="Their name on the bus" Style="{StaticResource MutedText}"/>
+                                        <TextBox x:Name="PeopleInviteName" Tag="Lower-case letters, digits and single hyphens, like sam" MaxLength="64" FontFamily="{StaticResource Mono}" AutomationProperties.Name="Their name on the bus" Margin="0,4,0,8"/>
+                                        <TextBlock Text="It works for" Style="{StaticResource MutedText}"/>
+                                        <ComboBox x:Name="PeopleInviteLifetime" Style="{StaticResource AdminDrop}" Width="160" HorizontalAlignment="Left" Margin="0,4,0,10" AutomationProperties.Name="How long the invite works"/>
+                                        <Button x:Name="PeopleInviteButton" Content="Invite" Style="{StaticResource Btn}" Padding="14,6" HorizontalAlignment="Left" Click="PeopleInvite_Click"/>
+                                        <StackPanel x:Name="PeopleOwnInvitesPanel" Visibility="Collapsed" Margin="0,12,0,0">
+                                            <TextBlock Text="YOUR WAITING INVITES" Style="{StaticResource Label}"/>
+                                            <ItemsControl x:Name="PeopleOwnInvites" ItemTemplate="{StaticResource PersonInviteTemplate}" Focusable="False"/>
+                                        </StackPanel>
+                                    </StackPanel>
+                                </Border>
+                            </StackPanel>
+
                             <Border x:Name="AdminDevicesPanel" Style="{StaticResource Card}">
                                 <StackPanel>
                                     <DockPanel>
@@ -883,9 +971,161 @@
                                                     <TextBlock Text="{Binding Joined}" Style="{StaticResource TextUnlessEmpty}" FontFamily="{StaticResource Mono}" FontSize="12" TextWrapping="Wrap" Margin="0,4,0,0"/>
                                                 </StackPanel>
                                             </StackPanel>
+                                            <StackPanel Margin="0,14,0,0">
+                                                <Button x:Name="AdminHostRemoveButton" Content="Remove this host…" Tag="{Binding}" Style="{StaticResource BtnOutline}" HorizontalAlignment="Left" Click="RemoveHost_Click"/>
+                                                <TextBlock Text="A guided removal: each step is done or ticked in turn and recorded on the bus." Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                                            </StackPanel>
                                         </StackPanel>
                                     </Border>
                                 </Grid>
+                            </StackPanel>
+
+                            <!-- Admin > Worker hosts > Remove a host: reached only from a host's details. The guided removal of worker-host/docs/host-offboarding.md, each step recorded on the bus. -->
+                            <StackPanel x:Name="AdminRemoveHostPanel">
+                                <Border Style="{StaticResource Card}">
+                                    <StackPanel>
+                                        <DockPanel>
+                                            <Button x:Name="RemovalBackButton" DockPanel.Dock="Right" Content="Back to Hosts" Style="{StaticResource BtnGhost}" Click="RemovalBack_Click"/>
+                                            <TextBlock Text="REMOVE A HOST" Style="{StaticResource Label}" VerticalAlignment="Center"/>
+                                        </DockPanel>
+                                        <TextBlock x:Name="RemovalHostTitle" FontFamily="{StaticResource Mono}" FontSize="15" FontWeight="SemiBold" Margin="0,8,0,0"/>
+                                        <TextBlock Text="Earlier removals of this host" Style="{StaticResource FieldLabel}"/>
+                                        <TextBlock x:Name="RemovalNoRecords" Text="None yet." Style="{StaticResource MutedText}"/>
+                                        <ItemsControl x:Name="RemovalRecordsList" Focusable="False">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <DockPanel Margin="0,0,0,6">
+                                                        <Button DockPanel.Dock="Right" Content="Open" Tag="{Binding}" Style="{StaticResource BtnGhost}" Click="RemovalOpen_Click" Margin="8,0,0,0"/>
+                                                        <TextBlock Text="{Binding Label}" Style="{StaticResource MutedText}" TextWrapping="Wrap" VerticalAlignment="Center"/>
+                                                    </DockPanel>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </StackPanel>
+                                </Border>
+
+                                <Border x:Name="RemovalStartCard" Style="{StaticResource Card}">
+                                    <StackPanel>
+                                        <TextBlock Text="START A REMOVAL" Style="{StaticResource Label}"/>
+                                        <TextBlock Text="Where is the PC?" Style="{StaticResource FieldLabel}"/>
+                                        <RadioButton x:Name="RemovalModeNormal" GroupName="RemovalMode" Content="The PC is here" IsChecked="True" Checked="RemovalMode_Checked"/>
+                                        <RadioButton x:Name="RemovalModeLost" GroupName="RemovalMode" Content="The PC is lost or can't be trusted" Checked="RemovalMode_Checked" Margin="0,6,0,0"/>
+                                        <TextBlock x:Name="RemovalEffects" Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,10,0,0"/>
+                                        <TextBlock Text="The host's leaf certificate name, as the CA issued it" Style="{StaticResource FieldLabel}"/>
+                                        <TextBox x:Name="RemovalLeafSan" FontFamily="{StaticResource Mono}" Tag="for example office1.example.lan"/>
+                                        <StackPanel x:Name="RemovalPcFields">
+                                            <TextBlock Text="The host's Windows account, from the removal script's plan" Style="{StaticResource FieldLabel}"/>
+                                            <TextBox x:Name="RemovalAccount" FontFamily="{StaticResource Mono}" Tag="for example sb-office1"/>
+                                            <TextBlock Text="That account's SID, from the same plan" Style="{StaticResource FieldLabel}"/>
+                                            <TextBox x:Name="RemovalSid" FontFamily="{StaticResource Mono}" Tag="S-1-5-21-…"/>
+                                            <TextBlock Text="On the PC, bootstrap.ps1 -Offboard &lt;account&gt; -PlanOnly prints both and changes nothing. The host's report is tied to them." Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                                        </StackPanel>
+                                        <Button x:Name="RemovalStartButton" Content="Start the removal" Style="{StaticResource BtnDanger}" Click="RemovalStart_Click" HorizontalAlignment="Left" Margin="0,14,0,0"/>
+                                        <TextBlock Text="Windows Hello confirms first. Starting changes nothing yet: it opens a record on the bus." Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                                    </StackPanel>
+                                </Border>
+
+                                <Border x:Name="RemovalChecklistCard" Style="{StaticResource Card}">
+                                    <StackPanel>
+                                        <DockPanel>
+                                            <Button DockPanel.Dock="Right" Content="Copy the checklist" Style="{StaticResource BtnGhost}" Click="RemovalCopy_Click"/>
+                                            <TextBlock Text="CHECKLIST" Style="{StaticResource Label}" VerticalAlignment="Center"/>
+                                        </DockPanel>
+                                        <TextBlock x:Name="RemovalRecordTitle" Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,8,0,0"/>
+                                        <Border x:Name="RemovalStillOnPc" BorderBrush="{DynamicResource Warn}" BorderThickness="1" CornerRadius="6" Padding="12" Margin="0,10,0,0" Visibility="Collapsed">
+                                            <TextBlock Text="The PC still holds this host's home folder, sign-ins and account. Remove them with the removal script, bootstrap.ps1 -Offboard." Foreground="{DynamicResource Warn}" TextWrapping="Wrap"/>
+                                        </Border>
+                                        <ItemsControl x:Name="RemovalSteps" Focusable="False" Margin="0,10,0,0">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <Border BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" Padding="0,10">
+                                                        <StackPanel>
+                                                            <WrapPanel>
+                                                                <TextBlock Text="{Binding Heading}" FontWeight="SemiBold" TextWrapping="Wrap" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                                                <Border Style="{StaticResource KindBadge}">
+                                                                    <TextBlock Text="{Binding StateLabel}" Style="{StaticResource HostStateText}"/>
+                                                                </Border>
+                                                            </WrapPanel>
+                                                            <TextBlock Text="{Binding Who}" Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                                                            <TextBlock Text="{Binding Proof}" Style="{StaticResource MutedText}" TextWrapping="Wrap"/>
+                                                            <TextBlock Text="{Binding Hint}" Style="{StaticResource MutedUnlessEmpty}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                                                            <TextBlock Text="{Binding Note}" Style="{StaticResource MutedUnlessEmpty}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                                                            <WrapPanel Margin="0,6,0,0">
+                                                                <Button Content="Take it out of the fleet" Tag="{Binding}" CommandParameter="fleet" Style="{StaticResource BtnOutline}" Click="RemovalStep_Click" Margin="0,0,8,0" Visibility="{Binding ShowsFleet, Converter={StaticResource BoolToVisibility}}"/>
+                                                                <Button Content="Drain it" Tag="{Binding}" CommandParameter="drain" Style="{StaticResource BtnOutline}" Click="RemovalStep_Click" Margin="0,0,8,0" Visibility="{Binding ShowsDrain, Converter={StaticResource BoolToVisibility}}"/>
+                                                                <Button Content="Check again" Tag="{Binding}" CommandParameter="drain-check" Style="{StaticResource BtnGhost}" Click="RemovalStep_Click" Margin="0,0,8,0" Visibility="{Binding ShowsDrainCheck, Converter={StaticResource BoolToVisibility}}"/>
+                                                                <Button Content="Retire its agents and revoke it" Tag="{Binding}" CommandParameter="bus" Style="{StaticResource BtnOutline}" Click="RemovalStep_Click" Margin="0,0,8,0" Visibility="{Binding ShowsBusRevoke, Converter={StaticResource BoolToVisibility}}"/>
+                                                                <Button Content="Revoke its devices" Tag="{Binding}" CommandParameter="device" Style="{StaticResource BtnOutline}" Click="RemovalStep_Click" Margin="0,0,8,0" Visibility="{Binding ShowsDeviceRevoke, Converter={StaticResource BoolToVisibility}}"/>
+                                                                <Button Content="Tell it to tidy itself away" Tag="{Binding}" CommandParameter="offboard" Style="{StaticResource BtnOutline}" Click="RemovalStep_Click" Margin="0,0,8,0" Visibility="{Binding ShowsOffboard, Converter={StaticResource BoolToVisibility}}"/>
+                                                                <Button Content="Check again" Tag="{Binding}" CommandParameter="offboard-check" Style="{StaticResource BtnGhost}" Click="RemovalStep_Click" Margin="0,0,8,0" Visibility="{Binding ShowsOffboardCheck, Converter={StaticResource BoolToVisibility}}"/>
+                                                            </WrapPanel>
+                                                            <StackPanel Visibility="{Binding ShowsTick, Converter={StaticResource BoolToVisibility}}">
+                                                                <StackPanel Visibility="{Binding ShowsProofBox, Converter={StaticResource BoolToVisibility}}">
+                                                                    <TextBlock Text="Number of the bus post that reported the work" Style="{StaticResource FieldLabel}"/>
+                                                                    <TextBox Text="{Binding ProofText, UpdateSourceTrigger=PropertyChanged}" FontFamily="{StaticResource Mono}" Tag="for example 35640" MaxWidth="200" HorizontalAlignment="Left" MinWidth="160"/>
+                                                                </StackPanel>
+                                                                <StackPanel Visibility="{Binding ShowsCa, Converter={StaticResource BoolToVisibility}}">
+                                                                    <TextBlock Text="From the CA script's report: how many serials it revoked" Style="{StaticResource FieldLabel}"/>
+                                                                    <TextBox Text="{Binding CaSerials, UpdateSourceTrigger=PropertyChanged}" FontFamily="{StaticResource Mono}" MinWidth="160" HorizontalAlignment="Left"/>
+                                                                    <TextBlock Text="The name of the backup it took" Style="{StaticResource FieldLabel}"/>
+                                                                    <TextBox Text="{Binding CaBackup, UpdateSourceTrigger=PropertyChanged}" FontFamily="{StaticResource Mono}" MinWidth="240" HorizontalAlignment="Left"/>
+                                                                    <CheckBox Content="The host's provisioner is gone" IsChecked="{Binding ProvisionerAbsent}" Style="{StaticResource Check}" Margin="0,8,0,0"/>
+                                                                    <CheckBox Content="A new token for the host is refused" IsChecked="{Binding TokenMintRefused}" Style="{StaticResource Check}" Margin="0,4,0,0"/>
+                                                                    <CheckBox Content="The CA's health check is good" IsChecked="{Binding HealthOk}" Style="{StaticResource Check}" Margin="0,4,0,0"/>
+                                                                </StackPanel>
+                                                                <ItemsControl ItemsSource="{Binding Outside}" Focusable="False" Visibility="{Binding ShowsOutside, Converter={StaticResource BoolToVisibility}}" Margin="0,6,0,0">
+                                                                    <ItemsControl.ItemTemplate>
+                                                                        <DataTemplate>
+                                                                            <CheckBox Content="{Binding Words}" IsChecked="{Binding IsChecked}" Style="{StaticResource Check}" Margin="0,0,0,4"/>
+                                                                        </DataTemplate>
+                                                                    </ItemsControl.ItemTemplate>
+                                                                </ItemsControl>
+                                                                <WrapPanel Margin="0,8,0,0">
+                                                                    <ContentControl IsEnabled="{Binding CanMarkDone}" Focusable="False" Margin="0,0,8,0">
+                                                                        <Button Content="Mark done" Tag="{Binding}" CommandParameter="done" Style="{StaticResource Btn}" Click="RemovalStep_Click"/>
+                                                                    </ContentControl>
+                                                                    <Button Content="Mark failed" Tag="{Binding}" CommandParameter="failed" Style="{StaticResource BtnGhost}" Click="RemovalStep_Click"/>
+                                                                </WrapPanel>
+                                                            </StackPanel>
+                                                        </StackPanel>
+                                                    </Border>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                        <Button x:Name="RemovalImportButton" Content="Import the host's report…" Style="{StaticResource BtnOutline}" Click="RemovalImport_Click" HorizontalAlignment="Left" Margin="0,14,0,0"/>
+                                        <TextBlock x:Name="RemovalImportHint" Text="The file the removal script wrote on the PC, offboard-report-&lt;account&gt;-&lt;time&gt;.json. The app checks it and shows its confirmation code before anything is posted." Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                                        <TextBlock x:Name="RemovalReportInfo" Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,10,0,0" Visibility="Collapsed"/>
+                                    </StackPanel>
+                                </Border>
+
+                                <Border x:Name="RemovalFinishCard" Style="{StaticResource Card}">
+                                    <StackPanel>
+                                        <TextBlock Text="FINISH" Style="{StaticResource Label}"/>
+                                        <TextBlock Text="Confirmation code from the removal script's report" Style="{StaticResource FieldLabel}"/>
+                                        <TextBox x:Name="RemovalCode" FontFamily="{StaticResource Mono}" Tag="8 letters and digits" MaxWidth="200" MinWidth="160" HorizontalAlignment="Left"/>
+                                        <TextBlock Text="What the removal left in place" Style="{StaticResource FieldLabel}"/>
+                                        <TextBlock x:Name="RemovalNothingLeft" Text="Nothing to choose: a lost PC is wiped if it's found." Style="{StaticResource MutedText}" TextWrapping="Wrap" Visibility="Collapsed"/>
+                                        <ItemsControl x:Name="RemovalLeftList" Focusable="False">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <CheckBox Content="{Binding Words}" IsChecked="{Binding IsChecked}" IsEnabled="{Binding CanChange}" Style="{StaticResource Check}" Margin="0,0,0,4"/>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                        <WrapPanel Margin="0,12,0,0">
+                                            <Button x:Name="RemovalFinishButton" Content="Finish with this code" Style="{StaticResource Btn}" Click="RemovalFinish_Click" Margin="0,0,8,0"/>
+                                            <Button x:Name="RemovalFinishNoReportButton" Content="Finish without the host's report" Style="{StaticResource BtnOutline}" Click="RemovalFinishNoReport_Click"/>
+                                        </WrapPanel>
+                                        <TextBlock Text="Without the report the code is NONE and Windows Hello confirms again. The record is read-only once finished." Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                                    </StackPanel>
+                                </Border>
+
+                                <Border x:Name="RemovalTrailCard" Style="{StaticResource Card}">
+                                    <StackPanel>
+                                        <TextBlock Text="WHAT THE BUS RECORDED" Style="{StaticResource Label}"/>
+                                        <TextBox x:Name="RemovalTrail" IsReadOnly="True" BorderThickness="0" Background="Transparent" FontFamily="{StaticResource Mono}" FontSize="12" TextWrapping="Wrap" AcceptsReturn="True" Margin="0,8,0,0"/>
+                                    </StackPanel>
+                                </Border>
                             </StackPanel>
 
                             <Border x:Name="AdminAddHostPanel" Style="{StaticResource Card}">

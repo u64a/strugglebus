@@ -39,6 +39,7 @@ from . import engines as engines_mod
 from . import models as models_mod
 from . import openbao as openbao_mod
 from . import update as update_mod
+from . import offboard as offboard_mod
 from .config import INSTALL_DIR
 from .busclient import Bus, BusError, bootstrap, onboard
 from .busclient import retire as retire_identity
@@ -70,6 +71,8 @@ PWSH_PATHS = (r"C:\Program Files\PowerShell\7\pwsh.exe",)  # the bootstrap's pin
 EVENTS_PATH = "/api/hosts/events"
 EVENTS_MIN_GAP = 5           # the bus takes one call per 5 s per host
 IDENTITY_RETIRE_GAP = 60     # seconds between two idle-identity retires: the SPN's ~10 calls a minute are shared
+OFFBOARD_RETIRE_GAP = 7      # seconds between two retires while the host is being removed (B-30): under the SPN's ~10 a
+                             # minute, with nothing else of the host's using it then
 IDENTITY_RETRY_SECONDS = 900 # a retire that failed is tried again after this
 GHCP_RETRY_SECONDS = 1800  # after Copilot said it isn't signed in, one task is let through this often (B-89)
 
@@ -952,6 +955,15 @@ class Host:
         (unlike a local drain, which stops it), so the App can resume it. A sign-in starts in the background, as this
         host's own account; its code and outcome follow in the status's sign_in (section 4a)."""
         d = self.st.data
+        if d.get("offboarding"):
+            # Being removed (B-30 part 2b): never back to work, never updated, never signed in again.
+            if verb == "offboard":
+                raise commands_mod.Refused("already-offboarding")
+            if verb in ("resume", "update") or verb.startswith("sign-in-"):
+                raise commands_mod.Refused("offboarding")
+        if verb == "offboard":
+            self.start_offboard(extra or {}, seq)
+            return
         if verb in ("sign-in-gh", "sign-in-copilot"):
             self.signins.start(verb.removeprefix("sign-in-"), nonce, time.time())
             return
@@ -1421,6 +1433,113 @@ class Host:
                 failed[agent] = now
             self.st.save()
             return
+
+    # --- being removed (B-30 part 2b, docs/host-offboarding.md section 3 step 3) ------------------------------------
+    def start_offboard(self, fields: dict, seq: int | None) -> None:
+        """The signed offboard command: only when the host is paused with no worker running or claimed (the App's drain
+        comes first), else not-drained and nothing touched. From then on the host is permanently offboarding: it takes
+        no work, refuses resume, update and sign-ins, and tidies itself one step a tick (offboard_tick)."""
+        d = self.st.data
+        if not d.get("paused") or self.runs or self.pending:
+            raise commands_mod.Refused("not-drained")
+        d["paused"] = True
+        d["offboarding"] = {"record": fields["record"], "seq": seq, "started": time.time(), "phase": "report"}
+        self.st.save()
+        self.log("offboard-started", record=fields["record"], seq=seq)
+        self.offboard_tick(time.time())                   # the unsaved-work report straight away
+
+    def offboard_agents(self) -> list[str]:
+        """Every worker identity this host minted and may still hold: from its task records and its retire bookkeeping,
+        kept only if its store has it. Never the host's own agent (it reports the result; the App retires it)."""
+        d = self.st.data
+        names = {t.get("bus_agent") for t in d.get("tasks", {}).values()}
+        for key in ("identity_ended", "identity_retire_failed", "identity_retire_unconfirmed"):
+            names |= set(d.get(key, {}))
+        names |= {self.cfg.worker_agent(w) for w in d.get("held_clones", []) if w != HOST_SUFFIX}
+        return sorted(a for a in names if a and a != self.cfg.host_agent and self.store.has(a))
+
+    def offboard_tick(self, now: float) -> None:
+        """One step of the host's own tidy, in order: the unsaved-work report; each identity retired, one per
+        OFFBOARD_RETIRE_GAP (the bus first, then the copy; a 404 or a failure is unconfirmed, never retired); its own
+        KV deleted; the four sign-outs; then the host-offboarded event. Kept in state, so a restart carries on."""
+        o = self.st.data.get("offboarding")
+        if not o or o.get("phase") == "done":
+            return
+        phase = o.get("phase")
+        if phase == "report":
+            report = offboard_mod.write_report(Path(self.cfg.workers_root), self.cfg.state_dir, self.cfg.git_exe)
+            o["unsaved_folders"], o["unchecked_folders"] = offboard_mod.unsaved_counts(report)
+            o.update(phase="agents", agents=self.offboard_agents(), retired=0, unconfirmed=[], last_retire=0)
+        elif phase == "agents":
+            if not o["agents"]:
+                o["phase"] = "kv"
+            elif now - float(o.get("last_retire", 0)) >= OFFBOARD_RETIRE_GAP:
+                # Peek, and take it off the list only with a result: anything that raises counts as unconfirmed, so its
+                # copy is still deleted in the kv step and the event's count is right (u64-security 35788).
+                agent = o["agents"][0]
+                o["last_retire"] = now
+                try:
+                    retired = self.retire_identity_now(agent)
+                except Exception as e:  # noqa: BLE001 - unconfirmed, never lost
+                    self.log("offboard-retire-error", error=type(e).__name__)
+                    retired = False
+                o["agents"].pop(0)
+                if retired:
+                    o["retired"] += 1
+                else:
+                    o["unconfirmed"].append(agent)
+        elif phase == "kv":
+            o["kv_deleted"] = self.offboard_delete_kv(o["unconfirmed"])
+            o["phase"] = "sign-out"
+        elif phase == "sign-out":
+            results = self.offboard_sign_outs()
+            signed_out, failed = offboard_mod.sign_out_result(results)
+            self.log("host-offboarded", record=o["record"], unsaved_folders=o["unsaved_folders"],
+                     unchecked_folders=o["unchecked_folders"], agents_retired=o["retired"],
+                     agents_unconfirmed=len(o["unconfirmed"]), kv_deleted=o["kv_deleted"], signed_out=signed_out,
+                     sign_outs=len(results), sign_out_failed=failed)
+            o.update(phase="done", signed_out=signed_out, sign_out_failed=failed, done_at=now)
+        self.st.save()
+
+    def offboard_delete_kv(self, unconfirmed: list[str]) -> int:
+        """Its own KV: the copies of identities it couldn't confirm retired (the App's bus step revokes them
+        centrally), its two tokens, its sealing key and its SPN copy. Never its own agent's entry: it still reports.
+        How many entries were there and are gone now."""
+        deleted = 0
+        names = list(unconfirmed) + [claudesignin_mod.TOKEN_NAME, githubsignin_mod.TOKEN_NAME, claudesignin_mod.KEY_NAME]
+        for name in names:
+            try:
+                if self.store.has(name):
+                    self.store.remove(name)
+                    deleted += 0 if self.store.has(name) else 1
+            except (OSError, ValueError, LookupError) as e:
+                self.log("offboard-kv-failed", entry_kind="identity" if name in unconfirmed else name,
+                         error=type(e).__name__)
+        try:
+            if self.store.has_spn():
+                self.store.remove_spn()
+                deleted += 0 if self.store.has_spn() else 1
+        except (OSError, ValueError, LookupError) as e:
+            self.log("offboard-kv-failed", entry_kind="spn", error=type(e).__name__)
+        return deleted
+
+    def offboard_sign_outs(self) -> dict[str, bool]:
+        """The four sign-outs, as this host's own account, each read back; a failure is False, never fatal."""
+        out = {}
+        checks = {
+            "gh": lambda: offboard_mod.sign_out_gh(self.cfg.gh_exe, signin_mod.child_env()),
+            "copilot": offboard_mod.sign_out_copilot,
+            "claude": lambda: (not self.store.has(claudesignin_mod.TOKEN_NAME)
+                               and offboard_mod.sign_out_claude_file(Path(os.environ.get("USERPROFILE", "~")).expanduser())),
+            "github-token": lambda: not self.store.has(githubsignin_mod.TOKEN_NAME),
+        }
+        for name, check in checks.items():
+            try:
+                out[name] = bool(check())
+            except (OSError, ValueError, LookupError, subprocess.SubprocessError) as e:
+                self.log("offboard-sign-out-failed", tool=name, error=type(e).__name__)
+                out[name] = False
+        return out
 
     @property
     def identity_retire_failing(self) -> bool:
@@ -2680,6 +2799,10 @@ class Host:
         except Exception as e:  # noqa: BLE001 - a failed retire check never stops the host
             self.log.error("identity-idle-error", e)
         try:
+            self.offboard_tick(now)
+        except Exception as e:  # noqa: BLE001 - a failed step is retried on the next tick
+            self.log.error("offboard-error", e)
+        try:
             self.github_token_tick(now)
         except Exception as e:  # noqa: BLE001 - a failed token check never stops the host
             self.log.error("github-token-error", e)
@@ -2730,6 +2853,8 @@ class Host:
     def update_check(self, announce: bool = True):
         """Fetch, read and verify release.toml; when it is newer than what is installed (and not a release this host
         rolled back from), announce it and stop taking tasks (phase "announced")."""
+        if self.st.data.get("offboarding"):
+            return None                                   # being removed (B-30): no update is ever started
         if not self.fetch_release_source():
             return None
         rel, status = self.release_source.read()
@@ -3038,7 +3163,10 @@ class Host:
         elif cmd == "pause":
             d["paused"] = True
         elif cmd == "resume":
-            d["paused"] = False
+            if d.get("offboarding"):
+                self.log("control-refused", cmd=cmd, reason="offboarding")   # being removed: never back to work
+            else:
+                d["paused"] = False
         elif cmd == "status":
             self.heartbeat()
         elif cmd == "set-model" and self.model_allowed(args.get("model")):

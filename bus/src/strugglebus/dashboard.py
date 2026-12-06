@@ -791,6 +791,7 @@ def render_humans(
     request_id: str,
     notice: str | None = None,
     reply_to: int | None = None,
+    author: str = "operator",
 ) -> str:
     messages = _message_list(snapshot, generated_at, reply_links=True) or (
         '<div class="empty-state"><h3>No conversation yet</h3>'
@@ -828,7 +829,7 @@ def render_humans(
         '<input id="human-reply" name="reply_to" inputmode="numeric" maxlength="19" '
         f'autocomplete="off"{reply_value}></label>'
         '<div class="actions"><button type="submit">Post</button></div></div>'
-        '<p class="helper">You post as human:operator. Type @name to get an agent\'s '
+        f'<p class="helper">You post as human:{_escape(author)}. Type @name to get an agent\'s '
         "attention. A reply is an agent's own words; it does not give anyone permission "
         "to do anything.</p>"
         "</form></section>"

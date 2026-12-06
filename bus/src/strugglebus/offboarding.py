@@ -38,7 +38,18 @@ LOCAL_REMOVAL = (
 )
 #: What the removal leaves in place. ``profile-loaded``: the profile's hive was still loaded, so
 #: its removal waits for a reboot, which the script never does by itself.
-LEFT = ("tools", "updater", "signers", "setup-policy", "profile-loaded")
+#: ``local-not-removed``: a normal removal finished without the host's report, so the PC still
+#: holds the host's home, creds and account (u64-security, note 35619).
+LEFT = (
+    "tools", "updater", "signers", "setup-policy", "profile-loaded", "local-not-removed",
+)
+#: Steps another agent performs and reports on the bus. Their ``done`` must name that report:
+#: ``proof`` is the bus post's sequence number, so the trail points at the evidence and a tick
+#: without a post cannot be recorded (u64-security, note 35619).
+PROVED_STEPS = ("openbao-revoked", "old-leaf-refused", "siem-removed", "ca-revoked")
+#: Where an unsaved-work summary came from: the host's own report, or the admin's read of the
+#: repository's ref files (sbworkerhost-project, note 35618).
+UNSAVED_SOURCES = ("host-reported", "admin-checked")
 
 _NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 _UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
@@ -50,6 +61,7 @@ _SAN = re.compile(_HOST)
 _SID = re.compile(r"S-1-[0-9]{1,13}(?:-[0-9]{1,10}){1,15}")
 #: A Windows local account name: at most 20 characters.
 _ACCOUNT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,19}")
+_PROOF = re.compile(r"seq-[1-9][0-9]{0,11}")
 _CONFIRMATION = re.compile(r"[0-9A-Z]{2,8}(?:-[0-9A-Z]{2,8}){0,3}")
 _PATH = r"[A-Za-z0-9._~-]+(?:/[A-Za-z0-9._~-]+)*"
 #: A repository's remote: https or ssh to a host name, never with a user name or password in
@@ -130,9 +142,13 @@ _UNSAVED_FIELDS: dict[str, Callable[[object], bool]] = {
     "unpushed_count": _count,
     "unpushed": _list_of(_text(_COMMIT)),
     "uncommitted_count": _count,
+    "source": _one_of(UNSAVED_SOURCES),
 }
 #: A detached HEAD has no branch.
-_UNSAVED_OPTIONAL = frozenset({"branch"})
+#: The host never writes an origin that is not a plain https address (an ssh one, or one carrying
+#: a user name or token), and a clone with no commit yet has no head; the counts are always known
+#: (sbworkerhost-project 35820).
+_UNSAVED_OPTIONAL = frozenset({"branch", "source", "remote", "head"})
 
 
 def _flag(value: object) -> bool:
@@ -147,7 +163,9 @@ _CA_REVOKED_FIELDS: dict[str, Callable[[object], bool]] = {
     "provisioner_absent": _flag,
     "token_mint_refused": _flag,
     "health_ok": _flag,
+    "proof": _text(_PROOF, 16),
 }
+_PROOF_FIELDS: dict[str, Callable[[object], bool]] = {"proof": _text(_PROOF, 16)}
 _CA_CHECKS = ("provisioner_absent", "token_mint_refused", "health_ok")
 
 _FINISHED_FIELDS: dict[str, Callable[[object], bool]] = {
@@ -192,18 +210,67 @@ def checked_start(value: object) -> dict[str, Any]:
     return fields
 
 
+#: What the removal script's file-only check found in a folder (worker-host/docs/host-offboarding.md,
+#: "The report"; sbworkerhost-project 35808, 35811). A fixed set: the script maps anything else to
+#: ``refused:other``, and never a message's text, which could name a path.
+FINDINGS = (
+    "in-sync", "differs", "no-remote-ref", "detached",
+    "possibly-unsaved:no-git", "possibly-unsaved:git-file", "possibly-unsaved:head-unreadable",
+    "possibly-unsaved:no-local-tip",
+    "refused:folder-is-a-link", "refused:git-is-a-link", "refused:refs-is-a-link", "refused:a-link",
+    "refused:too-big", "refused:too-many-refs", "refused:other",
+)
+#: An ``admin-checked`` summary comes from reading a repository's ref files, never from running git
+#: as an administrator, so it can't count commits or uncommitted files, or know the remote's address.
+#: It must say where it came from; everything else it knows is optional, and ``finding`` says why the
+#: folder is at risk.
+_ADMIN_CHECKED_FIELDS = {**_UNSAVED_FIELDS, "finding": _one_of(FINDINGS)}
+_ADMIN_CHECKED_OPTIONAL = frozenset(_ADMIN_CHECKED_FIELDS) - {"source"}
+#: A clone the host couldn't check (its hardened git refused the clone's config, or git failed): the
+#: host says so and knows nothing more.
+_UNCHECKED_FIELDS: dict[str, Callable[[object], bool]] = {
+    "source": _one_of(("host-reported",)), "unchecked": lambda value: value is True,
+}
+
+
+def _unsaved_shape(detail: object) -> tuple[dict[str, Callable[[object], bool]], frozenset[str]]:
+    if type(detail) is dict and detail.get("source") == "admin-checked":
+        return _ADMIN_CHECKED_FIELDS, _ADMIN_CHECKED_OPTIONAL
+    if type(detail) is dict and "unchecked" in detail:
+        return _UNCHECKED_FIELDS, frozenset()
+    return _UNSAVED_FIELDS, _UNSAVED_OPTIONAL
+
+
 def _check_unsaved(detail: object) -> dict[str, Any]:
-    summary = _check_fields(detail, _UNSAVED_FIELDS, _UNSAVED_OPTIONAL)
-    if summary["unpushed_count"] < len(summary["unpushed"]):
+    fields, optional = _unsaved_shape(detail)
+    summary = _check_fields(detail, fields, optional)
+    if "unpushed" in summary and summary.get("unpushed_count", len(summary["unpushed"])) < len(
+        summary["unpushed"]
+    ):
         raise _refuse("bad-value unpushed_count")
     return summary
 
 
+def _require_proof(fields: dict[str, Any], detail: dict[str, Any]) -> None:
+    if fields["outcome"] == "done" and "proof" not in detail:
+        raise _refuse("done-needs-proof")
+
+
 def _check_ca_revoked(fields: dict[str, Any]) -> None:
-    detail = _check_fields(fields.get("detail"), _CA_REVOKED_FIELDS, frozenset())
+    detail = _check_fields(fields.get("detail"), _CA_REVOKED_FIELDS, frozenset({"proof"}))
     if fields["outcome"] == "done" and not all(detail[name] for name in _CA_CHECKS):
         # The CA is revoked only once all three checks hold.
         raise _refuse("done-needs-every-check")
+    _require_proof(fields, detail)
+    fields["detail"] = detail
+
+
+def _check_proved(fields: dict[str, Any]) -> None:
+    if "detail" not in fields:
+        _require_proof(fields, {})
+        return
+    detail = _check_fields(fields["detail"], _PROOF_FIELDS, frozenset({"proof"}))
+    _require_proof(fields, detail)
     fields["detail"] = detail
 
 
@@ -212,9 +279,14 @@ def _check_detail(step: str, fields: dict[str, Any]) -> None:
         if not _one_of(LOCAL_REMOVAL)(fields.get("detail")):
             raise _refuse("bad-value detail")
     elif step == "unsaved-work":
-        fields["detail"] = _check_unsaved(fields.get("detail"))
+        # A summary is required for ``done``. ``skipped`` or ``failed`` may come without one:
+        # the App records "not checked" honestly rather than inventing a summary (B-30b).
+        if "detail" in fields or fields["outcome"] == "done":
+            fields["detail"] = _check_unsaved(fields.get("detail"))
     elif step == "ca-revoked":
         _check_ca_revoked(fields)
+    elif step in PROVED_STEPS:
+        _check_proved(fields)
     elif "detail" in fields:
         raise _refuse("unknown-field")
 

@@ -160,6 +160,12 @@ internal sealed class SignReview
         "The worker's process is ended now. Its folder is kept. The task is reported as interrupted.",
         StopWorkerLogic.Question(request, now, key), ReviewNext.Touch);
 
+    /// <summary>The removal's offboard command to one drained host, signed here with the hardware key, then sent after Windows Hello.</summary>
+    public static SignedChange Offboard(string host, string channel, string record, SigningKey key) => new(
+        HostOffboardLogic.Caption, HostTarget(string.Empty, host, channel),
+        $"Offboard: one command for removal record {record}, signed by your hardware key",
+        HostOffboardLogic.Effect, HostOffboardLogic.Question(host, channel, record, key), ReviewNext.Touch);
+
     public static SignedChange SealToken(SealedTokenKind kind, string name, string host, string channel, SigningKey key) => new(
         SealedSignIn.Caption(kind), HostTarget(name, host, channel),
         $"Send a {kind.Name}, sealed so only that host can open it, in one command signed by your hardware key",

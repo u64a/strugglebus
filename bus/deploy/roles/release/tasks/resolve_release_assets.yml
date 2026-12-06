@@ -62,7 +62,7 @@
       - --expected-repository
       - NZCypher819/strugglebus
       - --expected-current-schema
-      - "27"
+      - "28"
       - --required-protocol
       - "1"
       - --required-capability

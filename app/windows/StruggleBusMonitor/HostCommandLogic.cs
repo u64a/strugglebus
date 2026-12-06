@@ -247,6 +247,34 @@ internal static partial class HostCommandLogic
         return new HostCommand(agentId, host, StopWorkerLogic.Verb, channel, nonce, issued, issued + Lifetime, StopDocument(host, nonce, issued, stop), Guid.NewGuid().ToString("D"));
     }
 
+    /// <summary>The verb that tells a drained host to tidy itself away (B-30, host-offboarding.md §2b).</summary>
+    public const string Offboard = "offboard";
+
+    /// <summary>
+    /// The exact bytes signed to tell a host to tidy itself away: the fixed fields, then
+    /// <c>record</c>, the removal record's id (contracts/host-command/offboard-composed.json).
+    /// Only the removal page sends it, so neither <see cref="Document"/> nor a card's buttons can.
+    /// </summary>
+    public static byte[] OffboardDocument(string host, string nonce, DateTimeOffset issuedAt, string record)
+    {
+        if (!RecordForm().IsMatch(record)) throw new InvalidOperationException("The removal record's id isn't in its form, so no offboard command is signed.");
+        var written = Fixed(host, Offboard, nonce, issuedAt);
+        written.Add(Field("record", record));
+        return Bytes(written);
+    }
+
+    /// <summary>A new offboard command for one host and one removal record, issued now to the whole second.</summary>
+    public static HostCommand ComposeOffboard(string agentId, string host, string channel, DateTimeOffset now, string nonce, string record)
+    {
+        RequireHost(host);
+        if (channel.Length == 0) throw new InvalidOperationException(NoChannel);
+        var issued = new DateTimeOffset(now.UtcTicks - now.UtcTicks % TimeSpan.TicksPerSecond, TimeSpan.Zero);
+        return new HostCommand(agentId, host, Offboard, channel, nonce, issued, issued + Lifetime, OffboardDocument(host, nonce, issued, record), Guid.NewGuid().ToString("D"));
+    }
+
+    [GeneratedRegex("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", RegexOptions.CultureInvariant)]
+    private static partial Regex RecordForm();
+
     private static string Field(string name, string value)
     {
         if (!FieldName().IsMatch(name) || !PlainValue().IsMatch(value)) throw new InvalidOperationException($"The command's field \"{name}\" cannot be written exactly as it is, so it is not signed.");
@@ -343,7 +371,8 @@ internal static partial class HostCommandLogic
         ["pause"] = "The host paused. Workers that were running carry on; it takes no new work until you resume it.",
         ["resume"] = "The host resumed and takes new work again.",
         ["drain"] = "The host is draining: no new work, and it stays running and paused when its last worker ends.",
-        ["update"] = "The host took the update: it installs the newest release signed by the project as soon as no worker is running."
+        ["update"] = "The host took the update: it installs the newest release signed by the project as soon as no worker is running.",
+        [Offboard] = "The host took the offboard command: it is tidying itself away and reports when it has finished."
     };
 
     /// <summary>Every reason a host gives for refusing a command (section 4), in words.</summary>
@@ -358,6 +387,9 @@ internal static partial class HostCommandLogic
         ["unknown-field"] = "the command held a field the host does not accept.",
         ["duplicate-key"] = "the command named one of its fields twice.",
         ["bad-document"] = "the host could not read the command.",
+        ["not-drained"] = "it isn't drained yet: it is still running or holding work. Drain it first and wait until no worker is busy.",
+        ["offboarding"] = "it is being removed, so it takes no command but the removal's own.",
+        ["already-offboarding"] = "it is already tidying itself away for a removal. Look for its report instead of sending the command again.",
         [""] = "it gave no reason."
     };
 

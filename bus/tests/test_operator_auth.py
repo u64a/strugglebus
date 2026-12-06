@@ -43,7 +43,7 @@ async def sign_in(manager, *, password=PASSWORD, guard=lambda: None):
     challenge, csrf = manager.challenge("synthetic-source")
     return await manager.login(
         source="synthetic-source", challenge=challenge,
-        csrf=csrf, password=password, guard=guard,
+        csrf=csrf, name="operator", password=password, guard=guard,
     )
 
 
@@ -206,12 +206,12 @@ async def test_single_use_challenge_and_failed_password(authority):
     with pytest.raises(OperatorAuthError):
         await authority.login(
             source="source", challenge=challenge, csrf=csrf,
-            password="different synthetic password", guard=lambda: None,
+            name="operator", password="different synthetic password", guard=lambda: None,
         )
     with pytest.raises(OperatorAuthError):
         await authority.login(
             source="source", challenge=challenge, csrf=csrf,
-            password=PASSWORD, guard=lambda: None,
+            name="operator", password=PASSWORD, guard=lambda: None,
         )
     assert not authority._sessions
 
@@ -256,7 +256,7 @@ async def test_invalid_generated_session_is_rejected_without_replacing_valid_ses
         with pytest.raises(OperatorAuthError, match="^operator access is unavailable$"):
             await authority.login(
                 source="source", challenge=challenge, csrf=csrf,
-                password=PASSWORD, guard=lambda: None,
+                name="operator", password=PASSWORD, guard=lambda: None,
             )
     assert not authority._challenges
     assert authority._sessions == sessions

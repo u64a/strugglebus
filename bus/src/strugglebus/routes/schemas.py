@@ -21,6 +21,7 @@ from strugglebus.models import (
     SearchHit,
 )
 from strugglebus.service import MAX_SEQUENCE
+from strugglebus.store._humans import INVITE_DEFAULT_SECONDS, INVITE_MAX_SECONDS
 
 
 class StrictModel(BaseModel):
@@ -537,6 +538,87 @@ class MobileGrantRequest(StrictModel):
     """A read that only an administrator may make: the device's grant, and nothing else."""
 
     grant_secret: str = Field(min_length=1, max_length=256)
+
+
+class MobileHuman(StrictModel):
+    """A human as the App sees them, never their password verifier.
+
+    Two people may pick the same display name, so wherever ``display_name`` is
+    shown, ``human:<name>`` is shown beside it: ``name`` never changes.
+    """
+
+    id: str
+    name: str
+    display_name: str
+    status: str
+    #: UTC, ISO 8601, as the bus stored it.
+    created_at: str
+
+
+class MobileHumansResponse(StrictModel):
+    humans: list[MobileHuman]
+    #: The id of the human this device belongs to, so the App can mark "this is you" and
+    #: not offer to remove its own person when they are the last one.
+    you: str
+
+
+class MobileDisplayNameRequest(StrictModel):
+    """Change the device's own human's display name. The bus checks the text."""
+
+    grant_secret: str = Field(min_length=1, max_length=256)
+    display_name: str = Field(min_length=1, max_length=256)
+
+
+class MobileInviteRequest(StrictModel):
+    """Invite a person by the name they will have. The lifetime defaults to an hour."""
+
+    grant_secret: str = Field(min_length=1, max_length=256)
+    name: str = Field(min_length=1, max_length=64)
+    lifetime_seconds: int = Field(default=INVITE_DEFAULT_SECONDS, ge=1, le=INVITE_MAX_SECONDS)
+
+
+class MobileInvite(StrictModel):
+    """An invite as its creator sees it in a list: never its secret."""
+
+    id: str
+    name: str
+    #: UTC, ISO 8601, as the bus stored them.
+    created_at: str
+    expires_at: str
+
+
+class MobileInviteCreated(MobileInvite):
+    """
+    The one place the invite itself ever appears. Give it to the person, who pastes it
+    into the console's invite page; it cannot be shown again.
+    """
+
+    invite: str
+
+
+class MobileInvitesResponse(StrictModel):
+    invites: list[MobileInvite]
+
+
+class MobileRemoveHumanRequest(StrictModel):
+    """
+    Remove a person, saying why. ``confirmation_id`` is needed only when the bus answered
+    ``confirm-needed``: a second removal by the same person within ten minutes.
+    """
+
+    grant_secret: str = Field(min_length=1, max_length=256)
+    reason: str = Field(min_length=1, max_length=256)
+    confirmation_id: str | None = Field(default=None, min_length=36, max_length=36)
+
+
+class MobileRemoveHumanResponse(StrictModel):
+    """``removed``, with the person and how many devices were revoked, or ``confirm-needed``."""
+
+    outcome: str
+    human: MobileHuman | None = None
+    devices_revoked: int = 0
+    confirmation_id: str | None = None
+
 
 
 class MobileOffboardingRequest(StrictModel):

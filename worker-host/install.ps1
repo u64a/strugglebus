@@ -29,7 +29,8 @@
 .PARAMETER Home
   Host home folder. Default %LOCALAPPDATA%\strugglebus-worker-host.
 .PARAMETER WorkersRoot
-  Where worker clones go (written to a new config only). Default C:\sb-workers.
+  Where worker clones go (written to a new config only). Default C:\sb-workers. With -Account, the shared root that
+  holds one folder per host account: this host's clones go in <WorkersRoot>\<Account> (B-127).
 .PARAMETER HostName
   This machine's short name (new config only). Default: the computer name, lower-cased.
 .PARAMETER AgentPrefix
@@ -537,9 +538,25 @@ if ($Account) {
 }
 if ($LASTEXITCODE -ne 0) { throw 'could not make the home folder owner-only' }
 if ($Account) {
-    # The workers' clones too: a folder made later by the host at the root of C: would inherit Modify for every
-    # signed-in user, so it is made here with the same three grants.
+    # The workers' clones too, one folder per host account (B-127; u64-security 35695): the shared root is
+    # Administrators and SYSTEM only, and <root>\<account> is this host's, owned by Administrators, cut from
+    # inheritance, with full control for the account, SYSTEM and Administrators. The account reaches its folder through
+    # the root by the bypass-traverse right every account holds; it can't create, rename or change anything in the root,
+    # nor see into another host's folder. A root that still grants a host account anything is a host from before B-127:
+    # refused until that host is moved (bootstrap -EngineUpdater -PerAccountWorkers), as this install would otherwise
+    # take its root away from it.
     New-Item -ItemType Directory -Force -Path $WorkersRoot | Out-Null
+    $admins = @('S-1-5-32-544', 'S-1-5-18')
+    # explicit grants only: a root just made inherits the drive's grants until /inheritance:r below, and those are no host's
+    $others = @((Get-Acl -LiteralPath $WorkersRoot).GetAccessRules($true, $false, [Security.Principal.SecurityIdentifier]) |
+        Where-Object { $admins -notcontains $_.IdentityReference.Value } | ForEach-Object { $_.IdentityReference.Value } | Select-Object -Unique)
+    if ($others.Count) { throw "$WorkersRoot still grants $($others -join ', '): a host from before B-127 uses it directly; move it first (bootstrap -EngineUpdater -PerAccountWorkers)" }
+    & icacls $WorkersRoot /setowner '*S-1-5-32-544' /Q | Out-Null
+    & icacls $WorkersRoot /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' /Q | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "could not make $WorkersRoot administrators-only" }
+    $WorkersRoot = Join-Path $WorkersRoot $Account
+    if (Test-Path -LiteralPath $WorkersRoot) { throw "$WorkersRoot exists already: refused (a host account's folder is made here, never taken over)" }
+    New-Item -ItemType Directory -Path $WorkersRoot | Out-Null
     & icacls $WorkersRoot /setowner '*S-1-5-32-544' /Q | Out-Null
     & icacls $WorkersRoot /inheritance:r /grant:r "$($env:COMPUTERNAME)\$($Account):(OI)(CI)F" '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' /Q | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "could not restrict $WorkersRoot to the host's account" }

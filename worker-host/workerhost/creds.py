@@ -92,6 +92,10 @@ class Store:
     def has_spn(self) -> bool:
         return (self.folder / "spn.bin").exists()
 
+    def remove_spn(self) -> None:
+        """The SPN's local copy deleted (a host being removed, B-30 part 2b); its revocation is the bus's, centrally."""
+        (self.folder / "spn.bin").unlink(missing_ok=True)
+
     # identities
     def has(self, agent: str) -> bool:
         return self._path(agent).exists()

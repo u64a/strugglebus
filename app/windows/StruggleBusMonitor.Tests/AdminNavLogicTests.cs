@@ -12,19 +12,28 @@ public class AdminNavLogicTests
         Assert.Equal(["Who is on the bus", "Worker hosts", "Keeping it safe", "Records"], AdminNavLogic.Groups());
         Assert.Equal(
             [
-                ("Who is on the bus", "Agents"), ("Who is on the bus", "Devices"), ("Who is on the bus", "Service principals"), ("Who is on the bus", "Enroll someone new"),
+                ("Who is on the bus", "Agents"), ("Who is on the bus", "People"), ("Who is on the bus", "Devices"), ("Who is on the bus", "Service principals"), ("Who is on the bus", "Enroll someone new"),
                 ("Worker hosts", "Hosts"), ("Worker hosts", "Add a host"), ("Worker hosts", "Who may task the hosts"), ("Worker hosts", "Host tools"),
                 ("Keeping it safe", "Signing keys"), ("Keeping it safe", "Access and freeze"),
                 ("Records", "Export")
             ],
             items.Select(item => (item.Group, item.Label)));
-        Assert.Equal(Enum.GetValues<AdminPlace>(), items.Select(item => item.Place).Order());
-        Assert.Equal("WORKER HOSTS", items[4].GroupHeading);
+        Assert.Equal(Enum.GetValues<AdminPlace>().Where(place => place != AdminPlace.RemoveHost), items.Select(item => item.Place).Order());
+        Assert.Equal("WORKER HOSTS", items[5].GroupHeading);
         Assert.Equal(AdminPlace.Agents, AdminNavLogic.Default);
     }
 
+    [Fact]
+    public void RemovingAHostIsReachedFromHostsAndShowsHostsChosen()
+    {
+        Assert.Equal(AdminPlace.Hosts, AdminNavLogic.ListedAs(AdminPlace.RemoveHost));
+        Assert.Equal(AdminPlace.Devices, AdminNavLogic.ListedAs(AdminPlace.Devices));
+    }
+
     [Theory]
+    [InlineData(AdminPlace.RemoveHost, "Admin > Worker hosts", "Remove a host")]
     [InlineData(AdminPlace.Agents, "Admin > Who is on the bus", "Agents")]
+    [InlineData(AdminPlace.People, "Admin > Who is on the bus", "People")]
     [InlineData(AdminPlace.Enroll, "Admin > Who is on the bus", "Enroll someone new")]
     [InlineData(AdminPlace.WhoMayTask, "Admin > Worker hosts", "Who may task the hosts")]
     [InlineData(AdminPlace.SigningKeys, "Admin > Keeping it safe", "Signing keys")]
@@ -47,9 +56,10 @@ public class AdminNavLogicTests
     [Fact]
     public void EachCountComesFromWhatTheAppKnows()
     {
-        var facts = new AdminFacts(ActiveAgents: 38, Devices: 3, ServicePrincipals: 6, Hosts: 2, HostsNeedingALook: 0, Coordinators: 2, SigningKeys: 0, Frozen: false);
+        var facts = new AdminFacts(ActiveAgents: 38, Devices: 3, ServicePrincipals: 6, Hosts: 2, HostsNeedingALook: 0, Coordinators: 2, SigningKeys: 0, Frozen: false, ActivePeople: 2);
 
         Assert.Equal(new AdminFigure("38", false), AdminNavLogic.Figure(AdminPlace.Agents, facts));
+        Assert.Equal(new AdminFigure("2", false), AdminNavLogic.Figure(AdminPlace.People, facts));
         Assert.Equal(new AdminFigure("3", false), AdminNavLogic.Figure(AdminPlace.Devices, facts));
         Assert.Equal(new AdminFigure("6", false), AdminNavLogic.Figure(AdminPlace.ServicePrincipals, facts));
         Assert.Equal(new AdminFigure("2", false), AdminNavLogic.Figure(AdminPlace.Hosts, facts));

@@ -364,12 +364,16 @@ def login_form(csrf: str) -> str:
         '<p class="lede">Sign in to see what your agents are doing and to manage this bus.</p>'
         '<form method="post" action="/login" class="form-stack section-gap">'
         + hidden("csrf", csrf)
-        + '<label for="password">Operator password'
+        + '<label for="name">Your name'
+        '<input id="name" name="name" required autocomplete="username" '
+        'autocapitalize="none" spellcheck="false" maxlength="64"></label>'
+        '<label for="password">Password'
         '<input id="password" name="password" type="password" required '
         'autocomplete="current-password" maxlength="1024"></label>'
         '<button type="submit">Sign in</button></form>'
-        '<p class="helper section-gap">Use the operator password you set when the bus was '
-        'installed. An agent key or a device code will not work here.</p>'
+        '<p class="helper section-gap">Your name is <code>operator</code> unless you were '
+        'added by invite. Use your own password: the owner\'s is the one set when the bus '
+        'was installed. An agent key or a device code will not work here.</p>'
     )
 
 
@@ -409,9 +413,12 @@ def setup_failed() -> str:
     )
 
 
-def session(context: OperatorContext, *, lifetime: int, idle: int) -> str:
+def session(
+    context: OperatorContext, *, lifetime: int, idle: int,
+    display_name: str | None = None, notice: str | None = None,
+) -> str:
     body = (
-        '<p>You signed in with the operator password.</p>'
+        '<p>You signed in by name and password.</p>'
         f'<p>You appear as: <code id="operator-identity">{escape(context.actor_id)}</code></p>'
         + facts({
             "Signed out after": duration(lifetime),
@@ -427,4 +434,70 @@ def session(context: OperatorContext, *, lifetime: int, idle: int) -> str:
         '<p class="helper section-gap">Signing out only ends this browser session. '
         "It changes nothing for agents.</p>"
     )
-    return '<div class="compact">' + panel("Your session", body) + "</div>"
+    return (
+        '<div class="compact">' + panel("Your session", body)
+        + your_name(context, display_name, notice=notice) + "</div>"
+    )
+
+
+def human_label(name: str, display_name: str | None) -> str:
+    """A human as people see them: the display name, always beside ``human:<name>``, which
+    never changes. Two humans may choose the same display name; the name tells them apart."""
+    tag = f'<code class="human-name">human:{escape(name)}</code>'
+    if not display_name:
+        return tag
+    return f"{escape(display_name)} ({tag})"
+
+
+def your_name(context: OperatorContext, display_name: str | None, *, notice: str | None = None) -> str:
+    alert = (
+        f'<div class="notice" role="alert"><div>{escape(notice)}</div></div>' if notice else ""
+    )
+    body = (
+        alert
+        + f'<p id="your-name">You are {human_label(context.human_name, display_name)}.</p>'
+        '<p>Your name is how you sign in and never changes. Your display name is shown '
+        'beside it, and you may change it.</p>'
+        '<form method="post" action="/operator/session/display-name" class="form-stack">'
+        + hidden("csrf", context.csrf_token)
+        + '<label for="display_name">Display name'
+        f'<input id="display_name" name="display_name" required maxlength="128" '
+        f'value="{escape(display_name or "", quote=True)}"></label>'
+        '<button type="submit">Save display name</button></form>'
+        '<p class="helper section-gap">1 to 128 characters of plain text.</p>'
+    )
+    return panel("Your name", body)
+
+
+def invite_form(csrf: str) -> str:
+    """The one page an invite opens. A plain form: the invite is never put in a URL."""
+    return (
+        '<p class="lede">Someone on this bus invited you. Paste the invite they gave you '
+        'and choose your password.</p>'
+        '<form method="post" action="/invite" class="form-stack section-gap">'
+        + hidden("csrf", csrf)
+        + '<label for="invite">Invite'
+        '<input id="invite" name="invite" type="password" required autocomplete="off" '
+        'autocapitalize="none" spellcheck="false" maxlength="256"></label>'
+        '<label for="password">New password'
+        '<input id="password" name="password" type="password" required minlength="15" '
+        'autocomplete="new-password" maxlength="1024"></label>'
+        '<label for="confirmation">Confirm password'
+        '<input id="confirmation" name="confirmation" type="password" required minlength="15" '
+        'autocomplete="new-password" maxlength="1024"></label>'
+        '<button type="submit">Set password</button></form>'
+        '<p class="helper section-gap">An invite works once and only for a short time. '
+        'Use at least 15 characters for the password. Then sign in with the name in your '
+        'invite and this password.</p>'
+    )
+
+
+def invite_failed() -> str:
+    """One answer for every refused invite, whatever the reason."""
+    return (
+        '<div class="notice" role="alert"><div>The password was not set. The invite may be '
+        'wrong, used, revoked or out of time, or the two passwords did not match.</div></div>'
+        '<a class="button secondary" href="/invite">Try again</a>'
+        '<p class="helper section-gap">Ask the person who invited you for a new invite if '
+        'this one no longer works.</p>'
+    )
