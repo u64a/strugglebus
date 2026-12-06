@@ -48,8 +48,12 @@ public class PeopleWindowTests(StaWindowAdminFixture sta)
     private const string NameRoute = "POST /api/mobile/humans/self/display-name";
     private const string RemoveRoute = "POST /api/mobile/humans/h3/remove";
 
-    /// <summary>An enrolled window with Admin, People open and its list read.</summary>
-    private static StaWindowAdminScene OpenPeople(string humans = TwoPeople, string invites = OneInvite, bool withGrant = true)
+    /// <summary>
+    /// An enrolled window with Admin, People open and its list read. With <paramref name="busVersion"/>
+    /// the bus's log says that version and the window has read it first; without, the version is
+    /// unknown. Null <paramref name="invites"/> leaves the invites route to answer as a bus without it.
+    /// </summary>
+    private static StaWindowAdminScene OpenPeople(string humans = TwoPeople, string? invites = OneInvite, bool withGrant = true, string? busVersion = null)
     {
         var scene = new StaWindowAdminScene().Enroll(withGrant);
         try
@@ -59,12 +63,14 @@ public class PeopleWindowTests(StaWindowAdminFixture sta)
             scene.Bus.On("GET /api/mobile/admin/devices", _ => StaWindowAdminBus.Ok("[]"));
             scene.Bus.On("GET /api/mobile/admin/service-principals", _ => StaWindowAdminBus.Ok("[]"));
             scene.Bus.On(ListRoute, _ => StaWindowAdminBus.Ok(humans));
-            scene.Bus.On(InvitesRoute, _ => StaWindowAdminBus.Ok(invites));
+            if (invites is not null) scene.Bus.On(InvitesRoute, _ => StaWindowAdminBus.Ok(invites));
+            if (busVersion is not null) scene.Bus.On("GET /api/mobile/admin/logs", _ => StaWindowAdminBus.Ok($$"""{"version":"{{busVersion}}","started_at":null,"entries":[]}"""));
             scene.Open();
+            if (busVersion is not null) StaWindowAdminScene.Until(() => scene.Window.ConnectedBusVersion is not null, "the bus's version");
             scene.Window.AdminNav.IsChecked = true;
             StaWindowAdminScene.Until(() => scene.Window.AdminDevicesSummary.Text.Length > 0, "the Admin lists");
             scene.Window.ShowAdminPlace(AdminPlace.People);
-            StaWindowAdminScene.Until(() => scene.Window.PeopleSummary.Text.Length > 0, "the people");
+            StaWindowAdminScene.Until(() => scene.Window.PeopleSummary.Text.Length > 0 || scene.Notice.Length > 0, "the people");
             return scene;
         }
         catch
@@ -194,6 +200,63 @@ public class PeopleWindowTests(StaWindowAdminFixture sta)
         Assert.Contains("doesn't say which of them is you", window.PeopleSummary.Text);
         Assert.Equal(Visibility.Visible, window.PeopleOwnInvitesPanel.Visibility);
         Assert.Equal("human:sam", ((IEnumerable<InviteRow>)window.PeopleOwnInvites.ItemsSource).Single().Handle);
+    });
+
+    // ---- A bus too old for some of it (B-131) ---------------------------------------------------
+
+    [Fact]
+    public void ABusTooOldForInvitesStillListsThePeopleAndSaysWhatItNeeds() => sta.Run(() =>
+    {
+        using var scene = OpenPeople(invites: null, busVersion: "0.2.87");
+        var window = scene.Window;
+
+        Assert.Equal(string.Empty, scene.Notice);
+        Assert.Equal(["Chris (human:chris)", "Alex (human:alex)", "Old Account (human:old)"], Rows(window).Select(row => row.Label));
+        Assert.Equal("2 people on the site, 1 removed.", window.PeopleSummary.Text);
+        Assert.Equal("Invites and removing a person need bus 0.2.88 or later. This bus is 0.2.87.", window.PeopleBusTooOld.Text);
+        Assert.Equal(Visibility.Visible, window.PeopleBusTooOld.Visibility);
+        Assert.Equal(Visibility.Collapsed, window.PeopleInviteCard.Visibility);
+        Assert.Equal(Visibility.Visible, window.PeopleNameCard.Visibility);
+        Assert.All(Rows(window), row => Assert.False(row.CanRemove));
+        Assert.All(Rows(window), row => Assert.False(row.HasInvites));
+        Assert.Empty(scene.Bus.RequestsTo(InvitesRoute));
+    });
+
+    [Fact]
+    public void WithTheBussVersionUnknownTheInvitesAreAskedForAndARefusalReachesTheUser() => sta.Run(() =>
+    {
+        using var scene = OpenPeople(invites: null);
+
+        Assert.Null(scene.Window.ConnectedBusVersion);
+        Assert.Single(scene.Bus.RequestsTo(InvitesRoute));
+        Assert.Contains(AdminFlow.UnknownRouteDetail, scene.Notice);
+        Assert.Equal(Visibility.Collapsed, scene.Window.PeopleBusTooOld.Visibility);
+    });
+
+    [Fact]
+    public void ABusNewEnoughShowsInvitesAndRemoval() => sta.Run(() =>
+    {
+        using var scene = OpenPeople(busVersion: "0.2.88");
+        var window = scene.Window;
+
+        Assert.Equal(Visibility.Collapsed, window.PeopleBusTooOld.Visibility);
+        Assert.Equal(Visibility.Visible, window.PeopleInviteCard.Visibility);
+        Assert.True(Row(window, "human:alex").CanRemove);
+        Assert.Equal("human:sam", Row(window, "human:chris").Invites.Single().Handle);
+    });
+
+    [Fact]
+    public void ABusTooOldForPeopleIsNotAskedAndSaysWhatItNeeds() => sta.Run(() =>
+    {
+        using var scene = OpenPeople(busVersion: "0.2.86");
+        var window = scene.Window;
+
+        Assert.Equal("Admin, People needs bus 0.2.87 or later. This bus is 0.2.86.", window.PeopleSummary.Text);
+        Assert.Empty(Rows(window));
+        Assert.Equal(Visibility.Collapsed, window.PeopleNameCard.Visibility);
+        Assert.Equal(Visibility.Collapsed, window.PeopleInviteCard.Visibility);
+        Assert.Empty(scene.Bus.RequestsTo(ListRoute));
+        Assert.Empty(scene.Bus.RequestsTo(InvitesRoute));
     });
 
     // ---- Invites -----------------------------------------------------------------------------

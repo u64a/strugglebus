@@ -41,15 +41,26 @@ public partial class MainWindow
             PeopleSummary.Text = AdminFlow.GrantNeeded;
             return;
         }
+        var bus = ConnectedBusVersion;
+        if (BusFeatures.TooOld(bus, BusFeatures.People) is { } tooOld)
+        {
+            (_people, _you, _peopleInvites) = ([], null, []);
+            PeopleList.ItemsSource = Array.Empty<PersonRow>();
+            PeopleSummary.Text = tooOld;
+            HidePeopleCards();
+            return;
+        }
         (_people, _you) = await _api.ListHumansAsync(CancellationToken.None);
-        _peopleInvites = await _api.ListHumanInvitesAsync(CancellationToken.None);
+        // A bus too old for invites is not asked for them, so the people still load.
+        _peopleInvites = BusFeatures.Has(bus, BusFeatures.HumanInvites) ? await _api.ListHumanInvitesAsync(CancellationToken.None) : [];
         _peopleLoaded = true;
         ShowPeople();
     }
 
     private void ShowPeople()
     {
-        var rows = PeopleLogic.Rows(_people, _you, _peopleInvites);
+        var bus = ConnectedBusVersion;
+        var rows = PeopleLogic.Rows(_people, _you, _peopleInvites, BusFeatures.Has(bus, BusFeatures.HumanRemoval));
         PeopleList.ItemsSource = rows;
         PeopleSummary.Text = PeopleLogic.Summary(_people, _you is not null);
         var you = rows.FirstOrDefault(row => row.IsYou);
@@ -57,7 +68,31 @@ public partial class MainWindow
         // When the bus doesn't say who you are, your waiting invites are listed here rather than under your name.
         PeopleOwnInvites.ItemsSource = you is null ? PeopleLogic.InviteRows(_peopleInvites) : [];
         PeopleOwnInvitesPanel.Visibility = VisibleWhen(you is null && _peopleInvites.Count > 0);
+        ShowPeopleCards(bus);
         ShowAdminFigures();
+    }
+
+    /// <summary>
+    /// Shows only what this bus can do (B-131): with an older bus the invite card and Remove are
+    /// hidden and one line says which bus they need. An unknown version hides nothing.
+    /// </summary>
+    private void ShowPeopleCards(BusVersion? bus)
+    {
+        var tooOld = BusFeatures.TooOld(bus, BusFeatures.HumanInvites, BusFeatures.HumanRemoval);
+        PeopleNameCard.Visibility = Visibility.Visible;
+        PeopleInviteCard.Visibility = VisibleWhen(BusFeatures.Has(bus, BusFeatures.HumanInvites));
+        PeopleBusTooOld.Text = tooOld ?? string.Empty;
+        PeopleBusTooOld.Visibility = VisibleWhen(tooOld is not null);
+        if (!BusFeatures.Has(bus, BusFeatures.HumanRemoval)) HideRemoval();
+    }
+
+    /// <summary>A bus too old for People at all: nothing on the page can be used, so only the summary says why.</summary>
+    private void HidePeopleCards()
+    {
+        PeopleNameCard.Visibility = Visibility.Collapsed;
+        PeopleInviteCard.Visibility = Visibility.Collapsed;
+        PeopleBusTooOld.Visibility = Visibility.Collapsed;
+        HideRemoval();
     }
 
     private int? ActivePeople => _peopleLoaded ? _people.Count(human => human.IsActive) : null;

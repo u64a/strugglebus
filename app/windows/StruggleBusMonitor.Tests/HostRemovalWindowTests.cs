@@ -64,7 +64,7 @@ public sealed class HostRemovalWindowTests(StaWindowAdminFixture sta)
         """{"seq":#,"type":"offboarding-finished","recorded_at":"2030-12-01T11:00:00Z","actor":"chris","fields":{"record":"rec-1","confirmation":"NONE","left":["local-not-removed"]}}""";
 
     /// <summary>Admin, Worker hosts, with host-office2 in the fleet, then its removal page opened from its details.</summary>
-    private static StaWindowAdminScene OpenRemoval(string records = """{"records":[]}""")
+    private static StaWindowAdminScene OpenRemoval(string records = """{"records":[]}""", string? busVersion = null)
     {
         var scene = new StaWindowAdminScene().WithSettings(settings => settings.SignerKeyFiles[Convert.ToBase64String(Key)] = KeyFile).Enroll();
         try
@@ -86,8 +86,10 @@ public sealed class HostRemovalWindowTests(StaWindowAdminFixture sta)
             bus.On(TrailRoute, _ => StaWindowAdminBus.Ok(Trail(FinishedEntry)));
             scene.Platform.KeyFiles.Add(KeyFile);
             scene.Platform.HardwareKey = _ => SshSignatureMaker.File(Key);
+            if (busVersion is not null) bus.On("GET /api/mobile/admin/logs", _ => StaWindowAdminBus.Ok($$"""{"version":"{{busVersion}}","started_at":null,"entries":[]}"""));
             scene.Open();
             var window = scene.Window;
+            if (busVersion is not null) StaWindowAdminScene.Until(() => window.ConnectedBusVersion is not null, "the bus's version");
             window.HostSigners.Text = SshSignatureMaker.SignerLine(Key);
             window.AdminNav.IsChecked = true;
             window.ShowAdminPlace(AdminPlace.Hosts);
@@ -126,6 +128,16 @@ public sealed class HostRemovalWindowTests(StaWindowAdminFixture sta)
 
     private static List<string> Posted(StaWindowAdminScene scene, string route = StepRoute) =>
         scene.Bus.RequestsTo(route).Select(request => JsonDocument.Parse(request.Body).RootElement.GetProperty("event").GetRawText()).ToList();
+
+    [Fact]
+    public void ABusTooOldToRecordARemovalSaysWhatItNeedsAndOpensNothing() => sta.Run(() =>
+    {
+        using var scene = OpenRemoval(busVersion: "0.2.86");
+
+        Assert.Equal("Removing a worker host needs bus 0.2.87 or later. This bus is 0.2.86.", scene.Notice);
+        Assert.Equal(Visibility.Collapsed, scene.Window.AdminRemoveHostPanel.Visibility);
+        Assert.Empty(scene.Bus.RequestsTo(RecordsRoute));
+    });
 
     [Fact]
     public void StartingAsksWindowsHelloThenRecordsWhatTheBusKnowsAboutTheHost() => sta.Run(() =>

@@ -800,6 +800,7 @@
                                             <TextBlock Text="PEOPLE" Style="{StaticResource Label}" VerticalAlignment="Center"/>
                                         </DockPanel>
                                         <TextBlock x:Name="PeopleSummary" Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,8,0,0"/>
+                                        <TextBlock x:Name="PeopleBusTooOld" Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,4,0,0" Visibility="Collapsed"/>
                                         <TextBlock Text="The humans who sign in to this bus. Each display name is shown with human:&lt;name&gt; beside it, because two people may choose the same display name and the name never changes." Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,4,0,6"/>
                                         <ItemsControl x:Name="PeopleList" Focusable="False">
                                             <ItemsControl.ItemTemplate>
@@ -843,7 +844,7 @@
                                     </StackPanel>
                                 </Border>
 
-                                <Border Style="{StaticResource Card}">
+                                <Border x:Name="PeopleNameCard" Style="{StaticResource Card}">
                                     <StackPanel>
                                         <TextBlock Text="YOUR NAME" Style="{StaticResource Label}"/>
                                         <TextBlock Text="The name people see beside your human:&lt;name&gt;. Only you can change yours: 1 to 128 characters of plain text. Windows Hello confirms it." Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,4,0,8"/>
@@ -854,7 +855,7 @@
                                     </StackPanel>
                                 </Border>
 
-                                <Border Style="{StaticResource Card}">
+                                <Border x:Name="PeopleInviteCard" Style="{StaticResource Card}">
                                     <StackPanel>
                                         <TextBlock Text="INVITE SOMEONE" Style="{StaticResource Label}"/>
                                         <TextBlock Text="An invite lets one new person choose their own password and sign in as human:&lt;name&gt;. It is shown once, here, after Windows Hello, and wiped when you leave this section. You can have up to 3 waiting." Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,4,0,8"/>

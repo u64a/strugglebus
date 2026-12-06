@@ -104,17 +104,18 @@ internal static class PeopleLogic
     /// The list: active people first, then removed ones, each in the bus's order (oldest first).
     /// "This is you" is the person the bus says this device belongs to (<paramref name="you"/>, an
     /// id); when the bus does not say, nobody is marked. Remove is offered on another active person,
-    /// and only while more than one person is active.
+    /// only while more than one person is active, and not at all when <paramref name="removal"/> is
+    /// false because the bus is too old to remove anyone.
     /// </summary>
-    public static IReadOnlyList<PersonRow> Rows(IReadOnlyList<BusHuman> humans, string? you, IReadOnlyList<BusHumanInvite> invites)
+    public static IReadOnlyList<PersonRow> Rows(IReadOnlyList<BusHuman> humans, string? you, IReadOnlyList<BusHumanInvite> invites, bool removal = true)
     {
-        var activeCount = humans.Count(human => human.IsActive);
+        var removable = removal && humans.Count(human => human.IsActive) > 1;
         return humans.Where(human => human.IsActive).Concat(humans.Where(human => !human.IsActive))
-            .Select(human => Row(human, you is not null && human.Id == you, activeCount, invites))
+            .Select(human => Row(human, you is not null && human.Id == you, removable, invites))
             .ToList();
     }
 
-    private static PersonRow Row(BusHuman human, bool isYou, int activeCount, IReadOnlyList<BusHumanInvite> invites) => new()
+    private static PersonRow Row(BusHuman human, bool isYou, bool removable, IReadOnlyList<BusHumanInvite> invites) => new()
     {
         Human = human,
         DisplayName = Shorten(human.DisplayName, ShownDisplayName),
@@ -122,7 +123,7 @@ internal static class PeopleLogic
         StatusLabel = human.IsActive ? "active" : "removed",
         Added = AddedText(human.CreatedAt),
         IsYou = isYou,
-        CanRemove = human.IsActive && !isYou && activeCount > 1,
+        CanRemove = human.IsActive && !isYou && removable,
         Invites = isYou ? InviteRows(invites) : []
     };
 

@@ -92,16 +92,21 @@ public partial class MainWindow
         if (SettingsLogic.IsNewNotice(entry, _connectionLog.Events)) NoteConnection(entry);
     }
 
+    /// <summary>The connected bus's version, for <see cref="BusFeatures"/>; null until it is read, or when it could not be.</summary>
+    internal BusVersion? ConnectedBusVersion { get; private set; }
+
     private async Task NoteBusVersionAsync()
     {
         try
         {
             var log = await _api.GetBusLogAsync(1, CancellationToken.None);
+            ConnectedBusVersion = BusVersion.Parse(log.Version);
             NoteConnection(_tracker.ReportBus(log.Version, log.StartedAt, DateTimeOffset.Now));
         }
         catch (Exception)
         {
             // A bus older than 0.2.65 cannot say; the connection events are still logged.
+            ConnectedBusVersion = null;
         }
     }
 
@@ -308,6 +313,7 @@ public partial class MainWindow
         AgentChip.Visibility = Visibility.Collapsed;
         UpdateHoldBar();
         ResetHumans();
+        ConnectedBusVersion = null;
         _busLog = null;
         BusLogStatus.Text = string.Empty;
         ShowBusLog();

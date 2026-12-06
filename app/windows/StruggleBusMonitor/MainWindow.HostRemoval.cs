@@ -40,6 +40,7 @@ public partial class MainWindow
     private async Task OpenHostRemovalAsync(HostRow row)
     {
         if (!_api.HasOperatorGrant()) throw new InvalidOperationException(AdminFlow.GrantNeeded);
+        if (BusFeatures.TooOld(ConnectedBusVersion, BusFeatures.HostRemoval) is { } tooOld) throw new InvalidOperationException(tooOld);
         _removalAgent = row.AgentName;
         _removalHost = HostRemovalLogic.HostNameOf(row.AgentName);
         _removal = null;
