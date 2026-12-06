@@ -554,17 +554,39 @@ def _notice_failure_code(result: subprocess.CompletedProcess[bytes]) -> str:
     return "INVALID_RESPONSE" + _child_failure_detail(result.returncode, result.stderr)
 
 
+#: Bounds on the threads ``uv`` starts. The maintenance run's unit allows 64 tasks in all, and an unbounded
+#: ``uv pip sync`` has been seen to peak at exactly 64 and abort (rayon's pool could not start), so
+#: about one install in four failed. These keep it near half that, with the daemon's own threads.
+_CHILD_THREAD_LIMITS = {
+    "UV_CONCURRENT_DOWNLOADS": "4",
+    "UV_CONCURRENT_INSTALLS": "2",
+    "UV_CONCURRENT_BUILDS": "1",
+    "RAYON_NUM_THREADS": "2",
+}
+
+
+def _report_install_failure(step: str, detail: str) -> None:
+    print(f"maintenance_install_failure={step}{detail}", file=sys.stderr, flush=True)
+
+
 def _run(
     argv: list[str], *, input_bytes: bytes | None = None, timeout: int = 120,
     user: str | None = None, report_failure: bool = False,
+    failure_step: str | None = None,
 ) -> bytes:
+    """Run a child hermetically; on failure raise ``installation_failed``.
+
+    ``report_failure`` classifies a notice child's failure; ``failure_step`` names an install step
+    whose failure is reported by step and exit status or signal only, never by message text.
+    """
     command = _command_as(argv, user)
+    capture = report_failure or failure_step is not None
     try:
         result = subprocess.run(  # nosec B603
             command,
             input=input_bytes,
             stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE if report_failure else subprocess.DEVNULL,
+            stderr=subprocess.PIPE if capture else subprocess.DEVNULL,
             check=False,
             timeout=timeout,
             env={
@@ -578,17 +600,25 @@ def _run(
                 "UV_LINK_MODE": "copy",
                 "UV_NO_CACHE": "1",
                 "UV_PYTHON_DOWNLOADS": "never",
+                **_CHILD_THREAD_LIMITS,
             },
         )
     except (OSError, subprocess.SubprocessError) as error:
+        cause = "TIMEOUT" if isinstance(error, subprocess.TimeoutExpired) else "EXECUTION_ERROR"
         if report_failure:
-            _report_notice_failure(
-                "TIMEOUT" if isinstance(error, subprocess.TimeoutExpired) else "EXECUTION_ERROR",
-            )
+            _report_notice_failure(cause)
+        if failure_step is not None:
+            _report_install_failure(failure_step, ":" + cause)
         raise MaintenanceError("installation_failed") from None
     if result.returncode != 0 or len(result.stdout) > 65536:
         if report_failure:
             _report_notice_failure(_notice_failure_code(result))
+        if failure_step is not None:
+            _report_install_failure(
+                failure_step,
+                _child_failure_detail(result.returncode, result.stderr)
+                if result.returncode != 0 else ":oversized-output",
+            )
         raise MaintenanceError("installation_failed")
     return result.stdout
 
@@ -1049,19 +1079,19 @@ class HostReleaseInstaller(ReleaseInstaller):
         _run([
             str(self.config.python), "-I", "-m", "venv", "--copies",
             str(staging / "venv"),
-        ])
+        ], failure_step="venv")
         _run([
             str(self.config.uv), "--no-config", "pip", "sync",
             "--python", str(staging / "venv/bin/python"),
             "--require-hashes", "--only-binary", ":all:",
             str(staging / "requirements.lock"),
-        ], timeout=600)
+        ], timeout=600, failure_step="uv-sync")
         _run([
             str(self.config.uv), "--no-config", "pip", "install",
             "--python", str(staging / "venv/bin/python"),
             "--no-deps", "--no-index", "--no-build", "--reinstall",
             str(staging / wheel.name),
-        ], timeout=180)
+        ], timeout=180, failure_step="uv-install")
 
     def _acquire_release_lock(self, helper_root: Path) -> dict[str, Any]:
         return self._acquire_lock(
