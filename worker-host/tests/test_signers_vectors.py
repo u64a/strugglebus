@@ -46,10 +46,12 @@ def test_no_private_key_is_in_the_folder():
 def test_every_case_names_a_known_outcome_and_rule():
     outcomes = {"apply", "pending", "cancelled", "contested", "bad-signature", "sk-no-pin", "serial-not-rising",
                 "below-floor", "release-forbidden", "key-listed-twice", "key-two-humans", "bad-human-name",
-                "bad-namespace", "not-sk-ed25519", "too-large", "too-many-signers", "duplicate-key", "bad-cancel"}
+                "bad-namespace", "not-sk-ed25519", "too-large", "too-many-signers", "duplicate-key", "bad-cancel",
+                "toml-invalid"}
     seen = {want["outcome"] for want in EXPECTED.values()}
     assert seen == outcomes  # every outcome has a case, and no case has another
-    assert {want["rule"] for want in EXPECTED.values()} <= {"4.1", "4.2", "4.3", "4.4", "4.5", "hardware-key"}
+    assert {want["rule"] for want in EXPECTED.values()} == {"4.1", "4.2", "4.3", "4.4", "4.5", "format", "hardware-key"}
     for want in EXPECTED.values():
         assert ("apply_at" in want) is (want["outcome"] == "pending")
         assert ("namespace" in want) is (want["outcome"] == "below-floor")
+        assert want.get("reason", "contested") in signers_reference.REASONS.values()

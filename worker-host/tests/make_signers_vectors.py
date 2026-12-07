@@ -19,6 +19,9 @@ from pathlib import Path
 
 from sksigner import SkKey
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # workerhost, for signers_reference
+from signers_reference import REASONS  # noqa: E402  (a table of codes, not a decision)
+
 OUT = Path(__file__).resolve().parents[2] / "contracts" / "signers"
 NS_SIGNERS = "strugglebus-signers"
 ALL = ["strugglebus-fleet", "strugglebus-host-command", "strugglebus-tools", "strugglebus-signers"]
@@ -139,7 +142,7 @@ def pending(apply_at: datetime) -> dict:
 
 
 def refuse(outcome: str, **more) -> dict:
-    return {"outcome": outcome, **more}
+    return {"outcome": outcome, "reason": REASONS[outcome], **more}
 
 
 changed = bytearray(GOOD)
@@ -163,9 +166,9 @@ CASES = [
     ("pending-second-human", "4.1", GOOD, sign(GOOD, A1, B),
      state(pending=pending_of(GOOD, NOW - timedelta(hours=2))), apply(D)),
     ("cancel-by-surviving-key", "4.3", (c1 := cancel(hashlib.sha256(GOOD).hexdigest())), sign(c1, B),
-     state(pending=pending_of(GOOD, NOW - timedelta(hours=2))), refuse("cancelled")),
+     state(pending=pending_of(GOOD, NOW - timedelta(hours=2))), {"outcome": "cancelled"}),
     ("cancel-by-removed-key", "4.3", (c2 := cancel(hashlib.sha256(THEFT).hexdigest())), sign(c2, B),
-     state(pending=pending_of(THEFT, NOW - timedelta(hours=2))), refuse("contested")),
+     state(pending=pending_of(THEFT, NOW - timedelta(hours=2))), {"outcome": "contested"}),
     ("cancel-nothing-pending", "4.3", c1, sign(c1, B), state(), refuse("bad-cancel")),
     ("cancel-wrong-sha256", "4.3", c2, sign(c2, B), state(pending=pending_of(GOOD, NOW - timedelta(hours=2))),
      refuse("bad-cancel")),
@@ -204,10 +207,28 @@ CASES = [
     ("serial-not-rising", "4.4", (s6 := doc(base_list(), serial=6)), sign(s6, A1, B), state(),
      refuse("serial-not-rising")),
     ("touch-only", "hardware-key", GOOD, sign(GOOD, A1, flags=0x01), state(), refuse("sk-no-pin")),
-    ("changed-byte", "hardware-key", bytes(changed), sign(GOOD, A1, B), state(), refuse("bad-signature")),
-    ("wrong-namespace", "hardware-key", GOOD, sign(GOOD, A1, B, namespace="strugglebus-fleet"), state(),
+    ("changed-byte", "format", bytes(changed), sign(GOOD, A1, B), state(), refuse("bad-signature")),
+    ("wrong-namespace", "format", GOOD, sign(GOOD, A1, B, namespace="strugglebus-fleet"), state(),
      refuse("bad-signature")),
-    ("unknown-signer", "hardware-key", GOOD, sign(GOOD, D), state(), refuse("bad-signature")),
+    ("unknown-signer", "4.2", GOOD, sign(GOOD, D), state(), refuse("bad-signature")),
+    # u64-security's 37895 and bus-dev's 37924
+    ("relabel-key-twice", "4.2", (k2 := doc(base_list() + [signer("erin", A1.openssh(), ALL)])), sign(k2, A1),
+     state(), refuse("key-two-humans")),
+    ("relabel-added-key", "4.2", (k3 := doc(base_list() + [signer("mallory", M.openssh(), ALL)])), sign(k3, A1, M),
+     state(), pending(NOW + DAY)),
+    ("only-cooling-keys", "4.4", (oc := doc([signer("carol", C.openssh(), ALL), signer("dave", D.openssh(), ALL)])),
+     sign(oc, A1, B), state(), refuse("below-floor", namespace="strugglebus-fleet")),
+    ("cancel-replayed-as-signers", "4.3", c1, sign(c1, B), state(), refuse("bad-cancel")),
+    ("cancel-without-kind", "format", (c3 := c1.replace(b'kind = "cancel"\n', b"")), sign(c3, B),
+     state(pending=pending_of(GOOD, NOW - timedelta(hours=2))), refuse("toml-invalid")),
+    ("no-kind", "format", (nk := GOOD.replace(b'kind = "signers"\n', b"")), sign(nk, A1, B), state(),
+     refuse("toml-invalid")),
+    ("four-blocks", "format", GOOD, sign(GOOD, A1, A2, B, C), state(), apply(D)),
+    ("five-blocks", "format", GOOD, sign(GOOD, A1, A2, B, C, A1), state(), refuse("bad-signature")),
+    ("whitespace-between-blocks", "format", GOOD, A1.sign(GOOD, NS_SIGNERS) + b"\r\n \n" + B.sign(GOOD, NS_SIGNERS),
+     state(), apply(D)),
+    ("garbage-between-blocks", "format", GOOD, A1.sign(GOOD, NS_SIGNERS) + b"x\n" + B.sign(GOOD, NS_SIGNERS),
+     state(), refuse("bad-signature")),
 ]
 
 

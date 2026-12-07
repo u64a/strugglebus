@@ -1,20 +1,20 @@
 {
-  "allowed_signers": "alice namespaces=\"strugglebus-fleet,strugglebus-host-command,strugglebus-tools,strugglebus-signers\" sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIEJ4BdiRZMV6M5ZOhSM9k5mc26CdUXZgm3fH00UDa++eAAAABHNzaDo=\nalice namespaces=\"strugglebus-fleet,strugglebus-host-command,strugglebus-tools,strugglebus-signers\" sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIJ6bB1/FkuKI8LwM2AtIfye+ZojthYY5+9QdA47qYTaLAAAABHNzaDo=\nbob namespaces=\"strugglebus-fleet,strugglebus-host-command,strugglebus-tools,strugglebus-signers\" sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIOwd2oJ8bYUPrwQyRQEiu3ygoENvBCJnhHXlRCkuAIOlAAAABHNzaDo=\ncarol namespaces=\"strugglebus-fleet,strugglebus-host-command,strugglebus-tools,strugglebus-signers\",valid-after=\"20261211000000Z\" sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIPtMgWcpWvuA4ZPKcU1RMSAwkIHOgV4qieLzD0kJqkC2AAAABHNzaDo=\n",
+  "allowed_signers": "alice namespaces=\"strugglebus-fleet,strugglebus-host-command,strugglebus-tools,strugglebus-signers\" sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIHIVW2y4KOBmrVZ4qL02rDy1WaVGQyH1hq94T3CjQmSsAAAABHNzaDo=\nalice namespaces=\"strugglebus-fleet,strugglebus-host-command,strugglebus-tools,strugglebus-signers\" sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAINW3JTdI3r48b6Eq8x+TeKG55HzTh7F4tFUx4vdcQ+ppAAAABHNzaDo=\nbob namespaces=\"strugglebus-fleet,strugglebus-host-command,strugglebus-tools,strugglebus-signers\" sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIPC27cA73gEhWSbYz+I6bqDO0uilDcVwaLvFWNRN1Rj7AAAABHNzaDo=\ncarol namespaces=\"strugglebus-fleet,strugglebus-host-command,strugglebus-tools,strugglebus-signers\",valid-after=\"20261211000000Z\" sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIPPOsxb9bdcVXZiwoa4K7EHowJeRFePwFogm/c34Rl3UAAAABHNzaDo=\n",
   "serial": 6,
   "humans": {
-    "SHA256:VgPbaXvQ52UM2R9ukSkMRrbdIbpU4HO28mVUV3GTn0I": "alice",
-    "SHA256:EIjRr7ev9ccrs7JjYCsdN7ovlSS+yjEHGTVLavHINDQ": "alice",
-    "SHA256:VLBXVnlTO7R5f6CY01RgOSQ9f2bK0+6dM927+YZvBVo": "bob",
-    "SHA256:J79iafBVssvMOHqrLBPp0YTJs32k8eV/WsXhzFEp3Kk": "carol"
+    "SHA256:g5Cn41asn3e+uYEYFCOKZSamEQ52OrGw9lzuDhzDQJE": "alice",
+    "SHA256:NsrExrSH0TdaDwDw/Fncq9qDo2yqduLQIw31Vt0PVfs": "alice",
+    "SHA256:G5ZVBX6gJl0Bagcypepmk/j8tSqgOVzSzcYsof/+uBk": "bob",
+    "SHA256:K1yrz6pPpb7xJ5Thp8sUKHmAoqBk1sKSQp12/roGftA": "carol"
   },
   "pending": {
     "serial": 7,
-    "sha256": "a78002516b8c07ff8c92bc27c273b280d92368b861b64847ace0bd6dd8b2990e",
+    "sha256": "5142d9dcc463ed8fb3c15e1241ed58ef163a5fa3e4871900a9711ac6d5750f28",
     "first_seen": "2026-12-10T10:00:00Z",
     "signers": [
       {
         "human": "alice",
-        "key": "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIEJ4BdiRZMV6M5ZOhSM9k5mc26CdUXZgm3fH00UDa++eAAAABHNzaDo=",
+        "key": "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIHIVW2y4KOBmrVZ4qL02rDy1WaVGQyH1hq94T3CjQmSsAAAABHNzaDo=",
         "namespaces": [
           "strugglebus-fleet",
           "strugglebus-host-command",
@@ -24,7 +24,7 @@
       },
       {
         "human": "alice",
-        "key": "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIJ6bB1/FkuKI8LwM2AtIfye+ZojthYY5+9QdA47qYTaLAAAABHNzaDo=",
+        "key": "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAINW3JTdI3r48b6Eq8x+TeKG55HzTh7F4tFUx4vdcQ+ppAAAABHNzaDo=",
         "namespaces": [
           "strugglebus-fleet",
           "strugglebus-host-command",
@@ -34,7 +34,7 @@
       },
       {
         "human": "carol",
-        "key": "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIPtMgWcpWvuA4ZPKcU1RMSAwkIHOgV4qieLzD0kJqkC2AAAABHNzaDo=",
+        "key": "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIPPOsxb9bdcVXZiwoa4K7EHowJeRFePwFogm/c34Rl3UAAAABHNzaDo=",
         "namespaces": [
           "strugglebus-fleet",
           "strugglebus-host-command",
@@ -44,7 +44,7 @@
       },
       {
         "human": "alice",
-        "key": "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIMv2C2U5eqFvBwWCHZ1GI2jdwdwskX3K2ng3FE6PfdwqAAAABHNzaDo=",
+        "key": "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIIkPcEmkOl9mPze3yDl0tS9n0CArdBLjqvoWS2Lz1mC1AAAABHNzaDo=",
         "namespaces": [
           "strugglebus-fleet",
           "strugglebus-host-command",

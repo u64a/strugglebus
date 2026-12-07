@@ -34,12 +34,12 @@ only in memory, so nobody holds them. A test checks these fingerprints appear no
 `sk-ssh-ed25519@openssh.com` signing with flags 0x05, and the same test checks them (with the plain key and the 29
 fillers in `too-many-signers`):
 
-- `alice`: `SHA256:VgPbaXvQ52UM2R9ukSkMRrbdIbpU4HO28mVUV3GTn0I` and `SHA256:EIjRr7ev9ccrs7JjYCsdN7ovlSS+yjEHGTVLavHINDQ`;
-- `bob`: `SHA256:VLBXVnlTO7R5f6CY01RgOSQ9f2bK0+6dM927+YZvBVo`;
-- `carol`: `SHA256:J79iafBVssvMOHqrLBPp0YTJs32k8eV/WsXhzFEp3Kk`, cooling in most states;
-- `dave` (the key most documents add): `SHA256:pSt+Vgtv1Rbxm/F6XJvCN/MANCgBmNCzUyY0N0GGjgA`;
-- `mallory` (a thief's): `SHA256:S52lBzLvLa20HG3uvQZuXCg8j6VGXsH8xqeqpjj8NmQ`;
-- `release` (refused): `SHA256:JZQb6QC2FznDJ2Y+C1btK8Mx9N94oIo7vXfjg5QHbnk`.
+- `alice`: `SHA256:g5Cn41asn3e+uYEYFCOKZSamEQ52OrGw9lzuDhzDQJE` and `SHA256:NsrExrSH0TdaDwDw/Fncq9qDo2yqduLQIw31Vt0PVfs`;
+- `bob`: `SHA256:G5ZVBX6gJl0Bagcypepmk/j8tSqgOVzSzcYsof/+uBk`;
+- `carol`: `SHA256:K1yrz6pPpb7xJ5Thp8sUKHmAoqBk1sKSQp12/roGftA`, cooling in most states;
+- `dave` (the key most documents add): `SHA256:LFutAbgXhPjfpJD/DFDGYiro4/WqiUw15u7HOdQz8Go`;
+- `mallory` (a thief's): `SHA256:dVQI4ED3M3Qs8gI/U1QL1PEeIwp5KWK3sba8CiZkLcE`;
+- `release` (refused): `SHA256:boM21QoCkHJEwvJSZ4476AMcGZ2mvc2iNLWP2NHjTZw`.
 
 **The rule every verifier applies** (the worker host's Python and PowerShell, and the Windows App): the signature
 verifies, its key is `sk-ssh-ed25519` (the one hardware key type the App signs with and adds as a signer, and
