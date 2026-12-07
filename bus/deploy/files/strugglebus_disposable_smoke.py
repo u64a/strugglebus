@@ -1249,10 +1249,12 @@ class RealSmokeBackend:
         return "http_2xx", True, True
 
     async def dashboard_safety(self) -> tuple[str, bool, bool]:
-        client = self.operator_client if self.expected.get("schema", 0) >= 12 else self._http_client()
+        console = self.expected.get("schema", 0) >= 12
+        client = self.operator_client if console else self._http_client()
         if client is None:
             raise SmokeError("authentication")
-        response = await client.get("/")
+        # Message bodies are listed on Activity; Overview no longer shows them.
+        response = await client.get("/activity" if console else "/")
         if not _dashboard_document_safe(response, self.marker):
             raise SmokeError("invalid_response")
         stylesheet = await client.get(_dashboard_stylesheet_path(response.text))
