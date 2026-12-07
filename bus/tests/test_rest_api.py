@@ -936,8 +936,8 @@ def test_unknown_api_route_is_default_denied_before_body_parsing(
         content="{not-json",
     )
 
-    assert response.status_code == 403
-    assert response.json() == {"detail": "route declares no capability"}
+    assert response.status_code == 404
+    assert response.json() == {"detail": "no such route"}
 
 
 def test_unapproved_host_is_rejected_before_authentication(

@@ -110,6 +110,9 @@ _AUDITED_CAPABILITIES = frozenset({
     capabilities.HOST_ENROLLMENT,
 })
 _AUDITED_REFUSALS = frozenset({401, 403, 429})
+# Set on the scope when an /api/ path matches no declared route, so its 404 is audited as a
+# refusal like the 403 it replaced, and a path scan still counts toward the SIEM's probing rule.
+_UNKNOWN_ROUTE = "strugglebus.unknown_route"
 # What a worker host reports about itself. Each report gets an audit line, stored or refused.
 _HOST_REPORT_TEMPLATES = frozenset({"/api/hosts/status", "/api/hosts/events", "/api/hosts/fleet-offer"})
 
@@ -526,7 +529,8 @@ class RequestBodyLimitMiddleware:
         path = scope.get("path", "")
         method = scope.get("method", "")
         lifecycle = self._is_lifecycle_request(method, path)
-        if not status or not (lifecycle or status in _AUDITED_REFUSALS):
+        refused = status in _AUDITED_REFUSALS or (status == 404 and scope.get(_UNKNOWN_ROUTE) is True)
+        if not status or not (lifecycle or refused):
             return
         state = scope["app"].state
         headers = {key.lower(): value for key, value in scope.get("headers", ())}
@@ -882,14 +886,25 @@ class RequestBodyLimitMiddleware:
             return
         await self._dispatch_agent(request, _AgentAdmission(), request.receive)
 
+    async def _refuse_undeclared(self, request: _RequestContext) -> None:
+        """Default-deny, before any credential is read.
+
+        Startup refuses a governed route that declares no capability, so a path no declared route
+        has is simply not a route: 404 "no such route" (B-132). A real path with a method it
+        doesn't take stays 403, so it still reads as a refusal. Either is audited as refused.
+        """
+
+        if self._capabilities.knows_path(request.path):
+            await self._error(request.send, 403, "route declares no capability")
+            return
+        request.scope[_UNKNOWN_ROUTE] = True
+        await self._error(request.send, 404, "no such route")
+
     async def _handle_rest(self, request: _RequestContext) -> None:
         self._read_credential(request)
         capability = request.capability
         if capability is None:
-            # Default-deny. A governed route that declares no capability is
-            # refused rather than inheriting one, so a gating mistake cannot
-            # fail open.
-            await self._error(request.send, 403, "route declares no capability")
+            await self._refuse_undeclared(request)
             return
         if request.site is not None and capability not in capabilities.SITE_CAPABILITIES:
             await self._error(

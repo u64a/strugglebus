@@ -58,15 +58,21 @@ def gateway() -> Gateway:
 
 
 @pytest.mark.parametrize(
-    ("method", "path"),
-    [("GET", "/api/not-a-route"), ("DELETE", "/api/channels"), ("GET", "/api/")],
+    ("method", "path", "refusal"),
+    [
+        # A path no declared route has is not a route (B-132).
+        ("GET", "/api/not-a-route", (404, "no such route")),
+        ("GET", "/api/", (404, "no such route")),
+        # A real path with a method it doesn't take still reads as a refusal.
+        ("DELETE", "/api/channels", (403, "route declares no capability")),
+    ],
 )
 async def test_an_api_route_that_declares_no_capability_is_refused(
-    gateway: Gateway, method: str, path: str,
+    gateway: Gateway, method: str, path: str, refusal: tuple[int, str],
 ) -> None:
     reply = await gateway.call(method, path, token=AGENT_KEY)
 
-    assert reply.refusal == (403, "route declares no capability")
+    assert reply.refusal == refusal
     # Refused before any limiter or credential check could fail open.
     assert gateway.world.calls == []
 
@@ -1113,7 +1119,9 @@ async def test_ordinary_successful_requests_are_not_audited(
         ("GET", "/api/channels/secret-project/messages", "GET /api/channels/{name}/messages", 401),
         ("POST", "/mcp", "POST /mcp", 401),
         ("POST", "/mcp/anything", "POST /mcp", 401),
-        ("GET", "/api/undeclared", "GET other", 403),
+        # An unknown path's 404 is still a refusal, so a path scan keeps counting (B-132).
+        ("GET", "/api/undeclared", "GET other", 404),
+        ("DELETE", "/api/channels", "DELETE other", 403),
         ("POST", "/register", "POST other", 401),
     ],
 )
