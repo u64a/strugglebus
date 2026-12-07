@@ -45,6 +45,9 @@ internal static class BusFeatures
     /// <summary><c>offboarding</c>, <c>offboarding/records</c> and <c>offboarding/{record}/steps|finish|trail</c>.</summary>
     public static readonly BusFeature HostRemoval = new("Removing a worker host", new(0, 2, 87));
 
+    /// <summary><c>admin/bus-status</c>. Below it, Admin, Bus status shows only what the bus log says.</summary>
+    public static readonly BusFeature BusStatus = new("Full status", new(0, 2, 90));
+
     /// <summary>False only when the bus's version is known and older than the feature needs.</summary>
     public static bool Has(BusVersion? bus, BusFeature feature) => bus is null || bus.CompareTo(feature.Minimum) >= 0;
 

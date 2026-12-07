@@ -5,13 +5,14 @@ namespace StruggleBusMonitor.Tests;
 public class AdminNavLogicTests
 {
     [Fact]
-    public void TheTenPlacesSitInFourGroupsInOrder()
+    public void ThePlacesSitInFiveGroupsInOrder()
     {
         var items = AdminNavLogic.Items();
 
-        Assert.Equal(["Who is on the bus", "Worker hosts", "Keeping it safe", "Records"], AdminNavLogic.Groups());
+        Assert.Equal(["This bus", "Who is on the bus", "Worker hosts", "Keeping it safe", "Records"], AdminNavLogic.Groups());
         Assert.Equal(
             [
+                ("This bus", "Bus status"),
                 ("Who is on the bus", "Agents"), ("Who is on the bus", "People"), ("Who is on the bus", "Devices"), ("Who is on the bus", "Service principals"), ("Who is on the bus", "Enroll someone new"),
                 ("Worker hosts", "Hosts"), ("Worker hosts", "Add a host"), ("Worker hosts", "Who may task the hosts"), ("Worker hosts", "Host tools"),
                 ("Keeping it safe", "Signing keys"), ("Keeping it safe", "Access and freeze"),
@@ -19,7 +20,8 @@ public class AdminNavLogicTests
             ],
             items.Select(item => (item.Group, item.Label)));
         Assert.Equal(Enum.GetValues<AdminPlace>().Where(place => place != AdminPlace.RemoveHost), items.Select(item => item.Place).Order());
-        Assert.Equal("WORKER HOSTS", items[5].GroupHeading);
+        Assert.Equal("THIS BUS", items[0].GroupHeading);
+        Assert.Equal("WORKER HOSTS", items[6].GroupHeading);
         Assert.Equal(AdminPlace.Agents, AdminNavLogic.Default);
     }
 
@@ -39,6 +41,7 @@ public class AdminNavLogicTests
     [InlineData(AdminPlace.SigningKeys, "Admin > Keeping it safe", "Signing keys")]
     [InlineData(AdminPlace.Tools, "Admin > Worker hosts", "Host tools")]
     [InlineData(AdminPlace.Export, "Admin > Records", "Export")]
+    [InlineData(AdminPlace.BusStatus, "Admin > This bus", "Bus status")]
     public void TheLineAboveTheHeadingSaysWhereYouAre(AdminPlace place, string where, string label)
     {
         Assert.Equal(where, AdminNavLogic.WhereYouAre(place));
@@ -69,6 +72,8 @@ public class AdminNavLogicTests
         Assert.Equal(AdminFigure.None, AdminNavLogic.Figure(AdminPlace.Enroll, facts));
         Assert.Equal(AdminFigure.None, AdminNavLogic.Figure(AdminPlace.AddHost, facts));
         Assert.Equal(AdminFigure.None, AdminNavLogic.Figure(AdminPlace.Export, facts));
+        Assert.Equal(AdminFigure.None, AdminNavLogic.Figure(AdminPlace.BusStatus, facts with { BusVersion = " " }));
+        Assert.Equal(new AdminFigure("0.2.90", false), AdminNavLogic.Figure(AdminPlace.BusStatus, facts with { BusVersion = "0.2.90" }));
     }
 
     [Fact]

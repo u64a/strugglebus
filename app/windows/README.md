@@ -87,11 +87,12 @@ is exchanged for a grant kept on this PC, protected for your Windows account; th
 stored. Every change then follows the same steps: you review what will happen, and approve it with
 **Windows Hello**. The bus records it.
 
-Admin's places are listed down the side in four groups; on a narrow window the list becomes a
+Admin's places are listed down the side in five groups; on a narrow window the list becomes a
 drop-down above the panel.
 
 | Group | Place | What you do there |
 | --- | --- | --- |
+| This bus | **Bus status** | See the bus's version (also shown beside the place in the list), when it started, its database schema, whether access is open or frozen, and its updates: automatic or not, the last check and its result, a newer version, an update in progress, and the update window. **Refresh** reads it again; links open Access and freeze, and Settings, Logs. On a bus older than 0.2.90 it shows the version and start from the bus log, and says what full status needs. ([dark](docs/screenshots/admin-bus-status-dark.png), [light](docs/screenshots/admin-bus-status-light.png)) |
 | Who is on the bus | **Agents** | Block, unblock, retire; see who created each agent (with operator access saved, on bus 0.2.79 or later) |
 | | **People** | See every person on the site (display name with `human:<name>` beside it); change your own display name; invite someone (the invite is shown once, kept out of screenshots and clipboard history, and wiped when you leave); revoke a waiting invite; remove someone |
 | | **Devices** | Revoke a device. Revoking this PC signs it out. |
@@ -561,9 +562,10 @@ the YubiKey, its PIN and a touch.
 | Admin, People (the list and your own display name) | 0.2.87 |
 | Removing a worker host (**Remove this host…**) | 0.2.87 |
 | Invites, and removing a person (Admin, People) | 0.2.88 |
+| Admin, Bus status (full status: schema, access and updates) | 0.2.90 |
 
 Against an older bus the app detects what is missing and says so. For People, invites, removing a
-person and removing a host it reads the bus's version first and, on a bus too old, says
+person, removing a host and full bus status it reads the bus's version first and, on a bus too old, says
 "… needs bus X or later. This bus is Y." instead of trying the call and showing an error; update the
 bus to use them. When the app could not read the bus's version it tries the call as before.
 
@@ -590,6 +592,9 @@ them again, from `app\windows`:
 $env:STRUGGLEBUS_SCREENSHOTS = "..\..\docs\images"
 dotnet test StruggleBusMonitor.Tests -c Release --filter DocScreenshots
 ```
+
+The Bus status pictures in `docs/screenshots/` are made the same way, with
+`$env:STRUGGLEBUS_BUS_STATUS_SCREENSHOTS = "docs\screenshots"` and `--filter FullyQualifiedName~DocScreenshots.BusStatus`.
 
 ## How a release is made
 
