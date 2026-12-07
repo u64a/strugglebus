@@ -722,6 +722,54 @@ class MobileLogResponse(StrictModel):
     entries: list[MobileLogEntry]
 
 
+class BusStatusOperation(StrictModel):
+    """The updater's operation that is running or has just ended."""
+
+    action: Literal["check", "prepare", "install"]
+    phase: Literal["accepted", "running", "succeeded", "failed", "interrupted"]
+    finished_at: datetime | None
+
+
+class BusStatusWindow(StrictModel):
+    """The maintenance schedule as the console's schedule form takes it."""
+
+    days: list[Literal["daily"]]
+    start: str = Field(pattern=r"^([01][0-9]|2[0-3]):[0-5][0-9]$")
+    timezone: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_+/-]{0,63}$")
+
+
+#: A short code each, lower case and hyphens: never the updater's own text.
+_SHORT_CODE = r"^[a-z0-9]+(-[a-z0-9]+)*$"
+_VERSION = r"^(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$"
+
+
+class BusStatusUpdates(StrictModel):
+    automatic: bool
+    state: str = Field(pattern=_SHORT_CODE, max_length=32)
+    last_check_at: datetime | None
+    last_check_result: str | None = Field(pattern=_SHORT_CODE, max_length=32)
+    available_version: str | None = Field(pattern=_VERSION)
+    operation: BusStatusOperation | None
+    window: BusStatusWindow | None
+
+
+class MobileBusStatusResponse(StrictModel):
+    """What the bus says about itself to an enrolled device (B-140a).
+
+    ``updates`` is null when the bus cannot read its updater or has none;
+    ``updates_unavailable`` then says which, as a short code.
+    """
+
+    version: str
+    release_id: str
+    started_at: datetime | None
+    # ``schema`` would shadow a BaseModel attribute, so the field carries it as its alias.
+    schema_version: int = Field(alias="schema", ge=0)
+    access: Literal["available", "frozen"]
+    updates: BusStatusUpdates | None
+    updates_unavailable: Literal["updater-unreachable", "not-self-updating", "timeout"] | None
+
+
 class MobileAdminControlResponse(StrictModel):
     """The outcome of a management action.
 

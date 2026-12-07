@@ -2,19 +2,31 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import sqlite3
+import time
 import uuid
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
 
-from strugglebus import audit_feed, bus_events
+from strugglebus import audit_feed, bus_events, capabilities, server_log
+from strugglebus.maintenance_types import (
+    MaintenanceAttempt, MaintenanceError, MaintenancePolicy, MaintenanceStatus,
+)
+from strugglebus.migrations import LATEST_SCHEMA_VERSION
+from strugglebus.routes import mobile_admin
 from strugglebus.retention import RetentionSweeper
+from strugglebus.update_types import (
+    UpdateDiscovery, UpdateError, UpdateObservation, UpdateOperation, UpdatePrepared, UpdateStatus,
+)
 from test_host_status import HOST, START, Clock, agent_id, hosts, mark  # noqa: F401
 from test_mobile_write_path import _auth, surface  # noqa: F401
+from test_operator_updates import observed
 from test_site_documents import _agent_key
 
 CONTRACTS = Path(__file__).resolve().parents[2] / "contracts" / "host-events"
@@ -1061,3 +1073,226 @@ def test_a_browser_started_event_carries_no_url_command_line_or_path(extra) -> N
 
 def test_a_browser_started_on_a_host_is_a_warning() -> None:
     assert bus_events.HOST_TYPES["browser-started"][1] == "warning"
+
+
+# ---- GET /api/mobile/admin/bus-status (B-140a): what the bus tells the App about itself -----------
+
+
+STATUS_ROUTE = "/api/mobile/admin/bus-status"
+STATUS_CONTRACTS = CONTRACTS.parent / "bus-status"
+STATUS_PINNED = {
+    "sample.json": "29acf29f01769e63ff8debe2fc6a5a946a0581253d53c7341f484a8fc22ebe7c",
+    "sample-updates-null.json": "d0da7a1c3aa4fc766b51ca08a19904cc912bf49bb88bf0962ab93747d34bb263",
+}
+STATUS_POLICY = "f" * 64
+STATUS_CHECKED = int(datetime(2026, 12, 8, 2, 0, tzinfo=UTC).timestamp())
+STATUS_STARTED = datetime(2026, 12, 8, 9, 0, tzinfo=UTC)
+
+
+def status_contract_bytes(name: str) -> bytes:
+    data = (STATUS_CONTRACTS / name).read_bytes()
+    assert hashlib.sha256(data).hexdigest() == STATUS_PINNED[name], name
+    return data
+
+
+def worker_status(**more) -> UpdateStatus:
+    observation = UpdateObservation(
+        "a" * 32, STATUS_CHECKED, STATUS_CHECKED + 900, "0.2.90", "0.2.90",
+        UpdateDiscovery(None, True, 1, None, None),
+    )
+    return replace(UpdateStatus("idle", "0.2.90", STATUS_POLICY, None, observation, None, True), **more)
+
+
+def maintenance_status(**more) -> MaintenanceStatus:
+    policy = MaintenancePolicy(enabled=True, hour=2, minute=0)
+    return replace(MaintenanceStatus(policy, "0.2.90", None, STATUS_CHECKED + 86400, None), **more)
+
+
+class FakeUpdater:
+    """An updater or maintenance client: answers ``value``, raises ``error`` or takes ``delay``."""
+
+    def __init__(self, value=None, *, error: BaseException | None = None, delay: float = 0) -> None:
+        self.value, self.error, self.delay = value, error, delay
+
+    async def status(self):
+        if self.delay:
+            await asyncio.sleep(self.delay)
+        if self.error is not None:
+            raise self.error
+        return self.value
+
+
+def wire_updater(client, worker: FakeUpdater | None, maintenance: FakeUpdater | None) -> None:
+    console = client.app.state.updater
+    console.client, console.maintenance = worker, maintenance
+
+
+def bus_status(client, secret: str) -> dict:
+    answer = client.get(STATUS_ROUTE, headers=_auth(secret))
+    assert answer.status_code == 200, answer.text
+    return answer.json()
+
+
+def test_bus_status_the_route_is_a_device_read_and_refuses_no_credential(surface) -> None:  # noqa: F811
+    client, *_ = surface
+    assert capabilities.ROUTE_CAPABILITIES[("GET", STATUS_ROUTE)] == capabilities.MOBILE_READ
+    assert client.get(STATUS_ROUTE).status_code == 401
+
+
+def test_bus_status_without_an_updater_it_says_so_and_still_reports_itself(surface) -> None:  # noqa: F811
+    client, secret, *_ = surface
+    body = bus_status(client, secret)
+    assert body["version"] == mobile_admin.__version__
+    assert body["release_id"] == client.app.state.config.release_id
+    assert body["schema"] == LATEST_SCHEMA_VERSION
+    assert body["access"] == "available"
+    assert body["updates"] is None and body["updates_unavailable"] == "not-self-updating"
+
+
+def test_bus_status_the_freeze_is_reported_as_status_reports_it(surface) -> None:  # noqa: F811
+    client, secret, _, store = surface
+    store.set_access_freeze(frozen=True, reason="incident", changed_at=datetime.now(UTC))
+    assert bus_status(client, secret)["access"] == "frozen"
+    assert client.get("/api/mobile/status", headers=_auth(secret)).json()["state"] == "frozen"
+
+
+def test_bus_status_an_install_running_is_the_state_and_the_operation(surface) -> None:  # noqa: F811
+    client, secret, *_ = surface
+    attempt = MaintenanceAttempt("b" * 32, "automatic", "maintenance", "running", int(time.time()))
+    wire_updater(client, FakeUpdater(worker_status()), FakeUpdater(maintenance_status(attempt=attempt)))
+    updates = bus_status(client, secret)["updates"]
+    assert updates["state"] == "installing"
+    assert updates["operation"] == {"action": "install", "phase": "running", "finished_at": None}
+    assert updates["window"] == {"days": ["daily"], "start": "02:00", "timezone": "Australia/Brisbane"}
+
+
+@pytest.mark.parametrize(
+    ("discovery", "result"),
+    [
+        (UpdateDiscovery(None, True, 1, "0.2.91", "unsupported_release"), "blocked"),
+        (UpdateDiscovery(None, False, 40, None, None), "incomplete"),
+    ],
+)
+def test_bus_status_what_the_last_check_found_is_a_code(surface, discovery, result) -> None:  # noqa: F811
+    client, secret, *_ = surface
+    status = worker_status()
+    wire_updater(client, FakeUpdater(replace(status, observation=replace(status.observation, discovery=discovery))), None)
+    updates = bus_status(client, secret)["updates"]
+    assert updates["last_check_result"] == result and updates["available_version"] is None
+
+
+def test_bus_status_a_found_release_is_the_available_version(surface) -> None:  # noqa: F811
+    client, secret, *_ = surface
+    found = observed(client.app.state.config)
+    wire_updater(client, FakeUpdater(found), None)
+    updates = bus_status(client, secret)["updates"]
+    assert updates["state"] == "observed" and updates["last_check_result"] == "update-available"
+    assert updates["available_version"] == "0.2.28"
+    candidate = found.observation.discovery.candidate
+    prepared = replace(found, state="prepared", prepared=UpdatePrepared(candidate, int(time.time()), "d" * 32))
+    wire_updater(client, FakeUpdater(prepared), None)
+    assert bus_status(client, secret)["updates"]["available_version"] == "0.2.28"
+
+
+def test_bus_status_a_failed_check_gives_its_code_and_an_old_one_is_not_news(surface) -> None:  # noqa: F811
+    client, secret, *_ = surface
+    now = int(time.time())
+    failed = UpdateOperation("c" * 32, "check", "operator", "failed", now - 5, now, "rate_limited")
+    wire_updater(client, FakeUpdater(worker_status(state="failed", operation=failed, observation=None)), None)
+    updates = bus_status(client, secret)["updates"]
+    assert updates["state"] == "failed" and updates["last_check_result"] == "rate-limited"
+    assert updates["operation"]["action"] == "check" and updates["operation"]["phase"] == "failed"
+    assert updates["automatic"] is False and updates["window"] is None
+
+    old = replace(failed, started_at=now - 7205, finished_at=now - 7200)
+    wire_updater(client, FakeUpdater(worker_status(operation=old)), None)
+    assert bus_status(client, secret)["updates"]["operation"] is None
+
+
+@pytest.mark.parametrize(
+    ("error", "result"),
+    [
+        ("Connection refused: /run/x", "check-failed"),
+        ("a" * 33, "check-failed"),
+        ("a" * 32, "a" * 32),
+        ("source_unavailable", "source-unavailable"),
+    ],
+)
+def test_bus_status_a_check_error_that_is_not_a_short_code_is_check_failed(surface, error, result) -> None:  # noqa: F811
+    client, secret, *_ = surface
+    now = int(time.time())
+    failed = UpdateOperation("c" * 32, "check", "operator", "failed", now - 5, now, "rate_limited")
+    object.__setattr__(failed, "error", error)  # what a malformed updater record would carry
+    wire_updater(client, FakeUpdater(worker_status(state="failed", operation=failed, observation=None)), None)
+    response = client.get(STATUS_ROUTE, headers=_auth(secret))
+    assert response.status_code == 200
+    assert response.json()["updates"]["last_check_result"] == result
+    assert "/run/x" not in response.text and "Connection refused" not in response.text
+
+
+@pytest.mark.parametrize(
+    ("worker", "maintenance", "code"),
+    [
+        (FakeUpdater(error=OSError("connect /run/strugglebus/updater/control.sock on bus-01.lan refused")), None,
+         "updater-unreachable"),
+        (FakeUpdater(error=RuntimeError("Traceback /opt/strugglebus/secret-path")), None, "updater-unreachable"),
+        (FakeUpdater(error=UpdateError("timeout")), None, "timeout"),
+        (FakeUpdater(worker_status()), FakeUpdater(error=MaintenanceError("unavailable")), "updater-unreachable"),
+    ],
+)
+def test_bus_status_an_updater_failure_is_a_code_and_never_its_text(surface, worker, maintenance, code) -> None:  # noqa: F811
+    client, secret, *_ = surface
+    wire_updater(client, worker, maintenance)
+    answer = client.get(STATUS_ROUTE, headers=_auth(secret))
+    assert answer.status_code == 200
+    assert answer.json()["updates"] is None and answer.json()["updates_unavailable"] == code
+    for leaked in ("/run", "/opt", "bus-01", "secret", "refused", "Traceback"):
+        assert leaked not in answer.text
+
+
+def test_bus_status_a_slow_updater_neither_slows_nor_fails_the_route(surface, monkeypatch) -> None:  # noqa: F811
+    client, secret, *_ = surface
+    assert mobile_admin.UPDATER_SECONDS <= 2
+    monkeypatch.setattr(mobile_admin, "UPDATER_SECONDS", 0.2)
+    wire_updater(client, FakeUpdater(worker_status(), delay=30), FakeUpdater(maintenance_status()))
+    began = time.monotonic()
+    body = bus_status(client, secret)
+    assert time.monotonic() - began < 5
+    assert body["updates"] is None and body["updates_unavailable"] == "timeout"
+    assert body["schema"] == LATEST_SCHEMA_VERSION
+
+
+def test_bus_status_a_self_hosted_updater_is_read_from_its_files_as_codes(surface) -> None:  # noqa: F811
+    client, secret, *_ = surface
+    selfhost = client.app.state.updater.selfhost
+    selfhost.switch_path.parent.mkdir(parents=True, exist_ok=True)
+    selfhost.switch_path.write_text("off\n")
+    selfhost.status_path.write_text(json.dumps({
+        "checked_at": STATUS_CHECKED, "result": "unreachable", "latest_version": "0.2.91",
+        "detail": "could not reach https://user:token@example.invalid/ from /srv/bus",
+    }))
+    updates = bus_status(client, secret)["updates"]
+    assert updates == {
+        "automatic": False, "state": "idle", "last_check_at": "2026-12-08T02:00:00Z",
+        "last_check_result": "source-unreachable", "available_version": "0.2.91",
+        "operation": None, "window": None,
+    }
+    selfhost.status_path.write_text(json.dumps({"checked_at": STATUS_CHECKED, "result": "a free sentence"}))
+    assert bus_status(client, secret)["updates"]["last_check_result"] == "unknown"
+
+
+@pytest.mark.parametrize(
+    ("name", "worker"),
+    [("sample.json", FakeUpdater(worker_status())), ("sample-updates-null.json", FakeUpdater(error=OSError("gone")))],
+)
+def test_bus_status_the_contract_is_served_byte_for_byte(surface, monkeypatch, name, worker) -> None:  # noqa: F811
+    client, secret, *_ = surface
+    monkeypatch.setattr(mobile_admin, "__version__", "0.2.90")
+    monkeypatch.setattr(mobile_admin, "_schema_version", lambda store: 28)
+    monkeypatch.setattr(server_log.RECENT, "started_at", STATUS_STARTED)
+    monkeypatch.setattr(server_log.AUDIT_LOGGER, "handlers", [server_log.RECENT])
+    monkeypatch.setattr(client.app.state, "config", replace(client.app.state.config, release_id="0.2.90"))
+    wire_updater(client, worker, FakeUpdater(maintenance_status()))
+    answer = client.get(STATUS_ROUTE, headers=_auth(secret))
+    assert answer.status_code == 200
+    assert answer.content == status_contract_bytes(name)
