@@ -109,6 +109,10 @@ TYPES = {
     # retired (unconfirmed never counted as retired), its own KV deleted, and `signed_out` of its 4 sign-ins, the first
     # failure in `sign_out_failed`. Counts and codes only. Bus first (PR 293, bus-dev 35691).
     # `sign_outs` (bus PR 310): how many it tried, so clean is signed_out == sign_outs, whatever its engines.
+    # A worker started a web browser, which its preamble forbids (u64-security 37527/37538): `code` is the browser
+    # (browsers.CODES), other-chromium for a renamed Chromium found by its *_elf.dll. Once per task per browser; never
+    # a URL, command line or profile path. Warn only. Bus first.
+    "browser-started": ("worker", "code"),
     "host-offboarded": ("record", "unsaved_folders", "unchecked_folders", "agents_retired", "agents_unconfirmed",
                         "kv_deleted", "signed_out", "sign_outs", "sign_out_failed"),
 }
@@ -276,7 +280,7 @@ PARK_RETRY = 86400             # offered again at least this often, and whenever
 # clone-unsafe-config: a worker planted a command-bearing git setting in its clone (B-98, u64-security 31231).
 SECURITY = frozenset({"tool-update-failed", "update-failed", "update-rolled-back", "release-redirect-refused", "fatal",
                       "sign-in-failed", "command-refused", "clone-unsafe-config", "worker-stopped",
-                      "self-check-failed", "host-offboarded"})
+                      "self-check-failed", "host-offboarded", "browser-started"})
 
 
 class Park:
@@ -442,6 +446,7 @@ SIMPLE = {
     "limits-cannot-admit": ("limits-cannot-admit", {"reason": "reason"}),
     "clone-unsafe-config": ("clone-unsafe-config", {"worker": "worker", "reason": "reason"}),
     "worker-stopped": ("worker-stopped", {"worker": "worker", "command_seq": "seq", "reason": "reason"}),
+    "browser-started": ("browser-started", {"worker": "worker", "code": "code"}),
     "host-offboarded": ("host-offboarded", {k: k for k in ("record", "unsaved_folders", "unchecked_folders",
                                                            "agents_retired", "agents_unconfirmed", "kv_deleted",
                                                            "signed_out", "sign_outs", "sign_out_failed")}),

@@ -765,3 +765,41 @@ def test_a_refused_model_with_the_healthy_sessions_warnings_never_blocks_the_eng
     body = run.session.posts[-1]
     assert body["failure"] == "engine-model" and body["failure_model"] == "gpt-5.5"
     assert "ghcp" in host.available_engines() and not getattr(host, "ghcp_signed_out", False)
+
+
+class BrowserJob(FakeJob):
+    def __init__(self, ids):
+        self.ids = ids
+
+    def process_ids(self):
+        return list(self.ids)
+
+
+def test_a_worker_starting_a_browser_is_logged_once_as_browser_started(host, tmp_path, monkeypatch):
+    """u64-security 37538: the host warns (warn only) when a worker's job holds a browser, once per task per browser,
+    naming only the worker and a fixed code."""
+    from workerhost import winapi
+
+    images = {11: r"C:\Program Files\Git\cmd\git.exe", 12: r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"}
+    monkeypatch.setattr(winapi, "process_image", lambda pid: images.get(pid, ""))
+    monkeypatch.setattr(winapi, "process_modules", lambda pid: {"kernel32.dll"})
+    run = FakeRun("core14", TASK, tmp_path, code=None)
+    run.job = BrowserJob([11])
+    host.runs[TASK] = run
+    host.supervise()
+    assert "browser-started" not in host_log(host)
+    run.job.ids += [12, 13]
+    images[13] = images[12]
+    host.supervise()
+    host.supervise()
+    log = host_log(host)
+    assert log.count("browser-started") == 1
+    assert "browser-started worker=core14 code=msedge" in log
+    assert run.killed is False                                       # warn only
+
+
+def test_a_run_whose_job_cant_list_its_processes_is_left_alone(host, tmp_path):
+    run = FakeRun("core14", TASK, tmp_path, code=None)               # FakeJob has no process_ids
+    host.runs[TASK] = run
+    host.supervise()
+    assert "browser-started" not in host_log(host)
