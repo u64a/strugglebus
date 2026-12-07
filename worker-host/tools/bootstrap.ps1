@@ -597,22 +597,28 @@ function Install-Prereqs($engines, [string]$work) {
 # from a host's own folder; no account, enrolment, sign-in or host file is touched.
 
 $ToolsNamespace = 'strugglebus-tools'
+# B-121 phase 3a: the namespace a site's signers document is signed in. SYSTEM's updater applies such a document only
+# with a key pinned for it, so until this rerun gives the site's keys this namespace, a PC applies none (design section
+# 3: one admin rerun per PC, after which a PC's trust never changes without a signers document).
+$SignersNamespace = 'strugglebus-signers'
 # namespaces= first, then any further options as written (B-121 phase 3: SYSTEM writes a new key with
 # ,valid-after="<applied + 24h>", and OpenSSH refuses that key until then): kept byte for byte.
 $SignerLineRe = '^(\S+) namespaces="([a-z0-9,-]+)"((?:,[a-z-]+="[^"]*")*) (\S+ \S+.*)$'
 
 function Add-ToolsNamespace([string]$text) {
-    # Pure: the pinned allowed_signers with strugglebus-tools added to every key that may sign the fleet (the site's
-    # keys: the App signs the tool list with them), and nothing else changed: no key added or removed, the release keys
-    # and every other line as they were, the line endings kept. @{ text; added (each changed line, as it now reads) }.
+    # Pure: the pinned allowed_signers with strugglebus-tools and strugglebus-signers added to every key that may sign
+    # the fleet (the site's keys: the App signs the tool list and the signers document with them), and nothing else
+    # changed: no key added or removed, the release keys and every other line as they were, the line endings kept.
+    # @{ text; added (each changed line, as it now reads) }.
     $nl = if ($text.Contains("`r`n")) { "`r`n" } else { "`n" }
     $added = New-Object System.Collections.Generic.List[string]
     $out = foreach ($line in ($text -split "`r?`n")) {
         $m = [regex]::Match($line, $SignerLineRe)
         if ($m.Success) {
             $ns = @($m.Groups[2].Value -split ',')
-            if ($ns -ccontains 'strugglebus-fleet' -and $ns -cnotcontains $ToolsNamespace) {
-                $line = '{0} namespaces="{1}"{2} {3}' -f $m.Groups[1].Value, (@($ns + $ToolsNamespace) -join ','),
+            $missing = @($ToolsNamespace, $SignersNamespace | Where-Object { $ns -cnotcontains $_ })
+            if ($ns -ccontains 'strugglebus-fleet' -and $missing.Count) {
+                $line = '{0} namespaces="{1}"{2} {3}' -f $m.Groups[1].Value, (@($ns + $missing) -join ','),
                     $m.Groups[3].Value, $m.Groups[4].Value
                 $added.Add($line)
             }
@@ -1193,7 +1199,7 @@ function Invoke-EngineUpdaterMode([string]$hostHome, [bool]$yes, [bool]$adminOwn
         }
         if ($pin.added.Count) {
             Write-PinnedSignersText $pin.text
-            Say "pinned $ToolsNamespace for $($pin.added.Count) key(s) in $PinnedSigners"
+            Say "pinned $ToolsNamespace and $SignersNamespace for $($pin.added.Count) key(s) in $PinnedSigners"
         }
         if ($hostHome) {
             $file = Join-Path $SbRoot 'engine-update\settings.json'

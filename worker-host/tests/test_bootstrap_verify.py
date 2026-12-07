@@ -694,11 +694,14 @@ def test_the_tools_namespace_goes_only_to_keys_that_sign_the_fleet(shell, nl, tm
     src.write_bytes(PINNED.replace("\n", nl).encode("ascii"))
     out = run(f"$r = Add-ToolsNamespace ([IO.File]::ReadAllText('{src}')); ConvertTo-Json @($r.text, @($r.added).Count)",
               shell)
+    # B-121 phase 3a: the same rerun gives every fleet key strugglebus-signers too, whatever it already had
     want = PINNED.replace('owner namespaces="strugglebus-fleet,strugglebus-host-command"',
-                          'owner namespaces="strugglebus-fleet,strugglebus-host-command,strugglebus-tools"')
+                          'owner namespaces="strugglebus-fleet,strugglebus-host-command,strugglebus-tools,strugglebus-signers"')
+    want = want.replace('done namespaces="strugglebus-fleet,strugglebus-tools"',
+                        'done namespaces="strugglebus-fleet,strugglebus-tools,strugglebus-signers"')
     want = want.replace('chris namespaces="strugglebus-fleet,strugglebus-release"',
-                        'chris namespaces="strugglebus-fleet,strugglebus-release,strugglebus-tools"')
-    assert out == [want.replace("\n", nl), 2]   # the same keys, the same order, the endings kept; nothing else changed
+                        'chris namespaces="strugglebus-fleet,strugglebus-release,strugglebus-tools,strugglebus-signers"')
+    assert out == [want.replace("\n", nl), 3]   # the same keys, the same order, the endings kept; nothing else changed
     again = run(f"$r = Add-ToolsNamespace ([IO.File]::ReadAllText('{src}')); "
                 f"$s = Add-ToolsNamespace $r.text; ConvertTo-Json @(($s.text -ceq $r.text), @($s.added).Count)", shell)
     assert again == [True, 0]   # a second run changes nothing
@@ -719,7 +722,7 @@ def test_a_cooling_keys_valid_after_is_kept_when_the_tools_namespace_is_added(sh
     text, added = run(f"$r = Add-ToolsNamespace ([IO.File]::ReadAllText('{src}')); "
                       "ConvertTo-Json @($r.text, @($r.added).Count)", shell)
     assert text.splitlines() == [
-        f'operator namespaces="strugglebus-fleet,strugglebus-host-command,strugglebus-tools"{COOLING} '
+        f'operator namespaces="strugglebus-fleet,strugglebus-host-command,strugglebus-tools,strugglebus-signers"{COOLING} '
         f'sk-ssh-ed25519@openssh.com {SK_A} key-a',
         f'bob valid-after="20990101Z",namespaces="strugglebus-fleet" sk-ssh-ed25519@openssh.com {SK_A}',
         f'release namespaces="strugglebus-release" sk-ssh-ed25519@openssh.com {SK_A}']

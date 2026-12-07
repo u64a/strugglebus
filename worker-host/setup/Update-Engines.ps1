@@ -1597,7 +1597,7 @@ function Invoke-ApplyRequests([string]$hostRoot) {
 # site's keys strugglebus-signers, no key may sign here, so every document is refused: it is inert until then.
 $SignersNs = 'strugglebus-signers'
 $SignersDir = Join-Path $Here 'signers'
-$SignersStateFile = Join-Path $SignersDir 'state.json'               # admin-only: applied, pending, contested
+$SignersStateFile = Join-Path $SignersDir 'signers-now.json'       # admin-only: applied, pending, contested
 $SignersAcceptedFile = Join-Path $SignersDir 'accepted-signers.json' # hosts read it: the applied serial (status)
 $SignersRecordFile = Join-Path $SignersDir 'record.json'             # hosts read it: numbered outcomes (events)
 $SignersDocMax, $SignersSigMax = 64KB, 4096

@@ -151,6 +151,7 @@ v2 is the whole v1 object (section 1), with `v: 2` and these additions:
 | `ghcp_ok` | bool or null | Whether the last Copilot CLI update worked (`null`: none tried) |
 | `tasks` | obj | How this host process's tasks have ended since `started_at`: `finished`, `failed`, `timed-out`, `interrupted`, `refused`, `yielded`, `cancelled`, always all seven. Running totals: a chart takes the differences, and a new `started_at` means they started again |
 | `pwsh` | str or null; **may be absent** | PowerShell 7's version (`7.6.10`), asked once an hour; `null` if it can't be found or run. Added after v2 was agreed (u64-security, #humans 28927; bus-dev 28936). The bootstrap installs PowerShell from a pinned zip that Wazuh can't see, so monitoring needs its version here. "May be absent": the bus accepts a snapshot with or without it, so hosts and buses can be updated in either order. For every device; not in the history sample |
+| `signers_serial` | int; **may be absent** | B-121 3a: the serial of the site's signers document this PC's SYSTEM updater has applied (from its `engine-update\signers\accepted-signers.json`), so the App counts "PCs on signers N". Absent until one is applied. Bus first (`NEWER_FIELDS`) |
 
 **A history sample** is what the history call returns per push, about 200 bytes: `received_at`, `state`,
 `workers` (`busy`, `max`), `machine`, `outbox`, `held_clones`, `tasks`.
@@ -277,6 +278,11 @@ plus only the fields its type lists, each optional.
 | `clone-unsafe-config` | worker, reason | error | a worker's clone holds a git setting the host refuses to run git under (B-98); a fixed category, never the key |
 | `worker-stopped` | worker, command_seq, reason | warning | one running task was stopped on purpose (`operator` or `coordinator`, B-101) |
 | `browser-started` | worker, code | warning | a worker started a web browser, which its preamble forbids: `code` is `msedge`, `chrome`, `chromium`, `chrome-headless-shell`, `firefox`, or `other-chromium` (a renamed Chromium, found by its `*_elf.dll`). Seen in the worker's job object, once per task per browser; warn only (u64-security 37538, bus PR 325) |
+| `signers-pending` | serial, human, wait_minutes | warning (u64-security: L12) | the machine's SYSTEM updater verified a one-human signers document (B-121 3a): it applies after `wait_minutes` more, unless cancelled. `human` is the APPLIED human whose key signed it |
+| `signers-applied` | serial | info | SYSTEM wrote the new pinned `allowed_signers`, read it back and checked it |
+| `signers-cancelled` | serial, human | info | a cancel dropped that pending serial; `human` cancelled it |
+| `signers-contested` | serial, human | error (u64-security: L12) | a cancel came from a key the pending change would remove: nothing pending applies, and the PC stays contested until two applied humans sign, or an admin re-pins |
+| `signers-refused` | serial, reason | warning | SYSTEM refused a document; `serial` is 0 when it was refused before one was read. `reason` from a fixed list (sbworkerhost-project 37920): `too-large`, `too-many-signers`, `toml-invalid`, `duplicate-key`, `serial-not-rising`, `signature-invalid`, `key-type`, `namespace`, `release-key`, `key-twice`, `human-name`, `floor`, `cancel-mismatch`, `contested`, `write-failed` |
 | `host-offboarded` | record, unsaved_folders, unchecked_folders, agents_retired, agents_unconfirmed, kv_deleted, signed_out, sign_outs, sign_out_failed | warning | the host carried out its signed `offboard` (B-30, `host-offboarding.md`): counts and codes only |
 
 ### The host

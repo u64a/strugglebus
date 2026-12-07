@@ -677,6 +677,7 @@ PLAIN = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGtleQ"
     ([f'bad namespaces="strugglebus-fleet",valid-after="20990101000000Z" {PLAIN}'], ["bad (ssh-ed25519)"]),
     ([f'bad valid-after="20990101Z",namespaces="strugglebus-host-command" {PLAIN}'], ["bad (ssh-ed25519)"]),
     ([f'base namespaces="strugglebus-baseline",valid-after="20990101Z" {PLAIN}'], []),
+    ([f'keys namespaces="strugglebus-signers" {PLAIN}'], ["keys (ssh-ed25519)"]),   # B-121 3a: decides every key
     (["# a comment ssh-rsa AAAA", "", f'release namespaces="strugglebus-release" {SK_LINE}'], []),
 ])
 def test_a_plain_key_pinned_for_anything_trusted_is_named(tmp_path, lines, want):

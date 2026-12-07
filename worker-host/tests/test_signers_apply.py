@@ -83,7 +83,7 @@ class Site:
         self.dir = self.sb / "engine-update" / "signers"
         if state is not None:
             self.dir.mkdir()
-            (self.dir / "state.json").write_text(json.dumps(state), encoding="utf-8")
+            (self.dir / "signers-now.json").write_text(json.dumps(state), encoding="utf-8")
 
     def drop(self, data: bytes, signature: bytes) -> None:
         (self.req / "signers.toml").write_bytes(data)
@@ -93,7 +93,7 @@ class Site:
         now = int(time.time()) if now is None else now
         body = (f"$SbRoot = '{self.sb}'\n$Here = Join-Path $SbRoot 'engine-update'\n"
                 "$PinnedSigners = Join-Path $SbRoot 'allowed_signers'\n$SignersDir = Join-Path $Here 'signers'\n"
-                "$SignersStateFile = Join-Path $SignersDir 'state.json'\n"
+                "$SignersStateFile = Join-Path $SignersDir 'signers-now.json'\n"
                 "$SignersAcceptedFile = Join-Path $SignersDir 'accepted-signers.json'\n"
                 "$SignersRecordFile = Join-Path $SignersDir 'record.json'\n"
                 "$ToolsSettingsFile = Join-Path $Here 'settings.json'\n"
@@ -105,7 +105,7 @@ class Site:
         return [ev] if isinstance(ev, dict) else list(ev or [])
 
     def state(self) -> dict:
-        return json.loads((self.dir / "state.json").read_text(encoding="utf-8-sig"))
+        return json.loads((self.dir / "signers-now.json").read_text(encoding="utf-8-sig"))
 
 
 def run(body: str, shell: str):
