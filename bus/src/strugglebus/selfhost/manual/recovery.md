@@ -183,7 +183,7 @@ over Remote Desktop.
 
 **Do this:**
 
-1. **Remove the old host** with **Admin > Remove a host**, the normal way.
+1. **Remove the old host:** **Admin > Hosts**, open the host, then **Remove this host…**, the normal way.
    It guides each step, including the part an administrator runs on the PC
    (`bootstrap.ps1 -Offboard`); the
    [worker host's README](https://github.com/u64a/strugglebus/blob/main/worker-host/README.md#remove-a-host)
@@ -289,7 +289,7 @@ permanently**, and step 2 is **Administration > Service principals**.
 
 **Then,** if you still have the PC and want it clean (retired or reused):
 the PC still holds the host's Windows account, its scheduled task, its files
-and its saved sign-ins. Use **Admin > Remove a host**, the normal way: it
+and its saved sign-ins. Use **Admin > Hosts**, open the host, then **Remove this host…**, the normal way: it
 guides the part an administrator runs at that PC (`bootstrap.ps1 -Offboard`),
 as described in the
 [worker host's README](https://github.com/u64a/strugglebus/blob/main/worker-host/README.md#remove-a-host).

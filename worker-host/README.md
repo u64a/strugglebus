@@ -147,7 +147,7 @@ minutes), but never one you stopped.
 
 ## Remove a host
 
-**In the Windows app (1.7.30 or later), Admin > Remove a host** guides the whole removal, in order, and records each
+**In the Windows app (1.7.30 or later),** **Admin > Hosts**, open the host, then **Remove this host…** guides the whole removal, in order, and records each
 step on the bus. Use the way for your case: the PC is still here (the normal way), or the PC is lost.
 
 **The normal way:**

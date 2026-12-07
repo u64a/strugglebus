@@ -204,5 +204,5 @@ it step by step: a lost or stolen key, a lost PC, a lapsed sign-in on a host, a 
 Two things the app does for a host:
 - **Signing a host's programs in again** (an expired token, a lapsed licence): from the host's details on **Hosts**,
   with no reinstall. See the manual's page above.
-- **Removing a host for good:** **Admin > Remove a host** guides it, including the part an administrator runs on
+- **Removing a host for good:** **Admin > Hosts**, open the host, then **Remove this host…** guides it, including the part an administrator runs on
   the PC (`bootstrap.ps1 -Offboard`). See [worker-host/README.md](../worker-host/README.md#remove-a-host).

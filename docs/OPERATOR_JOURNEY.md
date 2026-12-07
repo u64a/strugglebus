@@ -247,7 +247,7 @@ repositories. The hardware key signs, Windows Hello confirms.
 | A replacement key is added later | Registers it on Security. New hosts trust it. Hosts already installed do not, until re-pinned | **Gap:** the app does not yet show which hosts trust which keys. The hosts report it (bus 0.2.75); the app needs a warning where its set and a host's differ |
 | A host's program sign-in lapses (an expired token, a lapsed licence, an old Claude token) | Signs it in again from the host's details on Hosts: a signed device sign-in for Copilot or GitHub, or a sealed Claude or GitHub token | Built (B-93, B-01d) |
 | A host PC is lost or stolen | Removes it from the fleet (Who may task the hosts), then retires its agent and revokes its service principal on Admin. That shuts it off the bus | Built |
-| A host PC is retired or reused | The same, off the bus. The PC itself still holds the host's Windows account, its scheduled task, its profile and its saved sign-ins | Built (B-30): **Admin > Remove a host** guides it, the host tidies itself on a signed `offboard`, and an administrator clears the PC with `bootstrap.ps1 -Offboard` |
+| A host PC is retired or reused | The same, off the bus. The PC itself still holds the host's Windows account, its scheduled task, its profile and its saved sign-ins | Built (B-30): **Admin > Hosts**, open the host, then **Remove this host…** guides it, the host tidies itself on a signed `offboard`, and an administrator clears the PC with `bootstrap.ps1 -Offboard` |
 | A worker-host update goes wrong | Nothing. After three quick failures the host puts back the release it had and never retries the failed one. Hosts shows each host's release | Built |
 | The wrong PC used a host code | The comparison in step 6 catches it and shuts it out | Built |
 | A worker is stuck, or still running work its coordinator no longer wants | Hosts, the host's details: **Stop** on that worker's row. The question names the host, the worker, the task and how long it has run. The process ends at once; the worker's folder and any unfinished work in it are kept; the task is reported as interrupted and is not resumed automatically, though its coordinator can resume it. If the host says it could not end the process, someone has to go to the machine | Built (B-101c) |
@@ -289,7 +289,7 @@ bus, hosts listed, agents listed). Nothing new is stored.
 | 11 | ~~Recovery written down for the operator (lost PC, lost or stolen key, failed bus)~~ Written: the manual's [When something goes wrong](../bus/src/strugglebus/selfhost/manual/recovery.md) | Step 10 | Done |
 | 12 | The fleet's history of serials, shown in the app | Step 10 | The app and the bus |
 | 13 | Prove a new key is real hardware (attestation) | Step 3 | The app, later |
-| 14 | ~~Clear a retired host's PC: its account, task, profile and saved sign-ins~~ Built (B-30): Admin > Remove a host, and `bootstrap.ps1 -Offboard` | Step 10 | Done |
+| 14 | ~~Clear a retired host's PC: its account, task, profile and saved sign-ins~~ Built (B-30): Admin > Hosts, the host, Remove this host…, and `bootstrap.ps1 -Offboard` | Step 10 | Done |
 
 ## Open questions for the owner
 
