@@ -1210,6 +1210,27 @@ def test_bus_status_a_failed_check_gives_its_code_and_an_old_one_is_not_news(sur
 
 
 @pytest.mark.parametrize(
+    ("error", "result"),
+    [
+        ("Connection refused: /run/x", "check-failed"),
+        ("a" * 33, "check-failed"),
+        ("a" * 32, "a" * 32),
+        ("source_unavailable", "source-unavailable"),
+    ],
+)
+def test_bus_status_a_check_error_that_is_not_a_short_code_is_check_failed(surface, error, result) -> None:  # noqa: F811
+    client, secret, *_ = surface
+    now = int(time.time())
+    failed = UpdateOperation("c" * 32, "check", "operator", "failed", now - 5, now, "rate_limited")
+    object.__setattr__(failed, "error", error)  # what a malformed updater record would carry
+    wire_updater(client, FakeUpdater(worker_status(state="failed", operation=failed, observation=None)), None)
+    response = client.get(STATUS_ROUTE, headers=_auth(secret))
+    assert response.status_code == 200
+    assert response.json()["updates"]["last_check_result"] == result
+    assert "/run/x" not in response.text and "Connection refused" not in response.text
+
+
+@pytest.mark.parametrize(
     ("worker", "maintenance", "code"),
     [
         (FakeUpdater(error=OSError("connect /run/strugglebus/updater/control.sock on bus-01.lan refused")), None,

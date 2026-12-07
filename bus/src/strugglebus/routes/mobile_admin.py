@@ -291,8 +291,17 @@ _SELFHOST_RESULTS = {
 _VERSION = re.compile(r"(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})")
 
 
+_SHORT_CODE = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
+
+
 def _code(value: str) -> str:
     return value.replace("_", "-")
+
+
+def _check_error(error: str) -> str:
+    """The updater's check error as a short code, or check-failed when it is anything else."""
+    code = _code(error)
+    return code if len(code) <= 32 and _SHORT_CODE.fullmatch(code) else "check-failed"
 
 
 def _at(seconds: int | None) -> datetime | None:
@@ -327,7 +336,7 @@ def _last_check(status: UpdateStatus | None) -> tuple[datetime | None, str | Non
     observation, operation = status.observation, status.operation
     checked = None if observation is None else observation.checked_at
     if _check_failed_since(operation, checked):
-        return _at(operation.finished_at), _code(operation.error)
+        return _at(operation.finished_at), _check_error(operation.error)
     if observation is None:
         return None, None
     return _at(checked), _found(observation.discovery)
