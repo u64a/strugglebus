@@ -8,6 +8,12 @@ anyway, from the processes in that worker's job object, which a child can't brea
 It warns only: the event `browser-started` names the worker and a fixed code, never a URL, command line or profile
 path. Stopping the browser is a later choice (u64-security 37538, point 4).
 
+Two known limits (u64-security 37582), both covered by the SIEM's failed-logon rules on the host account (100960,
+100961), which see every launch whatever this watch misses:
+1. A browser that starts and exits between two ticks (a quick headless screenshot can take a second or two) is
+   never in the job when the host looks, so it isn't seen.
+2. `done` is keyed by process ID, so a later browser that reuses an ID already looked at in the same task is missed.
+
 Pure logic: the host passes in how to read a process's image path and loaded modules (winapi), so it's testable
 anywhere.
 """
