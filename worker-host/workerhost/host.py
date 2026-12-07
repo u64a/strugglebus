@@ -24,6 +24,7 @@ from types import SimpleNamespace
 
 from . import cleanup, creds, fleet as fleet_mod, ghcp, launcher, prompt, resources, signing, urls, usage, winapi
 from . import browsers as browsers_mod
+from . import signerdocs
 from . import capacity as capacity_mod
 from . import hoststatus
 from . import engineupdate
@@ -291,6 +292,8 @@ class Host:
         # B-106: the site's signed tool list, carried for the machine's updater (workerhost/tools.py).
         self.tools_sync = tools_mod.ToolsSync(cfg.state_dir / "tools", self.ssh_keygen, self.signers)
         self.next_tools = 0.0
+        self.next_signers = 0.0
+        self.signers_logged = ""
         self.tools_logged: str | None = None
         # Once any signed fleet was accepted, config.toml's [coordinator]/[[hosts]] are never used again: if the
         # kept copy cannot be checked, the host trusts nobody until a refresh succeeds (fail closed).
@@ -431,6 +434,37 @@ class Host:
             self.tools_logged = key
             self.log(out.status, tools=tools_mod.summary(out.tools), detail=out.detail or "-")
         return out
+
+    def signers_tick(self, force: bool = False) -> None:
+        """B-121 phase 3a: carry the site's signers document for the machine's SYSTEM updater, and report what it did.
+        As often as the fleet: fetch the latest `signers` document (either kind) and drop its exact bytes as a request;
+        then log, once each, the outcomes SYSTEM has recorded since the last one logged (the signers-* events). The host
+        checks nothing and decides nothing: SYSTEM verifies it against the admin-only pins. With nothing published (404)
+        and no record, this changes nothing."""
+        now = time.time()
+        folder = engineupdate.folder() / "signers"
+        after = int(self.st.data.get("signers_n", 0) or 0)
+        found, high = signerdocs.outcomes_after(folder, after)
+        for etype, fields in found:
+            self.log(etype, **fields)
+        if high != after:
+            self.st.data["signers_n"] = high
+            self.st.save()
+        if not force and now < self.next_signers:
+            return
+        self.next_signers = now + 60 * self.cfg.fleet_refresh_minutes
+        if self.bus is None or getattr(self.bus, "call", None) is None:
+            self.next_signers = now + 60
+            return
+        got = signerdocs.fetch(self.bus)
+        if isinstance(got, str):
+            if got != "signers-missing" and got != self.signers_logged:
+                self.signers_logged = got
+                self.log("signers-fetch", outcome=got)
+            return
+        if signerdocs.drop(self.cfg.state_dir / "requests", *got):
+            self.signers_logged = ""
+            self.log("signers-carried", bytes=len(got[0]))
 
     def connect(self) -> None:
         if self.bus is not None:
@@ -2165,6 +2199,7 @@ class Host:
         left = self.leaf_hours_left() if self.openbao is not None else None
         listed = self.listed_in_fleet()
         return hoststatus.Facts(
+            signers_serial=signerdocs.applied_serial(engineupdate.folder() / "signers"),
             host=self.cfg.host_name, agent=self.cfg.host_agent, version=inst["version"], serial=inst["serial"],
             started_at=self.started_at,
             interval_s=60 * (self.cfg.heartbeat_running_minutes if self.runs else self.cfg.heartbeat_idle_minutes),
@@ -2809,6 +2844,10 @@ class Host:
         self.refresh_fleet()
         self.offer_fleet_if_due()
         self.refresh_tools()
+        try:
+            self.signers_tick()
+        except Exception as e:  # noqa: BLE001 - carrying the signers document never stops the host
+            self.log.error("signers-error", e)
         try:
             self.update_tick()
         except Exception as e:  # noqa: BLE001 - a failed update step never stops the host

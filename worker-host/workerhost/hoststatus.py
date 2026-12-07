@@ -123,6 +123,7 @@ class Facts:
     github_token_expires: str | None = None            # ... and the date it expires, as GitHub says
     github_token_state: str | None = None              # "expired", "expiring" (14 days) or None
     copilot_auth: str | None = None                    # B-93: "device", "token" or "none"
+    signers_serial: int | None = None                  # B-121 3a: the signers document SYSTEM applied on this PC
     signers: list[dict] | None = None                  # the pinned allowed_signers: fingerprint, key type, namespaces
     signers_total: int | None = None                   # every non-comment line in that file, parsed or not
 
@@ -288,6 +289,10 @@ def build_v2(f: Facts) -> dict:
     # none. Admin-only, and bus first (NEWER_FIELDS).
     if f.copilot_auth in COPILOT_AUTHS:
         s["copilot_auth"] = f.copilot_auth
+    # signers_serial (B-121 phase 3a, 37920): the serial of the site's signers document that this PC's SYSTEM updater
+    # has applied, so the App counts "PCs on signers N". Absent until one is (January). Bus first (NEWER_FIELDS).
+    if type(f.signers_serial) is int and 1 <= f.signers_serial <= 2 ** 53 - 1:
+        s["signers_serial"] = f.signers_serial
     # signers (u64-security, #humans 29197 item 4): what THIS host trusts, so the App can warn when its own signer set
     # and a host's differ (a backup key registered after the host was installed reaches it only by a re-pin). Only
     # the fingerprint, key type and namespaces of each pinned line; never the key or its name. Admin-only.
@@ -458,7 +463,7 @@ def sign_in_field(raw: dict) -> dict:
 # Admin-only fields added after the v2 schema the bus first shipped (section 4a, and the pinned signers). A bus that
 # doesn't know one refuses the whole snapshot (400), so the host leaves them out for an hour and offers them again.
 NEWER_FIELDS = ("sign_in", "sign_in_key", "claude_token_since", "signers", "signers_total", "limits",
-                "problem_detail", "copilot_auth", "tools")
+                "problem_detail", "copilot_auth", "tools", "signers_serial")
 
 
 def has_newer(snapshot: dict) -> bool:

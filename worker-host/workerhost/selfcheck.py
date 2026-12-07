@@ -358,8 +358,10 @@ def installed_files(app: Path) -> tuple[dict[str, bytes], list[str]]:
 
 
 # The namespaces whose signatures the host or its machine trust for something that runs or decides (a release, the
-# fleet, a host command, the tool list). Every key pinned for one of them must be a security key (u64-security 33902).
-TRUSTED_NAMESPACES = ("strugglebus-release", "strugglebus-fleet", "strugglebus-host-command", "strugglebus-tools")
+# fleet, a host command, the tool list, and the signers document, which decides every key the PC trusts: B-121 phase
+# 3a). Every key pinned for one of them must be a security key (u64-security 33902).
+TRUSTED_NAMESPACES = ("strugglebus-release", "strugglebus-fleet", "strugglebus-host-command", "strugglebus-tools",
+                      "strugglebus-signers")
 
 
 def plain_signers(signers: Path) -> list[str]:

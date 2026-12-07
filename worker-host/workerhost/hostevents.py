@@ -45,7 +45,11 @@ FIELDS = {"version": "version", "previous": "version", "reason": "code", "code":
           # host-offboarded (B-30 part 2b): the offboarding record it belongs to, counts, the first sign-out that failed
           "record": "uuid", "unsaved_folders": "int", "unchecked_folders": "int", "agents_retired": "int",
           "agents_unconfirmed": "int", "kv_deleted": "int", "signed_out": "int", "sign_outs": "int",
-          "sign_out_failed": "code"}
+          "sign_out_failed": "code",
+          # B-121 phase 3a (37920): a signers document's serial (the bus's int, as bus 3b declares it: 0 when SYSTEM
+          # refused it before reading one; one above 1,000,000 would lose the field, never the event: bus-dev 38028),
+          # an applied human's name, the minutes of its 24 hours left
+          "serial": "int", "human": "code", "wait_minutes": "int"}
 
 # type -> the fields it may carry (all optional). The order here is the contract's.
 TYPES = {
@@ -113,6 +117,14 @@ TYPES = {
     # (browsers.CODES), other-chromium for a renamed Chromium found by its *_elf.dll. Once per task per browser; never
     # a URL, command line or profile path. Warn only. Bus first.
     "browser-started": ("worker", "code"),
+    # B-121 phase 3a (37920; bus first, bus 3b): what the machine's SYSTEM updater did with the site's signers
+    # document, read from its admin-only record (signerdocs.outcomes_after). `human` is an APPLIED human (the signer, or
+    # who cancelled), never a document's own label; `serial` is 0 when it was refused before a serial was read.
+    "signers-pending": ("serial", "human", "wait_minutes"),
+    "signers-applied": ("serial",),
+    "signers-cancelled": ("serial", "human"),
+    "signers-contested": ("serial", "human"),
+    "signers-refused": ("serial", "reason"),
     "host-offboarded": ("record", "unsaved_folders", "unchecked_folders", "agents_retired", "agents_unconfirmed",
                         "kv_deleted", "signed_out", "sign_outs", "sign_out_failed"),
 }
@@ -280,7 +292,8 @@ PARK_RETRY = 86400             # offered again at least this often, and whenever
 # clone-unsafe-config: a worker planted a command-bearing git setting in its clone (B-98, u64-security 31231).
 SECURITY = frozenset({"tool-update-failed", "update-failed", "update-rolled-back", "release-redirect-refused", "fatal",
                       "sign-in-failed", "command-refused", "clone-unsafe-config", "worker-stopped",
-                      "self-check-failed", "host-offboarded", "browser-started"})
+                      "self-check-failed", "host-offboarded", "browser-started", "signers-pending",
+                      "signers-contested", "signers-refused", "signers-applied", "signers-cancelled"})
 
 
 class Park:
@@ -447,6 +460,11 @@ SIMPLE = {
     "clone-unsafe-config": ("clone-unsafe-config", {"worker": "worker", "reason": "reason"}),
     "worker-stopped": ("worker-stopped", {"worker": "worker", "command_seq": "seq", "reason": "reason"}),
     "browser-started": ("browser-started", {"worker": "worker", "code": "code"}),
+    "signers-pending": ("signers-pending", {"serial": "serial", "human": "human", "wait_minutes": "wait_minutes"}),
+    "signers-applied": ("signers-applied", {"serial": "serial"}),
+    "signers-cancelled": ("signers-cancelled", {"serial": "serial", "human": "human"}),
+    "signers-contested": ("signers-contested", {"serial": "serial", "human": "human"}),
+    "signers-refused": ("signers-refused", {"serial": "serial", "reason": "reason"}),
     "host-offboarded": ("host-offboarded", {k: k for k in ("record", "unsaved_folders", "unchecked_folders",
                                                            "agents_retired", "agents_unconfirmed", "kv_deleted",
                                                            "signed_out", "sign_outs", "sign_out_failed")}),
