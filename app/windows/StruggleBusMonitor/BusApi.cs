@@ -424,6 +424,38 @@ public sealed class BusApi
     public async Task<BusLog> GetBusLogAsync(int limit, CancellationToken cancellationToken) =>
         MapBusLog(await GetAsync<BusLogResponse>($"api/mobile/admin/logs?limit={limit}", cancellationToken));
 
+    /// <summary>
+    /// The bus's version, start, database schema, freeze state and update state (B-140b). Any
+    /// enrolled device may ask; no operator grant is sent. Needs StruggleBus 0.2.90.
+    /// </summary>
+    public async Task<BusStatus> GetBusStatusAsync(CancellationToken cancellationToken)
+    {
+        using var response = await SendCheckedAsync(HttpMethod.Get, "api/mobile/admin/bus-status", null, cancellationToken);
+        return ParseBusStatus(await response.Content.ReadAsStringAsync(cancellationToken));
+    }
+
+    /// <summary>
+    /// Reads the bus status exactly as contracts/bus-status gives it: a field the App does not know
+    /// is ignored, but every field the contract names must be there (null where it allows null).
+    /// </summary>
+    internal static BusStatus ParseBusStatus(string json)
+    {
+        try
+        {
+            return JsonSerializer.Deserialize<BusStatus>(json, StrictJsonOptions) ?? throw new InvalidOperationException("Bus returned an empty response.");
+        }
+        catch (JsonException error)
+        {
+            throw new InvalidOperationException($"The bus's status could not be read: {error.Message}", error);
+        }
+    }
+
+    private static readonly JsonSerializerOptions StrictJsonOptions = new(JsonSerializerDefaults.Web)
+    {
+        RespectRequiredConstructorParameters = true,
+        RespectNullableAnnotations = true
+    };
+
     internal static BusLog ParseBusLog(string json) =>
         MapBusLog(JsonSerializer.Deserialize<BusLogResponse>(json, JsonOptions) ?? throw new InvalidOperationException("Bus returned an empty response."));
 
@@ -995,3 +1027,36 @@ public sealed class BusApi
     private sealed record MessageResponse(long Seq, string Channel, [property: JsonPropertyName("agent_name")] string? AgentName, string Body, string Kind, [property: JsonPropertyName("created_at")] DateTimeOffset CreatedAt, [property: JsonPropertyName("reply_to")] long? ReplyTo = null, JsonElement? Metadata = null);
     private sealed record AgentResponse(string Id, string Name, string? Description, string? Host, [property: JsonPropertyName("last_seen_at")] DateTimeOffset? LastSeenAt);
 }
+
+/// <summary>
+/// What <c>GET /api/mobile/admin/bus-status</c> answers (contracts/bus-status). Every value is the
+/// bus's own: a version, a time, a number or a short code. <see cref="Updates"/> is null when the
+/// bus could not read its updater, and <see cref="UpdatesUnavailable"/> then says why.
+/// </summary>
+public sealed record BusStatus(
+    string Version,
+    [property: JsonPropertyName("release_id")] string ReleaseId,
+    [property: JsonPropertyName("started_at")] DateTimeOffset? StartedAt,
+    int Schema,
+    string Access,
+    BusStatusUpdates? Updates,
+    [property: JsonPropertyName("updates_unavailable")] string? UpdatesUnavailable);
+
+/// <summary>The bus's updater: whether it updates by itself, its last check, a newer version, what it is doing, and when it may.</summary>
+public sealed record BusStatusUpdates(
+    bool Automatic,
+    string State,
+    [property: JsonPropertyName("last_check_at")] DateTimeOffset? LastCheckAt,
+    [property: JsonPropertyName("last_check_result")] string? LastCheckResult,
+    [property: JsonPropertyName("available_version")] string? AvailableVersion,
+    BusStatusOperation? Operation,
+    BusStatusWindow? Window);
+
+/// <summary>The updater's operation that is running, or ended within the last hour.</summary>
+public sealed record BusStatusOperation(
+    string Action,
+    string Phase,
+    [property: JsonPropertyName("finished_at")] DateTimeOffset? FinishedAt);
+
+/// <summary>When the bus may update itself: the days, the start time (HH:mm) and the time zone they are in.</summary>
+public sealed record BusStatusWindow(IReadOnlyList<string> Days, string Start, string Timezone);

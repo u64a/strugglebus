@@ -102,6 +102,7 @@ public partial class MainWindow
         LoadToolsWhenChosen();
         LoadHostNamesWhenChosen();
         LoadPeopleWhenChosen();
+        LoadBusStatusWhenChosen();
     }
 
     private void LoadHostNamesWhenChosen()
@@ -387,6 +388,7 @@ public partial class MainWindow
     private void ShowAdminTab()
     {
         var place = _adminPlace;
+        AdminBusStatusPanel.Visibility = VisibleWhen(place == AdminPlace.BusStatus);
         AdminAgentsPanel.Visibility = VisibleWhen(place == AdminPlace.Agents);
         AdminPeoplePanel.Visibility = VisibleWhen(place == AdminPlace.People);
         AdminDevicesPanel.Visibility = VisibleWhen(place == AdminPlace.Devices);

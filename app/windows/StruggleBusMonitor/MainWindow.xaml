@@ -768,6 +768,52 @@
                                 </StackPanel>
                             </Border>
 
+                            <!-- Admin > Bus status (B-140b): the bus's version, start, schema, freeze state and updates, in words. -->
+                            <StackPanel x:Name="AdminBusStatusPanel" Visibility="Collapsed">
+                                <StackPanel.Resources>
+                                    <DataTemplate x:Key="BusStatusRowTemplate">
+                                        <Border BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" Padding="2,8">
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="190"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Text="{Binding Label}" Style="{StaticResource MutedText}" VerticalAlignment="Top"/>
+                                                <local:SelectableTextBlock Grid.Column="1" Text="{Binding Value}" TextWrapping="Wrap" AutomationProperties.Name="{Binding Label}"/>
+                                            </Grid>
+                                        </Border>
+                                    </DataTemplate>
+                                </StackPanel.Resources>
+                                <Border Style="{StaticResource Card}">
+                                    <StackPanel>
+                                        <DockPanel>
+                                            <Button x:Name="BusStatusRefresh" DockPanel.Dock="Right" Content="Refresh" Style="{StaticResource BtnGhost}" Click="BusStatusRefresh_Click"/>
+                                            <TextBlock x:Name="BusStatusReadAt" DockPanel.Dock="Right" Style="{StaticResource MutedText}" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                                            <TextBlock Text="ABOUT THIS BUS" Style="{StaticResource Label}" VerticalAlignment="Center"/>
+                                        </DockPanel>
+                                        <TextBlock x:Name="BusStatusTooOld" Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,8,0,0" Visibility="Collapsed"/>
+                                        <ItemsControl x:Name="BusStatusAboutList" ItemTemplate="{StaticResource BusStatusRowTemplate}" Margin="0,6,0,0" Focusable="False"/>
+                                        <Button x:Name="BusStatusAccessLink" Content="Access and freeze" Style="{StaticResource BtnGhost}" Click="BusStatusAccess_Click" HorizontalAlignment="Left" Margin="0,10,0,0" ToolTip="Open Admin, Access and freeze, to freeze or open agent access"/>
+                                    </StackPanel>
+                                </Border>
+                                <Border x:Name="BusStatusUpdatesCard" Style="{StaticResource Card}">
+                                    <StackPanel>
+                                        <TextBlock Text="UPDATES" Style="{StaticResource Label}"/>
+                                        <TextBlock x:Name="BusStatusUpdatesUnavailable" Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,8,0,0" Visibility="Collapsed"/>
+                                        <ItemsControl x:Name="BusStatusUpdatesList" ItemTemplate="{StaticResource BusStatusRowTemplate}" Margin="0,6,0,0" Focusable="False"/>
+                                    </StackPanel>
+                                </Border>
+                                <Border Style="{StaticResource Card}">
+                                    <DockPanel>
+                                        <Button x:Name="BusStatusLogLink" DockPanel.Dock="Right" Content="Open the bus log" Style="{StaticResource BtnGhost}" Click="BusStatusLog_Click" VerticalAlignment="Center" ToolTip="Open Settings, Logs"/>
+                                        <StackPanel>
+                                            <TextBlock Text="BUS LOG" Style="{StaticResource Label}"/>
+                                            <TextBlock Text="What the bus has recorded recently is in Settings, Logs." Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,8,0,0"/>
+                                        </StackPanel>
+                                    </DockPanel>
+                                </Border>
+                            </StackPanel>
+
                             <Border x:Name="AdminAgentsPanel" Style="{StaticResource Card}">
                                 <StackPanel>
                                     <DockPanel>
