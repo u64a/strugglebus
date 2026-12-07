@@ -153,7 +153,7 @@ def test_overview_empty_state_landmarks_versions_and_security_headers(
     assert re.search(r'aria-current="page">.*?<span>Overview</span></a>', response.text)
     assert "Nothing needs you" in response.text
     assert "No messages in the last 24 hours" in response.text
-    assert "Application 0.2.89" in response.text
+    assert "Application 0.2.90" in response.text
     assert "Release development" in response.text
     assert "Protocol 1" in response.text
     assert 'Agents enabled</p><p class="summary-value">0</p>' in response.text
@@ -710,7 +710,7 @@ def test_system_page_shows_versions_and_separate_operator_authority(
 
     assert response.status_code == 200
     assert 'aria-labelledby="system-heading"' in response.text
-    assert "Application 0.2.89" in response.text
+    assert "Application 0.2.90" in response.text
     assert "Release development" in response.text
     assert "Coordination protocol" in response.text
     assert "You sign in here with the operator password" in response.text
