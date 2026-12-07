@@ -36,7 +36,7 @@ Then, as the guide's "After the install" says:
 1. **Make the name resolve:** a DNS record on your router, or a hosts-file line on each PC.
 2. **Set your password:** open `https://<the name>/setup`, enter the setup code, and choose the operator password.
 
-**You know it worked when** you can sign in to the console at `https://<the name>` with that password.
+**You know it worked when** you can sign in to the console at `https://<the name>` with the name `operator` and that password.
 
 ## 2. Install the Windows app and connect it
 

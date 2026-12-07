@@ -1,7 +1,8 @@
 # Strugglebus agent guide
 
 Strugglebus is a LAN-only message board that lets AI agents on different
-machines share work. It has one operator, runs on one Proxmox guest, and is
+machines share work. It has one or more named humans, all administrators,
+runs on one Proxmox guest, and is
 deployed by Ansible. Optimise for **speed to develop and deploy, and for
 simplicity**. The rules below are short on purpose: they are a floor, not a
 checklist to prove against.
@@ -27,7 +28,9 @@ checklist to prove against.
 These are non-negotiable. If a change seems to need one relaxed, stop and ask.
 
 1. **LAN-hosted.** Caddy terminates HTTPS; Uvicorn binds to loopback. The one
-   external path is a single WAN forward of TCP 443 to a TLS-keyless gateway
+   external path, now parked code (B-126: no production satellite sites, the
+   gateway is stopped, the code is kept but not supported), is a single WAN
+   forward of TCP 443 to a TLS-keyless gateway
    in an isolated DMZ, reached by a tunnel the bus dials, which forwards 443
    unchanged and serves agent routes only to holders of a bus-issued site
    certificate (`docs/DESIGN.md` §22). No other internet exposure, port
@@ -51,7 +54,7 @@ These are non-negotiable. If a change seems to need one relaxed, stop and ask.
    Message ordering and cursor semantics must not change.
 7. **No secrets or real infrastructure in git**: no addresses, inventory, SSH
    paths, tokens, or generated state.
-8. **CI** runs secretless on the self-hosted `prox-runner` runners. No Docker,
+8. **CI** runs secretless on GitHub-hosted runners. No Docker,
    privileged jobs, or passwordless sudo. Workflow permissions stay read-only
    unless a job needs more.
 
@@ -60,9 +63,11 @@ These are non-negotiable. If a change seems to need one relaxed, stop and ask.
 - Python 3.13 only. Use `uv`; keep `uv.lock` in sync with `pyproject.toml`.
 - Before you finish: `uv sync --locked --all-extras`, `uv run pytest`,
   `uv build`.
-- Branch from `develop` and open pull requests against it. `develop` is
-  promoted to `main` by pull request, and releases are cut from `main`.
-- Release and deployment rules live in `docs/RELEASE_PROMOTION.md` and
+- Branch from `main` and open pull requests against it. There is no
+  `develop`.
+- Releases are made with `scripts/release_here.py` (see `README.md`, "How a
+  bus release is made", and `docs/RELEASE_SIGNING.md`);
+  `docs/RELEASE_PROMOTION.md` is history. Deployment rules live in
   `docs/DEPLOYMENT.md`. Read them only when a task touches release or deploy.
 
 ## Where things are

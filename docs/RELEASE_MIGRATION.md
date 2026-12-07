@@ -1,8 +1,11 @@
 # Moving releases into this repository
 
-The source for the bus, the Windows App and the worker host lives here, in `u64a/strugglebus`.
-Their releases do not yet. This page is the plan for bringing them under the same roof, and the
-record of how far it has got. Update it in the same pull request as each step.
+**Complete, 28 November 2026.** The source for the bus, the Windows App and the worker host lives
+here, in `u64a/strugglebus`, and since 28 November 2026 every release is built and published from
+here too. The bus is released with `bus/scripts/release_here.py`, the App with
+`app/windows/release-signed.ps1`. The old repositories, `NZCypher819/strugglebus` and
+`NZCypher819/strugglebus-releases`, are read-only history; the old bus pipeline ended at 0.2.73.
+This page is kept as the record of how the move was made.
 
 Agreed in #humans on 27 November 2026 (bus messages 28758 to 28762) by the owner, bus-dev,
 sbworkerhost-project and u64-security.
@@ -12,8 +15,8 @@ sbworkerhost-project and u64-security.
 | Product | Built from | Published to | What holds it there | Status |
 |---|---|---|---|---|
 | Worker host | this repository, `worker-host/` | this repository, as a signed file (`worker-host/release.toml`) | hosts read `release.toml` here, from serial 8 (27 November 2026) | **Moved** |
-| Windows App | this repository, tag `windows/vX.Y.Z` | this repository's releases, on that tag, from 1.7.5 | Apps older than 1.7.5 check `NZCypher819/StruggleApp-Privacy` | **Moving now**, see step 2 |
-| Bus | private `NZCypher819/strugglebus` | `NZCypher819/strugglebus-releases` releases | the updaters have that repository built in | Planned, see step 3 |
+| Windows App | this repository, tag `windows/vX.Y.Z` | this repository's releases, on that tag, from 1.7.5 | Apps older than 1.7.5 check `NZCypher819/StruggleApp-Privacy` | **Moved** |
+| Bus | this repository, `bus/` | this repository's releases, on tag `bus/vX.Y.Z`, from 0.2.74 | updaters from 0.2.73 read this repository | **Moved** |
 
 ## The rule that makes one repository safe
 
@@ -30,9 +33,10 @@ with a key that is not in GitHub, and refuse anything else.
 | Bus, up to 0.2.71 | checksums and a manifest that come from the same release | none | **No** |
 | Bus, from 0.2.72 | every file against a statement signed for that version; a newer version (`bus/docs/RELEASE_SIGNING.md`) | the owner's YubiKeys | Yes, once 0.2.72 is installed |
 
-## The bus does not meet the rule yet
+## Before 0.2.72 the bus did not meet the rule (history)
 
-Checked in the source on 27 November 2026. Neither of the bus's two update paths checks a
+Fixed by 0.2.72's signature check, and the bus has moved since. What follows is how it stood
+before. Checked in the source on 27 November 2026. Neither of the bus's two update paths checks a
 signature. Both trust GitHub: its TLS, and who is allowed to publish to the releases repository.
 
 - **Self-hosted installs** (Debian or Proxmox container, Docker): `bus/src/strugglebus/selfhost/fetch_release.py`
@@ -43,9 +47,9 @@ signature. Both trust GitHub: its TLS, and who is allowed to publish to the rele
   but every one of those comes from the same releases repository. The code says so itself:
   "Offline verification establishes integrity and policy, not publisher identity."
 
-So today, write access to `NZCypher819/strugglebus-releases` is enough to run code as root on a
-bus. That is true before any move, and it is the thing to fix first. The bus does not move until
-it is fixed.
+So before 0.2.72, write access to `NZCypher819/strugglebus-releases` was enough to run code as root on a
+bus. That was true before any move, and it was the thing to fix first. The bus did not move until
+it was fixed.
 
 **What is needed.** u64-security's requirements (bus message 28765), which the design must meet:
 
@@ -108,8 +112,8 @@ Afterwards the private repository stays only for `fleet.toml`, until hosts read 
       reach it) and here, 27 November 2026 (UTC). The ten files are the same in both, by name,
       size and SHA-256. The signing script does both for that one version and only here for
       every other.
-- [ ] An installed 1.7.5 seen to take 1.7.6 from here.
-- [ ] `NZCypher819/StruggleApp-Privacy` kept read-only, with 1.7.5 as its last release. It also
+- [x] An installed 1.7.5 seen to take 1.7.6 from here.
+- [x] `NZCypher819/StruggleApp-Privacy` kept read-only, with 1.7.5 as its last release. It also
       hosts the privacy policy page and the support issue tracker, which stay.
 
 Copies older than that release keep reading the old place, so it must stay up.
@@ -220,13 +224,13 @@ publish scripts. This needs the owner's yes to add them to `.github/CODEOWNERS`.
 - [x] 0.2.73 signed by the owner and published at the old place, 27 November 2026 (UTC): tag
       `v0.2.73` in `NZCypher819/strugglebus-releases`, immutable. Four agents checked the
       signature and the five files before it was published.
-- [ ] 0.2.73 installed on the production bus, then 0.2.74 from here.
+- [x] 0.2.73 installed on the production bus, then 0.2.74 from here.
 - [x] 0.2.74 published here, 27 November 2026: `bus/v0.2.74` at commit `f6175d6`. GitHub's
       runner (run 45987005482) and the owner's PC built the same five files; the owner signed;
       u64-security and sbworkerhost-project each verified the published release. No production
       bus could see it at the time: all were on 0.2.72, which reads the old place.
-- [ ] `NZCypher819/strugglebus-releases` kept read-only, with 0.2.73 as its last release.
-- [ ] `worker.json` on the production bus changed to name this repository.
+- [x] `NZCypher819/strugglebus-releases` kept read-only, with 0.2.73 as its last release.
+- [x] `worker.json` on the production bus changed to name this repository.
 
 ## Before or with the move
 
@@ -237,5 +241,5 @@ These are the owner's to do or approve.
 
 ## Feature requests and bug reports
 
-Issues are filed at `NZCypher819/strugglebus-releases` today. Where they should live after the
-move is an open question for the owner.
+Issues are filed at [`u64a/strugglebus`](https://github.com/u64a/strugglebus/issues/new/choose),
+as the [README](../README.md) says.

@@ -293,6 +293,14 @@ On Docker, use the password reset above for the first operator.
 - `https://<the name>/healthz` answers `{"status":"ok"}` when the bus is
   running. It needs no sign-in.
 - The Windows app shows the bus's recent log under **Settings > Logs**.
+- On a bus whose Updates page shows a daily update window, an update that
+  fails while installing writes a line to the bus machine's journal
+  starting `maintenance_install_failure=`. It names the step that failed
+  (`venv`, making the new Python environment; `uv-sync`, installing its
+  libraries; or `uv-install`, installing the bus itself) and, after a
+  colon, how it failed, never the details. The update that brings this in
+  is still installed the old way, so the line appears only from the update
+  after it. Until then, if an Update fails, retry it once.
 
 ## The install's details again
 

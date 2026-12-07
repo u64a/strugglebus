@@ -1829,7 +1829,11 @@ coordination authority, its exemption must be expressed as a positive capability
 on the principal type, never as a path allowlist — a prefix allowlist silently
 grants any route later added beneath it. Such gating must be default-deny: a
 route declaring no capability is refused, because capability gating that fails
-open is worse than a path allowlist while looking safer.
+open is worse than a path allowlist while looking safer. Startup refuses a
+governed route that declares no capability, so an unknown `/api/` path is
+simply not a route: it answers **404 "no such route"** (B-132), decided before
+authentication, and is audited as refused. A real path with a method it does
+not take stays **403**.
 
 A monitor that can see every channel is an **operator-class** read surface, not
 an agent-shaped surface with a wider filter: agents see subscribed channels plus
@@ -2911,6 +2915,8 @@ claim history only. The release raises the integration guide to 1.19.0.
 
 ## 22. Approved decision: satellite sites
 
+**Parked (B-126, 5 Dec 2026):** production has no satellite sites and the gateway is stopped; the code stays but is not supported.
+
 Agents on remote machines (Dev Boxes, work servers) reach the bus without the
 bus leaving the LAN. The bus guest dials a WireGuard tunnel to a small
 gateway in an isolated DMZ, the target of the network's one WAN forward
@@ -3617,7 +3623,8 @@ hash. `POST /api/mobile/humans/invites/{id}/revoke` revokes an unused
 invite, by its creator only. It answers `204`, or `404` for anything else,
 and records `human-invite-revoked`.
 
-**Redemption: `/invite`, LAN console only.** The satellite edge still
+**Redemption: `/invite`, LAN console only.** (Satellites: parked, B-126,
+5 Dec 2026.) The satellite edge still
 passes only `/api/*` and `/mcp*`. `GET /invite` shows a plain HTML form,
 because the edge CSP is `script-src 'none'`. It has fields for the invite,
 a new password and the password again, and carries the same challenge cookie

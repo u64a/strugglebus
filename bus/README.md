@@ -88,94 +88,31 @@ uv run python scripts/validate_release_artifacts.py dist
 The real-server acceptance test is
 `uv run pytest tests/test_acceptance.py`. PR CI runs the full suite on production
 Python 3.13, verifies the tracked hash-locked production dependencies, and
-inspects wheel contents. The separately gated release-qualification workflow
-builds once on Python 3.13, normalizes the wheel into canonical bytes, and
-clean-installs those exact wheel bytes on both supported Python versions. The
-tag-triggered publication workflow builds nothing.
+inspects wheel contents.
 
-## Immutable release artifacts
+## How a bus release is made
 
-The supported operator entry point is `python scripts/promote_release.py`:
-read-only `plan` and `status`, followed by an explicitly approved `promote`
-invocation with an exact tag, full main commit, and protected receipt. It runs
-on Linux or WSL using the owner's existing selected `gh` authentication, without
-changing the operator's checkout or local tags. Interrupted operations resume
-from the same receipt; an unknown dispatch or tag outcome is never blindly
-retried. See [operator release promotion](docs/RELEASE_PROMOTION.md) for the
-approval, platform, capability, and reconciliation contracts.
+Every bus release is built and published from `u64a/strugglebus`, by
+[`scripts/release_here.py`](scripts/release_here.py). In short:
 
-An accepted release is produced in two owner-gated stages. The owner first
-dispatches the read-only `release-qualification.yml` workflow on the exact
-current, CI-green `main` commit with the intended tag, the owner's own login, and
-the exact approval phrase `publish-exact-qualified-bytes`. That run builds the
-wheel once, normalizes it into canonical bytes, produces the exact five release
-assets once in explicit pre-tag qualification mode against that exact commit and
-tree, clean-installs them on Python 3.13, and uploads exactly one
-immutable Actions artifact holding those assets and a canonical qualification
-receipt.
+1. The owner starts the "Bus release build" workflow for a commit on `main`.
+   It builds the five release files on GitHub's runner and publishes nothing.
+2. `python scripts/release_here.py compare --commit <commit> --work <folder>`
+   builds the same five files again on the publisher's own computer, and
+   refuses to go on unless both builds are byte for byte the same. It lists
+   the changes since the last `bus/v*` tag and writes the release statement.
+3. The owner signs the statement with a hardware release key.
+4. `python scripts/release_here.py publish --commit <commit> --work <folder> --signature <file>`
+   makes the annotated tag `bus/vX.Y.Z` carrying the signed statement, and
+   publishes the release. An installed bus checks the statement against its
+   own `RELEASE_KEYS` before it runs anything from the release.
 
-The owner then creates one annotated `v<package-version>` tag on that same exact
-commit. The tag workflow rebuilds nothing: it resolves exactly one successful
-owner-dispatched qualification run for that commit and tag, downloads that single
-artifact by run and artifact identity, re-verifies every run, artifact, receipt,
-tool, expiry, file-set, size, and digest binding before any mutation, and
-publishes those exact bytes as one GitHub Release containing the wheel,
-`requirements.lock`, reviewed deployment-support files, a canonical versioned
-manifest, and `SHA256SUMS`. It has no manual-input or branch publication path and
-grants the workflow `GITHUB_TOKEN` read-only access throughout. Only the publish
-job mints a
-short-lived, single-repository GitHub App token with only Administration read and
-Contents write for the immutable-setting check and the standard-library REST
-publisher.
-
-Publication requires GitHub immutable releases, the release App installed only
-on `NZCypher819/strugglebus`, and its App ID and private key configured as the
-documented Actions secrets. These remain separately controlled prerequisites,
-not settings changed by candidate preparation. Actions concurrency
-serializes only workflow writers; it cannot stop the
-trusted owner from moving or deleting the tag or editing the draft. The owner must
-therefore create each annotated release tag once and abstain from those mutations
-while the serialized workflow runs. Immediate pre-publication revalidation narrows
-but does not eliminate that external-owner race. Development must not create a tag
-or release. The private release must be acquired with authenticated `gh` access and
-normal TLS verification from
-`NZCypher819/strugglebus`; after acquisition,
-`python scripts/release_bundle.py validate DIRECTORY` verifies the fixed asset set,
-manifest, sizes, and SHA-256 values fully offline. That offline result proves byte
-integrity, not publisher authenticity. Authenticity depends on the preceding
-authenticated acquisition from the pinned private repository and immutable
-release.
-
-The unpublished `v0.2.3` partial draft is permanently consumed recovery
-evidence. It must never be resumed, completed, published, edited, deleted, or
-used to move or recreate its tag. Versions `0.2.5` and `0.2.6` are disqualified
-for production deployment and permanently consumed: neither version may be
-relabelled, promoted, or deployed. Version `0.2.28` is also disqualified: its
-application module omitted the release validator's freeze-capability export, so
-the dev rehearsal rejected it before activation. Version `0.2.31` is disqualified
-because its updater rejected the protected `current` release symlink before any
-application activation. Version `0.2.32` is disqualified because its maintenance
-runtime used the updater package version instead of the active application version,
-preventing the application update before activation. The earlier failed `v0.2.0`,
-`v0.2.1`, and `v0.2.2` tags are also permanently consumed. Each new release must use a new
-package version on reviewed, current, CI-green main and the existing exact-byte
-qualification and publication gates. Successful promotion reports verified
-release identity and a maintenance handoff; it does not authorize or invoke
-deployment.
-
-`v0.2.24` is the last documented production deployment, not a newly verified
-live-state observation. Published `v0.2.23`
-is superseded because its maintenance validator cannot transition the v0.2.22
-unit to the shutdown-aware service entry point. Published `v0.2.25` is
-superseded because its maintenance deployment does not install the corrected
-certificate-renewal helper. `v0.2.26` is the latest observed immutable publication.
-Current source is the unreleased `v0.2.27` candidate; existing tags and release
-assets must never be rebuilt or replaced. Version metadata and guide text do
-not authorize release or deployment. Guide `1.16.0` preserves consuming catch-up
-semantics and separates durable supervisor-owned SSE transport from the
-runtime-specific mechanism that activates an assistant turn. Schema 16 requires
-the separately reviewed backup/migration/recovery path; a draft PR or passing
-CI does not authorize production adoption.
+The signature and what it covers are in
+[signed releases](docs/RELEASE_SIGNING.md). A version is never reused, and
+an existing tag or release is never rebuilt or replaced. Releases up to
+0.2.73 came from the old `NZCypher819/strugglebus` pipeline, which is now
+read-only history; [RELEASE_PROMOTION.md](docs/RELEASE_PROMOTION.md) describes
+it.
 
 Before implementing a feature, read the repository safety and change rules in
 [`AGENTS.md`](AGENTS.md). Security reports follow [`SECURITY.md`](SECURITY.md),
