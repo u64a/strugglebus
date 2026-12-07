@@ -147,6 +147,13 @@ HOST_TYPES: dict[str, tuple[tuple[str, ...], str]] = {
         "record", "unsaved_folders", "unchecked_folders", "agents_retired", "agents_unconfirmed",
         "kv_deleted", "signed_out", "sign_outs", "sign_out_failed",
     ), "warning"),
+    # A worker started a web browser on the host (7 Dec 2026). Each new browser profile costs a
+    # failed sign-in on the host's Windows account, and a burst locks the account out, so the
+    # host's preamble forbids it and the host reports any it sees in a worker's job: the worker
+    # in `worker`, and in `code` the host's own short name for the browser (`msedge`, `chrome`,
+    # `chromium`, `chrome-headless-shell`, `firefox`, `other-chromium`). Once per task per
+    # browser. Never a URL, command line or profile path.
+    "browser-started": (("worker", "code"), "warning"),
     # Release rings (B-108, worker-host/docs/release-rings.md 7a): a main-ring host held a due
     # release because a test-ring host reported `update-failed`, `update-rolled-back` or
     # `self-check-failed` for it. Once per version. Only ever a wait: it never makes a host

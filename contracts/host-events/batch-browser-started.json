@@ -1,0 +1,20 @@
+{
+ "v": 1,
+ "agent": "host-box1-host",
+ "events": [
+  {
+   "id": "00000000-0000-4000-8000-000000000001",
+   "type": "browser-started",
+   "at": "2026-12-07T09:00:00Z",
+   "worker": "w01",
+   "code": "msedge"
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000002",
+   "type": "browser-started",
+   "at": "2026-12-07T09:05:00Z",
+   "worker": "w02",
+   "code": "other-chromium"
+  }
+ ]
+}

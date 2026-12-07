@@ -35,12 +35,13 @@ PINNED = {
     "batch-self-check-failed.json": "b2d88c412d034841147f2fee40f898ab4df6b0e82dd5c6bcb9c6066d7e9a0112",
     "batch-app-restored.json": "8d758daa0008a77f1c5854157e4e65e626a5c0a13370d221cdd1952f9de9822b",
     "batch-host-offboarded.json": "77b3a08cf47cdd86f3c1ffc98c1f027d9637a7740de120ab0fb640924fa0b05e",
+    "batch-browser-started.json": "054806b367ab0118995a6a0f766c145fdac832e2eee6d0b8c54072232e641f70",
 }
 #: Types and fields the bus accepts before the worker host sends them (B-82): the bus is released first.
 BUS_FIRST_TYPES = {
     "command-refused", "limits-cannot-admit", "github-token-stored", "copilot-auth", "clone-unsafe-config",
     "worker-stopped", "self-check-failed", "app-restored", "held-by-test-ring", "clock-behind-release",
-    "host-offboarded",
+    "host-offboarded", "browser-started",
 }
 BUS_FIRST_FIELDS = {
     "command_seq", "worker", "count", "test_host", "outcome", "record", "unsaved_folders",
@@ -1024,3 +1025,39 @@ def test_two_events_make_one_audit_line_each_and_offering_them_again_makes_only_
     ]
     events = [r["event"] for r in audit_records(lines) if r["table"] == "bus_events"]
     assert events == [kind for kind, *_ in stored]
+
+
+# ---- a worker started a browser on its host (7 Dec 2026) -----------------------------------------
+
+
+def browser(**fields) -> dict:
+    return batch(event("browser-started", **fields))
+
+
+def test_the_browser_started_contract_is_accepted() -> None:
+    assert bus_events.host_batch_refusal(contract("batch-browser-started.json"), HOST) is None
+
+
+@pytest.mark.parametrize("code", ["msedge", "chrome", "chromium", "chrome-headless-shell", "firefox", "other-chromium"])
+def test_a_browser_started_event_names_the_browser_by_a_short_code(code) -> None:
+    assert bus_events.host_batch_refusal(browser(worker="w01", code=code), HOST) is None
+
+
+@pytest.mark.parametrize("field,value", [
+    ("code", "msedge.exe"), ("code", "C:/Program Files/Edge/msedge.exe"), ("code", "MSEdge"),
+    ("worker", "w 01"), ("worker", 1),
+])
+def test_a_browser_started_event_with_a_bad_value_is_refused(field, value) -> None:
+    fields = {"worker": "w01", "code": "msedge", field: value}
+    assert bus_events.host_batch_refusal(browser(**fields), HOST) == "bad-value"
+
+
+@pytest.mark.parametrize("extra", [
+    {"url": "https://example.com"}, {"command_line": "msedge --user-data-dir=x"}, {"path": "C:/x"},
+])
+def test_a_browser_started_event_carries_no_url_command_line_or_path(extra) -> None:
+    assert bus_events.host_batch_refusal(browser(worker="w01", code="msedge", **extra), HOST) == "unknown-field"
+
+
+def test_a_browser_started_on_a_host_is_a_warning() -> None:
+    assert bus_events.HOST_TYPES["browser-started"][1] == "warning"
