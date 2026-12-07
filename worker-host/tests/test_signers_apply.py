@@ -89,8 +89,14 @@ class Site:
         (self.req / "signers.toml").write_bytes(data)
         (self.req / "signers.toml.sig").write_bytes(signature)
 
-    def cycle(self, now: int | None = None) -> list[dict]:
-        now = int(time.time()) if now is None else now
+    clock = int(time.time())
+
+    def cycle(self, now: int | None = None, folder_safe: bool = True) -> list[dict]:
+        # Each cycle without a time of its own is an hour and a second after the last, so the cap of one refusal
+        # event per host per hour (u64-security 38015.3) never hides an outcome a test expects.
+        if now is None:
+            Site.clock += 3601
+            now = Site.clock
         body = (f"$SbRoot = '{self.sb}'\n$Here = Join-Path $SbRoot 'engine-update'\n"
                 "$PinnedSigners = Join-Path $SbRoot 'allowed_signers'\n$SignersDir = Join-Path $Here 'signers'\n"
                 "$SignersStateFile = Join-Path $SignersDir 'signers-now.json'\n"
@@ -98,7 +104,10 @@ class Site:
                 "$SignersRecordFile = Join-Path $SignersDir 'record.json'\n"
                 "$ToolsSettingsFile = Join-Path $Here 'settings.json'\n"
                 "function Write-AppCheckEvent($entry) { }\n"
-                f"$ev = @(Invoke-SignersRequests (Join-Path $SbRoot 'host') {now})\n"
+                # the test's temp folders are the test account's own; production refuses to write unless they're
+                # admin-only (Test-PinnedFolderSafe, tested on its own below)
+                + ("function Test-PinnedFolderSafe([string]$dir) { $true }\n" if folder_safe else "")
+                + f"$ev = @(Invoke-SignersRequests (Join-Path $SbRoot 'host') {now})\n"
                 "ConvertTo-Json -Depth 6 -InputObject @{ events = $ev }")
         out = run(body, self.shell)
         ev = out["events"]
@@ -369,3 +378,50 @@ def test_the_same_bytes_are_decided_once_and_the_record_numbers_each_outcome(she
     assert site.cycle() == []
     rec = json.loads((site.dir / "record.json").read_text(encoding="utf-8-sig"))
     assert rec["n"] == 1 and rec["events"][0]["n"] == 1 and rec["events"][0]["type"] == "signers-refused"
+
+
+# --- u64-security's review of PR 333 (38015) ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_38015_1_a_folder_a_standard_user_can_write_is_never_written(shell, tmp_path):
+    """The real Test-PinnedFolderSafe on this test's own temp folder (the test account owns it): it isn't admin-only,
+    so a document that would apply is refused write-failed, and the pinned file is untouched."""
+    assert run(f"ConvertTo-Json @(Test-PinnedFolderSafe '{tmp_path}')", shell) == [False]
+    site = Site(tmp_path, shell, TWO_HUMANS, TWO_STATE)
+    d = doc(6, EVERYONE + [("carol", C, ["strugglebus-fleet"])])
+    site.drop(d, sig(d, A, B))
+    assert kinds(site.cycle(folder_safe=False)) == [("signers-refused", 6, "write-failed")]
+    assert site.pinned.read_text() == TWO_HUMANS
+    assert [p.name for p in site.dir.iterdir() if p.suffix == ".tmp"] == []
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_38015_2_a_cancel_by_a_key_the_change_narrows_is_contested(shell, tmp_path):
+    """Narrowing is removal: the pending change keeps bob's key but takes away strugglebus-signers, so bob's cancel
+    can't be told from a thief's (u64-security 37958)."""
+    site = Site(tmp_path, shell, TWO_HUMANS, TWO_STATE)
+    narrowed = doc(6, [("operator", A, SITE), ("operator", A2, SITE), ("bob", B, ["strugglebus-fleet"])])
+    _pend(site, narrowed, A)
+    c = cancel(7, narrowed, 6)
+    site.drop(c, sig(c, B))
+    assert kinds(site.cycle()) == [("signers-contested", 6, "bob")]
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_38015_3_at_most_one_refusal_event_per_host_an_hour(shell, tmp_path):
+    """A worker dropping new garbage every cycle: each is decided (and kept as decided), but only one refusal an hour
+    is raised for that host, so it can't flood the SIEM."""
+    site = Site(tmp_path, shell, TWO_HUMANS, TWO_STATE)
+    t0 = int(time.time())
+    raised = []
+    for i in range(4):
+        junk = doc(6 + i, EVERYONE)
+        site.drop(junk, sig(junk, A, B, ns="strugglebus-fleet"))
+        raised.append(kinds(site.cycle(t0 + 300 * i)))
+    assert raised == [[("signers-refused", 0, "signature-invalid")], [], [], []]
+    assert len(site.state()["seen"]) == 4
+    late = doc(20, EVERYONE)
+    site.drop(late, sig(late, A, B, ns="strugglebus-fleet"))
+    assert kinds(site.cycle(t0 + 3600)) == [("signers-refused", 0, "signature-invalid")]
+    rec = json.loads((site.dir / "record.json").read_text(encoding="utf-8-sig"))
+    assert rec["n"] == 2

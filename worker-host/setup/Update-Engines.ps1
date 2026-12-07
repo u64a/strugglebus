@@ -1597,7 +1597,7 @@ function Invoke-ApplyRequests([string]$hostRoot) {
 # site's keys strugglebus-signers, no key may sign here, so every document is refused: it is inert until then.
 $SignersNs = 'strugglebus-signers'
 $SignersDir = Join-Path $Here 'signers'
-$SignersStateFile = Join-Path $SignersDir 'signers-now.json'       # admin-only: applied, pending, contested
+$SignersStateFile = Join-Path $SignersDir 'signers-now.json'       # admin-written: applied, pending, contested
 $SignersAcceptedFile = Join-Path $SignersDir 'accepted-signers.json' # hosts read it: the applied serial (status)
 $SignersRecordFile = Join-Path $SignersDir 'record.json'             # hosts read it: numbered outcomes (events)
 $SignersDocMax, $SignersSigMax = 64KB, 4096
@@ -1609,6 +1609,7 @@ $SignersFloorNs = @('strugglebus-fleet', 'strugglebus-host-command', 'strugglebu
 $SignersHumanRe = '^(?=.{1,64}$)[a-z0-9]+(?:-[a-z0-9]+)*$'
 $SignersKeyType = 'sk-ssh-ed25519@openssh.com'
 $SignersFailedId, $SignersOkId = 4614, 4615
+$SignersRefusedEvery = 3600   # at most one signers-refused event per host this often: a worker can't flood the SIEM
 
 function Read-SignersToml([byte[]]$bytes) {
     # Pure: the strict TOML subset a signers document or a cancel may use (rule 4): ASCII only; top-level kind, serial,
@@ -1739,31 +1740,53 @@ function Test-ReleaseLinesKept([string]$before, [string]$after) {
     return ($a -join "`n") -ceq ($b -join "`n")
 }
 
+function Test-PinnedFolderSafe([string]$dir) {
+    # Is the pinned file's folder (and SYSTEM's own signers folder) owned by Administrators, SYSTEM or TrustedInstaller,
+    # with no write, delete-child, permission or ownership right for anyone else (Get-AclProblem)? If a standard user
+    # could create files there, it could plant a file SYSTEM then writes through (u64-security 38015.1).
+    if (-not (Test-Path -LiteralPath $dir -PathType Container)) { return $false }
+    $item = Get-Item -LiteralPath $dir -Force
+    if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { return $false }
+    $a = Get-FolderAces $dir
+    return -not (Get-AclProblem $a.owner $a.aces)
+}
+
+function Write-NewFile([string]$dir, [string]$text) {
+    # A new file of SYSTEM's own, with a random name in $dir, created only if it doesn't exist (FileMode.CreateNew), so
+    # nobody can have planted it or hold a handle to it. Its path.
+    $path = Join-Path $dir ('.signers-' + [guid]::NewGuid().ToString('N') + '.tmp')
+    $bytes = [Text.Encoding]::ASCII.GetBytes($text)
+    $fs = New-Object IO.FileStream($path, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
+    try { $fs.Write($bytes, 0, $bytes.Length); $fs.Flush($true) } finally { $fs.Dispose() }
+    return $path
+}
+
 function Set-PinnedSigners([string]$text, [long]$serial, [long]$now, [string]$path = $PinnedSigners) {
     # Write the new pinned file atomically, keeping the old one as signers\allowed_signers.before-<serial>, then read
     # it back: the exact bytes, the release lines unchanged, the floor still met. Otherwise put the old file back.
-    # $true when it holds; $false after a restore (write-failed).
+    # $true when it holds; $false (write-failed) after a restore, or at once, changing nothing, when the pinned file's
+    # folder or SYSTEM's own isn't admin-only. Each new copy is SYSTEM's own file (Write-NewFile) in its own folder,
+    # then swapped in by File.Replace, which keeps the pinned file's own permissions (u64-security 38015.1).
+    if (-not (Test-PinnedFolderSafe (Split-Path -Parent $path)) -or -not (Test-PinnedFolderSafe $SignersDir)) { return $false }
     $before = [IO.File]::ReadAllText($path)
     $copy = Join-Path $SignersDir "allowed_signers.before-$serial"
     [IO.File]::WriteAllText($copy, $before, [Text.Encoding]::ASCII)
-    $tmp = "$path.new"
-    [IO.File]::WriteAllText($tmp, $text, [Text.Encoding]::ASCII)
-    [IO.File]::Replace($tmp, $path, [NullString]::Value)   # keeps the pinned file's own permissions
+    [IO.File]::Replace((Write-NewFile $SignersDir $text), $path, [NullString]::Value)
     $back = [IO.File]::ReadAllText($path)
     $floorOk = $true
     foreach ($ns in $SignersFloorNs) {
         if (-not @(Read-PinnedLines $back | Where-Object { $_.type -and -not $_.release -and $_.namespaces -ccontains $ns -and $_.validAfter -le $now }).Count) { $floorOk = $false }
     }
     if ($back -ceq $text -and (Test-ReleaseLinesKept $before $back) -and $floorOk) { return $true }
-    [IO.File]::WriteAllText($tmp, $before, [Text.Encoding]::ASCII)
-    [IO.File]::Replace($tmp, $path, [NullString]::Value)
+    [IO.File]::Replace((Write-NewFile $SignersDir $before), $path, [NullString]::Value)
     return $false
 }
 
 function Read-SignersState {
-    # Admin-only: what this PC has applied and has pending. A missing or unreadable file is the empty state.
+    # Admin-written (readable, nothing in it secret): what this PC has applied and has pending. A missing or
+    # unreadable file is the empty state.
     try { $s = Get-Content -LiteralPath $SignersStateFile -Raw -Encoding UTF8 | ConvertFrom-Json } catch { $s = $null }
-    $state = @{ applied = $null; pending = $null; contested = $false; high = 0; seen = @(); n = 0 }
+    $state = @{ applied = $null; pending = $null; contested = $false; high = 0; seen = @(); n = 0; refused = @{} }
     if (-not $s) { return $state }
     if ($s.applied) { $state.applied = @{ serial = [long]$s.applied.serial; sha256 = [string]$s.applied.sha256
                                            signers = @($s.applied.signers | ForEach-Object { @{ human = [string]$_.human; blob = [string]$_.blob; namespaces = [string[]]@($_.namespaces) } }) } }
@@ -1773,6 +1796,7 @@ function Read-SignersState {
     $state.high = [long]$s.high
     $state.seen = @($s.seen | Where-Object { $_ })
     $state.n = [long]$s.n
+    if ($s.refused) { foreach ($pp in $s.refused.PSObject.Properties) { $state.refused[$pp.Name] = [long]$pp.Value } }
     return $state
 }
 
@@ -1853,7 +1877,7 @@ function Get-SignersDecision([byte[]]$data, [string]$sig, $ctx, [string]$work) {
     # One document, decided in the shared vectors' order (contracts/signers/README.md "The order of the checks"):
     # @{ outcome; reason; serial; human; doc; sha256; first }. outcome is apply, pending, cancelled, contested or
     # refused (with the host's reason code, 37920). $ctx: signers (the pinned file's path), now, humans (fingerprint ->
-    # human, applied), serial (applied), pending (@{ serial; sha256; first; blobs } or $null), contested, high (the
+    # human, applied), serial (applied), pending (@{ serial; sha256; first; keep } or $null), contested, high (the
     # highest serial this PC has accepted, cancels included; 0 when unknown).
     $sha = Get-Sha256Hex $data
     $no = { param($why, $serial = 0) @{ outcome = 'refused'; reason = $why; serial = [long]$serial; sha256 = $sha } }
@@ -1880,7 +1904,8 @@ function Get-SignersDecision([byte[]]$data, [string]$sig, $ctx, [string]$work) {
             return & $no 'cancel-mismatch' $doc.serial
         }
         $base.serial = $p.serial
-        $base.outcome = if (@($v.keys | Where-Object { $p.blobs -cnotcontains $_.blob }).Count) { 'contested' } else { 'cancelled' }
+        # "removed" includes narrowed: a key the change keeps but no longer lets sign here (u64-security 38015.2)
+        $base.outcome = if (@($v.keys | Where-Object { $p.keep -cnotcontains $_.blob }).Count) { 'contested' } else { 'cancelled' }
         return $base
     }
     # 5. a signers document: the shape, the serial, the floor
@@ -1907,8 +1932,9 @@ function Get-SignersContext($state, [long]$now, [string]$signers) {
     $pending = $null
     if ($state.pending) {
         $pd = (Read-SignersToml ([Convert]::FromBase64String($state.pending.data))).doc
+        # keep: the keys the pending change leaves able to sign a signers document; any other key it removes
         $pending = @{ serial = $state.pending.serial; sha256 = $state.pending.sha256; first = $state.pending.first
-                      blobs = @($(if ($pd) { $pd.signers | ForEach-Object { $_.blob } } else { @() })) }
+                      keep = @($(if ($pd) { $pd.signers | Where-Object { $_.namespaces -ccontains $SignersNs } | ForEach-Object { $_.blob } } else { @() })) }
     }
     return @{ signers = $signers; now = $now; humans = $humans; pending = $pending; contested = $state.contested
               serial = $(if ($state.applied) { $state.applied.serial } else { 0 }); high = $state.high }
@@ -1968,26 +1994,47 @@ function Invoke-SignersRequests([string]$hostRoot, [long]$now = [DateTimeOffset]
         if ($null -eq $data -and (Test-ReparseFree $h (Join-Path $h $rel))) {
             # over the cap: refused by its length alone, never read (once per length, so a host can't make noise)
             $len = (New-Object IO.FileInfo (Join-Path $h $rel)).Length
-            if ($len -gt $SignersDocMax) { $tooLarge += "too-large:$len" }
+            if ($len -gt $SignersDocMax) { $tooLarge += @{ key = "too-large:$len"; home = (Split-Path $h -Leaf) } }
         }
         if ($null -eq $data -or $null -eq $sig) { continue }
-        $requests[(Get-Sha256Hex $data)] = @{ data = [byte[]]$data; sig = [Text.Encoding]::ASCII.GetString($sig) }
+        $sha = Get-Sha256Hex $data
+        if (-not $requests.ContainsKey($sha)) { $requests[$sha] = @{ data = [byte[]]$data; sig = [Text.Encoding]::ASCII.GetString($sig); homes = @() } }
+        $requests[$sha].homes += (Split-Path $h -Leaf)
     }
     $state = Read-SignersState
-    $tooLarge = @($tooLarge | Select-Object -Unique | Where-Object { $state.seen -notcontains $_ })
+    $tooLarge = @($tooLarge | Where-Object { $state.seen -notcontains $_.key })
     if (-not $requests.Count -and -not $state.pending -and -not $tooLarge.Count) { return }
     if ($state.pending -and -not $requests.ContainsKey($state.pending.sha256)) {
-        $requests[$state.pending.sha256] = @{ data = [Convert]::FromBase64String($state.pending.data); sig = $state.pending.sig }
+        $requests[$state.pending.sha256] = @{ data = [Convert]::FromBase64String($state.pending.data); sig = $state.pending.sig; homes = @() }
     }
     $work = Join-Path $SignersDir ("work-" + [guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Force -Path $work | Out-Null
     try {
         $events = @()
-        foreach ($key in $tooLarge) { $state.seen += $key; $events += @{ type = 'signers-refused'; serial = 0; reason = 'too-large' } }
+        # A refusal is an event at most once an hour per host that offered it; the rest are decided (and kept in
+        # seen) the same, but not raised. Every other outcome is always raised.
+        $raise = {
+            param($e, [string[]]$homes)
+            if ($e.type -ne 'signers-refused') { return $true }
+            $fresh = @($homes | Where-Object { $now - [long]$state.refused[$_] -ge $SignersRefusedEvery })
+            if ($homes.Count -and -not $fresh.Count) { return $false }
+            foreach ($h in $homes) { $state.refused[$h] = $now }
+            return $true
+        }
+        foreach ($t in $tooLarge) {
+            if ($state.seen -contains $t.key) { continue }
+            $state.seen += $t.key
+            $e = @{ type = 'signers-refused'; serial = 0; reason = 'too-large' }
+            if (& $raise $e @($t.home)) { $events += $e } else { $state.quiet = $true }
+        }
         $ordered = @($requests.Values | Sort-Object { $r = Read-SignersToml $_.data; if ($r.doc) { $r.doc.serial } else { 0 } })
-        foreach ($r in $ordered) { $events += @(Step-Signers $state $r.data $r.sig $now $work) }
-        # every change of state comes with an event, so nothing is written unless something happened
-        if ($events.Count) { Write-SignersState $state $events }
+        foreach ($r in $ordered) {
+            foreach ($e in @(Step-Signers $state $r.data $r.sig $now $work)) {
+                if (& $raise $e @($r.homes)) { $events += $e } else { $state.quiet = $true }
+            }
+        }
+        # every change of state comes with an event (or a refusal held back), so nothing is written otherwise
+        if ($events.Count -or $state.quiet) { $state.Remove('quiet'); Write-SignersState $state $events }
         foreach ($e in $events) {
             $refused = $e.type -eq 'signers-refused'
             $msg = 'SIGNERS ' + (($e.Keys | Sort-Object | ForEach-Object { "$_=$($e[$_])" }) -join ' ')

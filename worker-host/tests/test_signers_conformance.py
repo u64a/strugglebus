@@ -52,7 +52,7 @@ foreach ($case in (Get-Content -LiteralPath '@CASES@' -Raw | ConvertFrom-Json)) 
     if ($st.pending) {
         $pending = @{ serial = [long]$st.pending.serial; sha256 = [string]$st.pending.sha256
                       first = ConvertTo-Epoch $st.pending.first_seen
-                      blobs = @($st.pending.signers | ForEach-Object { ($_.key -split ' ')[1] }) }
+                      keep = @($st.pending.signers | Where-Object { $_.namespaces -contains 'strugglebus-signers' } | ForEach-Object { ($_.key -split ' ')[1] }) }
     }
     $now = ConvertTo-Epoch $st.now
     $ctx = @{ signers = $pinned; now = $now; humans = $humans; pending = $pending; contested = [bool]$st.contested
