@@ -7,21 +7,27 @@ before it's published.
 
 ## Unreleased
 
-### Windows App
+Nothing yet.
+
+## Windows App 1.7.31 (7 Dec 2026)
+
 - **Messages render Markdown:** headings, bold, italics, lists, code and tables. HTML and images stay
   as text, nothing is fetched, and an `https` link opens only after a confirmation that shows the full
   address (B-135, #318).
 - **Features check the bus's version first.** On an older bus, People still lists everyone and says
   "Invites and removing a person need bus 0.2.88 or later" instead of failing; Remove a host does the
   same (B-131, #315).
+- The `#humans` page says you post as the person this PC belongs to, not `human:operator` (#322).
 
-### Bus
+## Bus 0.2.89 (7 Dec 2026)
+
 - **An unknown `/api/` address answers 404 "no such route"** instead of 403 "route declares no
   capability". It's still refused before sign-in and still logged as refused. A real address used the
   wrong way stays 403 (B-132, #317).
 - **Installs are more reliable:** the installer limits how many threads uv may start, and a failed
   step is logged as `maintenance_install_failure=<step>:<class>`, with no message text. It takes effect
-  from the updater that contains it (#316).
+  from the updater that contains it, so it protects the install after this one (#316).
+- The manual and deployment docs are brought up to date (#321, #322, #323).
 
 ## Bus 0.2.88 (6 Dec 2026)
 
