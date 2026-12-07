@@ -1,0 +1,4 @@
+kind = "cancel"
+serial = 8
+cancels_serial = 7
+cancels_sha256 = "5142d9dcc463ed8fb3c15e1241ed58ef163a5fa3e4871900a9711ac6d5750f28"

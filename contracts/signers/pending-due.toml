@@ -1,0 +1,22 @@
+kind = "signers"
+serial = 7
+[[signer]]
+human = "alice"
+key = "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIHIVW2y4KOBmrVZ4qL02rDy1WaVGQyH1hq94T3CjQmSsAAAABHNzaDo="
+namespaces = ["strugglebus-fleet", "strugglebus-host-command", "strugglebus-tools", "strugglebus-signers"]
+[[signer]]
+human = "alice"
+key = "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAINW3JTdI3r48b6Eq8x+TeKG55HzTh7F4tFUx4vdcQ+ppAAAABHNzaDo="
+namespaces = ["strugglebus-fleet", "strugglebus-host-command", "strugglebus-tools", "strugglebus-signers"]
+[[signer]]
+human = "bob"
+key = "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIPC27cA73gEhWSbYz+I6bqDO0uilDcVwaLvFWNRN1Rj7AAAABHNzaDo="
+namespaces = ["strugglebus-fleet", "strugglebus-host-command", "strugglebus-tools", "strugglebus-signers"]
+[[signer]]
+human = "carol"
+key = "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIPPOsxb9bdcVXZiwoa4K7EHowJeRFePwFogm/c34Rl3UAAAABHNzaDo="
+namespaces = ["strugglebus-fleet", "strugglebus-host-command", "strugglebus-tools", "strugglebus-signers"]
+[[signer]]
+human = "dave"
+key = "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIHCFu7Ct9twYNPwawlE4xHLkTObmulKbDdVLC5NYKUwxAAAABHNzaDo="
+namespaces = ["strugglebus-fleet", "strugglebus-host-command", "strugglebus-tools", "strugglebus-signers"]

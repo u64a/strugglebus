@@ -1,0 +1,134 @@
+kind = "signers"
+serial = 7
+[[signer]]
+human = "alice"
+key = "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIHIVW2y4KOBmrVZ4qL02rDy1WaVGQyH1hq94T3CjQmSsAAAABHNzaDo="
+namespaces = ["strugglebus-fleet", "strugglebus-host-command", "strugglebus-tools", "strugglebus-signers"]
+[[signer]]
+human = "alice"
+key = "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAINW3JTdI3r48b6Eq8x+TeKG55HzTh7F4tFUx4vdcQ+ppAAAABHNzaDo="
+namespaces = ["strugglebus-fleet", "strugglebus-host-command", "strugglebus-tools", "strugglebus-signers"]
+[[signer]]
+human = "bob"
+key = "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIPC27cA73gEhWSbYz+I6bqDO0uilDcVwaLvFWNRN1Rj7AAAABHNzaDo="
+namespaces = ["strugglebus-fleet", "strugglebus-host-command", "strugglebus-tools", "strugglebus-signers"]
+[[signer]]
+human = "carol"
+key = "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIPPOsxb9bdcVXZiwoa4K7EHowJeRFePwFogm/c34Rl3UAAAABHNzaDo="
+namespaces = ["strugglebus-fleet", "strugglebus-host-command", "strugglebus-tools", "strugglebus-signers"]
+[[signer]]
+human = "filler-1"
+key = "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIMTgWjNjM+R+80UEMAWHoz/M7azFZHM6s3b9lyvXomocAAAABHNzaDo="
+namespaces = ["strugglebus-tools"]
+[[signer]]
+human = "filler-2"
+key = "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIFRFNauTvN6KGF2xL/DnuVfNjMI4QkueY7FxTm7eYq9KAAAABHNzaDo="
+namespaces = ["strugglebus-tools"]
+[[signer]]
+human = "filler-3"
+key = "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIOOs0Wtvl8J30desJ2j3R9ZdpjnJNsr/gXAxb+beOpGVAAAABHNzaDo="
+namespaces = ["strugglebus-tools"]
+[[signer]]
+human = "filler-4"
+key = "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAICHlnXqJub9l7k09bllOGLLi5kv8IhuSi4Em9S+4B2qlAAAABHNzaDo="
+namespaces = ["strugglebus-tools"]
+[[signer]]
+human = "filler-5"
+key = "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIIwGdVz4tDSHZp+Am0ued90HxxWH48fMExquIguSfGwOAAAABHNzaDo="
+namespaces = ["strugglebus-tools"]
+[[signer]]
+human = "filler-6"
+key = "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIMWsF23vjAIhdUfiq2AzZiKzJwjyI3RqaTSZ97bRo9wpAAAABHNzaDo="
+namespaces = ["strugglebus-tools"]
+[[signer]]
+human = "filler-7"
+key = "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIBrJWb6odB+L5GgBIfLqaQuLDP0geq73Y29HTm//sPUXAAAABHNzaDo="
+namespaces = ["strugglebus-tools"]
+[[signer]]
+human = "filler-8"
+key = "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIIyOTXstiJXtVXraZhxxjt+b3VTJKOuuacE9zwMrfVfdAAAABHNzaDo="
+namespaces = ["strugglebus-tools"]
+[[signer]]
+human = "filler-9"
+key = "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIDWIJeJcwmR92e8w7xpBLTOWnIo1QsfRrW9bNA/dYlpUAAAABHNzaDo="
+namespaces = ["strugglebus-tools"]
+[[signer]]
+human = "filler-10"
+key = "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAILDAe8H5TIj+vAy43dVBosOS50XISnYLQhKWRtjf+ltYAAAABHNzaDo="
+namespaces = ["strugglebus-tools"]
+[[signer]]
+human = "filler-11"
+key = "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIDqM0NViRY1pOcLjQ3Z21lMiy2ANRmdrkVmU2LxxgGwCAAAABHNzaDo="
+namespaces = ["strugglebus-tools"]
+[[signer]]
+human = "filler-12"
+key = "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIHEYak08Cre9c0WcXZ+h56nxVU38DdYkYeuWm2ATyleeAAAABHNzaDo="
+namespaces = ["strugglebus-tools"]
+[[signer]]
+human = "filler-13"
+key = "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIJadbkYC/nLAUCaJxlVUwxPgfACs1lldw3jIGM39vbFlAAAABHNzaDo="
+namespaces = ["strugglebus-tools"]
+[[signer]]
+human = "filler-14"
+key = "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIDm0N2eYuzu1PpYfdxPniLWYprrKypw1T4dIbNr0TaGDAAAABHNzaDo="
+namespaces = ["strugglebus-tools"]
+[[signer]]
+human = "filler-15"
+key = "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAINjyQnVnqHs6Wg4sfSwx1+O9iuWxloKZhA1rKPc5VSfgAAAABHNzaDo="
+namespaces = ["strugglebus-tools"]
+[[signer]]
+human = "filler-16"
+key = "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIKBXLoaJqbe6t12P6vD6lmOPF72uX7SNHCm96YV3jfwsAAAABHNzaDo="
+namespaces = ["strugglebus-tools"]
+[[signer]]
+human = "filler-17"
+key = "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAICijnFs358JLj0DioM8ytp68bZwyRZjmEFakRpB+6rIpAAAABHNzaDo="
+namespaces = ["strugglebus-tools"]
+[[signer]]
+human = "filler-18"
+key = "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIPUVt37C2pqSxJcl8PatUJnB82FRA9x1k8aimjPeR/FdAAAABHNzaDo="
+namespaces = ["strugglebus-tools"]
+[[signer]]
+human = "filler-19"
+key = "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAILgkuw2Wd5ugcMcC2VyTHyAwfVExwCYMIxm+x5ZeD8vUAAAABHNzaDo="
+namespaces = ["strugglebus-tools"]
+[[signer]]
+human = "filler-20"
+key = "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIK1t7lQI3bd3aod1tbZ55Cgyw+J0HknqRvUpZ+Nf60adAAAABHNzaDo="
+namespaces = ["strugglebus-tools"]
+[[signer]]
+human = "filler-21"
+key = "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIKwmRhHo4qGTgrSmjjIOuzcQSnhLRQi3G6ZhSzzpLSuRAAAABHNzaDo="
+namespaces = ["strugglebus-tools"]
+[[signer]]
+human = "filler-22"
+key = "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAILPEdFclfDhUeJrshJBR419Z4xhEAXi/0vXXexgd0LaqAAAABHNzaDo="
+namespaces = ["strugglebus-tools"]
+[[signer]]
+human = "filler-23"
+key = "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIMIecfC8lk2JHxerc7BioD55JNOXOzTxTh9JDDQwWn1qAAAABHNzaDo="
+namespaces = ["strugglebus-tools"]
+[[signer]]
+human = "filler-24"
+key = "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIJwZqf7tJ61HUmzctL/rEW3VcKxVhrMP7roJsL9JGqlOAAAABHNzaDo="
+namespaces = ["strugglebus-tools"]
+[[signer]]
+human = "filler-25"
+key = "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIJk8QTOG13xfMavyEwB8aSEAtE36C9TJrtFFXnufYDU2AAAABHNzaDo="
+namespaces = ["strugglebus-tools"]
+[[signer]]
+human = "filler-26"
+key = "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAILjAj/Gg5rGyFV4ioyqbE+tzwSSRi5sq8Xw70MNb8hkqAAAABHNzaDo="
+namespaces = ["strugglebus-tools"]
+[[signer]]
+human = "filler-27"
+key = "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIPHKdYX+/mTigBKp24WshZK+R03+2CctqstDlX7nmz9TAAAABHNzaDo="
+namespaces = ["strugglebus-tools"]
+[[signer]]
+human = "filler-28"
+key = "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIDbD940FHi3H7+5Ve58tCCpwYlb7qqtBVYymOLQ19qTpAAAABHNzaDo="
+namespaces = ["strugglebus-tools"]
+[[signer]]
+human = "filler-29"
+key = "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIGUOnImk8VHjDMAbPGZqbXET5GZklE0/GZg6Blggs84CAAAABHNzaDo="
+namespaces = ["strugglebus-tools"]
