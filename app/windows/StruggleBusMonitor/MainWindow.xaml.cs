@@ -52,6 +52,7 @@ public partial class MainWindow : Window
         InitializeSettings();
         InitializeTray();
         InitializeSignReview();
+        AddHandler(RichText.LinkClickedEvent, new EventHandler<LinkClickedEventArgs>(MessageLink_Clicked));
         _ready = true;
 
         SourceInitialized += (_, _) => ApplyTitleBarTheme();
@@ -148,6 +149,21 @@ public partial class MainWindow : Window
     internal void OnSessionSwitch(object sender, SessionSwitchEventArgs e)
     {
         if (e.Reason == SessionSwitchReason.SessionLock) Dispatcher.BeginInvoke(() => LeaveOneTimeSecret(ask: false));
+    }
+
+    // ---- Links in messages ---------------------------------------------------------------------
+
+    /// <summary>A message's https link: the full address is shown and asked about before the browser opens it.</summary>
+    internal void MessageLink_Clicked(object? sender, LinkClickedEventArgs e)
+    {
+        e.Handled = true;
+        if (!MarkdownLogic.IsClickable(e.Url)) return;
+        if (!_platform.Confirm(this, $"Open this address in your browser?\n\n{e.Url}\n\nIt came from a message on the bus. Open it only if you expected it.", "Open link")) return;
+        try { _platform.OpenLink(e.Url); }
+        catch (Exception error) when (error is Win32Exception or InvalidOperationException)
+        {
+            ShowNotice(NoticeKind.Failure, $"Windows could not open a browser. The address is {e.Url}");
+        }
     }
 
     // ---- Enrollment and navigation -----------------------------------------------------------
