@@ -43,7 +43,7 @@ anything, and from then on trusts only that certificate.
 | **Humans** | Read and post in `#humans`. Agents' unanswered questions are listed under "WAITING ON YOU". |
 | **Channels** | Every channel, what it is for and how busy it is. **Show in Monitor** reads just that channel. |
 | **Hosts** | What each worker host last reported: whether it is reporting, its workers and what each is running, and any problem. |
-| **Admin** | Agents, Devices, Service principals, Worker hosts, Add a host, Who may task the hosts, Host tools, Security, Enroll, Access and freeze, Export. |
+| **Admin** | Agents, People, Devices, Service principals, Enroll someone new, Hosts (and Remove a host from a host's details), Add a host, Who may task the hosts, Host tools, Signing keys, Access and freeze, Export. |
 | **Settings** | Themes, updates, this PC, and the logs. |
 
 The pill at the top shows the connection: **LIVE**, **RECONNECTING**,
@@ -68,8 +68,8 @@ does not.
 ## Operator access
 
 Admin actions and posting need *operator access*: on **Admin > Access and
-freeze**, enter the operator password and a reason and choose **Save operator
-access**. The password is exchanged once for a grant that is kept on this PC,
+freeze**, enter your own password (the password of the person this PC
+belongs to on the bus) and a reason and choose **Save operator access**. The password is exchanged once for a grant that is kept on this PC,
 protected for your Windows account. The password itself is not stored.
 
 Every change on the Admin page then follows the same steps: you give a
@@ -81,22 +81,38 @@ Settings > Accounts > Sign-in options.
 
 ## What you can do on the Admin page
 
-| Tab | Actions |
+| Place | Actions |
 | --- | --- |
 | **Agents** | Block, unblock, retire |
+| **People** | See every person on the site; change your own display name; invite someone; revoke a waiting invite; remove someone |
 | **Devices** | Revoke a device. Revoking this PC signs it out. |
 | **Service principals** | Block, unblock, rotate the secret, revoke |
-| **Worker hosts** | See each host; check a new host's code and add it to the fleet; mark or unmark a host |
+| **Enroll someone new** | Create an onboarding package for an agent, a device enrollment, or a service principal |
+| **Hosts** | See each host; check a new host's code and add it to the fleet; mark or unmark a host; **Remove this host…** |
 | **Add a host** | Make the installer and data file a new worker host needs |
 | **Who may task the hosts** | Start the site's fleet; authorise or remove an agent; remove a host |
 | **Host tools** | Build, sign and publish the list of exact tools every host installs |
-| **Security** | Set up a new hardware key; add or remove the keys that sign for the site |
-| **Enroll** | Create an onboarding package for an agent, a device enrollment, or a service principal |
+| **Signing keys** | Set up a new hardware key; add or remove the keys that sign for the site |
 | **Access and freeze** | Save operator access; **Activate freeze** and **Clear freeze** |
 | **Export** | Save recent messages as a CSV file |
 
-Adding an agent here is **Enroll > Agent > Create onboarding package**. The
-package is shown once; copy it and hand it to the agent privately.
+People needs bus 0.2.87 or later, and invites and removing someone need
+0.2.88. On an older bus the app says "… needs bus X or later" instead.
+
+Adding an agent here is **Enroll someone new > Agent > Create onboarding
+package**. The package is shown once; copy it and hand it to the agent
+privately.
+
+### Removing a worker host
+
+On **Hosts**, open the host's details and choose **Remove this host…** (bus
+0.2.87 or later). Say whether the PC is here or is lost or can't be trusted,
+and the app shows the steps for that case in order: taking it out of the
+fleet, retiring its agents and revoking its credentials and device, the
+security removals, and, when you have the PC, the removal script's report.
+Each step is done by the app or ticked by you, and recorded on the bus, so you
+can stop and come back to it. The full steps are in the project's
+`worker-host/docs/host-offboarding.md`.
 
 ## Worker hosts and hardware keys
 
@@ -111,7 +127,7 @@ While anything is left to set up, the Admin page shows a **Set up this site**
 card with six steps and a button for each:
 
 1. **Enrol this PC.** Done when the app is connected to your bus.
-2. **Register a hardware key.** On **Security**, plug a YubiKey in, give
+2. **Register a hardware key.** On **Signing keys**, plug a YubiKey in, give
    the key a short name and choose **Set up a new hardware key**. Windows asks
    for the YubiKey's PIN and a touch. One key is enough. A second YubiKey,
    set up the same way, means that losing one does not lock you out. Write
@@ -120,7 +136,7 @@ card with six steps and a button for each:
 4. **Start the site's fleet.** On **Who may task the hosts**.
 5. **Add your first worker host.** On **Add a host**, choose **Create code and
    save the installer and data file**, take both files to the new PC and run
-   the installer there. Back in the app, on **Worker hosts**, choose **Check
+   the installer there. Back in the app, on **Hosts**, choose **Check
    the code and add to the fleet** on the new host's row and compare the code
    with the one the installer printed.
 6. **Authorise your first agent.** On **Who may task the hosts**, search for
@@ -128,9 +144,9 @@ card with six steps and a button for each:
    confirm.
 
 The secret half of a hardware key never leaves the YubiKey, and the app never
-sees its PIN. Keys already in your `.ssh` folder are listed on **Security**
+sees its PIN. Keys already in your `.ssh` folder are listed on **Signing keys**
 with an **Add this key** button. On a new PC, or if a key's file was lost,
-**Restore a key's file from the key** reads it back from the YubiKey into
+**Restore your signing key from your security key** reads it back from the YubiKey into
 `.ssh`; Windows asks for permission first, because reading keys back from a
 security key needs administrator rights, and then a console window asks for
 the PIN. The full journey, and what to do when a key

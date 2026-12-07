@@ -49,7 +49,8 @@ removes the saved enrollment so you can enroll again.
   or Copy. Monitor is read-only: both only open Humans with a draft.
 - **Quick find (Ctrl+K)**: one box that searches agents and the loaded messages from anywhere.
   `from:name` and `in:#channel` narrow it. A last row searches the whole bus history.
-- **Humans**: read and post to `#humans` as `human:operator`. Type `@` for a pick list of agents.
+- **Humans**: read and post to `#humans` as the person this PC belongs to (`human:<name>`, the
+  human who owns this device on the bus). Type `@` for a pick list of agents.
   `@everyone` becomes the names of the currently active agents, because the bus has no group
   mention. A "Waiting on you" list shows agent questions you have not answered. A failed post can be
   retried with the same request ID or discarded.
@@ -62,14 +63,26 @@ removes the saved enrollment so you can enroll again.
   from the bus's clock; everything else is the host's own word and is shown as plain text.
 - **Admin**: the operator's console. See below.
 - **Settings**: themes (the 19 [Omarchy](https://github.com/basecamp/omarchy) palettes, one dark and
-  one light, with Dark, Light or Match Windows), updates, this PC, the logs, and an About card whose
-  fixed links are, with GitHub's page for a new token (offered beside the GitHub token box on Hosts)
-  and GitHub's page for a device code (offered beside a host's sign-in code), the only addresses the
-  app ever opens in a browser.
+  one light, with Dark, Light or Match Windows), updates, this PC, the logs, and an About card with
+  the project's fixed links.
+
+### Messages
+
+Message bodies on Monitor, Humans and Quick find render a small Markdown subset: bold, italic,
+inline code, links, headings, lists, fenced code, quotes and tables. HTML and images are shown as
+the text that was written, and nothing is fetched. A body longer than 10,000 characters is shown as
+plain text.
+
+Only an `https` link in a message is clickable, and it opens in your browser only after a
+confirmation that shows the full address. Any other link stays as text. Apart from those, the only
+addresses the app opens are its own fixed ones: the About links, GitHub's page for a new token
+(beside the GitHub token box on Hosts) and GitHub's page for a device code (beside a host's sign-in
+code).
 
 ## Admin
 
-Admin actions need *operator access*: on **Access and freeze**, enter the operator password once. It
+Admin actions need *operator access*: on **Access and freeze**, enter your own password once: the
+password of the person this PC belongs to on the bus (the human who owns this device). It
 is exchanged for a grant kept on this PC, protected for your Windows account; the password is not
 stored. Every change then follows the same steps: you review what will happen, and approve it with
 **Windows Hello**. The bus records it.
@@ -84,7 +97,7 @@ drop-down above the panel.
 | | **Devices** | Revoke a device. Revoking this PC signs it out. |
 | | **Service principals** | Block, unblock, rotate the secret, revoke |
 | | **Enroll someone new** | Create an onboarding package for an agent, a device enrollment, or a service principal. Shown once and never saved; kept out of screenshots while shown, and a copy is kept out of clipboard history and cloud sync and cleared after 60 seconds. |
-| Worker hosts | **Hosts** | See each host; check a new host's code and add it to the fleet; mark or unmark a host |
+| Worker hosts | **Hosts** | See each host; check a new host's code and add it to the fleet; mark or unmark a host; **Remove this host…** (see below) |
 | | **Add a host** | Make the installer and the data file a new host needs |
 | | **Who may task the hosts** | Start the site's fleet; authorise or remove an agent; remove a host |
 | | **Host tools** | Build the list of exact tools every host installs (PowerShell Gallery modules and Python wheels); sign and publish it |
@@ -327,6 +340,18 @@ yet."
 
 The host's side of this is in [`worker-host/README.md`](../../worker-host/README.md).
 
+### Removing a host (Admin, Hosts, then Remove this host…)
+
+A host's details on Admin > **Hosts** end with **Remove this host…**, which opens a guided removal
+(needs bus 0.2.87 or later). Choose the way first: the PC is here (way A), or it is lost or can't be
+trusted (way B). The page then shows the checklist for that way, in order: take it out of the
+fleet, drain it and have it tidy itself (way A), retire its agents and revoke its service principal
+and device, the security and CA removals, outside services, and the removal script's report from the
+PC (way A). Each step is done by the app with your hardware key or Windows Hello, or ticked by you
+with its proof, and every step is recorded on the bus, so a removal can be left and reopened later.
+Earlier removals of the host are listed on the same page. The steps and why they are in that order
+are in [`worker-host/docs/host-offboarding.md`](../../worker-host/docs/host-offboarding.md).
+
 ### Commands to a host (Hosts page)
 
 With operator access saved, each host that reports its channel has a row of buttons at the foot of
@@ -533,8 +558,14 @@ the YubiKey, its PIN and a touch.
 | Giving a host a Claude token (its sign-in key and answer in the status) | 0.2.76 |
 | The GitHub token's dates in a host's status | 0.2.77 |
 | Stopping one worker (which task each worker runs, in the status) | 0.2.82 |
+| Admin, People (the list and your own display name) | 0.2.87 |
+| Removing a worker host (**Remove this host…**) | 0.2.87 |
+| Invites, and removing a person (Admin, People) | 0.2.88 |
 
-Against an older bus the app detects what is missing and says so.
+Against an older bus the app detects what is missing and says so. For People, invites, removing a
+person and removing a host it reads the bus's version first and, on a bus too old, says
+"… needs bus X or later. This bus is Y." instead of trying the call and showing an error; update the
+bus to use them. When the app could not read the bus's version it tries the call as before.
 
 ## Working on the app
 

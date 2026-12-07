@@ -18,8 +18,9 @@ StruggleApp is a LAN-only monitor with a narrowly scoped operator plane. It prov
 - a unique, revocable mobile credential protected by Android Keystore; and
 - biometric/PIN-authorized containment actions: activate or clear freeze, block an agent, and revoke this device.
 
-App version 1.8 is checked against StruggleBus 0.2.76 (integration guide 1.19.0, schema 25); see
-[the state of the app in November 2026](docs/STATE-2026-11.md). Monitor reads remain available during a safety freeze. Writes require both the device credential and a separate per-device write grant established once with the operator password and protected by a user-presence Keystore key.
+The Android app is at version 1.10 (`versionName` in `app/app/build.gradle.kts`). Its last full check
+against a bus was version 1.8, against StruggleBus 0.2.76 (integration guide 1.19.0, schema 25); see
+[the state of the app in November 2026](docs/STATE-2026-11.md). Monitor reads remain available during a safety freeze. Writes require both the device credential and a separate per-device write grant established once with the password of the human who owns the device and protected by a user-presence Keystore key.
 
 See:
 
@@ -42,7 +43,7 @@ Monitor lifecycle transitions are serialized, reconnect failures back off until 
 and the CA-pinned HTTP clients are reused across polling requests. The mock in `tools\mock-server` remains available
 for isolated contract testing; it is not a StruggleBus implementation.
 
-Version 1.8 brings the phone in line with the Windows app:
+Version 1.8 brought the phone in line with the Windows app, and version 1.10 carries all of it:
 
 - **Themes**: the 19 Omarchy palettes with Dark, Light and Match phone modes, on the Settings tab.
 - **Agents**: a strip of agents with presence (active within 5 minutes, idle within an hour). Tap one

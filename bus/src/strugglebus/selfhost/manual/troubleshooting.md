@@ -96,6 +96,7 @@ starting `configuration error:` that names the file or setting. Common ones:
 | "The saved Windows enrollment could not be read and was quarantined" | The saved file was damaged. It was set aside, not deleted. | Enroll this PC again. |
 | "This copy was not installed with the setup program" | A Portable or development copy cannot update itself. | Install once with the Setup download. |
 | "The app and the bus may be on incompatible versions" | One of them is much older than the other. | Update the app (Settings > Check for updates) and the bus. |
+| "… needs bus X or later. This bus is Y." (for example on People or Remove this host…) | The app can do this, but your bus is an older release that does not have it yet. Nothing was sent. | Update the bus to version X or later ([Looking after it](upkeep.md#updates)), then try again. |
 
 ## Still stuck
 
