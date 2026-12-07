@@ -276,6 +276,7 @@ plus only the fields its type lists, each optional.
 | `self-check-failed` | reason | error | the host's installed code failed its check at start (B-104) |
 | `clone-unsafe-config` | worker, reason | error | a worker's clone holds a git setting the host refuses to run git under (B-98); a fixed category, never the key |
 | `worker-stopped` | worker, command_seq, reason | warning | one running task was stopped on purpose (`operator` or `coordinator`, B-101) |
+| `browser-started` | worker, code | warning | a worker started a web browser, which its preamble forbids: `code` is `msedge`, `chrome`, `chromium`, `chrome-headless-shell`, `firefox`, or `other-chromium` (a renamed Chromium, found by its `*_elf.dll`). Seen in the worker's job object, once per task per browser; warn only (u64-security 37538, bus PR 325) |
 | `host-offboarded` | record, unsaved_folders, unchecked_folders, agents_retired, agents_unconfirmed, kv_deleted, signed_out, sign_outs, sign_out_failed | warning | the host carried out its signed `offboard` (B-30, `host-offboarding.md`): counts and codes only |
 
 ### The host

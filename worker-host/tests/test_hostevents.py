@@ -120,8 +120,9 @@ def test_every_type_and_field_is_in_the_fixed_lists():
     # engine updater's tool-updated and tool-update-failed (#humans 29444), plus command-refused (#humans 30190), plus limits-cannot-admit (#humans-work 30385), plus github-token-stored and
     # copilot-auth (B-94, bus-dev 30797).
     # ... plus clone-unsafe-config (B-98, u64-security 31231), plus worker-stopped (B-101), plus self-check-failed
-    # (B-104, bus first as B-104a), plus host-offboarded (B-30 part 2b, bus first as PR 293).
-    assert len(hostevents.TYPES) == 37
+    # (B-104, bus first as B-104a), plus host-offboarded (B-30 part 2b, bus first as PR 293), plus browser-started
+    # (u64-security 37538).
+    assert len(hostevents.TYPES) == 38
     assert all(f in hostevents.FIELDS for fields in hostevents.TYPES.values() for f in fields)
 
 
@@ -305,3 +306,28 @@ def test_the_bus_host_offboarded_batch_is_what_the_host_makes_and_takes():
         made.append(e)
     assert contract("batch-host-offboarded.json") == vector_bytes(batch(made))
     assert hostevents.validate_batch(batch(made), CALLER) is None
+
+
+def test_the_bus_browser_started_batch_is_what_the_host_makes_and_takes():
+    """u64-security 37538, bus PR 325: worker and a fixed code, nothing else."""
+    made = []
+    for n, (worker, code, at) in enumerate((("w01", "msedge", "2026-12-07T09:00:00Z"),
+                                            ("w02", "other-chromium", "2026-12-07T09:05:00Z")), start=1):
+        e = hostevents.make("browser-started", worker=worker, code=code)
+        e.update(id=f"00000000-0000-4000-8000-{n:012d}", at=at)
+        made.append(e)
+    assert contract("batch-browser-started.json") == vector_bytes(batch(made))
+    assert hostevents.validate_batch(batch(made), CALLER) is None
+
+
+def test_the_host_log_line_becomes_browser_started_with_only_worker_and_code(tmp_path):
+    from workerhost import browsers
+    log = hostevents.EventLog(tmp_path / "logs", tmp_path / "state")
+    for code in sorted(browsers.CODES):
+        log("browser-started", worker="core1405", code=code)
+    events = log.events.load()
+    assert [(e["type"], e["worker"], e["code"]) for e in events] == \
+        [("browser-started", "core1405", c) for c in sorted(browsers.CODES)]
+    assert all(set(e) == {"id", "type", "at", "worker", "code"} for e in events)
+    assert hostevents.validate_batch(hostevents.body(CALLER, events), CALLER) is None
+    assert "browser-started" in hostevents.SECURITY             # kept longest when the park is full

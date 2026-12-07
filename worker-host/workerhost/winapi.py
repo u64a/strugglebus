@@ -36,6 +36,8 @@ if IS_WINDOWS:
     kernel32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
     kernel32.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
     kernel32.LocalFree.argtypes = [wintypes.HLOCAL]
+    kernel32.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR,
+                                                    ctypes.POINTER(wintypes.DWORD)]
     ntdll.NtResumeProcess.argtypes = [wintypes.HANDLE]
     kernel32.GetComputerNameExW.argtypes = [ctypes.c_int, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)]
 
@@ -50,6 +52,11 @@ CREATE_NO_WINDOW = 0x08000000
 DETACHED_PROCESS = 0x00000008
 JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x00002000
 JobObjectExtendedLimitInformation = 9
+JobObjectBasicProcessIdList = 3
+ERROR_MORE_DATA = 234
+ERROR_BAD_LENGTH = 24
+TH32CS_SNAPMODULE = 0x8
+TH32CS_SNAPMODULE32 = 0x10
 ERROR_ALREADY_EXISTS = 183
 CRYPTPROTECT_UI_FORBIDDEN = 0x1
 
@@ -173,6 +180,24 @@ class Job:
             return None
         return int(info.PeakJobMemoryUsed) or None
 
+    def process_ids(self) -> list[int]:
+        """The IDs of the processes in this job now (JobObjectBasicProcessIdList): the worker and everything it
+        started, which can't break away. [] if it can't be read."""
+        if not self.handle:
+            return []
+        n = 256
+        while n <= 65536:
+            class _IdList(ctypes.Structure):
+                _fields_ = [("assigned", wintypes.DWORD), ("listed", wintypes.DWORD), ("ids", ctypes.c_size_t * n)]
+            buf = _IdList()
+            if kernel32.QueryInformationJobObject(self.handle, JobObjectBasicProcessIdList, ctypes.byref(buf),
+                                                  ctypes.sizeof(buf), None):
+                return [int(buf.ids[i]) for i in range(min(int(buf.listed), n))]
+            if ctypes.get_last_error() != ERROR_MORE_DATA:
+                return []
+            n *= 4
+        return []
+
     def terminate(self, code: int = 1) -> None:
         if self.handle:
             kernel32.TerminateJobObject(self.handle, code)
@@ -295,6 +320,56 @@ def process_names() -> set[str]:
     finally:
         kernel32.CloseHandle(snap)
     return names
+
+
+def process_image(pid: int) -> str:
+    """The full path of a process's image; "" if it can't be read (it has ended, or it isn't this account's)."""
+    if not IS_WINDOWS:
+        return ""
+    handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+    if not handle:
+        return ""
+    try:
+        size = wintypes.DWORD(1024)
+        buf = ctypes.create_unicode_buffer(size.value)
+        if not kernel32.QueryFullProcessImageNameW(handle, 0, buf, ctypes.byref(size)):
+            return ""
+        return buf.value
+    finally:
+        kernel32.CloseHandle(handle)
+
+
+class MODULEENTRY32W(ctypes.Structure):
+    _fields_ = [("dwSize", wintypes.DWORD), ("th32ModuleID", wintypes.DWORD), ("th32ProcessID", wintypes.DWORD),
+                ("GlblcntUsage", wintypes.DWORD), ("ProccntUsage", wintypes.DWORD), ("modBaseAddr", ctypes.c_void_p),
+                ("modBaseSize", wintypes.DWORD), ("hModule", wintypes.HMODULE), ("szModule", ctypes.c_wchar * 256),
+                ("szExePath", ctypes.c_wchar * 260)]
+
+
+def process_modules(pid: int) -> set[str] | None:
+    """Lower-case file names of the modules loaded in a process; None if they can't be read yet (it's still
+    starting, it has ended, or it isn't this account's)."""
+    if not IS_WINDOWS:
+        return None
+    for _ in range(3):  # ERROR_BAD_LENGTH: the process was loading a module mid-snapshot; try again
+        snap = kernel32.CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, pid)
+        if snap and snap != INVALID_HANDLE_VALUE:
+            break
+        if ctypes.get_last_error() != ERROR_BAD_LENGTH:
+            return None
+    else:
+        return None
+    names: set[str] = set()
+    try:
+        entry = MODULEENTRY32W()
+        entry.dwSize = ctypes.sizeof(entry)
+        ok = kernel32.Module32FirstW(snap, ctypes.byref(entry))
+        while ok:
+            names.add(entry.szModule.lower())
+            ok = kernel32.Module32NextW(snap, ctypes.byref(entry))
+    finally:
+        kernel32.CloseHandle(snap)
+    return names or None
 
 
 def boot_time() -> float:

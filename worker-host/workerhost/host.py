@@ -23,6 +23,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from . import cleanup, creds, fleet as fleet_mod, ghcp, launcher, prompt, resources, signing, urls, usage, winapi
+from . import browsers as browsers_mod
 from . import capacity as capacity_mod
 from . import hoststatus
 from . import engineupdate
@@ -1797,6 +1798,26 @@ class Host:
                 run.session.post("stalled", worker=run.worker, quiet_minutes=round(quiet / 60))
             elif quiet < rt.stall_minutes * 60:
                 run.stalled = False
+            self.watch_browsers(run)
+
+    def watch_browsers(self, run) -> None:
+        """Warn when a worker starts a web browser, which its preamble forbids (u64-security 37538): each new
+        Chromium profile costs a failed logon on the host's account, and a burst locks the host out. Read from the
+        processes in the worker's job object, once per task per browser: `browser-started` names the worker and a fixed
+        code (browsers.CODES), never a URL, command line or profile path. Warn only, for now."""
+        list_ids = getattr(run.job, "process_ids", None)
+        if list_ids is None:
+            return
+        watch = getattr(run, "browsers", None)
+        if watch is None:
+            watch = browsers_mod.BrowserWatch()
+            run.browsers = watch
+        try:
+            found = watch.check(list_ids(), winapi.process_image, winapi.process_modules)
+        except OSError:
+            return
+        for code in found:
+            self.log("browser-started", worker=run.worker, code=code)
 
     def run_limit_seconds(self, run) -> float:
         """The worker's time limit: the host's max_runtime_hours, or the task's max_minutes when that is shorter."""
