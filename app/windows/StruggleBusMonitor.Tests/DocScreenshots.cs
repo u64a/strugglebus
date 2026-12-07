@@ -255,4 +255,21 @@ public sealed class DocScreenshots(StaWindowAdminFixture sta)
             Save(window, folder, "app-admin-setup.png");
         }
     });
+
+    /// <summary>
+    /// Admin, Bus status (B-140b) in both themes, from the contract sample:
+    ///   $env:STRUGGLEBUS_BUS_STATUS_SCREENSHOTS = "docs\screenshots"; dotnet test StruggleBusMonitor.Tests -c Release --filter FullyQualifiedName~DocScreenshots.BusStatus
+    /// </summary>
+    [Fact]
+    public void BusStatusIsDrawnInBothThemes() => sta.Run(() =>
+    {
+        if (Environment.GetEnvironmentVariable("STRUGGLEBUS_BUS_STATUS_SCREENSHOTS") is not { Length: > 0 } folder) return;
+        folder = Path.GetFullPath(folder);
+
+        foreach (var (mode, name) in new[] { (AppThemeMode.Dark, "admin-bus-status-dark.png"), (AppThemeMode.Light, "admin-bus-status-light.png") })
+        {
+            using var scene = BusStatusWindowTests.OpenBusStatus(before: opening => opening.WithSettings(settings => settings.Mode = mode));
+            Save(scene.Window, folder, name);
+        }
+    });
 }

@@ -31,11 +31,12 @@ public partial class MainWindow
         ShowAdminFigures();
     }
 
-    /// <summary>A view of the items in their groups. Each control gets its own, so neither moves the other's selection.</summary>
+    /// <summary>A view of the items in their groups, starting on the default place. Each control gets its own, so neither moves the other's selection.</summary>
     private ListCollectionView GroupedAdminItems()
     {
         var view = new ListCollectionView(_adminNavItems.ToList());
         view.GroupDescriptions.Add(new PropertyGroupDescription(nameof(AdminNavItem.Group)));
+        view.MoveCurrentTo(_adminNavItems.First(item => item.Place == _adminPlace));
         return view;
     }
 
@@ -87,7 +88,8 @@ public partial class MainWindow
             Coordinators: _fleetCoordinators,
             SigningKeys: FleetPublishLogic.Signers(HostSigners.Text).Count,
             Frozen: _freezeKnown ? _isFrozen : null,
-            ActivePeople: ActivePeople));
+            ActivePeople: ActivePeople,
+            BusVersion: KnownBusVersion));
     }
 
     /// <summary>Notes whether agent access is frozen, as the live feed last said.</summary>

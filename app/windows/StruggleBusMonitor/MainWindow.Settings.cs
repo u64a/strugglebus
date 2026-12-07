@@ -101,6 +101,7 @@ public partial class MainWindow
         {
             var log = await _api.GetBusLogAsync(1, CancellationToken.None);
             ConnectedBusVersion = BusVersion.Parse(log.Version);
+            ShowAdminFigures();
             NoteConnection(_tracker.ReportBus(log.Version, log.StartedAt, DateTimeOffset.Now));
         }
         catch (Exception)
