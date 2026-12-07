@@ -103,6 +103,16 @@ def test_principals_agree_with_the_hosts_own_reading(tmp_path):
     assert selfcheck.principals(f) == signing.principals_for(f, signing.NS_RELEASE) == ["alice", "carol"]
 
 
+def test_principals_read_a_cooling_keys_line(tmp_path):
+    """B-121 phase 3, rule 5: valid-after beside namespaces= changes nothing about who may sign releases here."""
+    f = tmp_path / "allowed_signers"
+    f.write_text('alice namespaces="strugglebus-release",valid-after="20990101000000Z" '
+                 "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIA== a\n"
+                 'bob valid-after="20990101Z",namespaces="strugglebus-fleet" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIA==\n',
+                 encoding="utf-8")
+    assert selfcheck.principals(f) == signing.principals_for(f, signing.NS_RELEASE) == ["alice"]
+
+
 # --- an installed app and its signed release ----------------------------------------------------------------------
 
 def key_pair(tmp_path, name="rel"):
@@ -662,6 +672,11 @@ PLAIN = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGtleQ"
     ([f"any {PLAIN}"], ["any (ssh-ed25519)"]),                         # no namespaces: valid for every one
     ([f'opt valid-after="20260101" {PLAIN}'], ["opt (ssh-ed25519)"]),  # options, but no namespaces
     ([f'base namespaces="strugglebus-baseline" {PLAIN}'], []),         # trusted for nothing that runs or decides
+    # B-121 phase 3, rule 5: a cooling key's line, valid-after after (or before) namespaces=
+    ([f'operator namespaces="strugglebus-fleet",valid-after="20990101000000Z" {SK_LINE} yk'], []),
+    ([f'bad namespaces="strugglebus-fleet",valid-after="20990101000000Z" {PLAIN}'], ["bad (ssh-ed25519)"]),
+    ([f'bad valid-after="20990101Z",namespaces="strugglebus-host-command" {PLAIN}'], ["bad (ssh-ed25519)"]),
+    ([f'base namespaces="strugglebus-baseline",valid-after="20990101Z" {PLAIN}'], []),
     (["# a comment ssh-rsa AAAA", "", f'release namespaces="strugglebus-release" {SK_LINE}'], []),
 ])
 def test_a_plain_key_pinned_for_anything_trusted_is_named(tmp_path, lines, want):

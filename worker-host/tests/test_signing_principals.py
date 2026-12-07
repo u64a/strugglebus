@@ -71,3 +71,37 @@ def test_a_stranger_key_is_refused(tmp_path):
     v = signing.verify(data.read_bytes(), sign(kx, data, "strugglebus-fleet"), "strugglebus-fleet", signers, KEYGEN,
                        tmp_path / "w")
     assert not v.ok and v.reason == "bad-signature"
+
+
+# --- B-121 phase 3, rule 5: a new key cools for 24 hours, and OpenSSH itself enforces it ---------------------------
+
+FUTURE = 'valid-after="20990101000000Z"'
+PAST = 'valid-after="20000101000000Z"'
+
+
+def test_a_cooling_keys_line_is_read_whichever_option_comes_first(tmp_path):
+    key = SkKey(b"cool").openssh()
+    f = tmp_path / "allowed_signers"
+    f.write_text(f'alice namespaces="strugglebus-fleet",{FUTURE} {key} a\n'
+                 f'bob {FUTURE},namespaces="strugglebus-fleet" {key} b\n'
+                 f'carol namespaces="strugglebus-tools",{FUTURE} {key}\n', encoding="utf-8")
+    assert signing.principals_for(f, "strugglebus-fleet") == ["alice", "bob"]
+    assert [(s.principal, s.namespaces, s.comment) for s in signing.read_signers(f)] == [
+        ("alice", "strugglebus-fleet", "a"), ("bob", "strugglebus-fleet", "b"), ("carol", "strugglebus-tools", "")]
+
+
+@needs_keygen
+@pytest.mark.parametrize("when, ok", [(FUTURE, False), (PAST, True)])
+def test_ssh_keygen_refuses_a_key_until_its_valid_after(tmp_path, when, ok):
+    """The cooling the design relies on, with this PC's own ssh-keygen: until valid-after, the key's signature does
+    not verify in any namespace; after it, it does, and the option changes nothing else."""
+    key = SkKey(b"new")
+    signers = tmp_path / "allowed_signers"
+    signers.write_text(f'operator namespaces="strugglebus-fleet",{when} {key.openssh()}\n', encoding="utf-8")
+    data = tmp_path / "fleet.toml"
+    data.write_bytes(b"serial = 9\n")
+    v = signing.verify(data.read_bytes(), sign(key, data, "strugglebus-fleet"), "strugglebus-fleet", signers, KEYGEN,
+                       tmp_path / "work")
+    assert v.ok is ok
+    if ok:
+        assert v.principal == "operator"

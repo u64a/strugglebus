@@ -50,6 +50,8 @@ foreach ($h in 'box1', 'dev128', 'a-very-long-machine-name-indeed-x') { $out.pre
 $out.prefix_ok = @(foreach ($p in 'host-box1', 'coord', 'Host-box1', 'a', '-x', 'host_box1', "host-box1`n", ('h' * 32)) { [bool](Test-AgentPrefix $p) })
 try { Set-AgentPrefixLine "agent_prefix = `"x`"`n" 'Bad Prefix' | Out-Null } catch { $out.prefix_bad_throws = $true }
 $out.signers = @(Get-SignerList (Get-Content -Raw '@SIGNERS@'))
+$cool = (Get-Content '@SIGNERS@' | Where-Object { $_ -match 'namespaces=' } | Select-Object -First 1) -replace '" ', '",valid-after="20990101000000Z" '
+$out.signers_cooling = @(Get-SignerList $cool)
 $out.pinned_path = Get-PinnedSignersPath
 $tpl = Get-Content -Raw '@TEMPLATE@'
 $out.engines_block = Get-EnginesBlock $tpl
@@ -281,6 +283,14 @@ def test_pin_signers_shows_the_same_fingerprints_as_the_host(ps):
     assert [(s["Fingerprint"], s["Comment"]) for s in ps["signers"]] == expected and len(expected) == 2
     assert all(s["Namespaces"] == "strugglebus-fleet,strugglebus-baseline,strugglebus-release" for s in ps["signers"])
     assert ps["pinned_path"].lower().endswith(r"\strugglebus\allowed_signers")
+
+
+def test_a_cooling_keys_line_shows_its_fingerprint_and_namespaces(ps):
+    """B-121 phase 3, rule 5: valid-after="..." after namespaces= (as SYSTEM writes a new key) reads the same."""
+    first, cooling = ps["signers"][0], ps["signers_cooling"]
+    assert len(cooling) == 1
+    assert (cooling[0]["Fingerprint"], cooling[0]["Namespaces"], cooling[0]["Comment"]) == \
+        (first["Fingerprint"], first["Namespaces"], first["Comment"])
 
 
 def test_pin_signers_needs_elevation_and_a_typed_yes():

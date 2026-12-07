@@ -704,6 +704,44 @@ def test_the_tools_namespace_goes_only_to_keys_that_sign_the_fleet(shell, nl, tm
     assert again == [True, 0]   # a second run changes nothing
 
 
+COOLING = ',valid-after="20990101000000Z"'   # B-121 phase 3: a new key, refused by OpenSSH until then
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_a_cooling_keys_valid_after_is_kept_when_the_tools_namespace_is_added(shell, tmp_path):
+    """B-121 phase 3, rule 5: SYSTEM writes a new key as namespaces="...",valid-after="...". Adding strugglebus-tools
+    keeps that option byte for byte; a line whose other option comes first is left as it is."""
+    src = tmp_path / "allowed_signers"
+    src.write_bytes((f'operator namespaces="strugglebus-fleet,strugglebus-host-command"{COOLING} '
+                     f'sk-ssh-ed25519@openssh.com {SK_A} key-a\n'
+                     f'bob valid-after="20990101Z",namespaces="strugglebus-fleet" sk-ssh-ed25519@openssh.com {SK_A}\n'
+                     f'release namespaces="strugglebus-release" sk-ssh-ed25519@openssh.com {SK_A}\n').encode("ascii"))
+    text, added = run(f"$r = Add-ToolsNamespace ([IO.File]::ReadAllText('{src}')); "
+                      "ConvertTo-Json @($r.text, @($r.added).Count)", shell)
+    assert text.splitlines() == [
+        f'operator namespaces="strugglebus-fleet,strugglebus-host-command,strugglebus-tools"{COOLING} '
+        f'sk-ssh-ed25519@openssh.com {SK_A} key-a',
+        f'bob valid-after="20990101Z",namespaces="strugglebus-fleet" sk-ssh-ed25519@openssh.com {SK_A}',
+        f'release namespaces="strugglebus-release" sk-ssh-ed25519@openssh.com {SK_A}']
+    assert added == 1
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_the_updater_reads_a_cooling_keys_namespaces(shell, tmp_path):
+    """Get-SignersFor (Update-Engines.ps1) on lines with valid-after, whichever option comes first."""
+    src = tmp_path / "allowed_signers"
+    src.write_bytes((f'operator namespaces="strugglebus-tools"{COOLING} sk-ssh-ed25519@openssh.com {SK_A}\n'
+                     f'bob valid-after="20990101Z",namespaces="strugglebus-tools" sk-ssh-ed25519@openssh.com {SK_A}\n'
+                     f'carol namespaces="strugglebus-fleet"{COOLING} sk-ssh-ed25519@openssh.com {SK_A}\n'
+                     ).encode("ascii"))
+    driver = (f"$ErrorActionPreference = 'Stop'\n. '{ROOT / 'setup' / 'Update-Engines.ps1'}'\n"
+              f"ConvertTo-Json @(Get-SignersFor ([IO.File]::ReadAllText('{src}')) 'strugglebus-tools' | ForEach-Object {{ $_ }})")
+    r = subprocess.run([shell, "-NoProfile", "-NonInteractive", "-Command", driver], capture_output=True, text=True,
+                       timeout=120, stdin=subprocess.DEVNULL, env=clean_env(shell))
+    assert r.returncode == 0, r.stderr
+    assert json.loads(r.stdout) == ["operator", "bob"]
+
+
 @pytest.mark.parametrize("shell", SHELLS)
 def test_the_updater_then_finds_the_site_keys_for_the_tool_list(shell, tmp_path):
     """The re-pinned file, read by Update-Engines.ps1's own Get-SignersFor: exactly the keys that sign the fleet."""

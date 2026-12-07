@@ -597,7 +597,9 @@ function Install-Prereqs($engines, [string]$work) {
 # from a host's own folder; no account, enrolment, sign-in or host file is touched.
 
 $ToolsNamespace = 'strugglebus-tools'
-$SignerLineRe = '^(\S+) namespaces="([a-z0-9,-]+)" (\S+ \S+.*)$'
+# namespaces= first, then any further options as written (B-121 phase 3: SYSTEM writes a new key with
+# ,valid-after="<applied + 24h>", and OpenSSH refuses that key until then): kept byte for byte.
+$SignerLineRe = '^(\S+) namespaces="([a-z0-9,-]+)"((?:,[a-z-]+="[^"]*")*) (\S+ \S+.*)$'
 
 function Add-ToolsNamespace([string]$text) {
     # Pure: the pinned allowed_signers with strugglebus-tools added to every key that may sign the fleet (the site's
@@ -610,7 +612,8 @@ function Add-ToolsNamespace([string]$text) {
         if ($m.Success) {
             $ns = @($m.Groups[2].Value -split ',')
             if ($ns -ccontains 'strugglebus-fleet' -and $ns -cnotcontains $ToolsNamespace) {
-                $line = '{0} namespaces="{1}" {2}' -f $m.Groups[1].Value, (@($ns + $ToolsNamespace) -join ','), $m.Groups[3].Value
+                $line = '{0} namespaces="{1}"{2} {3}' -f $m.Groups[1].Value, (@($ns + $ToolsNamespace) -join ','),
+                    $m.Groups[3].Value, $m.Groups[4].Value
                 $added.Add($line)
             }
         }
