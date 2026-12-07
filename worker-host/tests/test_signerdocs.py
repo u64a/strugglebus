@@ -94,7 +94,7 @@ def test_each_outcome_is_taken_once_and_only_in_its_fixed_shape(tmp_path):
 def test_every_outcome_is_a_host_event_the_bus_takes():
     """The host event table (37920): each outcome's fields go out as an event, serial 0 included for a refusal."""
     for etype, fields in [("signers-pending", {"serial": 7, "human": "chris-breakglass", "wait_minutes": 0}),
-                          ("signers-applied", {"serial": 2 ** 53 - 1}),
+                          ("signers-applied", {"serial": 1_000_000}),       # the bus's int (bus-dev 38028)
                           ("signers-cancelled", {"serial": 7, "human": "bob"}),
                           ("signers-contested", {"serial": 7, "human": "bob"}),
                           ("signers-refused", {"serial": 0, "reason": "signature-invalid"})]:

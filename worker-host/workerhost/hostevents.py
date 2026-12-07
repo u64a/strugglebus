@@ -46,8 +46,10 @@ FIELDS = {"version": "version", "previous": "version", "reason": "code", "code":
           "record": "uuid", "unsaved_folders": "int", "unchecked_folders": "int", "agents_retired": "int",
           "agents_unconfirmed": "int", "kv_deleted": "int", "signed_out": "int", "sign_outs": "int",
           "sign_out_failed": "code",
-          # B-121 phase 3a (37920): a signers document's serial, an applied human's name, the minutes of its 24 hours left
-          "serial": "serial", "human": "code", "wait_minutes": "int"}
+          # B-121 phase 3a (37920): a signers document's serial (the bus's int, as bus 3b declares it: 0 when SYSTEM
+          # refused it before reading one; one above 1,000,000 would lose the field, never the event: bus-dev 38028),
+          # an applied human's name, the minutes of its 24 hours left
+          "serial": "int", "human": "code", "wait_minutes": "int"}
 
 # type -> the fields it may carry (all optional). The order here is the contract's.
 TYPES = {
@@ -142,8 +144,6 @@ def value_ok(name: str, value) -> bool:
     kind = FIELDS.get(name)
     if kind == "int":
         return type(value) is int and -1_000_000 <= value <= 1_000_000
-    if kind == "serial":  # a signers document's serial (B-121 3a): 0 when SYSTEM refused it before reading one
-        return type(value) is int and 0 <= value <= SEQ_MAX
     if kind == "seq":  # a bus seq: no small cap. The largest integer every JSON reader holds exactly (2^53 - 1), the
         # bound the bus shares (prox-manager 30200). Beyond it the event is still sent, without command_seq: never dropped.
         return type(value) is int and 1 <= value <= SEQ_MAX
