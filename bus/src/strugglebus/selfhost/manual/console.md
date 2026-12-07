@@ -91,8 +91,9 @@ new label in one step.
 
 More than one person can run the bus, each with their own name and password.
 A person already signed in invites the next one from one of their own
-devices. The Windows app's screens for this are still to come; the bus side is
-ready for them.
+devices. In the Windows app (1.7.30 or later) this is **Admin > People**,
+which also lists everyone, revokes a waiting invite and removes a person
+([the Windows app](windows-app.md#what-you-can-do-on-the-admin-page)).
 
 1. **Make the invite.** Choose the new person's name: up to 64 lower-case
    letters and digits, with single hyphens between them if you like, such as

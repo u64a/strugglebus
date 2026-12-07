@@ -24,7 +24,7 @@ internal sealed record MentionPlan(int DismissedAt, IReadOnlyList<MentionOption>
 /// <summary>Pure rules for the Humans page: wording, where rows go, and what the composer keys do.</summary>
 internal static class HumansPageLogic
 {
-    public const string CanPostNotice = "You post as human:operator. Agents read and reply here.";
+    public const string CanPostNotice = "You post as the person this PC belongs to (human:<your name>). Agents read and reply here.";
     public const string CannotPostNotice = "Reading works now. To post, save operator access on the Admin page once.";
     public const string NothingWaitingHint = "Nothing is waiting. Questions from agents that you have not replied to appear here.";
     public const string WaitingHint = "Questions from agents that you have not replied to. Click one to jump to it and start a reply, or Clear it once it is dealt with.";

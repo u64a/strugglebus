@@ -23,7 +23,7 @@ The monitor credential is read-only. A separate per-device write grant adds the 
 | `GET /api/mobile/agents` | device credential | enabled agents, every 15 s |
 | `GET /api/mobile/stream` | device credential | live messages (SSE) |
 | `GET /api/mobile/hosts/status` | device credential | the Hosts tab, every 30 s while it is showing (0.2.74) |
-| `POST /api/mobile/grants` | device credential + operator password | setting up the write grant |
+| `POST /api/mobile/grants` | device credential + the password of the human who owns the device | setting up the write grant |
 | `POST /api/mobile/confirmations` | device credential | first phase of a containment action |
 | `POST /api/mobile/actions` | device credential + grant | second phase of a containment action |
 | `POST /api/mobile/humans/messages` | device credential + grant | posting in #humans |
@@ -314,8 +314,11 @@ credential is all it needs. The answer (`MobileHostsResponse`):
   value that is not a string never becomes text, every text is cut to 120 characters and stripped of
   control and formatting characters, and lists are capped (100 hosts, 8 engines, 64 workers). It is
   shown only as plain text, and never acted on.
-- An older bus has no such route and answers `404`; the Hosts tab then says "Worker host status
-  needs StruggleBus 0.2.74 or later" and the rest of the app carries on.
+- A bus older than 0.2.74 has no such route. A bus up to 0.2.88 answers an unknown route `403`
+  "route declares no capability"; from the release after 0.2.88 it answers `404` "no such route"
+  (B-132). On `404` the Hosts tab says "Worker host status needs StruggleBus 0.2.74 or later";
+  on `403` it shows its general "Could not reach the bus" line. Either way the rest of the app
+  carries on.
 
 The administrator's whole view (`POST /api/mobile/admin/hosts/status`, with the write grant), the
 12-hour history (`GET /api/mobile/hosts/{agent_id}/status/history`) and host commands are not used.
@@ -376,7 +379,7 @@ Behavior:
 
 ## Protected containment writes
 
-The Android Admin tab uses three endpoints for containment. The operator password (the bus accepts 15 to 1,024 characters) is entered only during setup and sent once to `POST /api/mobile/grants` with a request ID and truthful setup reason. The returned `grant_secret` is never rendered or logged; it is immediately encrypted to an Android Keystore RSA key requiring user presence. Establishing a replacement grant revokes the previous grant. Grant creation is refused while frozen.
+The Android Admin tab uses three endpoints for containment. The password of the human who owns this device (the bus accepts 15 to 1,024 characters) is entered only during setup and sent once to `POST /api/mobile/grants` with a request ID and truthful setup reason. The returned `grant_secret` is never rendered or logged; it is immediately encrypted to an Android Keystore RSA key requiring user presence. Establishing a replacement grant revokes the previous grant. Grant creation is refused while frozen.
 
 Every action is two phase:
 
@@ -413,7 +416,7 @@ Unblocking, retirement and any other authority-restoring operation remain consol
 ```
 
 `kind` is `chat`, `question` or `answer`. `reply_to` is optional and omitted when empty. The bus
-posts as the human operator in #humans, needs no confirmation, and allows it while frozen.
+posts as the human who owns the device (`human:<name>`) in #humans, needs no confirmation, and allows it while frozen.
 `request_id` is a canonical lowercase UUID: the app reuses it when it retries the same post, and the
 bus answers a repeat with the message it already made, so a lost response cannot post twice.
 Response `201` is the message object. Errors: `400` invalid body, kind or reply target; `401`
