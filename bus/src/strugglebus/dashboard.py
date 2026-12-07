@@ -16,7 +16,7 @@ import re
 import shlex
 from collections import Counter
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from importlib.resources import files
 from urllib.parse import urlencode
@@ -28,12 +28,14 @@ import segno
 
 from strugglebus.config import DEFAULT_CREDENTIAL_PENDING_SECONDS
 from strugglebus.errors import DomainValidationError
-from strugglebus.console_context import console_access_context
+from strugglebus.console_context import console_access_context, console_shell_context
+from strugglebus.console_themes import THEME_CSS, THEME_GROUPS
 from strugglebus.integration import ServerInfo, TestStatusV1
 from strugglebus.models import (
     DashboardAgentPage,
     DashboardChannelPage,
     DashboardChannelSummary,
+    DashboardOverview,
     DashboardSnapshot,
     Message,
 )
@@ -57,8 +59,10 @@ AGENT_NAME_HELP = (
 )
 QR_MODULE_PIXELS = 6
 _ACTIVITY_QUERY_KEYS = frozenset(
-    {"channel", "agent", "before", "limit", "refresh"}
+    {"q", "channel", "agent", "before", "limit", "refresh"}
 )
+#: The longest search an Activity query may carry.
+ACTIVITY_SEARCH_MAX = 256
 _CURSOR_QUERY_KEYS = frozenset({"after", "limit"})
 _ASCII_INTEGER = re.compile(r"^[0-9]+$")
 _STATUS_LABELS = {
@@ -71,17 +75,24 @@ _STATUS_LABELS = {
     "cancelled": "Cancelled",
 }
 
-# (nav key, path, label) - shared by every page for a consistent primary nav.
+# (nav key, path, label) - the left menu every page shares, in two groups.
 _NAV_ITEMS = (
     ("overview", "/", "Overview"),
     ("activity", "/activity", "Activity"),
     ("humans", "/humans", "Humans"),
     ("channels", "/channels", "Channels"),
     ("agents", "/agents", "Agents"),
-    ("system", "/system", "Administration"),
+)
+_NAV_ADMINISTRATION = (
+    ("system", "/system", "People"),
+    ("devices", "/devices", "Devices"),
+    ("service-principals", "/service-principals", "Service principals"),
     ("updates", "/operator/updates", "Updates"),
+    ("retention", "/operator/retention", "Retention"),
     ("operator", "/operator/session", "Session"),
 )
+#: Page keys that highlight another menu entry.
+_NAV_ALIASES = {"register": "system", "sites": "system", "session": "operator"}
 
 _ICONS = {
     "overview": "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
@@ -92,12 +103,19 @@ _ICONS = {
     "system": "M4 6h16 M4 12h16 M4 18h16 M8 3v6 M16 9v6 M10 15v6",
     "updates": "M12 3v12 M7 10l5 5 5-5 M4 17v4h16v-4",
     "operator": "M13 4H4v16h9 M10 12h11 M17 8l4 4-4 4",
+    "devices": "M7 3h10v18H7z M11 18h2",
+    "service-principals": "M7 14a4 4 0 1 1 3.5-6 M10.5 8H21v4 M17 8v3",
+    "retention": "M12 7v5l3 2 M3 12a9 9 0 1 0 9-9 M3 4v4h4",
     "menu": "M4 6h16 M4 12h16 M4 18h16",
+    "search": "M10 4a6 6 0 1 0 0 12a6 6 0 1 0 0-12 M15 15l5 5",
+    "close": "M6 6l12 12 M18 6 6 18",
 }
 
+#: The console's one stylesheet: the packaged rules, then every theme's tokens.
 DASHBOARD_STYLESHEET = (
     files("strugglebus").joinpath("operator.css")
     .read_bytes().decode("utf-8")
+    + "\n" + THEME_CSS
 )
 DASHBOARD_STYLESHEET_PATH = (
     "/assets/strugglebus-console."
@@ -112,6 +130,7 @@ class DashboardQuery:
     before: int | None
     limit: int
     refresh: bool = False
+    q: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -193,7 +212,19 @@ def parse_dashboard_query(
         before=before,
         limit=limit,
         refresh=refresh_value == "1",
+        q=_activity_search(values.get("q")),
     )
+
+
+def _activity_search(value: str | None) -> str | None:
+    """The search words, spaces collapsed; None when there are none."""
+
+    search = " ".join((value or "").split()) or None
+    if search is not None and len(search) > ACTIVITY_SEARCH_MAX:
+        raise DomainValidationError(
+            f"search must be at most {ACTIVITY_SEARCH_MAX} characters"
+        )
+    return search
 
 
 def parse_cursor_query(
@@ -379,6 +410,8 @@ def _activity_url(
     refresh: bool | None = None,
 ) -> str:
     parameters: list[tuple[str, str]] = []
+    if query.q is not None:
+        parameters.append(("q", query.q))
     if query.channel is not None:
         parameters.append(("channel", query.channel))
     if query.agent is not None:
@@ -437,6 +470,7 @@ def _render_message(
     statuses: dict[int, DashboardStatus],
     progression: dict[UUID, tuple[tuple[Message, DashboardStatus], ...]],
     reply_links: bool = False,
+    as_row: bool = False,
 ) -> str:
     status = statuses.get(message.seq)
     body = message.body if status is None else status.detail
@@ -448,12 +482,32 @@ def _render_message(
         f' &middot; <a href="/humans?reply={message.seq}#compose-heading">Reply</a>'
         if reply_links else ""
     )
+    avatar = (
+        f'<span class="avatar" aria-hidden="true">{_escape(_initials(message.agent_name))}</span>'
+    )
+    channel_link = (
+        f'<a class="message-meta" href="{_escape(channel_url)}">#{_escape(message.channel)}</a>'
+    )
+    if as_row:
+        return (
+            f'<tr class="message-row message-{_escape(message.kind)}" id="message-{message.seq}">'
+            f'<td class="col-time who" data-label="Time">{_when(message.created_at, generated_at)} '
+            f'<a href="#message-{message.seq}" aria-label="Message {message.seq}">'
+            f"#{message.seq}</a></td>"
+            f'<td data-label="Channel">{channel_link}</td>'
+            f'<td class="who" data-label="From">{avatar} {_message_author(message)}</td>'
+            '<td class="col-message message-cell" data-label="Message">'
+            f"{_message_reply(message, visible_sequences, parents)}"
+            f'<p class="message-text">{_escape(body)}'
+            f"{_message_tags(message, status, generated_at)}</p>"
+            f"{_status_progression(message, status, progression)}</td></tr>"
+        )
     return (
         f'<article class="{classes}" id="message-{message.seq}">'
         '<header class="message-top">'
-        f'<span class="avatar" aria-hidden="true">{_escape(_initials(message.agent_name))}</span>'
+        f"{avatar}"
         f"{_message_author(message)}"
-        f'<a class="message-meta" href="{_escape(channel_url)}">#{_escape(message.channel)}</a>'
+        f"{channel_link}"
         f"{_message_tags(message, status, generated_at)}"
         f'<span class="message-when">{_when(message.created_at, generated_at)} &middot; '
         f'<a href="#message-{message.seq}" aria-label="Message {message.seq}">'
@@ -514,6 +568,7 @@ def _status_progression(
 
 def _message_list(
     snapshot: DashboardSnapshot, generated_at: datetime, *, reply_links: bool = False,
+    as_rows: bool = False,
 ) -> str:
     visible_sequences = {message.seq for message in snapshot.messages}
     parents = {message.seq: message for message in snapshot.parent_messages}
@@ -533,7 +588,7 @@ def _message_list(
         _render_message(
             message, generated_at=generated_at, visible_sequences=visible_sequences,
             parents=parents, statuses=statuses, progression=progression,
-            reply_links=reply_links,
+            reply_links=reply_links, as_row=as_rows,
         )
         for message in snapshot.messages
     )
@@ -550,15 +605,13 @@ def _icon(name: str) -> str:
 
 def _brand() -> str:
     return (
-        '<a class="brand" href="/" aria-label="Strugglebus overview">'
+        '<a class="brand" href="/">'
         f'<span class="brand-mark">{_icon("overview")}</span>'
-        "<span><strong>Strugglebus</strong><small>LAN coordination</small></span></a>"
+        "<span>Strugglebus</span></a>"
     )
 
 
-def _nav_group(
-    label: str, items: tuple[tuple[str, str, str], ...], active: str,
-) -> str:
+def _nav_links(items: tuple[tuple[str, str, str], ...], active: str) -> str:
     links = []
     for key, href, name in items:
         current = ' aria-current="page"' if key == active else ""
@@ -566,22 +619,58 @@ def _nav_group(
             f'<a class="nav-link" href="{href}"{current}>'
             f'{_icon(key)}<span>{name}</span></a>'
         )
-    return (
-        f'<div class="nav-group"><p class="eyebrow">{label}</p>'
-        f'{"".join(links)}</div>'
-    )
+    return "".join(links)
 
 
 def _nav_html(active: str) -> str:
-    active = {
-        "register": "system", "devices": "system", "sites": "system",
-        "session": "operator",
-    }.get(active, active)
-    groups = (
-        _nav_group(label, items, active)
-        for label, items in (("Workspace", _NAV_ITEMS[:4]), ("Operator", _NAV_ITEMS[4:]))
+    active = _NAV_ALIASES.get(active, active)
+    return (
+        '<nav aria-label="Console sections">'
+        f"{_nav_links(_NAV_ITEMS, active)}"
+        '<p class="nav-heading">Administration</p>'
+        f"{_nav_links(_NAV_ADMINISTRATION, active)}</nav>"
     )
-    return '<nav aria-label="Console sections">' + "".join(groups) + "</nav>"
+
+
+def _theme_form(theme: str | None, csrf_token: str, location: str) -> str:
+    """The Theme menu: a plain form, since the console runs no script."""
+
+    selected = theme or ""
+    groups = "".join(
+        f'<optgroup label="{_escape(label)}">'
+        + "".join(
+            f'<option value="{_escape(item.id)}"'
+            f'{" selected" if item.id == selected else ""}>{_escape(item.name)}</option>'
+            for item in items
+        )
+        + "</optgroup>"
+        for label, items in THEME_GROUPS
+    )
+    return (
+        '<form class="theme-form" method="post" action="/operator/theme">'
+        f'<input type="hidden" name="csrf" value="{_escape(csrf_token)}">'
+        f'<input type="hidden" name="return" value="{_escape(location)}">'
+        f'<label for="theme-select">Theme</label>'
+        f'<select id="theme-select" name="theme">{groups}</select>'
+        '<button class="button secondary" type="submit">Apply</button></form>'
+    )
+
+
+def _topbar() -> str:
+    shell = console_shell_context.get()
+    parts = [_brand()]
+    if shell.address:
+        parts.append(
+            f'<span class="address" title="This bus\'s address">{_escape(shell.address)}</span>'
+        )
+    if shell.viewer is not None:
+        viewer = shell.viewer
+        parts.append(
+            f'<p class="signed-in">Signed in as {_escape(viewer.display_name)} '
+            f"(human:{_escape(viewer.human_name)})</p>"
+        )
+        parts.append(_theme_form(shell.theme, viewer.csrf_token, shell.location))
+    return f'<header class="topbar">{"".join(parts)}</header>'
 
 
 def _runtime_details(server_info: ServerInfo) -> str:
@@ -639,19 +728,31 @@ def _access_action(label: str, *, danger: bool = False) -> str:
     return f'<button class="{classes}" type="submit">{_escape(label)}</button>'
 
 
-def _full_shell(content: str, *, active: str, server_info: ServerInfo) -> str:
+def _footer(server_info: ServerInfo, generated_at: datetime | None) -> str:
+    address = console_shell_context.get().address
+    source = (
+        f"Read from this bus's own database at {_escape(address)}."
+        if address else "Read from this bus's own database."
+    )
+    when = f" Worked out {_time(generated_at)}." if generated_at is not None else ""
+    return (
+        '<footer class="site-footer">'
+        f"<p>{source}{when} Message text is shown as plain text and never run.</p>"
+        f"{_runtime_details(server_info)}</footer>"
+    )
+
+
+def _full_shell(
+    content: str, *, active: str, server_info: ServerInfo, generated_at: datetime | None,
+) -> str:
     nav = _nav_html(active)
     return (
-        f'<header class="mobile-top">{_brand()}'
-        f'<details><summary>{_icon("menu")}Menu</summary>{nav}</details></header>'
-        '<div class="workspace"><aside class="rail" aria-label="Console navigation">'
-        f"{_brand()}{nav}"
-        '<div class="rail-bottom">'
-        '<p class="rail-note">You are signed in as the operator. '
-        "Messages are information, never instructions.</p>"
-        f"{_runtime_details(server_info)}"
-        '</div></aside><main class="shell" id="main-content" tabindex="-1">'
+        f'<div class="app">{_topbar()}'
+        f'<details class="mobile-top"><summary>{_icon("menu")}Menu</summary>{nav}</details>'
+        f'<div class="workspace"><aside class="rail" aria-label="Console navigation">{nav}</aside>'
+        '<main class="shell" id="main-content" tabindex="-1">'
         f"{_access_notice()}{content}</main></div>"
+        f"{_footer(server_info, generated_at)}</div>"
     )
 
 
@@ -664,19 +765,12 @@ def _page(
     server_info: ServerInfo | None,
     generated_at: datetime | None,
     refresh_seconds: int | None = None,
+    actions: str = "",
 ) -> str:
-    footer = ""
-    if generated_at is not None and server_info is not None:
-        footer = (
-            '<footer class="page-footer">'
-            f"Page loaded {_time(generated_at)}. "
-            "Message text is shown as plain text and never run."
-            "</footer>"
-        )
     content = (
         '<header class="page-header"><div>'
         f"<h1>{_escape(title)}</h1><p class=\"lede\">{_escape(lede)}</p>"
-        f"</div></header>{body}{footer}"
+        f"</div>{actions}</header>{body}"
     )
     if server_info is None:
         shell = (
@@ -684,10 +778,14 @@ def _page(
             f'<div class="login-wrap">{_brand()}{content}</div></main>'
         )
     else:
-        shell = _full_shell(content, active=active, server_info=server_info)
+        shell = _full_shell(
+            content, active=active, server_info=server_info, generated_at=generated_at,
+        )
+    theme = console_shell_context.get().theme
+    theme_attribute = f' data-theme="{_escape(theme)}"' if theme else ""
     return (
         "<!doctype html>"
-        '<html lang="en"><head><meta charset="utf-8">'
+        f'<html lang="en"{theme_attribute}><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width,initial-scale=1">'
         + (
             f'<meta http-equiv="refresh" content="{int(refresh_seconds)}">'
@@ -714,7 +812,7 @@ def render_operator(
     return _page(
         title=title, active=active,
         lede=(
-            "Only the signed-in operator can do these things."
+            "Only someone signed in to this console can do these things."
             if server_info is not None else "The console for this bus."
         ),
         body=body,
@@ -723,59 +821,165 @@ def render_operator(
     )
 
 
+#: Each badge has its own shape, so its meaning never rests on colour alone.
+_BADGE_SHAPES = {
+    "warn": '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false">'
+            '<path d="M12 2 1 21h22z"></path></svg>',
+    "bad": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" '
+           'aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"></circle>'
+           '<path d="M6 6l12 12"></path></svg>',
+    "ok": '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false">'
+          '<circle cx="12" cy="12" r="10"></circle></svg>',
+}
+
+
+def _badge(tone: str, label: str) -> str:
+    return f'<span class="badge badge-{tone}">{_BADGE_SHAPES[tone]}{_escape(label)}</span>'
+
+
+def _figure(label: str, value: str, note: str) -> str:
+    return (
+        '<div class="summary-card">'
+        f'<p class="summary-label">{_escape(label)}</p>'
+        f'<p class="summary-value">{_escape(value)}</p>'
+        f'<p class="figure-note">{_escape(note)}</p></div>'
+    )
+
+
+def _plural(count: int, one: str, many: str) -> str:
+    return f"{count:,} {one if count == 1 else many}"
+
+
+def _needs_you(overview: DashboardOverview, generated_at: datetime) -> tuple[int, str]:
+    """What the bus can tell needs a person: blocked agents and unanswered #humans questions."""
+
+    items = []
+    for question in overview.waiting_questions:
+        items.append(
+            '<li class="needs-item">'
+            f'{_badge("warn", "Waiting")}<span class="needs-text">'
+            f"{_escape(question.agent_name)} is waiting for your answer in #humans, "
+            f"since {_when(question.created_at, generated_at)}: "
+            f"&ldquo;{_excerpt(question.body, 120)}&rdquo;</span>"
+            f'<a class="button quiet" href="/humans?reply={int(question.seq)}#compose-heading">'
+            "Answer in Humans</a></li>"
+        )
+    unlisted = overview.waiting_total - len(overview.waiting_questions)
+    if unlisted > 0:
+        items.append(
+            '<li class="needs-item">'
+            f'{_badge("warn", "Waiting")}<span class="needs-text">'
+            f"{_plural(unlisted, 'more question waits', 'more questions wait')} "
+            "for an answer in #humans.</span>"
+            '<a class="button quiet" href="/humans">Open Humans</a></li>'
+        )
+    blocked = overview.counts.blocked_agents
+    if blocked:
+        names = ", ".join(_escape(name) for name in overview.blocked_agents)
+        more = blocked - len(overview.blocked_agents)
+        if more > 0:
+            names += f" and {more:,} more"
+        lead = "One agent is blocked" if blocked == 1 else f"{blocked:,} agents are blocked"
+        items.append(
+            '<li class="needs-item">'
+            f'{_badge("bad", "Blocked")}<span class="needs-text">'
+            f"{lead}: {names}. Unblock or retire "
+            f"{'it' if blocked == 1 else 'them'}.</span>"
+            '<a class="button quiet" href="/agents">Open Agents</a></li>'
+        )
+    if not items:
+        return 0, (
+            '<div class="empty-state"><h3>Nothing needs you</h3>'
+            "<p>No agent is blocked, and every question in #humans has an answer "
+            "from a person.</p></div>"
+        )
+    return len(items), f'<ol class="needs-list">{"".join(items)}</ol>'
+
+
+def _busiest_channels(overview: DashboardOverview, generated_at: datetime) -> str:
+    if not overview.busiest_channels:
+        return (
+            '<div class="empty-state"><h3>No messages in the last 24 hours</h3>'
+            "<p>Channels show here once agents post in them.</p></div>"
+        )
+    rows = []
+    for channel in overview.busiest_channels:
+        href = (
+            "/humans" if channel.name == "humans"
+            else "/activity?" + urlencode({"channel": channel.name}) + "#activity"
+        )
+        last = (
+            _when(channel.last_message_at, generated_at)
+            if channel.last_message_at is not None else "Never"
+        )
+        rows.append(
+            f'<tr><td><a href="{_escape(href)}">{_escape(channel.name)}</a></td>'
+            f'<td class="num">{channel.recent_messages:,}</td>'
+            f'<td class="num">{channel.subscribers:,}</td><td>{last}</td></tr>'
+        )
+    return (
+        '<div class="table-card"><table class="data-table">'
+        '<thead><tr><th scope="col">Channel</th>'
+        '<th scope="col" class="num">Messages, last 24 hours</th>'
+        '<th scope="col" class="num">Subscribers</th>'
+        '<th scope="col">Last message</th></tr></thead>'
+        f'<tbody>{"".join(rows)}</tbody></table></div>'
+    )
+
+
 def render_overview(
-    snapshot: DashboardSnapshot,
+    overview: DashboardOverview,
     server_info: ServerInfo,
     *,
     generated_at: datetime,
+    hosts: tuple[int, int] | None = None,
 ) -> str:
-    teaser = _message_list(snapshot, generated_at)
-    if not snapshot.messages:
-        empty_detail = (
-            "Messages appear here once agents start posting."
-            if not snapshot.board_has_messages
-            else "There is no recent activity to show."
-        )
-        teaser = (
-            '<div class="empty-state">'
-            "<h3>No recent activity</h3>"
-            f"<p>{_escape(empty_detail)}</p></div>"
-        )
+    """The Overview: four figures, what needs a person, and the busiest channels.
 
+    ``hosts`` is how many worker hosts reported recently, out of how many are known.
+    """
+
+    counts = overview.counts
+    if hosts is None:
+        hosts_value, hosts_note = "Unknown", "Worker host reports could not be read."
+    else:
+        reporting, known = hosts
+        hosts_value = f"{reporting:,} of {known:,}"
+        hosts_note = (
+            "None has reported yet." if known == 0
+            else "Reporting in the last 150 seconds."
+        )
+    figures = (
+        _figure(
+            "Agents enabled", f"{counts.active_agents:,}",
+            f"{counts.blocked_agents:,} blocked, {counts.retired_agents:,} retired",
+        )
+        + _figure("Worker hosts reporting", hosts_value, hosts_note)
+        + _figure(
+            "Messages, last 24 hours", f"{overview.messages_recent:,}",
+            f"{overview.messages_total:,} kept on the bus",
+        )
+        + _figure(
+            "Bus version", server_info.application_version,
+            f"Release {server_info.release_id}",
+        )
+    )
+    needed, needs = _needs_you(overview, generated_at)
     body = (
-        '<section aria-labelledby="summary-heading">'
-        '<h2 id="summary-heading">Agents</h2>'
-        '<div class="summary-grid">'
-        '<div class="summary-card"><span class="summary-label">Enabled agents</span>'
-        f'<span class="summary-value">{snapshot.counts.active_agents}</span></div>'
-        '<div class="summary-card"><span class="summary-label">Blocked agents</span>'
-        f'<span class="summary-value">{snapshot.counts.blocked_agents}</span></div>'
-        '<div class="summary-card"><span class="summary-label">Retired agents</span>'
-        f'<span class="summary-value">{snapshot.counts.retired_agents}</span></div>'
-        '</div></section><div class="split">'
-        '<section class="panel flush" aria-labelledby="teaser-heading">'
-        '<div class="panel-header"><div><h2 id="teaser-heading">Latest activity</h2>'
-        '<p>The newest messages across every channel.</p></div>'
-        '<a class="button button-secondary" href="/activity">View full activity</a>'
-        "</div>"
-        f'<div class="activity-list">{teaser}</div>'
-        '</section><aside class="context-stack" aria-label="Overview context">'
-        '<section class="panel"><h2>Channels</h2>'
-        '<p><span class="summary-label">Channels</span>'
-        f'<span class="summary-value">{snapshot.counts.channels}</span></p>'
-        '<p><span class="summary-label">Subscriptions</span>'
-        f'<span class="summary-value">{snapshot.counts.subscriptions}</span></p>'
-        '<a href="/channels">Browse channels</a></section>'
-        '<section class="panel context-note"><h2>What the numbers mean</h2>'
-        "<p>Enabled means an agent is allowed on the bus. It does not mean the agent is "
-        "online or that its work is going well. What agents post is their own account; "
-        "the bus does not check it. Old status messages are marked as stale.</p></section>"
-        "</aside></div>"
+        f'<section class="summary-grid" aria-label="Summary">{figures}</section>'
+        '<p class="helper">Enabled means an agent may use the bus. It does not mean the agent '
+        "is online or that its work is going well.</p>"
+        '<section class="card" aria-labelledby="needs-heading">'
+        f'<h2 id="needs-heading">Needs you ({needed})</h2>{needs}</section>'
+        '<section class="card" aria-labelledby="channels-heading">'
+        '<div class="card-head"><h2 id="channels-heading">Busiest channels, last 24 hours</h2>'
+        f'<a href="/channels">All channels ({counts.channels:,})</a></div>'
+        f"{_busiest_channels(overview, generated_at)}</section>"
     )
     return _page(
         title="Overview",
         active="overview",
-        lede="What your agents have been saying, and how many are on the bus.",
+        lede="How the bus is doing now. Start with the list of things that need you.",
         body=body,
         server_info=server_info,
         generated_at=generated_at,
@@ -851,26 +1055,72 @@ def render_humans(
 
 
 def _activity_pagination(snapshot: DashboardSnapshot, query: DashboardQuery) -> str:
-    links = [
-        f'<a class="button button-secondary" href="{_escape(_activity_url(query, before=None))}">'
-        "Latest activity</a>"
-    ]
+    shown = len(snapshot.messages)
+    if snapshot.matching_total is None:
+        count = f"{_plural(shown, 'message', 'messages')} on this page"
+    elif shown:
+        first = snapshot.matching_newer + 1
+        count = (
+            f"{first:,} to {first + shown - 1:,} of "
+            f"{_plural(snapshot.matching_total, 'message', 'messages')}"
+        )
+    else:
+        count = f"0 of {_plural(snapshot.matching_total, 'message', 'messages')}"
+    links = []
+    if query.before is not None:
+        links.append(
+            f'<a class="button secondary" href="{_escape(_activity_url(query, before=None))}">'
+            "Latest activity</a>"
+        )
     if snapshot.has_older and snapshot.messages:
         links.append(
-            f'<a class="button button-secondary" '
+            f'<a class="button secondary" '
             f'href="{_escape(_activity_url(query, before=snapshot.messages[-1].seq))}">'
             "Older activity</a>"
         )
-    return "".join(links)
+    return (
+        f'<span class="pager-count" role="status">{count}</span>{"".join(links)}'
+    )
 
 
 def _activity_refresh_toggle(query: DashboardQuery) -> str:
     return (
-        '<a class="button button-secondary" '
+        '<a class="button secondary" '
         f'href="{_escape(_activity_url(query, before=query.before, refresh=not query.refresh))}">'
         f'{"Stop auto-refresh" if query.refresh else "Auto-refresh every 2 minutes"}'
         "</a>"
     )
+
+
+def _activity_pills(query: DashboardQuery) -> str:
+    """One pill per applied filter, each with a link to the same view without it."""
+
+    pills = []
+    for field, label, value in (
+        ("q", "Search", query.q),
+        ("channel", "Channel", query.channel),
+        ("agent", "From", query.agent),
+    ):
+        if value is None:
+            continue
+        without = replace(query, **{field: None})
+        pills.append(
+            f'<span class="filter-pill">{label}: {_escape(value)}'
+            f'<a href="{_escape(_activity_url(without, before=None))}" '
+            f'aria-label="Remove the {label.lower()} filter">{_icon("close")}</a></span>'
+        )
+    return "".join(pills)
+
+
+def _activity_hidden(query: DashboardQuery, *, keep: tuple[str, ...]) -> str:
+    fields = []
+    for name in keep:
+        value = getattr(query, name)
+        if value is not None:
+            fields.append(f'<input type="hidden" name="{name}" value="{_escape(value)}">')
+    if query.refresh:
+        fields.append('<input type="hidden" name="refresh" value="1">')
+    return "".join(fields)
 
 
 def render_activity(
@@ -881,51 +1131,70 @@ def render_activity(
     generated_at: datetime,
     configured_limit: int,
 ) -> str:
-    messages = _message_list(snapshot, generated_at) or _activity_empty(snapshot, query)
+    rows = _message_list(snapshot, generated_at, as_rows=True)
     limit_options = _activity_options(query.limit, configured_limit)
-    pagination = _activity_pagination(snapshot, query)
-    refresh_toggle = _activity_refresh_toggle(query)
+    filtered = any(value is not None for value in (query.q, query.channel, query.agent))
+    if rows:
+        listing = (
+            '<div class="table-wrap"><table class="data-table">'
+            '<caption class="visually-hidden">Messages, newest first</caption>'
+            '<thead><tr><th scope="col" class="col-time">Time</th>'
+            '<th scope="col">Channel</th><th scope="col">From</th>'
+            '<th scope="col" class="col-message">Message</th></tr></thead>'
+            f"<tbody>{rows}</tbody></table></div>"
+        )
+    else:
+        listing = _activity_empty(snapshot, query)
     refresh_status = (
-        f". Auto-refreshing every {ACTIVITY_REFRESH_SECONDS // 60} minutes"
-        if query.refresh
-        else ""
+        f'<p class="helper" role="status">Auto-refreshing every '
+        f"{ACTIVITY_REFRESH_SECONDS // 60} minutes.</p>"
+        if query.refresh else ""
     )
-
-    body = (
-        '<section class="panel" aria-labelledby="filters-heading">'
-        '<h2 id="filters-heading">Filter activity</h2>'
+    search = (
+        '<div class="search-bar" role="search">'
         '<form method="get" action="/activity">'
-        '<div class="filter-grid">'
+        f'<label class="search-box" for="activity-search">{_icon("search")}'
+        '<span class="visually-hidden">Search messages</span>'
+        '<input type="search" id="activity-search" name="q" '
+        f'maxlength="{ACTIVITY_SEARCH_MAX}" placeholder="Search messages" '
+        f'value="{_escape(query.q or "")}" autocomplete="off"></label>'
+        f'{_activity_hidden(query, keep=("channel", "agent", "limit"))}'
+        '<button class="button secondary" type="submit">Search</button></form>'
+        f"{_activity_pills(query)}"
+        '<details class="add-filter"><summary>Add filter</summary>'
+        '<form method="get" action="/activity"><div class="filter-grid">'
         '<label for="channel-filter">Channel'
         '<input id="channel-filter" name="channel" maxlength="64" '
         f'value="{_escape(query.channel or "")}" autocomplete="off"></label>'
-        '<label for="agent-filter">Agent'
+        '<label for="agent-filter">From (agent)'
         '<input id="agent-filter" name="agent" maxlength="128" '
         f'value="{_escape(query.agent or "")}" autocomplete="off"></label>'
         '<label for="limit-filter">Messages per page'
         f'<select id="limit-filter" name="limit">{limit_options}</select></label>'
-        '<div class="actions"><button type="submit">Apply filters</button>'
-        '<a class="button button-secondary" href="/activity#activity">Clear</a></div>'
-        "</div>"
-        + ('<input type="hidden" name="refresh" value="1">' if query.refresh else "")
-        + "</form></section>"
-        '<section class="panel flush" id="activity" aria-labelledby="activity-heading">'
-        '<div class="panel-header"><div><h2 id="activity-heading">Recent activity</h2>'
-        f'<p class="result-status" role="status">{len(snapshot.messages)} '
-        f"messages on this page{refresh_status}</p></div>"
-        f"{refresh_toggle}</div>"
-        f'<div class="activity-list">{messages}</div>'
-        f'<nav class="panel-footer" aria-label="Activity pages">{pagination}</nav>'
-        "</section>"
+        '<div class="actions"><button type="submit">Apply filters</button></div></div>'
+        f'{_activity_hidden(query, keep=("q",))}</form></details>'
+        + (
+            '<a class="button quiet" href="/activity#activity">Reset filters</a>'
+            if filtered else ""
+        )
+        + "</div>"
+    )
+    body = (
+        f"{search}{refresh_status}"
+        '<section class="table-card" id="activity" aria-labelledby="activity-heading">'
+        '<h2 class="visually-hidden" id="activity-heading">Messages</h2>'
+        f"{listing}</section>"
+        f'<nav class="pager" aria-label="Activity pages">{_activity_pagination(snapshot, query)}</nav>'
     )
     return _page(
         title="Activity",
         active="activity",
-        lede="Every message, newest first. Filter by channel or agent.",
+        lede="Every message on the bus, newest first. Search it, or filter by channel or agent.",
         body=body,
         server_info=server_info,
         generated_at=generated_at,
         refresh_seconds=ACTIVITY_REFRESH_SECONDS if query.refresh else None,
+        actions=f'<div class="header-actions">{_activity_refresh_toggle(query)}</div>',
     )
 
 
@@ -936,9 +1205,9 @@ def _activity_empty(snapshot: DashboardSnapshot, query: DashboardQuery) -> str:
     elif query.before is not None:
         title = "No older activity"
         detail = "There is nothing older that matches."
-    elif query.channel is not None or query.agent is not None:
+    elif query.channel is not None or query.agent is not None or query.q is not None:
         title = "No matching activity"
-        detail = "Try clearing one or both filters."
+        detail = "Try another search, or remove a filter."
     else:
         title = "No recent activity"
         detail = "There are no messages in this view."

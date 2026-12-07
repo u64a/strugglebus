@@ -74,7 +74,8 @@ async def test_dashboard_smoke_accepts_both_contracts_and_asset_forms(tmp_path, 
     backend.operator_client = client
     monkeypatch.setattr(backend, "_http_client", lambda: client)
     assert await backend.dashboard_safety() == ("http_2xx", True, True)
-    assert [call.args for call in client.get.await_args_list] == [("/",), (path,)]
+    document_path = "/activity" if schema >= 12 else "/"
+    assert [call.args for call in client.get.await_args_list] == [(document_path,), (path,)]
 
 
 async def test_dashboard_smoke_requires_operator_client(tmp_path):

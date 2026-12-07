@@ -93,7 +93,7 @@ def render(settings: RetentionSettings, overview: RetentionOverview, csrf: str) 
 
 
 def _page(request: Request, body: str, *, code: int = 200) -> Response:
-    return operator_page("Retention", body, code=code, request=request, active="system")
+    return operator_page("Retention", body, code=code, request=request, active="retention")
 
 
 def _period(text: str) -> int | None:

@@ -383,7 +383,7 @@ def add_operator_routes(router: APIRouter) -> None:
             + "".join(rows)
         )
         return operator_page(
-            "Service principals", body, request=request, active="operator",
+            "Service principals", body, request=request, active="service-principals",
         )
 
     @router.get(
@@ -470,7 +470,7 @@ def add_operator_routes(router: APIRouter) -> None:
             f"<tbody>{rows}</tbody></table>{next_link}"
         )
         return operator_page(
-            "Attributed agents", body, request=request, active="operator",
+            "Attributed agents", body, request=request, active="service-principals",
         )
 
     @router.post("/service-principals", include_in_schema=False)
@@ -509,7 +509,7 @@ def add_operator_routes(router: APIRouter) -> None:
             detail
             + '<p><a href="/service-principals">Return to service principals</a></p>',
             request=request,
-            active="operator",
+            active="service-principals",
         )
 
     @router.post("/service-principals/{spn_id}/control", include_in_schema=False)
@@ -568,7 +568,7 @@ def add_operator_routes(router: APIRouter) -> None:
             detail
             + '<p><a href="/service-principals">Return to service principals</a></p>',
             request=request,
-            active="operator",
+            active="service-principals",
         )
 
     @router.get("/agents/{agent_id}", include_in_schema=False)

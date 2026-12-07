@@ -51,18 +51,6 @@ _DASHBOARD_MESSAGE_SELECT = """
     JOIN channels AS c ON c.id = m.channel_id
     JOIN agents AS a ON a.id = m.agent_id
 """
-_DASHBOARD_MESSAGE_FILTERS = {
-    (False, False, False): "",
-    (False, False, True): "WHERE m.seq < ?",
-    (True, False, False): "WHERE m.channel_id = ?",
-    (True, False, True): "WHERE m.channel_id = ? AND m.seq < ?",
-    (False, True, False): "WHERE m.agent_id = ?",
-    (False, True, True): "WHERE m.agent_id = ? AND m.seq < ?",
-    (True, True, False): "WHERE m.channel_id = ? AND m.agent_id = ?",
-    (True, True, True): (
-        "WHERE m.channel_id = ? AND m.agent_id = ? AND m.seq < ?"
-    ),
-}
 
 
 def utc_now() -> datetime:

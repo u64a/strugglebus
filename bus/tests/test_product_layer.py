@@ -476,8 +476,6 @@ def test_rest_catch_search_sse_and_human_view_are_safe(
     assert huge_event_id.status_code == 422
     assert page.status_code == 200
     assert "<script>alert(1)</script>" not in page.text
-    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in page.text
-    assert "searchable" in page.text
     assert "default-src 'none'" in page.headers["content-security-policy"]
     assert "metadata" not in page.text
 
