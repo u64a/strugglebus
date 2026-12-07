@@ -71,6 +71,56 @@ public sealed class RichTextTests
         Assert.Equal("text", RichText.GetText(border));
         Assert.Null(border.Child);
     });
+
+    private static List<Inline> Flat(TextBlock block) =>
+        block.Inlines.SelectMany(inline => inline is Hyperlink link ? [link, .. link.Inlines] : new[] { inline }).ToList();
+
+    [Fact]
+    public void Markdown_RendersHeadingsListsCodeQuotesAndTablesWithoutChangingTheText() => Sta.Run(() =>
+    {
+        const string text = "## Title\n\n- **one** `code`\n  - two\n1. three\n> said\n> again\n```\nx *y*\n```\n| a | b |\n|---|---|\n| 1 | 2 |";
+        var block = new TextBlock { FontSize = 14 };
+
+        RichText.SetText(block, text);
+
+        var inlines = Flat(block);
+        var runs = inlines.OfType<Run>().ToList();
+        Assert.Equal(text, RichText.GetText(block));
+        Assert.Equal(
+            "Title||  • one code|      ◦ two|  1. three|▍ said|▍ again|x *y*|a │ b|──┼──|1 │ 2",
+            string.Concat(inlines.Select(inline => inline is LineBreak ? "|" : ((Run)inline).Text)));
+        var title = runs.Single(run => run.Text == "Title");
+        Assert.Equal(FontWeights.SemiBold, title.FontWeight);
+        Assert.True(title.FontSize > 14 && title.FontSize < 20);
+        Assert.Equal(FontWeights.Bold, runs.Single(run => run.Text == "one").FontWeight);
+        var code = runs.Single(run => run.Text == "code");
+        Assert.NotEqual(DependencyProperty.UnsetValue, code.ReadLocalValue(TextElement.FontFamilyProperty));
+        Assert.NotEqual(DependencyProperty.UnsetValue, code.ReadLocalValue(TextElement.BackgroundProperty));
+        Assert.NotEqual(DependencyProperty.UnsetValue, runs.Single(run => run.Text == "said").ReadLocalValue(TextElement.ForegroundProperty));
+        Assert.Equal(FontStyles.Italic, Assert.Single(Flat(SetAndGet("*it*")).OfType<Run>()).FontStyle);
+    });
+
+    private static TextBlock SetAndGet(string text)
+    {
+        var block = new TextBlock();
+        RichText.SetText(block, text);
+        return block;
+    }
+
+    [Fact]
+    public void Links_OnlyHttpsIsAHyperlinkAndAClickAsksTheWindow() => Sta.Run(() =>
+    {
+        var block = SetAndGet("[docs](https://example.org/d) and [old](http://example.org)");
+        var clicked = new List<string>();
+        block.AddHandler(RichText.LinkClickedEvent, new EventHandler<LinkClickedEventArgs>((_, e) => clicked.Add(e.Url)));
+
+        var links = block.Inlines.OfType<Hyperlink>().ToList();
+        Assert.Equal(["docs", "https://example.org/d"], links.Select(link => ((Run)link.Inlines.FirstInline).Text));
+        Assert.Equal("docs (https://example.org/d) and old (http://example.org)", string.Concat(Flat(block).OfType<Run>().Select(run => run.Text)));
+        links[0].RaiseEvent(new RoutedEventArgs(Hyperlink.ClickEvent));
+
+        Assert.Equal(["https://example.org/d"], clicked);
+    });
 }
 
 public sealed class SelectableTextBlockTests
@@ -181,4 +231,50 @@ public sealed class ThemeApplyTests
         Assert.Equal(Themes.Parse("#8a8a8a"), colors["AccentText"]);
         Assert.Contains(colors["OnAccent"], new[] { Colors.Black, Colors.White });
     }
+}
+
+/// <summary>A link clicked in a message, in the real window.</summary>
+[Collection(StaWindowAdminCollection.Name)]
+public sealed class MessageLinkWindowTests(StaWindowAdminFixture sta)
+{
+    private static void Click(StaWindowAdminScene scene, string url) =>
+        scene.Window.RaiseEvent(new LinkClickedEventArgs(RichText.LinkClickedEvent, url));
+
+    [Fact]
+    public void ALinkOpensOnlyAfterTheFullAddressIsConfirmed() => sta.Run(() =>
+    {
+        using var scene = new StaWindowAdminScene().Open();
+        scene.Platform.ConfirmAnswers.Enqueue(false);
+
+        Click(scene, "https://example.org/a?b=c");
+        Assert.Empty(scene.Platform.OpenedLinks);
+        Click(scene, "https://example.org/a?b=c");
+
+        Assert.Equal(["https://example.org/a?b=c"], scene.Platform.OpenedLinks);
+        Assert.All(scene.Platform.MessageBoxes, box => Assert.Contains("https://example.org/a?b=c", box.Message));
+        Assert.Equal(2, scene.Platform.MessageBoxes.Count);
+    });
+
+    [Fact]
+    public void AnAddressThatIsNotHttpsIsNeverAskedAboutOrOpened() => sta.Run(() =>
+    {
+        using var scene = new StaWindowAdminScene().Open();
+
+        Click(scene, "http://example.org");
+        Click(scene, "javascript:alert(1)");
+
+        Assert.Empty(scene.Platform.MessageBoxes);
+        Assert.Empty(scene.Platform.OpenedLinks);
+    });
+
+    [Fact]
+    public void WhenNoBrowserOpensTheAddressIsShownInstead() => sta.Run(() =>
+    {
+        using var scene = new StaWindowAdminScene().Open();
+        scene.Platform.BrowserFails = true;
+
+        Click(scene, "https://example.org");
+
+        Assert.Equal("Windows could not open a browser. The address is https://example.org", scene.Notice);
+    });
 }
