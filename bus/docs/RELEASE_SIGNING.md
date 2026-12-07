@@ -86,14 +86,12 @@ It is tested against:
 
 ## Publishing a release
 
-One extra step for the owner, between promotion and the public mirror in
-[RELEASE_PROMOTION.md](RELEASE_PROMOTION.md).
+Every bus release is published from `u64a/strugglebus` with `scripts/release_here.py`, run on the
+publisher's own computer. The signing step sits between its two commands.
 
-1. Print the statement for the five promoted files:
-
-   ```sh
-   python scripts/release_statement.py "$BUNDLE_DIR" --tag "$TAG" --output release-statement.txt
-   ```
+1. `python scripts/release_here.py compare --commit <commit> --work <folder>` builds the five files
+   a second time, refuses unless they are byte for byte the same as the "Bus release build"
+   workflow's, and writes the statement for them as `release-statement.txt` in the work folder.
 
 2. Read it. It should name the five files of this version and nothing else.
 
@@ -106,15 +104,16 @@ One extra step for the owner, between promotion and the public mirror in
    The hardware key is plugged into Windows, so run this in PowerShell, not in WSL. It writes
    `release-statement.txt.sig`.
 
-4. Give the signature to the publisher:
+4. Publish:
 
    ```sh
-   python scripts/publish_public_release.py "$BUNDLE_DIR" ... --signature release-statement.txt.sig
+   python scripts/release_here.py publish --commit <commit> --work <folder> --signature release-statement.txt.sig
    ```
 
    It works out the statement for the files itself and refuses to publish anything unless the
-   signature is a valid one for it by a pinned key. An unsigned release cannot be published by
-   mistake.
+   signature is a valid one for it by a pinned key. It then makes the annotated tag `bus/vX.Y.Z`
+   carrying the statement and signature, publishes the release, and checks that GitHub holds
+   exactly the signed files. An unsigned release cannot be published by mistake.
 
 ## Checking a release by hand
 

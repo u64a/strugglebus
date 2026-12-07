@@ -225,7 +225,8 @@ Notes for Docker:
    `docker compose cp bus:/data/ca-root.crt .` (Docker).
 3. **Set the operator password.** The person opens `https://<the name>/setup`,
    enters the setup code and chooses a password of 15 characters or more. The
-   code works once. If it has expired, restart the bus to get a new one.
+   code works once. If it has expired, restart the bus to get a new one. They
+   then sign in with the name `operator` and that password.
 
    If the installer's output was not kept, `strugglebus-info` prints the code
    again. The code itself is in a file only root (Debian) or the bus account

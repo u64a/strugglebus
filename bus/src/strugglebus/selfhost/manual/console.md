@@ -116,7 +116,7 @@ Good to know:
   name someone took in the meantime) the page gives the same answer: the
   password was not set. Check the two passwords match, or ask for a new invite.
 - The invite page works only on your local network, never through a remote
-  satellite.
+  satellite. (Remote satellites are parked: no production bus has one.)
 
 ## Removing a person
 

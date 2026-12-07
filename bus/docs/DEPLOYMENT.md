@@ -344,24 +344,24 @@ quarantine cleanup, rollback, and restore without inventory or generated state.
 
 ## Acquire and validate an immutable release
 
-Run acquisition only on an authorized controller with authenticated `gh` access
-to the private repository. Use the API and release tag, never `latest`, a branch,
-an automatic source archive, or a substituted URL. Set the exact owner-approved
-candidate; the v0.2.22 example is usable only after that release is published and
-its immutable state is confirmed:
+Releases are published anonymously readable in `u64a/strugglebus`, on tags named
+`bus/vX.Y.Z` (see `UPDATER_PREPARATION.md`); inside the release its tag is still
+`vX.Y.Z`. Releases up to 0.2.73 were published from the former
+`NZCypher819/strugglebus` pipeline, which is read-only history. Use the API and
+release tag, never `latest`, a branch, an automatic source archive, or a
+substituted URL. Set the exact owner-approved candidate:
 
 ```text
-export CANDIDATE=0.2.22
+export CANDIDATE=X.Y.Z
 export RELEASE_TAG="v$CANDIDATE"
 export RELEASE_DIR="/protected/strugglebus-release-$RELEASE_TAG"
-gh auth status
-gh api repos/NZCypher819/strugglebus/releases/tags/$RELEASE_TAG \
+gh api "repos/u64a/strugglebus/releases/tags/bus/$RELEASE_TAG" \
   --jq '{id,tag_name,target_commitish,immutable,draft}'
 mkdir -m 0700 "$RELEASE_DIR"
-gh release download "$RELEASE_TAG" \
-  --repo NZCypher819/strugglebus --dir "$RELEASE_DIR"
+gh release download "bus/$RELEASE_TAG" \
+  --repo u64a/strugglebus --dir "$RELEASE_DIR"
 python scripts/release_bundle.py validate "$RELEASE_DIR" \
-  --expected-repository NZCypher819/strugglebus \
+  --expected-repository u64a/strugglebus \
   --expected-tag "$RELEASE_TAG" \
   --expected-commit <full-40-character-commit> \
   --expected-tree <full-40-character-tree>
@@ -373,11 +373,10 @@ with certificate verification. The offline validator then rejects missing,
 duplicate, unexpected, linked, oversized, noncanonical, tampered, wrong-source,
 wrong-version, downgraded, schema/protocol/capability-incompatible assets.
 
-The distinction is important: authenticated GitHub acquisition from the pinned
-private immutable release establishes publisher/repository authenticity at
-download time. The canonical manifest and SHA-256 checks establish subsequent
-offline byte integrity only. They are not a signature or independent authenticity
-proof.
+The distinction is important: the canonical manifest and SHA-256 checks establish
+offline byte integrity only. Publisher authenticity comes from the owner's
+signed statement in the tag `bus/vX.Y.Z`, which the installed updater checks
+against its pinned `RELEASE_KEYS` (see `RELEASE_SIGNING.md`).
 
 ## Local smoke test
 
@@ -710,7 +709,7 @@ allowed default, inventory, or this table drifts.
 | `STRUGGLEBUS_SSE_CONNECTION_SECONDS` | `strugglebus_sse_connection_seconds` |
 | `STRUGGLEBUS_SSE_MAX_CONNECTIONS_PER_AGENT` | `strugglebus_sse_max_connections_per_agent` |
 | `STRUGGLEBUS_HUMAN_ACTIVITY_LIMIT` | `strugglebus_human_activity_limit` |
-| `STRUGGLEBUS_OPERATOR_CREDENTIAL_PATH` | optional `strugglebus_operator_password_source`; rendered as the named systemd projection, never a password value |
+| `STRUGGLEBUS_OPERATOR_CREDENTIAL_PATH` | optional `strugglebus_operator_password_source`; rendered as the named systemd projection, never a password value. Ignored from schema 26: the schema 26 upgrade copies that password into the database, and after it the file is never read again |
 | `STRUGGLEBUS_OPERATOR_SESSION_SECONDS` | opt-in `strugglebus_operator_session_seconds`; default `28800`, range `60..28800`, absolute lifetime fixed at login and never extended |
 | `STRUGGLEBUS_OPERATOR_SESSION_IDLE_SECONDS` | opt-in `strugglebus_operator_session_idle_seconds`; default `1800`, range `60..3600`, sliding idle window refreshed by console activity and clamped to the absolute lifetime |
 | `STRUGGLEBUS_OPERATOR_MAX_SESSIONS` | opt-in `strugglebus_operator_max_sessions`; default `16`, range `1..64` |
@@ -733,7 +732,7 @@ allowed default, inventory, or this table drifts.
 | `STRUGGLEBUS_MOBILE_CONFIRMATION_SECONDS` | opt-in `strugglebus_mobile_confirmation_seconds`; default `120`, range `30..300`. How long a device action confirmation stays spendable. Long enough to read the described effect and authenticate; short enough that confirmations cannot be obtained in advance and banked |
 | `STRUGGLEBUS_MOBILE_GRANT_DEVICE_PER_MINUTE` | opt-in `strugglebus_mobile_grant_device_per_minute`; default `3`, range `1..10` |
 | `STRUGGLEBUS_MOBILE_GRANT_GLOBAL_PER_MINUTE` | opt-in `strugglebus_mobile_grant_global_per_minute`; default `10`, range `1..30`. Establishing a device write grant is the one mobile call that verifies the operator password, on the same bounded worker pool as console login. Kept small deliberately: a burst must not be able to lock the owner out of the console they would use to revoke the offending device |
-| `STRUGGLEBUS_SATELLITE_HOSTNAME` | `strugglebus_satellite_hostname`; empty (the default) disables satellite sites. The gateway's public DNS name, sent by satellites as the TLS server name |
+| `STRUGGLEBUS_SATELLITE_HOSTNAME` | **Parked (B-126):** satellites are not supported and production has none; this and the satellite rows below stay only for the parked code. `strugglebus_satellite_hostname`; empty (the default) disables satellite sites. The gateway's public DNS name, sent by satellites as the TLS server name |
 | `STRUGGLEBUS_SATELLITE_GATEWAY_WG_ADDRESS` | `strugglebus_satellite_gateway_wg_address`; required with the hostname. The gateway's tunnel address: the app honours a site header only from it, so a LAN client cannot claim a site |
 | `STRUGGLEBUS_SATELLITE_CA_KEY_PATH` | rendered only when `strugglebus_satellite_hostname` is set, as the `satellite-ca-key` systemd projection of the root-owned key in the config directory; never a key value |
 | `STRUGGLEBUS_SATELLITE_CA_CERT_PATH` | opt-in `strugglebus_satellite_ca_cert_path`; required with the hostname. The public site CA certificate |
@@ -1155,7 +1154,10 @@ separate ephemeral release-ownership credential into a constrained transient
 service, and runs the menu as the unprivileged service identity. It adds no
 sudo/setuid privilege. The internal `strugglebus operator emergency` command
 requires delegated descriptors and cannot be invoked as an unfenced shortcut.
-Status/Freeze/Unfreeze remain local CLI operations; reasons and confirmations
+The menu offers **1 Status**, **2 Freeze**, **3 Unfreeze**, **4 Add a person**
+and **5 Set a person's password**. Status/Freeze/Unfreeze remain local CLI
+operations; Add a person and Set a person's password write the named humans in
+the database and are audited. Reasons, names, passwords and confirmations
 are entered in that terminal, never encoded into a remote command string.
 
 Only the transient runtime directory and credential projection are private to
@@ -1947,6 +1949,10 @@ never changes agent access, containment or backup retention.
 
 ## Satellite gateway and tunnel
 
+**Parked (B-126, 5 December 2026).** Production has no satellite sites and the
+gateway is stopped. The code stays, but it is not supported. This section is
+kept for reference only.
+
 Satellite sites are off until all of this is done. Every name, address and key
 below is a placeholder; keep the real values in the protected inventory.
 
@@ -2028,14 +2034,18 @@ site CA if satellites may return: replacing it means every site joins again.
 
 ## VM-local self-update adoption
 
-The updater uses anonymous HTTPS reads from the public assets-only repository
-`NZCypher819/strugglebus-releases`; do not provision a GitHub App key or another
-repository credential on the VM. `/etc/strugglebus-updater/worker.json` must use
-config version 2 and exactly bind that release repository plus source repository
-`NZCypher819/strugglebus`. Before promotion is consumable, mirror the exact five
-qualified assets with the protected public-release publisher. The public release
-must be immutable, use an annotated tag, preserve strict asset media types, and
-carry canonical source commit/tree metadata matching the manifest.
+The updater uses anonymous HTTPS reads from `u64a/strugglebus`, where bus
+releases are tagged `bus/vX.Y.Z` (see `UPDATER_PREPARATION.md`); do not
+provision a GitHub App key or another repository credential on the VM.
+`/etc/strugglebus-updater/worker.json` must use config version 2 and name
+`u64a/strugglebus` as both the release repository and the source repository.
+An updater from 0.2.73 also accepts the former pair
+(`NZCypher819/strugglebus-releases` and `NZCypher819/strugglebus`), but whatever
+the file says it reads only `u64a/strugglebus`. The former repositories are
+read-only history; the old pipeline ended at 0.2.73. A release is published with
+`scripts/release_here.py`, which makes the annotated tag carrying the owner's
+signed statement; the updater checks that statement against its pinned
+`RELEASE_KEYS` (see `RELEASE_SIGNING.md`).
 
 Applications earlier than 0.2.31 use the former private-repository identity in
 their candidate confirmation digest. The updater accepts that legacy digest
@@ -2149,3 +2159,17 @@ recovery procedure to reconcile forward or perform a separately reviewed
 restore. A successful application update also advances and restarts the
 versioned updater worker. If updater activation fails, its link is restored to
 the prior worker while application recovery evidence remains intact.
+
+The root installer builds the new release's environment in three steps:
+`venv` (creates the Python virtual environment), `uv-sync` (installs the
+hash-locked dependencies from `requirements.lock`) and `uv-install` (installs
+the release's wheel). Since pull request 316 it bounds the threads uv starts,
+because an unbounded `uv pip sync` could reach the maintenance run's task limit
+and abort. If a step fails, the installer writes one line to the journal,
+`maintenance_install_failure=<step>:<class>`, where the class is the signal
+(`signal=N`), the exit status (`rc=N`), the exception type the step reported
+(`exception=Name`), `TIMEOUT`, `EXECUTION_ERROR` (the step could not be run),
+or `oversized-output`. It never includes the step's message text. Both changes
+take effect from the updater that contains them: an update is installed by the
+updater already running, so the update that brings them in is still installed
+by the old one.
