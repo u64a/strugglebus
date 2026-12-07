@@ -33,7 +33,7 @@ def test_the_vectors_are_signed_by_hardware_key_shaped_keys_and_ship_no_private_
     assert not any(b"PRIVATE KEY" in p.read_bytes() for p in folder.iterdir() if p.is_file())
 
 
-@pytest.mark.parametrize("contract", ["fleet", "host-command", "host-enrol"])
+@pytest.mark.parametrize("contract", ["fleet", "host-command", "host-enrol", "signers"])
 def test_the_vectors_on_disk_are_byte_for_byte_what_git_stores(contract):
     """A checkout must never change a vector's bytes (core.autocrlf on Windows would): each file must hash to the
     blob git has for it (security review: a Windows clone without `-text` rewrote 23 of them)."""
@@ -102,3 +102,34 @@ def test_the_throwaway_vector_keys_are_pinned_nowhere_real(contract):
             pytest.skip("not a git checkout")
         found = set(r.stdout.split())
         assert found <= {"contracts/README.md", "contracts/fleet/allowed_signers", "contracts/host-command/allowed_signers"}, (needle, found)
+
+
+def _signers_keys() -> set[str]:
+    """Every public key in contracts/signers/ (B-121 phase 3): the states' applied lines and the documents' keys, the
+    hardware-key-shaped ones and the plain ones."""
+    import re
+
+    out: set[str] = set()
+    for p in (vectors.CONTRACTS / "signers").iterdir():
+        if p.name.endswith((".toml", ".state.json")):
+            out.update(re.findall(r"(?:sk-ssh-ed25519@openssh\.com|ssh-ed25519) (AAAA[A-Za-z0-9+/=]+)",
+                                  vectors.path("signers", p.name).read_text(encoding="utf-8")))
+    return out
+
+
+def test_the_throwaway_signers_keys_are_pinned_nowhere_real():
+    """The same check for contracts/signers/: its keys (alice's two, bob, carol, dave, the thief's, the release one
+    and the fillers) appear only there and in contracts/README.md."""
+    import base64
+    import hashlib
+    import subprocess
+
+    blobs = sorted(_signers_keys())
+    assert len(blobs) >= 36
+    needles = blobs + ["SHA256:" + base64.b64encode(hashlib.sha256(base64.b64decode(b)).digest()).decode("ascii").rstrip("=")
+                       for b in blobs]
+    args = [a for n in needles for a in ("-e", n)]
+    r = subprocess.run(["git", "grep", "-l", "-F", *args], cwd=vectors.CONTRACTS.parent, capture_output=True, text=True)
+    if r.returncode not in (0, 1):
+        pytest.skip("not a git checkout")
+    assert all(f == "contracts/README.md" or f.startswith("contracts/signers/") for f in r.stdout.split()), r.stdout

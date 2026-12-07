@@ -16,6 +16,7 @@ contract is one pull request that every side's tests have to pass.
 | `fleet/` | the signed fleet document: a good one, one changed byte, one signed in the wrong namespace, the test signer, and `expected.json`. **`fleet/compose/`:** the App's step 10, adding one host: the exact bytes it must write, each refusal (an unknown key, a duplicate agent, the host already listed, a serial line missing or twice, a host reporting a higher serial), and the signature flags it requires (0x05). **`coordinators.json`:** the coordinator allow list (authorise or remove a coordinator, remove a host), with its exact bytes, the confirm-screen warnings and every refusal. **`not-a-fleet.json`:** a release and a bus release statement that the strict reader must refuse, so the App never puts a release in front of the YubiKey as a fleet | the Windows App (composes and publishes) | the worker host (`worker-host/workerhost/fleet.py`; the reference is `worker-host/tests/test_fleet_compose_vectors.py`) |
 
 | `repo-urls/` | `repo-url-cases.json`: repository addresses, each with its one folded (lower-case) form or a refusal, and whether it sits under a prefix. Owner and repository compare without regard to case (the owner, 30 Nov 2026), ASCII only, no percent-encoding, whole path segments (u64-security, #humans 29733) | the worker host (`worker-host/workerhost/urls.py`) | the Windows App (what the operator types for locations and repositories) and the worker host |
+| `signers/` | signers documents (B-121 phase 3, keys per human): each case's document, its `.sig` (one or more SSHSIG blocks in `strugglebus-signers`), the PC's state before it, and `expected.json` with the outcome (`apply`, `pending` with `apply_at`, `cancelled`, `contested`, or the refusal). Spec: `design/B-121-phase3-keys-per-human.md` section 4 (notes repo) and `signers/README.md`; the reference is `worker-host/tests/signers_reference.py` | the Windows App (composes and signs, phase 3c); today `worker-host/tests/make_signers_vectors.py` | the worker host now (its SYSTEM updater, `Update-Engines.ps1`, phase 3a); the bus (phase 3b) and the Windows App (phase 3c) later |
 | `sealed-signin/` | `vector.json`: a Claude setup token sealed to a host (X25519, HKDF-SHA256, AES-256-GCM), every input fixed, so the App's sealing and the host's opening make and accept the exact `epk` and `ct`. `vector-github.json`: a GitHub token for `sign-in-github-token`, the same inputs with the GitHub info text, so the same `epk` and a different `ct` (the ephemeral key and nonce are fixed only because these are test inputs). Spec: `worker-host/docs/app-host-integration.md` 4a | the Windows App (seals) | the worker host (`worker-host/workerhost/sealed.py`, opens) |
 
 The worker host's tests pin every file here by SHA-256 (`worker-host/tests/vectors.py`).
@@ -28,6 +29,17 @@ only in memory, so nobody holds them. A test checks these fingerprints appear no
   ordinary vector with flags 0x05 (touch and PIN);
 - `owner-ecdsa`: `sk-ecdsa-sha2-nistp256@openssh.com`, `SHA256:2+u7k/9x716m7o5J5ZtUEUqvv+oLS3iMNT45RCd3wXE`;
 - `owner-plain`: `ssh-ed25519`, `SHA256:4/PDwM24p/qwQCcGtMrX3Rgy61qKN7dcDWNYupam37g`, a plain key.
+
+**The keys in `signers/`** are made the same way (8 Dec 2026, `worker-host/tests/make_signers_vectors.py`), all
+`sk-ssh-ed25519@openssh.com` signing with flags 0x05, and the same test checks them (with the plain key and the 29
+fillers in `too-many-signers`):
+
+- `alice`: `SHA256:VgPbaXvQ52UM2R9ukSkMRrbdIbpU4HO28mVUV3GTn0I` and `SHA256:EIjRr7ev9ccrs7JjYCsdN7ovlSS+yjEHGTVLavHINDQ`;
+- `bob`: `SHA256:VLBXVnlTO7R5f6CY01RgOSQ9f2bK0+6dM927+YZvBVo`;
+- `carol`: `SHA256:J79iafBVssvMOHqrLBPp0YTJs32k8eV/WsXhzFEp3Kk`, cooling in most states;
+- `dave` (the key most documents add): `SHA256:pSt+Vgtv1Rbxm/F6XJvCN/MANCgBmNCzUyY0N0GGjgA`;
+- `mallory` (a thief's): `SHA256:S52lBzLvLa20HG3uvQZuXCg8j6VGXsH8xqeqpjj8NmQ`;
+- `release` (refused): `SHA256:JZQb6QC2FznDJ2Y+C1btK8Mx9N94oIo7vXfjg5QHbnk`.
 
 **The rule every verifier applies** (the worker host's Python and PowerShell, and the Windows App): the signature
 verifies, its key is `sk-ssh-ed25519` (the one hardware key type the App signs with and adds as a signer, and

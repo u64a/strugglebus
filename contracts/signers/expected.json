@@ -1,0 +1,179 @@
+{
+  "one-human": {
+    "rule": "4.1",
+    "outcome": "pending",
+    "apply_at": "2026-12-11T12:00:00Z"
+  },
+  "two-humans": {
+    "rule": "4.1",
+    "outcome": "apply",
+    "valid_after": {
+      "SHA256:pSt+Vgtv1Rbxm/F6XJvCN/MANCgBmNCzUyY0N0GGjgA": "2026-12-11T12:00:00Z"
+    }
+  },
+  "one-human-two-keys": {
+    "rule": "4.2",
+    "outcome": "pending",
+    "apply_at": "2026-12-11T12:00:00Z"
+  },
+  "relabelled-key": {
+    "rule": "4.2",
+    "outcome": "pending",
+    "apply_at": "2026-12-11T12:00:00Z"
+  },
+  "cooling-key-signs": {
+    "rule": "4.5",
+    "outcome": "pending",
+    "apply_at": "2026-12-11T12:00:00Z"
+  },
+  "cooling-key-alone": {
+    "rule": "4.5",
+    "outcome": "bad-signature"
+  },
+  "cooled-key-signs": {
+    "rule": "4.5",
+    "outcome": "apply",
+    "valid_after": {
+      "SHA256:pSt+Vgtv1Rbxm/F6XJvCN/MANCgBmNCzUyY0N0GGjgA": "2026-12-12T06:00:00Z"
+    }
+  },
+  "pending-not-due": {
+    "rule": "4.1",
+    "outcome": "pending",
+    "apply_at": "2026-12-11T10:00:00Z"
+  },
+  "pending-due": {
+    "rule": "4.1",
+    "outcome": "apply",
+    "valid_after": {
+      "SHA256:pSt+Vgtv1Rbxm/F6XJvCN/MANCgBmNCzUyY0N0GGjgA": "2026-12-11T12:00:00Z"
+    }
+  },
+  "pending-second-human": {
+    "rule": "4.1",
+    "outcome": "apply",
+    "valid_after": {
+      "SHA256:pSt+Vgtv1Rbxm/F6XJvCN/MANCgBmNCzUyY0N0GGjgA": "2026-12-11T12:00:00Z"
+    }
+  },
+  "cancel-by-surviving-key": {
+    "rule": "4.3",
+    "outcome": "cancelled"
+  },
+  "cancel-by-removed-key": {
+    "rule": "4.3",
+    "outcome": "contested"
+  },
+  "cancel-nothing-pending": {
+    "rule": "4.3",
+    "outcome": "bad-cancel"
+  },
+  "cancel-wrong-sha256": {
+    "rule": "4.3",
+    "outcome": "bad-cancel"
+  },
+  "contested-one-human": {
+    "rule": "4.3",
+    "outcome": "contested"
+  },
+  "contested-two-humans": {
+    "rule": "4.3",
+    "outcome": "apply",
+    "valid_after": {
+      "SHA256:pSt+Vgtv1Rbxm/F6XJvCN/MANCgBmNCzUyY0N0GGjgA": "2026-12-11T12:00:00Z"
+    }
+  },
+  "below-floor-fleet": {
+    "rule": "4.4",
+    "outcome": "below-floor",
+    "namespace": "strugglebus-fleet"
+  },
+  "below-floor-host-command": {
+    "rule": "4.4",
+    "outcome": "below-floor",
+    "namespace": "strugglebus-host-command"
+  },
+  "below-floor-signers": {
+    "rule": "4.4",
+    "outcome": "below-floor",
+    "namespace": "strugglebus-signers"
+  },
+  "release-principal": {
+    "rule": "4.4",
+    "outcome": "release-forbidden"
+  },
+  "release-namespace": {
+    "rule": "4.4",
+    "outcome": "release-forbidden"
+  },
+  "key-listed-twice": {
+    "rule": "4.4",
+    "outcome": "key-listed-twice"
+  },
+  "key-two-humans": {
+    "rule": "4.4",
+    "outcome": "key-two-humans"
+  },
+  "bad-human-name": {
+    "rule": "4.4",
+    "outcome": "bad-human-name"
+  },
+  "bad-namespace": {
+    "rule": "4.4",
+    "outcome": "bad-namespace"
+  },
+  "not-sk-ed25519": {
+    "rule": "4.4",
+    "outcome": "not-sk-ed25519"
+  },
+  "not-sk-ed25519-mislabelled": {
+    "rule": "4.4",
+    "outcome": "not-sk-ed25519"
+  },
+  "at-64kb": {
+    "rule": "4.4",
+    "outcome": "pending",
+    "apply_at": "2026-12-11T12:00:00Z"
+  },
+  "too-large": {
+    "rule": "4.4",
+    "outcome": "too-large"
+  },
+  "32-signers": {
+    "rule": "4.4",
+    "outcome": "pending",
+    "apply_at": "2026-12-11T12:00:00Z"
+  },
+  "too-many-signers": {
+    "rule": "4.4",
+    "outcome": "too-many-signers"
+  },
+  "duplicate-serial": {
+    "rule": "4.4",
+    "outcome": "duplicate-key"
+  },
+  "duplicate-human": {
+    "rule": "4.4",
+    "outcome": "duplicate-key"
+  },
+  "serial-not-rising": {
+    "rule": "4.4",
+    "outcome": "serial-not-rising"
+  },
+  "touch-only": {
+    "rule": "hardware-key",
+    "outcome": "sk-no-pin"
+  },
+  "changed-byte": {
+    "rule": "hardware-key",
+    "outcome": "bad-signature"
+  },
+  "wrong-namespace": {
+    "rule": "hardware-key",
+    "outcome": "bad-signature"
+  },
+  "unknown-signer": {
+    "rule": "hardware-key",
+    "outcome": "bad-signature"
+  }
+}

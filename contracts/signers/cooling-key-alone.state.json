@@ -1,0 +1,13 @@
+{
+  "allowed_signers": "alice namespaces=\"strugglebus-fleet,strugglebus-host-command,strugglebus-tools,strugglebus-signers\" sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIEJ4BdiRZMV6M5ZOhSM9k5mc26CdUXZgm3fH00UDa++eAAAABHNzaDo=\nalice namespaces=\"strugglebus-fleet,strugglebus-host-command,strugglebus-tools,strugglebus-signers\" sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIJ6bB1/FkuKI8LwM2AtIfye+ZojthYY5+9QdA47qYTaLAAAABHNzaDo=\nbob namespaces=\"strugglebus-fleet,strugglebus-host-command,strugglebus-tools,strugglebus-signers\" sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIOwd2oJ8bYUPrwQyRQEiu3ygoENvBCJnhHXlRCkuAIOlAAAABHNzaDo=\ncarol namespaces=\"strugglebus-fleet,strugglebus-host-command,strugglebus-tools,strugglebus-signers\",valid-after=\"20261211000000Z\" sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIPtMgWcpWvuA4ZPKcU1RMSAwkIHOgV4qieLzD0kJqkC2AAAABHNzaDo=\n",
+  "serial": 6,
+  "humans": {
+    "SHA256:VgPbaXvQ52UM2R9ukSkMRrbdIbpU4HO28mVUV3GTn0I": "alice",
+    "SHA256:EIjRr7ev9ccrs7JjYCsdN7ovlSS+yjEHGTVLavHINDQ": "alice",
+    "SHA256:VLBXVnlTO7R5f6CY01RgOSQ9f2bK0+6dM927+YZvBVo": "bob",
+    "SHA256:J79iafBVssvMOHqrLBPp0YTJs32k8eV/WsXhzFEp3Kk": "carol"
+  },
+  "pending": null,
+  "contested": false,
+  "now": "2026-12-10T12:00:00Z"
+}

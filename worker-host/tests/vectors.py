@@ -12,7 +12,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 LOCAL = ROOT / "tests" / "data" / "vectors"
 CONTRACTS = ROOT.parent / "contracts"
-NAMES = ("host-command", "fleet", "host-enrol", "host-status", "host-events", "sealed-signin", "repo-urls")
+NAMES = ("host-command", "fleet", "host-enrol", "host-status", "host-events", "sealed-signin", "repo-urls", "signers")
 
 PINNED = {
     "fleet/allowed_signers": "5b53de4caa1fbc08f76012e949354afd8aa188eb45bf9d94efea0a87535cb8b0",
@@ -135,6 +135,122 @@ PINNED = {
     "host-status/snapshot-v2-device.json": "4ede2b330023e0179b2a62ebbf577d8dcacd8ef025f19ea354a7755faaee0e3a",
     "repo-urls/repo-url-cases.json": "7b2d19571dffbe1a2dad265f9c526794914e78d972f246a3c21943bedf5359f0",  # gitleaks:allow
     "host-status/snapshot-v2.json": "dfdd19e0aa5ae9e4a02ce41eb192067c1df17030894f7beca9388eb352d55555",
+    # B-121 phase 3: signers documents, written by tests/make_signers_vectors.py (contracts/signers/README.md)
+    "signers/32-signers.state.json": "7c27afb9670522bd5413f357247fde1e2fa0ee1fb8728c1f443737084abf017f",  # gitleaks:allow
+    "signers/32-signers.toml": "75412ed720ce2e4e858e63694fa162cb14ff4748f55595dbee29f64ed08abb48",  # gitleaks:allow
+    "signers/32-signers.toml.sig": "9260fce34c6546707b6cde99e037d9506b3948d7b59eafd33f80775e7c7738d3",  # gitleaks:allow
+    "signers/at-64kb.state.json": "7c27afb9670522bd5413f357247fde1e2fa0ee1fb8728c1f443737084abf017f",  # gitleaks:allow
+    "signers/at-64kb.toml": "0ca6ec7f1350af39491dba04ac206d3b05b3b94d6b0838fffd862681d98c4b2f",  # gitleaks:allow
+    "signers/at-64kb.toml.sig": "cb9587b4751e68e97c9d1451e90c6555d59ec19cdf7b00b8d06c1d8f435fb3f6",  # gitleaks:allow
+    "signers/bad-human-name.state.json": "7c27afb9670522bd5413f357247fde1e2fa0ee1fb8728c1f443737084abf017f",  # gitleaks:allow
+    "signers/bad-human-name.toml": "ab66c6ba29fd090f7bf67a839517b7997c14d241caf623dd72ae84c412d416f9",  # gitleaks:allow
+    "signers/bad-human-name.toml.sig": "a0e41d27dc1c1e21170009a91bc4ca756c855d059085771a61ba4c5cca0e2da9",  # gitleaks:allow
+    "signers/bad-namespace.state.json": "7c27afb9670522bd5413f357247fde1e2fa0ee1fb8728c1f443737084abf017f",  # gitleaks:allow
+    "signers/bad-namespace.toml": "679ee73d16bb990d33b0845315e7a3ad93dc48a9136e48e50be976564833626e",  # gitleaks:allow
+    "signers/bad-namespace.toml.sig": "79c57e38c7c90d29ddf301f4859f3784b28bf0651d9c2ea74e08ae6a46c9d083",  # gitleaks:allow
+    "signers/below-floor-fleet.state.json": "7c27afb9670522bd5413f357247fde1e2fa0ee1fb8728c1f443737084abf017f",  # gitleaks:allow
+    "signers/below-floor-fleet.toml": "4f7c17feaece1e06052c54427f153ccf25bc7251aeebf93edc79dbd4ecd08542",  # gitleaks:allow
+    "signers/below-floor-fleet.toml.sig": "3b4b5b48f8737b992f49108505b4fe93573b8559ac834d84109da2f03d3259e9",  # gitleaks:allow
+    "signers/below-floor-host-command.state.json": "7c27afb9670522bd5413f357247fde1e2fa0ee1fb8728c1f443737084abf017f",  # gitleaks:allow
+    "signers/below-floor-host-command.toml": "d3bd9cd95cfc503a48f9327cb338e0d86dacb69161cd645440e0a1a3b2abe78a",  # gitleaks:allow
+    "signers/below-floor-host-command.toml.sig": "58c4c8d895bfbceb85af9f92900f374202e572e9bb5f266b1884d5e45a866c3f",  # gitleaks:allow
+    "signers/below-floor-signers.state.json": "7c27afb9670522bd5413f357247fde1e2fa0ee1fb8728c1f443737084abf017f",  # gitleaks:allow
+    "signers/below-floor-signers.toml": "c1413894c34c8fb888cf31707580d3e3b088e43c352633b12eb529550c7de578",  # gitleaks:allow
+    "signers/below-floor-signers.toml.sig": "3011fcecdcb1c87e6f4e98810f8126eacd204c371eaf83b518fe59a9da96fb6a",  # gitleaks:allow
+    "signers/cancel-by-removed-key.state.json": "23591733e45eb09487503d3ba5eb97baa5b2c0b70f55cff2ba55f1c04721a317",  # gitleaks:allow
+    "signers/cancel-by-removed-key.toml": "b2e06226d04fbde1b0825c2d89c2d971f0defc4d0e661559bd58292137c90d02",  # gitleaks:allow
+    "signers/cancel-by-removed-key.toml.sig": "563b7c09b29adcce1d30fe2a81ea8546cc5d9f29b77bd00e14dc0b50b4ad83dd",  # gitleaks:allow
+    "signers/cancel-by-surviving-key.state.json": "a4d150ce3fa60598796e0eb016726ff561ba312c38919939a801e7aa3aec0aa9",  # gitleaks:allow
+    "signers/cancel-by-surviving-key.toml": "f037336d4ca7771814c9b808913dbfa84a9d0b2430de66e544822a0a7eeb957e",  # gitleaks:allow
+    "signers/cancel-by-surviving-key.toml.sig": "80e23dcaf6d7028dc7166e0a98cfbae9a102454dba61455462b8da430a4f3e9f",  # gitleaks:allow
+    "signers/cancel-nothing-pending.state.json": "7c27afb9670522bd5413f357247fde1e2fa0ee1fb8728c1f443737084abf017f",  # gitleaks:allow
+    "signers/cancel-nothing-pending.toml": "f037336d4ca7771814c9b808913dbfa84a9d0b2430de66e544822a0a7eeb957e",  # gitleaks:allow
+    "signers/cancel-nothing-pending.toml.sig": "80e23dcaf6d7028dc7166e0a98cfbae9a102454dba61455462b8da430a4f3e9f",  # gitleaks:allow
+    "signers/cancel-wrong-sha256.state.json": "a4d150ce3fa60598796e0eb016726ff561ba312c38919939a801e7aa3aec0aa9",  # gitleaks:allow
+    "signers/cancel-wrong-sha256.toml": "b2e06226d04fbde1b0825c2d89c2d971f0defc4d0e661559bd58292137c90d02",  # gitleaks:allow
+    "signers/cancel-wrong-sha256.toml.sig": "563b7c09b29adcce1d30fe2a81ea8546cc5d9f29b77bd00e14dc0b50b4ad83dd",  # gitleaks:allow
+    "signers/changed-byte.state.json": "7c27afb9670522bd5413f357247fde1e2fa0ee1fb8728c1f443737084abf017f",  # gitleaks:allow
+    "signers/changed-byte.toml": "f1753846fd74162ff57d206954b743aa3d2c8558d319d11ce671fff3a50c7cca",  # gitleaks:allow
+    "signers/changed-byte.toml.sig": "f3c3079a2dc249be839e3431874b41fdfeca06394c68390d7099b406605c2a41",  # gitleaks:allow
+    "signers/contested-one-human.state.json": "a8ffe533133566a8294b3a91a699ea0f1f0543298d09c99bd81306039dfbb91c",  # gitleaks:allow
+    "signers/contested-one-human.toml": "3ac3cecfd72e436027d3e6e1140e355a00ff072b13ed66e9a37f1cd59dadfc7d",  # gitleaks:allow
+    "signers/contested-one-human.toml.sig": "e63a7d6bed393ef0f0e55e5ac72a42fb232b158aaec9adebe222b645fa580639",  # gitleaks:allow
+    "signers/contested-two-humans.state.json": "a8ffe533133566a8294b3a91a699ea0f1f0543298d09c99bd81306039dfbb91c",  # gitleaks:allow
+    "signers/contested-two-humans.toml": "3ac3cecfd72e436027d3e6e1140e355a00ff072b13ed66e9a37f1cd59dadfc7d",  # gitleaks:allow
+    "signers/contested-two-humans.toml.sig": "f3c3079a2dc249be839e3431874b41fdfeca06394c68390d7099b406605c2a41",  # gitleaks:allow
+    "signers/cooled-key-signs.state.json": "83f17002634f26a936877dbdaf5decdc2889bc01fc87f27582967b1e03c9dee2",  # gitleaks:allow
+    "signers/cooled-key-signs.toml": "3ac3cecfd72e436027d3e6e1140e355a00ff072b13ed66e9a37f1cd59dadfc7d",  # gitleaks:allow
+    "signers/cooled-key-signs.toml.sig": "8b205449e0cb1c4284351a74e1880817b0d1fbb9deba3a67dc0e18e8e57cf995",  # gitleaks:allow
+    "signers/cooling-key-alone.state.json": "7c27afb9670522bd5413f357247fde1e2fa0ee1fb8728c1f443737084abf017f",  # gitleaks:allow
+    "signers/cooling-key-alone.toml": "3ac3cecfd72e436027d3e6e1140e355a00ff072b13ed66e9a37f1cd59dadfc7d",  # gitleaks:allow
+    "signers/cooling-key-alone.toml.sig": "74fde574121bed7af7e6c32d438c7449fff790a9113f10449e7ff147aff2bb4c",  # gitleaks:allow
+    "signers/cooling-key-signs.state.json": "7c27afb9670522bd5413f357247fde1e2fa0ee1fb8728c1f443737084abf017f",  # gitleaks:allow
+    "signers/cooling-key-signs.toml": "3ac3cecfd72e436027d3e6e1140e355a00ff072b13ed66e9a37f1cd59dadfc7d",  # gitleaks:allow
+    "signers/cooling-key-signs.toml.sig": "8b205449e0cb1c4284351a74e1880817b0d1fbb9deba3a67dc0e18e8e57cf995",  # gitleaks:allow
+    "signers/duplicate-human.state.json": "7c27afb9670522bd5413f357247fde1e2fa0ee1fb8728c1f443737084abf017f",  # gitleaks:allow
+    "signers/duplicate-human.toml": "45223966d1fc57a5b1706b38f1ab96fbba2e773ea5258a85f79fd587213d8894",  # gitleaks:allow
+    "signers/duplicate-human.toml.sig": "0b8c1b51ff35850cd1513d4449abad148d4b665144d1e3b9970139f09a1efeed",  # gitleaks:allow
+    "signers/duplicate-serial.state.json": "7c27afb9670522bd5413f357247fde1e2fa0ee1fb8728c1f443737084abf017f",  # gitleaks:allow
+    "signers/duplicate-serial.toml": "968202f15ac3e470e0a3a141bc2146ecf185f5c9970b06c52d4f08215522e201",  # gitleaks:allow
+    "signers/duplicate-serial.toml.sig": "b0cf7bc1d66b6904090bcb53a52b5c310d70ea55e2f310599cc7d97da11b2076",  # gitleaks:allow
+    "signers/expected.json": "0469d5bb997d07373d7429df2d6aa0d596777286159b4887a567461871fd47c3",  # gitleaks:allow
+    "signers/key-listed-twice.state.json": "7c27afb9670522bd5413f357247fde1e2fa0ee1fb8728c1f443737084abf017f",  # gitleaks:allow
+    "signers/key-listed-twice.toml": "6d7400c8a47c8c17bc14983715cb5ac05b307eee8d700136a051bc5681c60e02",  # gitleaks:allow
+    "signers/key-listed-twice.toml.sig": "685333b4f7eb2e082e6cb3cf1a94da0d16bb8c83f784bf16cd6bc613aa57dd05",  # gitleaks:allow
+    "signers/key-two-humans.state.json": "7c27afb9670522bd5413f357247fde1e2fa0ee1fb8728c1f443737084abf017f",  # gitleaks:allow
+    "signers/key-two-humans.toml": "287a27da4c44cad4153ba1f290d91ad36dd71696923ec8b5dbd744b5fb917f61",  # gitleaks:allow
+    "signers/key-two-humans.toml.sig": "28ffcc975fdc7e67fe4dc99152f3fac73c4898c18d10cdec2a554e66e35682ff",  # gitleaks:allow
+    "signers/not-sk-ed25519-mislabelled.state.json": "7c27afb9670522bd5413f357247fde1e2fa0ee1fb8728c1f443737084abf017f",  # gitleaks:allow
+    "signers/not-sk-ed25519-mislabelled.toml": "969f68ade27e50ab5f602e4cc8695f62dc58a80fb94bb88ee40b33e3d7a899e2",  # gitleaks:allow
+    "signers/not-sk-ed25519-mislabelled.toml.sig": "909739d07f5e4309c343f5cf2d3fcc9fbceb550e2abc77f2b318fdcd697bb0d6",  # gitleaks:allow
+    "signers/not-sk-ed25519.state.json": "7c27afb9670522bd5413f357247fde1e2fa0ee1fb8728c1f443737084abf017f",  # gitleaks:allow
+    "signers/not-sk-ed25519.toml": "6468a786e9e5061c29d37ad6f38a8ff76d43687c742e67b9deaaa5bfb7eade11",  # gitleaks:allow
+    "signers/not-sk-ed25519.toml.sig": "33dfedd464ca04aea3fd1ade669069f76705daf84fdc3cabb797eaf37950d3e4",  # gitleaks:allow
+    "signers/one-human-two-keys.state.json": "7c27afb9670522bd5413f357247fde1e2fa0ee1fb8728c1f443737084abf017f",  # gitleaks:allow
+    "signers/one-human-two-keys.toml": "3ac3cecfd72e436027d3e6e1140e355a00ff072b13ed66e9a37f1cd59dadfc7d",  # gitleaks:allow
+    "signers/one-human-two-keys.toml.sig": "21d7435241fdf34ba835647f2483bdc6627857371e5e9198e18ffb784bc5035b",  # gitleaks:allow
+    "signers/one-human.state.json": "7c27afb9670522bd5413f357247fde1e2fa0ee1fb8728c1f443737084abf017f",  # gitleaks:allow
+    "signers/one-human.toml": "3ac3cecfd72e436027d3e6e1140e355a00ff072b13ed66e9a37f1cd59dadfc7d",  # gitleaks:allow
+    "signers/one-human.toml.sig": "e63a7d6bed393ef0f0e55e5ac72a42fb232b158aaec9adebe222b645fa580639",  # gitleaks:allow
+    "signers/pending-due.state.json": "841f8afaa58445e845791d0debf48d5505f73b93393ad7a3957dd5fdb8c43e0f",  # gitleaks:allow
+    "signers/pending-due.toml": "3ac3cecfd72e436027d3e6e1140e355a00ff072b13ed66e9a37f1cd59dadfc7d",  # gitleaks:allow
+    "signers/pending-due.toml.sig": "e63a7d6bed393ef0f0e55e5ac72a42fb232b158aaec9adebe222b645fa580639",  # gitleaks:allow
+    "signers/pending-not-due.state.json": "a4d150ce3fa60598796e0eb016726ff561ba312c38919939a801e7aa3aec0aa9",  # gitleaks:allow
+    "signers/pending-not-due.toml": "3ac3cecfd72e436027d3e6e1140e355a00ff072b13ed66e9a37f1cd59dadfc7d",  # gitleaks:allow
+    "signers/pending-not-due.toml.sig": "e63a7d6bed393ef0f0e55e5ac72a42fb232b158aaec9adebe222b645fa580639",  # gitleaks:allow
+    "signers/pending-second-human.state.json": "a4d150ce3fa60598796e0eb016726ff561ba312c38919939a801e7aa3aec0aa9",  # gitleaks:allow
+    "signers/pending-second-human.toml": "3ac3cecfd72e436027d3e6e1140e355a00ff072b13ed66e9a37f1cd59dadfc7d",  # gitleaks:allow
+    "signers/pending-second-human.toml.sig": "f3c3079a2dc249be839e3431874b41fdfeca06394c68390d7099b406605c2a41",  # gitleaks:allow
+    "signers/relabelled-key.state.json": "7c27afb9670522bd5413f357247fde1e2fa0ee1fb8728c1f443737084abf017f",  # gitleaks:allow
+    "signers/relabelled-key.toml": "bc80421fe5c7dea905075a4e5a30784160d7d60ab45de61b9ab08c8b0829ec9a",  # gitleaks:allow
+    "signers/relabelled-key.toml.sig": "4733fd0d639f856736ebdc0922f60e2cc1b9fbe71acde13eb3393bc3be836566",  # gitleaks:allow
+    "signers/release-namespace.state.json": "7c27afb9670522bd5413f357247fde1e2fa0ee1fb8728c1f443737084abf017f",  # gitleaks:allow
+    "signers/release-namespace.toml": "55c50004e40b67e57b3a3ce4a66f956a31262648463c5b5625fa4608c23e8d98",  # gitleaks:allow
+    "signers/release-namespace.toml.sig": "616b4e8fa1741295e8d60baf129a2e20933a90562f6d31d12a63b624d5133e41",  # gitleaks:allow
+    "signers/release-principal.state.json": "7c27afb9670522bd5413f357247fde1e2fa0ee1fb8728c1f443737084abf017f",  # gitleaks:allow
+    "signers/release-principal.toml": "79074c5cf1b5d1c299aa65a09abc647c082f38e76cbe11e5fe44b72e71c473ba",  # gitleaks:allow
+    "signers/release-principal.toml.sig": "a147cc3f43150932379bb0351a5b8a715f05a034c6bb11c3ec9df921cc2b8172",  # gitleaks:allow
+    "signers/serial-not-rising.state.json": "7c27afb9670522bd5413f357247fde1e2fa0ee1fb8728c1f443737084abf017f",  # gitleaks:allow
+    "signers/serial-not-rising.toml": "e83f6f1d476b356f3e3c7c3007f3ae7324b89aae75bf2d56d79180df6f4ca2d8",  # gitleaks:allow
+    "signers/serial-not-rising.toml.sig": "77799a121e3ecef1cc042b0824a2fe79682b5dfa68b5e46cef710ed34b3cd710",  # gitleaks:allow
+    "signers/too-large.state.json": "7c27afb9670522bd5413f357247fde1e2fa0ee1fb8728c1f443737084abf017f",  # gitleaks:allow
+    "signers/too-large.toml": "0f48239a0ac9ca28fbd55476dfa290b4ce165d3d41ca67e02f765a8287a48d0e",  # gitleaks:allow
+    "signers/too-large.toml.sig": "976c533524e70366f69122c2544cb02e9cc646a86db946b914664ac0200f5014",  # gitleaks:allow
+    "signers/too-many-signers.state.json": "7c27afb9670522bd5413f357247fde1e2fa0ee1fb8728c1f443737084abf017f",  # gitleaks:allow
+    "signers/too-many-signers.toml": "4a1a0410af14327c3f8f0b5377da24165bd468034cf4d9cebf637f768f1b96c6",  # gitleaks:allow
+    "signers/too-many-signers.toml.sig": "d9735c589e0e852ab297f372190189afb56b41ce54de55529b9561377150dbe3",  # gitleaks:allow
+    "signers/touch-only.state.json": "7c27afb9670522bd5413f357247fde1e2fa0ee1fb8728c1f443737084abf017f",  # gitleaks:allow
+    "signers/touch-only.toml": "3ac3cecfd72e436027d3e6e1140e355a00ff072b13ed66e9a37f1cd59dadfc7d",  # gitleaks:allow
+    "signers/touch-only.toml.sig": "b327fe9064c4a2dd3a893ba30f9c9615144490dd5a0102a1c4fd69f92211c5b3",  # gitleaks:allow
+    "signers/two-humans.state.json": "7c27afb9670522bd5413f357247fde1e2fa0ee1fb8728c1f443737084abf017f",  # gitleaks:allow
+    "signers/two-humans.toml": "3ac3cecfd72e436027d3e6e1140e355a00ff072b13ed66e9a37f1cd59dadfc7d",  # gitleaks:allow
+    "signers/two-humans.toml.sig": "f3c3079a2dc249be839e3431874b41fdfeca06394c68390d7099b406605c2a41",  # gitleaks:allow
+    "signers/unknown-signer.state.json": "7c27afb9670522bd5413f357247fde1e2fa0ee1fb8728c1f443737084abf017f",  # gitleaks:allow
+    "signers/unknown-signer.toml": "3ac3cecfd72e436027d3e6e1140e355a00ff072b13ed66e9a37f1cd59dadfc7d",  # gitleaks:allow
+    "signers/unknown-signer.toml.sig": "49075d777e359d4f0542b2b4dd5d5cbdb2db7ec6843b17d060921c81af9cdaf7",  # gitleaks:allow
+    "signers/wrong-namespace.state.json": "7c27afb9670522bd5413f357247fde1e2fa0ee1fb8728c1f443737084abf017f",  # gitleaks:allow
+    "signers/wrong-namespace.toml": "3ac3cecfd72e436027d3e6e1140e355a00ff072b13ed66e9a37f1cd59dadfc7d",  # gitleaks:allow
+    "signers/wrong-namespace.toml.sig": "94665d8dc24103174f5df8776707ee0d4391929b0c37c0834fb8215909123723",  # gitleaks:allow
 }
 
 
