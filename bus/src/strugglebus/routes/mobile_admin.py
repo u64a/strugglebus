@@ -19,8 +19,10 @@ from __future__ import annotations
 
 import asyncio
 import functools
+import re
+import time
 from datetime import UTC, datetime
-from typing import Annotated
+from typing import TYPE_CHECKING, Annotated
 
 from fastapi import APIRouter, HTTPException, Query, Request, status
 from fastapi.responses import Response
@@ -39,15 +41,23 @@ from strugglebus.errors import (
     StorageError,
 )
 from strugglebus.auth import mint_human_invite
+from strugglebus.maintenance_types import MaintenanceStatus
 from strugglebus.models import Agent, LifecycleActor, MobileIdentity, ServicePrincipal
 from strugglebus.offboarding import OffboardingRecordClosedError, OffboardingRecordNotFoundError
+from strugglebus.operator_updates import UpdateConsole
+from strugglebus.selfhost_updates import SelfHostUpdates
 from strugglebus.site_documents import decode_document
 from strugglebus.store._host_enrollment import HostEnrollmentRecord
+from strugglebus.update_types import UpdateDiscovery, UpdateError, UpdateOperation, UpdateStatus
 from strugglebus.routes.dependencies import _secret_response_headers
 from strugglebus.routes.schemas import (
+    BusStatusOperation,
+    BusStatusUpdates,
+    BusStatusWindow,
     MobileAdminActionOption,
     MobileAdminControlResponse,
     MobileAgentControlRequest,
+    MobileBusStatusResponse,
     MobileDisplayNameRequest,
     MobileFullLogRequest,
     MobileFleetOffer,
@@ -83,6 +93,10 @@ from strugglebus.routes.schemas import (
     MobileSiteDocumentRequest,
     SiteDocumentResponse,
 )
+
+if TYPE_CHECKING:
+    from strugglebus.store import SQLiteStore
+
 
 #: What the owner reads before approving. Written as the effect, not the verb.
 AGENT_ACTION_EFFECTS = {
@@ -261,6 +275,173 @@ _CONTROL_RESPONSES = {
     422: {"description": "Action is not valid for this target"},
     503: {"description": "Agent access is frozen"},
 }
+
+
+# ---- Bus status (B-140a) ---------------------------------------------------
+
+#: How long the route waits for the updater, in all, before answering without it.
+UPDATER_SECONDS = 2.0
+#: An operation that ended longer ago than this is history, not news.
+JUST_ENDED_SECONDS = 3600
+#: A self-hosted updater's word for its last check, as the bus's own code. Anything else is unknown.
+_SELFHOST_RESULTS = {
+    "current": "up-to-date", "updated": "updated", "off": "off",
+    "unreachable": "source-unreachable", "invalid": "release-refused", "failed": "install-failed",
+}
+_VERSION = re.compile(r"(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})")
+
+
+def _code(value: str) -> str:
+    return value.replace("_", "-")
+
+
+def _at(seconds: int | None) -> datetime | None:
+    return None if seconds is None else datetime.fromtimestamp(seconds, UTC)
+
+
+def _schema_version(store: SQLiteStore) -> int:
+    with store._read_transaction() as connection:
+        return int(connection.execute("PRAGMA user_version").fetchone()[0])
+
+
+def _found(discovery: UpdateDiscovery) -> str:
+    if discovery.candidate is not None:
+        return "update-available"
+    if discovery.blocked_version is not None:
+        return "blocked"
+    return "up-to-date" if discovery.complete else "incomplete"
+
+
+def _check_failed_since(operation: UpdateOperation | None, checked: int | None) -> bool:
+    """Whether the worker's last operation is a check that failed after its last observation."""
+    return (
+        operation is not None and operation.action == "check" and operation.error is not None
+        and (checked is None or (operation.finished_at or 0) >= checked)
+    )
+
+
+def _last_check(status: UpdateStatus | None) -> tuple[datetime | None, str | None]:
+    """When the worker last looked for a release, and what it found, as a code."""
+    if status is None:
+        return None, None
+    observation, operation = status.observation, status.operation
+    checked = None if observation is None else observation.checked_at
+    if _check_failed_since(operation, checked):
+        return _at(operation.finished_at), _code(operation.error)
+    if observation is None:
+        return None, None
+    return _at(checked), _found(observation.discovery)
+
+
+def _known_operations(
+    status: UpdateStatus | None, maintenance: MaintenanceStatus | None,
+) -> list[tuple[int, str, str, int | None]]:
+    """Each operation the two services report: when it started, its action, phase and end."""
+    known = []
+    if maintenance is not None and maintenance.attempt is not None:
+        attempt = maintenance.attempt
+        known.append((attempt.started_at, "install", attempt.phase, attempt.finished_at))
+    if status is not None and status.operation is not None:
+        operation = status.operation
+        known.append((operation.started_at, operation.action, operation.phase, operation.finished_at))
+    return known
+
+
+def _operation(
+    status: UpdateStatus | None, maintenance: MaintenanceStatus | None, now: float,
+) -> BusStatusOperation | None:
+    """The operation running, else the latest that ended within JUST_ENDED_SECONDS."""
+    known = _known_operations(status, maintenance)
+    running = [entry for entry in known if entry[3] is None]
+    recent = [entry for entry in known if entry[3] is not None and now - entry[3] <= JUST_ENDED_SECONDS]
+    chosen = running or recent
+    if not chosen:
+        return None
+    _, action, phase, finished = max(chosen, key=lambda entry: entry[0])
+    return BusStatusOperation(action=action, phase=phase, finished_at=_at(finished))
+
+
+def _available_version(status: UpdateStatus | None) -> str | None:
+    """The version prepared, else the one the last check found."""
+    if status is None:
+        return None
+    if status.prepared is not None:
+        return status.prepared.candidate.version
+    observation = status.observation
+    candidate = None if observation is None else observation.discovery.candidate
+    return None if candidate is None else candidate.version
+
+
+def _state(status: UpdateStatus | None, maintenance: MaintenanceStatus | None) -> str:
+    attempt = None if maintenance is None else maintenance.attempt
+    if attempt is not None and attempt.phase in {"accepted", "running"}:
+        return "installing"
+    return "idle" if status is None else _code(status.state)
+
+
+def _window(maintenance: MaintenanceStatus | None) -> BusStatusWindow | None:
+    if maintenance is None:
+        return None
+    policy = maintenance.policy
+    return BusStatusWindow(
+        days=["daily"], start=f"{policy.hour:02d}:{policy.minute:02d}", timezone=policy.timezone,
+    )
+
+
+def _managed_updates(
+    status: UpdateStatus | None, maintenance: MaintenanceStatus | None, now: float,
+) -> BusStatusUpdates:
+    """An Ansible install: the update worker and the maintenance supervisor."""
+    checked_at, result = _last_check(status)
+    return BusStatusUpdates(
+        automatic=maintenance is not None and maintenance.policy.enabled,
+        state=_state(status, maintenance), last_check_at=checked_at, last_check_result=result,
+        available_version=_available_version(status),
+        operation=_operation(status, maintenance, now), window=_window(maintenance),
+    )
+
+
+def _selfhost_updates(selfhost: SelfHostUpdates) -> BusStatusUpdates | None:
+    """A self-hosted install's updater, from the files it shares with the bus; None if it has none."""
+    if not selfhost.available():
+        return None
+    check = selfhost.last_check()
+    available = None
+    if check is not None and _VERSION.fullmatch(check.latest_version) and check.latest_version != __version__:
+        available = check.latest_version
+    return BusStatusUpdates(
+        automatic=selfhost.enabled(), state="idle",
+        last_check_at=None if check is None else check.checked_at,
+        last_check_result=None if check is None else _SELFHOST_RESULTS.get(check.result, "unknown"),
+        available_version=available, operation=None, window=None,
+    )
+
+
+async def _read_updates(console: UpdateConsole) -> tuple[BusStatusUpdates | None, str | None]:
+    selfhost = await asyncio.to_thread(_selfhost_updates, console.selfhost)
+    if selfhost is not None:
+        return selfhost, None
+    if console.client is None and console.maintenance is None:
+        return None, "not-self-updating"
+    status = None if console.client is None else await console.client.status()
+    maintenance = None if console.maintenance is None else await console.maintenance.status()
+    return _managed_updates(status, maintenance, time.time()), None
+
+
+async def _bus_updates(console: object) -> tuple[BusStatusUpdates | None, str | None]:
+    """The updater's state, or why there is none, as a code. Never slower than UPDATER_SECONDS."""
+    if not isinstance(console, UpdateConsole):
+        return None, "updater-unreachable"
+    try:
+        async with asyncio.timeout(UPDATER_SECONDS):
+            return await _read_updates(console)
+    except TimeoutError:
+        return None, "timeout"
+    except UpdateError as error:
+        return None, "timeout" if error.code == "timeout" else "updater-unreachable"
+    except Exception:
+        # Whatever went wrong, its text stays here: a device is told only that the updater could not be read.
+        return None, "updater-unreachable"
 
 
 def add_mobile_admin_routes(router: APIRouter) -> None:
@@ -626,6 +807,30 @@ def add_mobile_admin_routes(router: APIRouter) -> None:
 
         _identity(request)
         return await asyncio.to_thread(_log, request, limit, admin=False)
+
+    @router.get("/api/mobile/admin/bus-status", response_model=MobileBusStatusResponse)
+    async def mobile_admin_bus_status(request: Request) -> MobileBusStatusResponse:
+        """The bus's version, start, schema, freeze and update state, for the App's Admin screen.
+
+        Every value is the bus's own: a version, a time, a number or a short code. A slow or
+        absent updater does not slow this down or fail it: ``updates`` is then null and
+        ``updates_unavailable`` says why.
+        """
+
+        _identity(request)
+        store = request.app.state.agent_service.store
+        schema = await asyncio.to_thread(_schema_version, store)
+        updates, unavailable = await _bus_updates(getattr(request.app.state, "updater", None))
+        installed = server_log.RECENT in server_log.AUDIT_LOGGER.handlers
+        return MobileBusStatusResponse.model_validate({
+            "version": __version__,
+            "release_id": request.app.state.config.release_id,
+            "started_at": server_log.RECENT.started_at if installed else None,
+            "schema": schema,
+            "access": "frozen" if getattr(request.state, "mobile_frozen", False) else "available",
+            "updates": updates,
+            "updates_unavailable": unavailable,
+        })
 
     @router.post("/api/mobile/admin/logs/full", response_model=MobileLogResponse)
     async def mobile_admin_logs_full(

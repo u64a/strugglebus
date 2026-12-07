@@ -195,6 +195,8 @@ ROUTE_CAPABILITIES: dict[tuple[str, str], str] = {
     ("GET", "/api/mobile/admin/devices"): MOBILE_READ,
     ("GET", "/api/mobile/admin/service-principals"): MOBILE_READ,
     ("GET", "/api/mobile/admin/logs"): MOBILE_READ,
+    # B-140a: the bus's version, schema, freeze and update state. Short codes only.
+    ("GET", "/api/mobile/admin/bus-status"): MOBILE_READ,
     ("GET", "/api/mobile/site-documents/{name}"): MOBILE_READ,
     ("POST", "/api/mobile/site-documents/{name}"): MOBILE_WRITE,
     ("POST", "/api/mobile/admin/agents/{agent_id}/control"): MOBILE_WRITE,
