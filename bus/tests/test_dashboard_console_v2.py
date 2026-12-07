@@ -14,14 +14,22 @@ from importlib.resources import files
 import pytest
 
 from strugglebus import dashboard as ui
-from strugglebus.console_context import console_access_context
+from strugglebus.console_context import (
+    ConsoleShell,
+    ConsoleViewer,
+    console_access_context,
+    console_shell_context,
+)
+from strugglebus.console_themes import THEME_CSS
 from strugglebus.integration import build_server_info
 from strugglebus.models import (
     DashboardAgentPage,
     DashboardAgentSummary,
+    DashboardBusyChannel,
     DashboardChannelPage,
     DashboardChannelSummary,
     DashboardCounts,
+    DashboardOverview,
     DashboardSnapshot,
     Message,
 )
@@ -73,10 +81,31 @@ def snapshot(*messages, parents=(), board_has_messages=True):
     )
 
 
-def test_stylesheet_path_is_bound_to_the_packaged_css_bytes():
-    css = files("strugglebus").joinpath("operator.css").read_bytes()
-    assert css.decode() == ui.DASHBOARD_STYLESHEET
-    assert hashlib.sha256(css).hexdigest()[:16] in ui.DASHBOARD_STYLESHEET_PATH
+def activity(info, value, query=None):
+    return ui.render_activity(
+        value, query or ui.DashboardQuery(None, None, None, 25), info,
+        generated_at=NOW, configured_limit=100,
+    )
+
+
+def overview(*, blocked=(), questions=(), waiting_total=None, channels=(), blocked_total=None):
+    return DashboardOverview(
+        counts=DashboardCounts(
+            3, 4, 5, blocked_agents=len(blocked) if blocked_total is None else blocked_total,
+            retired_agents=1,
+        ),
+        messages_total=40, messages_recent=7, blocked_agents=tuple(blocked),
+        waiting_questions=tuple(questions),
+        waiting_total=len(questions) if waiting_total is None else waiting_total,
+        busiest_channels=tuple(channels),
+    )
+
+
+def test_stylesheet_path_is_bound_to_the_served_css_bytes():
+    css = files("strugglebus").joinpath("operator.css").read_bytes().decode()
+    served = css + "\n" + THEME_CSS
+    assert served == ui.DASHBOARD_STYLESHEET
+    assert hashlib.sha256(served.encode()).hexdigest()[:16] in ui.DASHBOARD_STYLESHEET_PATH
 
 
 @pytest.mark.parametrize("state", ["unobserved", "available", "frozen", "unavailable"])
@@ -89,9 +118,10 @@ def test_shared_shell_labels_state_without_inferring_health(info, state):
     assert document.attributes("main")[0]["tabindex"] == "-1"
     assert '<a class="skip-link" href="#main-content">' in source
     assert source.count('aria-label="Console sections"') == 2
-    assert "Workspace" in source and "Operator" in source
+    assert '<p class="nav-heading">Administration</p>' in source
     assert "Readable content" in source
-    assert "Page loaded" in source
+    assert "Worked out" in source
+    assert "the operator" not in source
     expected = {
         "frozen": "Agent access is frozen",
         "unavailable": "Access state unavailable",
@@ -106,6 +136,25 @@ def test_shared_shell_labels_state_without_inferring_health(info, state):
     assert "primary-nav" not in source
 
 
+def test_topbar_says_who_is_signed_in_and_never_echoes_raw_values(info):
+    shell = ConsoleShell(
+        theme="nord", location='/activity?q="><b>', address="bus.lan",
+        viewer=ConsoleViewer(human_name="ada", display_name=HOSTILE, csrf_token="tok-123"),
+    )
+    token = console_shell_context.set(shell)
+    try:
+        source = ui.render_operator("A view", "<p>x</p>", info, generated_at=NOW)
+    finally:
+        console_shell_context.reset(token)
+    assert source.startswith('<!doctype html><html lang="en" data-theme="nord">')
+    assert f"Signed in as {html.escape(HOSTILE)} (human:ada)" in source
+    assert "<script>" not in source and "<b>" not in source
+    assert 'name="csrf" value="tok-123"' in source
+    assert 'name="return" value="/activity?q=&quot;&gt;&lt;b&gt;"' in source
+    assert "This bus's address\">bus.lan</span>" in source
+    assert '<a class="brand" href="/">' in source and "Strugglebus</span>" in source
+
+
 def test_minimal_documents_hide_context_and_runtime_even_when_supplied_timestamp():
     with contexts("frozen"):
         source = ui.render_operator(HOSTILE, "<p>A minimal response</p>", generated_at=NOW)
@@ -115,7 +164,7 @@ def test_minimal_documents_hide_context_and_runtime_even_when_supplied_timestamp
     assert 'class="rail"' not in source
     assert "Console sections" not in source
     assert "<summary>Versions" not in source
-    assert "Page loaded" not in source
+    assert "Worked out" not in source
     assert "frozen" not in source
     assert Document(source).attributes("link") == [
         {"rel": "stylesheet", "href": ui.DASHBOARD_STYLESHEET_PATH}
@@ -397,19 +446,55 @@ def test_page_limits_reject_non_ascii_or_noncanonical_integers(value):
         ui.parse_dashboard_query([("limit", value)], configured_limit=100)
 
 
-def test_overview_uses_real_lifecycle_counts_and_preserves_long_escaped_body(info):
-    body = HOSTILE + "x" * 4096
-    source = ui.render_overview(snapshot(message(body=body)), info, generated_at=NOW)
-    assert html.escape(body) in source
-    assert "not-exposed" not in source
-    assert "private-id" not in source
-    for label, count in (("Enabled agents", 3), ("Blocked agents", 2), ("Retired agents", 1)):
-        assert f'{label}</span><span class="summary-value">{count}</span>' in source
-    assert "Availability" not in source and "Sections</span>" not in source
-    assert 'class="split"' in source and "Overview context" in source
+def test_overview_figures_needs_you_and_busiest_channels_are_escaped(info):
+    hostile_agent = replace(
+        message(seq=12, kind="question", body=HOSTILE + "x" * 400),
+        channel="humans", agent_name=HOSTILE,
+    )
+    busy = DashboardBusyChannel(name="status", recent_messages=1234, subscribers=6, last_message_at=NOW)
+    source = ui.render_overview(
+        overview(blocked=(HOSTILE,), questions=(hostile_agent,), channels=(busy,)),
+        info, generated_at=NOW, hosts=(2, 3),
+    )
+    assert "<script>" not in source
+    assert html.escape(HOSTILE) in source
+    assert "not-exposed" not in source and "private-id" not in source
+    assert 'Agents enabled</p><p class="summary-value">3</p>' in source
+    assert "1 blocked, 1 retired" in source
+    assert '<p class="summary-value">2 of 3</p>' in source
+    assert 'Messages, last 24 hours</p><p class="summary-value">7</p>' in source
+    assert "40 kept on the bus" in source
+    assert f'<p class="summary-value">{html.escape(info.application_version)}</p>' in source
     assert "does not mean the agent is online" in source
-    assert 'href="/activity?channel=status#activity">' in source
-    assert 'href="/activity?agent=atlas-worker#activity">' in source
+    assert '<h2 id="needs-heading">Needs you (2)</h2>' in source
+    assert 'href="/humans?reply=12#compose-heading">Answer in Humans</a>' in source
+    assert "is waiting for your answer in #humans" in source
+    assert f"One agent is blocked: {html.escape(HOSTILE)}. Unblock or retire it." in source
+    assert html.escape(HOSTILE + "x" * 400) not in source
+    assert '<a href="/activity?channel=status#activity">status</a>' in source
+    assert '<td class="num">1,234</td><td class="num">6</td>' in source
+    assert "All channels (4)" in source
+
+
+def test_overview_needs_you_counts_what_it_cannot_list(info):
+    question = replace(message(seq=3, kind="question"), channel="humans")
+    source = ui.render_overview(
+        overview(blocked=("a-one", "a-two"), blocked_total=5, questions=(question,), waiting_total=4),
+        info, generated_at=NOW,
+    )
+    assert "3 more questions wait for an answer in #humans." in source
+    assert "5 agents are blocked: a-one, a-two and 3 more. Unblock or retire them." in source
+    assert '<h2 id="needs-heading">Needs you (3)</h2>' in source
+    assert '<p class="summary-value">Unknown</p>' in source
+
+
+def test_overview_says_when_nothing_needs_you(info):
+    source = ui.render_overview(overview(), info, generated_at=NOW, hosts=(0, 0))
+    assert '<h2 id="needs-heading">Needs you (0)</h2>' in source
+    assert "Nothing needs you" in source
+    assert 'class="needs-list"' not in source
+    assert "No messages in the last 24 hours" in source
+    assert "None has reported yet." in source
 
 
 @pytest.mark.parametrize(
@@ -435,18 +520,65 @@ def test_activity_empty_states_keep_limits_filters_and_cursor(info, board_has_me
     assert re.search(r'id="message-\d+"', source) is None
 
 
-def test_overview_empty_retained_board_is_not_an_initial_empty_board(info):
-    source = ui.render_overview(snapshot(), info, generated_at=NOW)
-    assert "There is no recent activity to show" in source
-    assert "Messages appear here once agents start posting" not in source
+def test_activity_keeps_long_escaped_bodies_and_links_channel_and_author(info):
+    body = HOSTILE + "x" * 4096
+    source = activity(info, snapshot(message(body=body)))
+    assert html.escape(body) in source
+    assert "not-exposed" not in source and "private-id" not in source
+    assert 'href="/activity?channel=status#activity">' in source
+    assert 'href="/activity?agent=atlas-worker#activity">' in source
+    assert '<tr class="message-row message-chat" id="message-1">' in source
+
+
+def test_activity_search_pills_and_paging_totals(info):
+    query = ui.DashboardQuery("status", "atlas-worker", None, 2, q=HOSTILE)
+    page = replace(
+        snapshot(message(seq=9), message(seq=8)), has_older=True,
+        matching_total=1234, matching_newer=0,
+    )
+    source = activity(info, page, query)
+    assert "<script>" not in source
+    assert f'name="q" maxlength="256" placeholder="Search messages" value="{html.escape(HOSTILE)}"' in source
+    assert f"Search: {html.escape(HOSTILE)}<a " in source
+    assert source.count('<span class="filter-pill">') == 3
+    for label in ("search", "channel", "from"):
+        assert f'aria-label="Remove the {label} filter"' in source
+    without_channel = "/activity?" + ui.urlencode(
+        [("q", HOSTILE), ("agent", "atlas-worker"), ("limit", "2")]
+    ) + "#activity"
+    assert f'href="{html.escape(without_channel)}" aria-label="Remove the channel filter"' in source
+    assert "Reset filters</a>" in source
+    assert "1 to 2 of 1,234 messages" in source
+    assert "Older activity</a>" in source and "Latest activity</a>" not in source
+
+    older = activity(info, replace(page, matching_newer=2), replace(query, before=8))
+    assert "3 to 4 of 1,234 messages" in older
+    assert "Latest activity</a>" in older
+
+
+def test_activity_without_filters_has_no_pills_or_reset(info):
+    source = activity(info, snapshot(message()))
+    assert 'class="filter-pill"' not in source
+    assert "Reset filters" not in source
+    assert "1 message on this page" in source
+
+
+@pytest.mark.parametrize("value", ["x" * 257])
+def test_activity_search_is_bounded(value):
+    from strugglebus.errors import DomainValidationError
+
+    with pytest.raises(DomainValidationError, match="search"):
+        ui.parse_dashboard_query([("q", value)], configured_limit=100)
+    assert ui.parse_dashboard_query([("q", "  a   b ")], configured_limit=100).q == "a b"
+    assert ui.parse_dashboard_query([("q", "")], configured_limit=100).q is None
 
 
 def test_reply_without_retained_parent_and_bounded_parent_excerpt(info):
     orphan = message(seq=9, reply_to=8)
-    source = ui.render_overview(snapshot(orphan), info, generated_at=NOW)
+    source = activity(info, snapshot(orphan))
     assert "Direct reply" not in source
     parent = message(seq=8, body=HOSTILE + "x" * 500)
-    source = ui.render_overview(snapshot(orphan, parents=(parent,)), info, generated_at=NOW)
+    source = activity(info, snapshot(orphan, parents=(parent,)))
     assert "Direct reply to message #8" in source
     assert html.escape(parent.body[:240].rstrip()) + "..." in source
     assert parent.body[-300:] not in source
@@ -516,32 +648,44 @@ def test_error_document_is_minimal_escaped_and_not_a_success_snapshot():
     source = ui.render_dashboard_error(title=HOSTILE, detail=HOSTILE, active="channels")
     assert "<script>" not in source and html.escape(HOSTILE) in source
     assert 'role="alert"' in source
-    assert "Page loaded" not in source
-    assert "Enabled agents" not in source and "Console sections" not in source
+    assert "Worked out" not in source
+    assert "Agents enabled" not in source and "Console sections" not in source
     assert "could not be read" in source
+
+
+def _without_token_blocks(css):
+    """The stylesheet with its custom-property declarations and theme CSS removed."""
+    rules = css.split(THEME_CSS)[0]
+    return re.sub(r"--[\w-]+\s*:[^;}]*[;}]", "", rules)
 
 
 def test_stylesheet_keeps_compact_actions_touch_login_focus_and_reflow_contracts():
     css = ui.DASHBOARD_STYLESHEET
-    for color in ("#060b1e", "#101324", "#ffcead", "#af907f", "#7d82d9"):
-        assert color in css
-    assert "min-height: 36px" in css
+    assert css.endswith(THEME_CSS)
+    rules = _without_token_blocks(css)
+    assert not re.search(r"#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(", rules)
+    assert ":has(" not in css
+    assert '"Segoe UI"' in css
+    for size, height in (("12px", "16px"), ("14px", "20px"), ("16px", "22px"), ("20px", "26px"), ("28px", "36px")):
+        assert f"font-size: {size}; line-height: {height}" in css
+    assert "min-height: 32px" in css
     assert "@media (max-width: 860px), (pointer: coarse)" in css
     assert "button, .button { min-height: 44px; }" in css
     assert ".form-stack > button, .form-stack > .button { justify-self: start; }" in css
     assert '.login-wrap button[type="submit"] { width: 100%; min-height: 44px; }' in css
     assert ".login-wrap .button" not in css
     assert ".button.danger, button.danger, .button-danger" in css
-    assert "background: transparent; color: var(--red); border-color: #8a3a44" in css
-    assert ":focus-visible { outline: 3px solid var(--accent)" in css
+    assert ":focus-visible { outline: 2px solid var(--fg1)" in css
     assert ".skip-link:focus" in css
     assert ".rail { display: none; }" in css
     assert ".mobile-top { display: block;" in css
     assert "overflow-wrap: anywhere" in css
     assert "mobile-row-details" not in css and "secondary-column" not in css
-    for component in (".message-top", ".avatar", ".message-agent", ".message-bottom"):
+    for component in (
+        ".avatar", ".message-agent", ".topbar", ".theme-form", ".summary-card", ".needs-list",
+        ".filter-pill", ".data-table", ".badge-bad", ".details-pane", ".pager",
+    ):
         assert component in css
-    assert ".workspace:not(:has(> .rail)) { display: block; }" in css
     assert "prefers-reduced-motion: reduce" in css
     assert not re.search(r"@import|url\s*\(|javascript|expression\s*\(", css, re.I)
 
@@ -560,15 +704,13 @@ def test_stylesheet_keeps_compact_actions_touch_login_focus_and_reflow_contracts
 )
 def test_message_times_say_how_long_ago_and_keep_the_exact_time(info, age, expected):
     posted = replace(message(), created_at=NOW - age)
-    source = ui.render_overview(snapshot(posted), info, generated_at=NOW)
+    source = activity(info, snapshot(posted))
     exact = (NOW - age).strftime("%d %b %Y, %H:%M UTC")
     assert f'title="{exact}">{expected}</time>' in source
 
 
 def test_a_message_is_one_compact_row_led_by_its_author(info):
-    source = ui.render_overview(
-        snapshot(message(seq=7), message(seq=8, kind="question")), info, generated_at=NOW,
-    )
+    source = activity(info, snapshot(message(seq=7), message(seq=8, kind="question")))
     assert "Message #7" not in source
     assert '<span class="avatar" aria-hidden="true">AW</span>' in source
     assert '<a class="message-agent" href="/activity?agent=atlas-worker#activity">atlas-worker</a>' in source

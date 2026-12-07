@@ -33,6 +33,7 @@ from strugglebus.models import (
     Channel,
     DashboardAgentPage,
     DashboardChannelPage,
+    DashboardOverview,
     DashboardSnapshot,
     Message,
     MessageClaim,
@@ -680,6 +681,7 @@ class BoardService:
         agent_name: str | None,
         before: int | None,
         limit: int,
+        query: str | None = None,
     ) -> DashboardSnapshot:
         normalized_channel = (
             None if channel_name is None else normalize_name(channel_name)
@@ -704,6 +706,18 @@ class BoardService:
             agent_name=normalized_agent,
             before=before,
             limit=limit,
+            match_expression=None if query is None else _search_expression(query),
+        )
+
+    def dashboard_overview(
+        self, *, window: timedelta, attention_limit: int, channel_limit: int,
+    ) -> DashboardOverview:
+        """The Overview page's figures for the ``window`` up to now, by the bus's clock."""
+
+        return self.store.dashboard_overview(
+            since=self._clock() - window,
+            attention_limit=attention_limit,
+            channel_limit=channel_limit,
         )
 
     def channel_activity(

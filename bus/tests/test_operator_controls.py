@@ -20,9 +20,10 @@ def fields(response):
     assert response.status_code == 200, response.text
     assert response.headers["referrer-policy"] == "same-origin"
     assert "script-src 'none'" in response.headers["content-security-policy"]
+    main = response.text.split('<main', 1)[-1].split("</main>", 1)[0]
     result = {
         name: html.unescape(value)
-        for name, value in re.findall(r'name="([^"]+)" value="([^"]*)"', response.text)
+        for name, value in re.findall(r'name="([^"]+)" value="([^"]*)"', main)
     }
     result["reason"] = "synthetic operator action"
     return result

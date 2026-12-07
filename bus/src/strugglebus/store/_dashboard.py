@@ -2,24 +2,39 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from datetime import datetime
 
 from strugglebus.errors import StorageError
 from strugglebus.models import (
     DashboardAgentPage,
+    DashboardBusyChannel,
     DashboardChannelPage,
     DashboardCounts,
+    DashboardOverview,
     DashboardSnapshot,
     Message,
 )
 from strugglebus.store._common import (
-    _DASHBOARD_MESSAGE_FILTERS,
     _DASHBOARD_MESSAGE_SELECT,
+    HUMAN_CHANNEL,
     HUMAN_OPERATOR_AGENT_ID,
     MAINTENANCE_SYSTEM_AGENT_ID,
     _dashboard_agent_summary_from_row,
     _dashboard_channel_summary_from_rows,
+    _format_utc,
     _message_from_row,
+    _parse_utc,
 )
+
+
+def _dashboard_counts(row: sqlite3.Row) -> DashboardCounts:
+    return DashboardCounts(
+        active_agents=int(row["active_agents"]),
+        channels=int(row["channels"]),
+        subscriptions=int(row["subscriptions"]),
+        blocked_agents=int(row["blocked_agents"]),
+        retired_agents=int(row["retired_agents"]),
+    )
 
 
 def _dashboard_counts_row(connection: sqlite3.Connection) -> sqlite3.Row:
@@ -77,6 +92,34 @@ def _agent_id_named(
     return None if agent_row is None else agent_row["id"]
 
 
+def _dashboard_conditions(
+    *,
+    channel_id: str | None,
+    agent_id: str | None,
+    match_expression: str | None,
+) -> tuple[list[str], list[object]]:
+    """The fixed SQL conditions for the resolved filters, and their parameters."""
+
+    conditions: list[str] = []
+    parameters: list[object] = []
+    if channel_id is not None:
+        conditions.append("m.channel_id = ?")
+        parameters.append(channel_id)
+    if agent_id is not None:
+        conditions.append("m.agent_id = ?")
+        parameters.append(agent_id)
+    if match_expression is not None:
+        conditions.append(
+            "m.seq IN (SELECT rowid FROM messages_fts WHERE messages_fts MATCH ?)"
+        )
+        parameters.append(match_expression)
+    return conditions, parameters
+
+
+def _where(conditions: list[str]) -> str:
+    return " WHERE " + " AND ".join(conditions) if conditions else ""
+
+
 def _dashboard_message_rows(
     connection: sqlite3.Connection,
     *,
@@ -84,31 +127,43 @@ def _dashboard_message_rows(
     agent_id: str | None,
     before: int | None,
     limit: int,
+    match_expression: str | None = None,
 ) -> list[sqlite3.Row]:
     """Newest messages matching the resolved filters, plus one lookahead row."""
 
-    parameters: list[object] = []
-    if channel_id is not None:
-        parameters.append(channel_id)
-    if agent_id is not None:
-        parameters.append(agent_id)
+    conditions, parameters = _dashboard_conditions(
+        channel_id=channel_id, agent_id=agent_id, match_expression=match_expression,
+    )
     if before is not None:
+        conditions.append("m.seq < ?")
         parameters.append(before)
     parameters.append(limit + 1)
-    filter_key = (
-        channel_id is not None,
-        agent_id is not None,
-        before is not None,
-    )
     query = (
-        _DASHBOARD_MESSAGE_SELECT
-        + _DASHBOARD_MESSAGE_FILTERS[filter_key]
-        + " ORDER BY m.seq DESC LIMIT ?"
+        _DASHBOARD_MESSAGE_SELECT + _where(conditions) + " ORDER BY m.seq DESC LIMIT ?"
     )
-    return connection.execute(
-        query,
-        parameters,
-    ).fetchall()
+    return connection.execute(query, parameters).fetchall()
+
+
+def _dashboard_match_counts(
+    connection: sqlite3.Connection,
+    *,
+    channel_id: str | None,
+    agent_id: str | None,
+    before: int | None,
+    match_expression: str | None,
+) -> tuple[int, int]:
+    """How many messages match on every page, and how many are newer than ``before``."""
+
+    conditions, parameters = _dashboard_conditions(
+        channel_id=channel_id, agent_id=agent_id, match_expression=match_expression,
+    )
+    newer = "0" if before is None else "COALESCE(SUM(m.seq >= ?), 0)"
+    row = connection.execute(
+        f"SELECT COUNT(*) AS total, {newer} AS newer"
+        " FROM messages AS m" + _where(conditions),
+        parameters if before is None else [before, *parameters],
+    ).fetchone()
+    return int(row["total"]), int(row["newer"])
 
 
 def _dashboard_filtered_rows(
@@ -118,8 +173,9 @@ def _dashboard_filtered_rows(
     agent_name: str | None,
     before: int | None,
     limit: int,
-) -> list[sqlite3.Row]:
-    """Message rows for the named filters; a name that matches nothing shows nothing."""
+    match_expression: str | None = None,
+) -> tuple[list[sqlite3.Row], int, int]:
+    """Message rows for the named filters, with their counts; a name that matches nothing shows nothing."""
 
     channel_id = (
         None if channel_name is None else _channel_id_named(connection, channel_name)
@@ -134,14 +190,20 @@ def _dashboard_filtered_rows(
         and agent_id is None
     )
     if filter_is_missing:
-        return []
-    return _dashboard_message_rows(
+        return [], 0, 0
+    rows = _dashboard_message_rows(
         connection,
         channel_id=channel_id,
         agent_id=agent_id,
         before=before,
         limit=limit,
+        match_expression=match_expression,
     )
+    total, newer = _dashboard_match_counts(
+        connection, channel_id=channel_id, agent_id=agent_id, before=before,
+        match_expression=match_expression,
+    )
+    return rows, total, newer
 
 
 def _off_page_parent_rows(
@@ -203,34 +265,127 @@ class DashboardMixin:
         agent_name: str | None,
         before: int | None,
         limit: int,
+        match_expression: str | None = None,
     ) -> DashboardSnapshot:
         with self._read_transaction() as connection:
             counts_row = _dashboard_counts_row(connection)
-            rows = _dashboard_filtered_rows(
+            rows, matching_total, matching_newer = _dashboard_filtered_rows(
                 connection,
                 channel_name=channel_name,
                 agent_name=agent_name,
                 before=before,
                 limit=limit,
+                match_expression=match_expression,
             )
             has_older = len(rows) > limit
             messages = tuple(_message_from_row(row) for row in rows[:limit])
             parent_rows = _off_page_parent_rows(connection, messages)
 
         return DashboardSnapshot(
-            counts=DashboardCounts(
-                active_agents=int(counts_row["active_agents"]),
-                channels=int(counts_row["channels"]),
-                subscriptions=int(counts_row["subscriptions"]),
-                blocked_agents=int(counts_row["blocked_agents"]),
-                retired_agents=int(counts_row["retired_agents"]),
-            ),
+            counts=_dashboard_counts(counts_row),
             messages=messages,
             parent_messages=tuple(
                 _message_from_row(row) for row in parent_rows
             ),
             has_older=has_older,
             board_has_messages=bool(counts_row["board_has_messages"]),
+            matching_total=matching_total,
+            matching_newer=matching_newer,
+        )
+
+    def dashboard_overview(
+        self,
+        *,
+        since: datetime,
+        attention_limit: int,
+        channel_limit: int,
+    ) -> DashboardOverview:
+        """The Overview page's figures, its Needs-you list and the busiest channels since ``since``."""
+
+        cutoff = _format_utc(since)
+        system_agents = {
+            "maintenance_agent": MAINTENANCE_SYSTEM_AGENT_ID,
+            "operator_agent": HUMAN_OPERATOR_AGENT_ID,
+        }
+        with self._read_transaction() as connection:
+            counts_row = _dashboard_counts_row(connection)
+            totals = connection.execute(
+                "SELECT COUNT(*) AS total, COALESCE(SUM(created_at >= ?), 0) AS recent"
+                " FROM messages",
+                (cutoff,),
+            ).fetchone()
+            blocked_rows = connection.execute(
+                """
+                SELECT name FROM agents
+                WHERE revoked_at IS NULL AND blocked_at IS NOT NULL
+                  AND id NOT IN (:maintenance_agent, :operator_agent)
+                ORDER BY blocked_at DESC, name
+                LIMIT :limit
+                """,
+                {**system_agents, "limit": attention_limit},
+            ).fetchall()
+            waiting = (
+                """
+                FROM messages AS m
+                JOIN channels AS c ON c.id = m.channel_id
+                JOIN agents AS a ON a.id = m.agent_id
+                WHERE c.name = :channel AND m.kind = 'question'
+                  AND a.name NOT LIKE 'human:%'
+                  AND m.agent_id NOT IN (:maintenance_agent, :operator_agent)
+                  AND NOT EXISTS (
+                      SELECT 1 FROM messages AS r
+                      JOIN agents AS ra ON ra.id = r.agent_id
+                      WHERE r.channel_id = m.channel_id AND r.reply_to = m.seq
+                        AND (ra.name LIKE 'human:%' OR r.agent_id = :operator_agent)
+                  )
+                """
+            )
+            waiting_parameters = {**system_agents, "channel": HUMAN_CHANNEL}
+            waiting_rows = connection.execute(
+                """
+                SELECT m.seq, m.id, c.name AS channel_name, m.agent_id,
+                       a.name AS agent_name, m.body, m.kind, m.reply_to,
+                       m.meta, m.created_at
+                """ + waiting + " ORDER BY m.seq DESC LIMIT :limit",
+                {**waiting_parameters, "limit": attention_limit},
+            ).fetchall()
+            waiting_total = connection.execute(
+                "SELECT COUNT(*) AS total " + waiting, waiting_parameters,
+            ).fetchone()
+            busy_rows = connection.execute(
+                """
+                SELECT c.name AS name, COUNT(*) AS recent_messages,
+                       MAX(m.created_at) AS last_message_at,
+                       (SELECT COUNT(*) FROM subscriptions AS s
+                        JOIN agents AS sa ON sa.id = s.agent_id
+                        WHERE s.channel_id = c.id
+                          AND sa.revoked_at IS NULL AND sa.blocked_at IS NULL) AS subscribers
+                FROM messages AS m
+                JOIN channels AS c ON c.id = m.channel_id
+                WHERE m.created_at >= ?
+                GROUP BY c.id
+                ORDER BY recent_messages DESC, c.name
+                LIMIT ?
+                """,
+                (cutoff, channel_limit),
+            ).fetchall()
+
+        return DashboardOverview(
+            counts=_dashboard_counts(counts_row),
+            messages_total=int(totals["total"]),
+            messages_recent=int(totals["recent"]),
+            blocked_agents=tuple(row["name"] for row in blocked_rows),
+            waiting_questions=tuple(_message_from_row(row) for row in waiting_rows),
+            waiting_total=int(waiting_total["total"]),
+            busiest_channels=tuple(
+                DashboardBusyChannel(
+                    name=row["name"],
+                    recent_messages=int(row["recent_messages"]),
+                    subscribers=int(row["subscribers"]),
+                    last_message_at=_parse_utc(row["last_message_at"]),
+                )
+                for row in busy_rows
+            ),
         )
 
     def dashboard_channels(

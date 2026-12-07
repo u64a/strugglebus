@@ -24,11 +24,13 @@ from test_acceptance import _next_sse_message
 
 
 def hidden(response):
+    """The page's own hidden fields: those in <main>, not the shell's Theme menu."""
     assert response.status_code == 200, response.text
+    main = response.text.split("<main", 1)[-1].split("</main>", 1)[0]
     return {
         key: html.unescape(value)
         for key, value in re.findall(
-            r'<input type="hidden" name="([^"]+)" value="([^"]*)">', response.text,
+            r'<input type="hidden" name="([^"]+)" value="([^"]*)">', main,
         )
     }
 

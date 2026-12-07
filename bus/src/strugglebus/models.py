@@ -431,6 +431,33 @@ class DashboardSnapshot:
     parent_messages: tuple[Message, ...]
     has_older: bool
     board_has_messages: bool
+    #: How many messages match the filters on every page, and how many of those
+    #: are newer than this page; None when they were not counted.
+    matching_total: int | None = None
+    matching_newer: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class DashboardBusyChannel:
+    name: str
+    recent_messages: int
+    subscribers: int
+    last_message_at: datetime | None
+
+
+@dataclass(frozen=True, slots=True)
+class DashboardOverview:
+    """What the Overview page shows, all read in one transaction."""
+
+    counts: DashboardCounts
+    messages_total: int
+    messages_recent: int
+    #: Blocked agents, most recently blocked first, and how many there are in all.
+    blocked_agents: tuple[str, ...]
+    #: Questions agents asked in #humans that no person has replied to, newest first.
+    waiting_questions: tuple[Message, ...]
+    waiting_total: int
+    busiest_channels: tuple[DashboardBusyChannel, ...]
 
 
 @dataclass(frozen=True, slots=True)
