@@ -13,6 +13,7 @@ import json
 import sqlite3
 import uuid
 from datetime import UTC, datetime
+from pathlib import Path
 
 import pytest
 
@@ -22,10 +23,13 @@ from strugglebus.site_documents import (
     MAX_DOCUMENT_BYTES,
     MAX_SIGNATURE_CHARACTERS,
     decode_document,
+    signature_blocks,
+    signers_kind,
     validate_document_name,
 )
 from test_mobile_write_path import _auth, _grant, surface  # noqa: F401
 
+REPO = Path(__file__).resolve().parents[2]
 FLEET = "/api/mobile/site-documents/fleet"
 SIGNATURE = (
     "-----BEGIN SSH SIGNATURE-----\n"
@@ -323,3 +327,186 @@ def test_only_the_fleet_and_the_tool_list_are_known_names() -> None:
     for name in ("tool", "Tools", "tools2", "../tools", "tools "):
         with pytest.raises(ConfigurationError):
             validate_document_name(name)
+
+
+# ---- the signers document (B-121 phase 3): stored and served as the fleet, signed by several ----
+
+
+SIGNERS = "/api/mobile/site-documents/signers"
+SIGNERS_BODY = (
+    b'kind = "signers"\nserial = 7\n[[signer]]\nhuman = "operator"\n'
+    b'key = "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29t"\n'
+    b'namespaces = ["strugglebus-fleet", "strugglebus-host-command", "strugglebus-signers"]\n'
+)
+CANCEL_BODY = b'kind = "cancel"\nserial = 8\ncancels_serial = 7\ncancels_sha256 = "' + b"0" * 64 + b'"\n'
+
+
+def _string(data: bytes) -> bytes:
+    return len(data).to_bytes(4, "big") + data
+
+
+def _sk_block(n: int) -> str:
+    """One armored SSHSIG block shaped as a hardware key's (sk-ssh-ed25519, flags 0x05)."""
+    key_type = b"sk-ssh-ed25519@openssh.com"
+    key = _string(key_type) + _string(bytes([n]) * 32) + _string(b"ssh:")
+    signature = _string(key_type) + _string(bytes([n]) * 64) + b"\x05" + (n).to_bytes(4, "big")
+    blob = (
+        b"SSHSIG" + (1).to_bytes(4, "big") + _string(key) + _string(b"strugglebus-signers")
+        + _string(b"") + _string(b"sha512") + _string(signature)
+    )
+    text = base64.b64encode(blob).decode("ascii")
+    lines = "\n".join(text[i:i + 70] for i in range(0, len(text), 70))
+    return f"-----BEGIN SSH SIGNATURE-----\n{lines}\n-----END SSH SIGNATURE-----\n"
+
+
+def _signed_by(count: int) -> str:
+    return "".join(_sk_block(n) for n in range(1, count + 1))
+
+
+def _security_events(store) -> list[tuple[str, str, str, dict]]:
+    with sqlite3.connect(store.database_path) as connection:
+        rows = connection.execute(
+            "SELECT type, level, subject, fields FROM bus_events WHERE type LIKE 'signers-%' ORDER BY rowid",
+        ).fetchall()
+    return [(kind, level, subject, json.loads(fields)) for kind, level, subject, fields in rows]
+
+
+def test_a_signers_document_and_a_cancel_are_stored_and_served_like_the_fleet(surface) -> None:  # noqa: F811
+    client, secret, agents, store = surface
+    grant = _grant(client, secret)
+    agent_key = _agent_key(agents, "host-office1-host")
+    assert client.get(SIGNERS, headers=_auth(secret)).status_code == 404
+    assert client.get("/api/site-documents/signers", headers=_auth(agent_key)).status_code == 404
+
+    for serial, body, signature in ((7, SIGNERS_BODY, _signed_by(1)), (8, CANCEL_BODY, _signed_by(2))):
+        published = _publish(client, secret, grant, path=SIGNERS, serial=serial, body=body, signature=signature)
+        assert published.status_code == 201, published.text
+        stored = published.json()
+        assert (stored["name"], stored["serial"], stored["signature"]) == ("signers", serial, signature)
+        assert base64.b64decode(stored["body"]) == body
+        assert client.get(SIGNERS, headers=_auth(secret)).json() == stored
+        assert client.get("/api/site-documents/signers", headers=_auth(agent_key)).json() == stored
+
+    assert [(name, serial) for name, serial, _ in _audit(store)] == [("signers", 7), ("signers", 8)]
+    assert client.get(FLEET, headers=_auth(secret)).status_code == 404
+    # Each is raised once, at L10, by the device's human via the App.
+    assert _security_events(store) == [
+        ("signers-published", "warning", "signers",
+         {"serial": 7, "kind": "signers", "signer_count": 1, "by": "operator", "via": "app"}),
+        ("signers-published", "warning", "signers",
+         {"serial": 8, "kind": "cancel", "signer_count": 2, "by": "operator", "via": "app"}),
+    ]
+
+
+def test_a_signers_serial_must_rise_across_documents_and_cancels(surface) -> None:  # noqa: F811
+    client, secret, _agents, store = surface
+    grant = _grant(client, secret)
+    assert _publish(client, secret, grant, path=SIGNERS, serial=7, body=SIGNERS_BODY).status_code == 201
+    for stale, body in ((7, CANCEL_BODY), (6, SIGNERS_BODY), (1, CANCEL_BODY)):
+        refused = _publish(client, secret, grant, path=SIGNERS, serial=stale, body=body)
+        assert refused.status_code == 409 and "serial 7" in refused.json()["detail"]
+    assert base64.b64decode(client.get(SIGNERS, headers=_auth(secret)).json()["body"]) == SIGNERS_BODY
+    # A refused document raises no event.
+    assert [fields["serial"] for *_, fields in _security_events(store)] == [7]
+
+
+def test_a_signers_signature_may_hold_four_blocks_and_never_five(surface) -> None:  # noqa: F811
+    client, secret, _agents, store = surface
+    grant = _grant(client, secret)
+    four = _signed_by(4)
+    assert len(four) <= MAX_SIGNATURE_CHARACTERS
+    assert _publish(client, secret, grant, path=SIGNERS, serial=1, signature=four).status_code == 201
+
+    five = _publish(client, secret, grant, path=SIGNERS, serial=2, signature=_signed_by(5))
+    assert five.status_code == 422 and "at most 4" in five.json()["detail"]
+    assert client.get(SIGNERS, headers=_auth(secret)).json()["signature"] == four
+    assert [fields["signer_count"] for *_, fields in _security_events(store)] == [4]
+
+    # The fleet and the tool list keep their one block.
+    for path in (FLEET, TOOLS):
+        assert _publish(client, secret, grant, path=path, signature=_signed_by(2)).status_code == 422
+        assert _publish(client, secret, grant, path=path, signature=_signed_by(1)).status_code == 201
+
+
+@pytest.mark.parametrize("vector,stored", [
+    ("four-blocks", True), ("whitespace-between-blocks", True),
+    ("five-blocks", False), ("garbage-between-blocks", False),
+])
+def test_the_signers_format_vectors_are_carried_or_refused_as_the_hosts_read_them(
+    surface, vector, stored  # noqa: F811
+) -> None:
+    client, secret, _agents, _store = surface
+    grant = _grant(client, secret)
+    signature = (REPO / "contracts" / "signers" / f"{vector}.toml.sig").read_bytes().decode()
+    body = (REPO / "contracts" / "signers" / f"{vector}.toml").read_bytes()
+    published = _publish(client, secret, grant, path=SIGNERS, body=body, signature=signature)
+    assert published.status_code == (201 if stored else 422)
+
+
+def test_the_signers_event_carries_no_key_fingerprint_or_name_from_the_document(surface) -> None:  # noqa: F811
+    client, secret, _agents, store = surface
+    grant = _grant(client, secret)
+    assert _publish(
+        client, secret, grant, path=SIGNERS, serial=3, body=SIGNERS_BODY, signature=_signed_by(3),
+    ).status_code == 201
+    # The bus reads nothing else: a document without a kind line is still stored, the kind left out.
+    assert _publish(client, secret, grant, path=SIGNERS, serial=4, body=b"anything").status_code == 201
+
+    events = _security_events(store)
+    assert [fields for *_, fields in events] == [
+        {"serial": 3, "kind": "signers", "signer_count": 3, "by": "operator", "via": "app"},
+        {"serial": 4, "signer_count": 1, "by": "operator", "via": "app"},
+    ]
+    with sqlite3.connect(store.database_path) as connection:
+        stored = json.dumps(connection.execute("SELECT * FROM bus_events").fetchall())
+    for secretish in ("AAAAGnNr", "sk-ssh-ed25519", FINGERPRINT, "strugglebus-fleet", "SSH SIGNATURE"):
+        assert secretish not in stored
+    # The fleet and the tool list raise no signers event.
+    assert _publish(client, secret, grant, serial=1).status_code == 201
+    assert _publish(client, secret, grant, path=TOOLS, serial=1, body=TOOLS_BODY).status_code == 201
+    assert len(_security_events(store)) == 2
+
+
+def test_publishing_signers_needs_the_device_and_its_write_grant(surface) -> None:  # noqa: F811
+    client, secret, agents, store = surface
+    grant = _grant(client, secret)
+    agent_key = _agent_key(agents, "curious-agent")
+
+    assert _publish(client, secret, "wrong-grant", path=SIGNERS).status_code == 401
+    assert _publish(client, agent_key, grant, path=SIGNERS).status_code in {401, 403}
+    assert client.get(SIGNERS).status_code == 401
+    assert client.get("/api/site-documents/signers").status_code == 401
+    assert client.get("/api/site-documents/signers", headers=_auth(secret)).status_code in {401, 403}
+    assert client.get(SIGNERS, headers=_auth(agent_key)).status_code in {401, 403}
+    assert client.get(SIGNERS, headers=_auth(secret)).status_code == 404
+    assert _security_events(store) == []
+
+
+def test_signers_uses_the_existing_routes_capabilities_and_headers(surface) -> None:  # noqa: F811
+    from strugglebus import capabilities
+
+    client, secret, _agents, _store = surface
+    grant = _grant(client, secret)
+    routes = capabilities.ROUTE_CAPABILITIES
+    assert routes[("GET", "/api/site-documents/{name}")] == capabilities.AGENT_OPERATIONAL
+    assert routes[("GET", "/api/mobile/site-documents/{name}")] == capabilities.MOBILE_READ
+    assert routes[("POST", "/api/mobile/site-documents/{name}")] == capabilities.MOBILE_WRITE
+    assert not [route for route in routes if "signers" in route[1]]
+
+    _publish(client, secret, grant, serial=1)
+    _publish(client, secret, grant, path=SIGNERS, serial=1)
+    fleet, signers = (client.get(path, headers=_auth(secret)) for path in (FLEET, SIGNERS))
+    ignore = {"content-length", "date", "x-request-id"}
+    assert {k: v for k, v in fleet.headers.items() if k not in ignore} == {
+        k: v for k, v in signers.headers.items() if k not in ignore
+    }
+
+
+def test_the_signers_kind_line_is_the_only_thing_read() -> None:
+    assert signers_kind(SIGNERS_BODY) == "signers"
+    assert signers_kind(CANCEL_BODY) == "cancel"
+    assert signers_kind(b'serial = 1\r\nkind = "cancel"\r\n') == "cancel"
+    for body in (b"", b'kind="cancel"\n', b'kind = "other"\n', b'# kind = "cancel"\n', b'xkind = "signers"\n'):
+        assert signers_kind(body) is None
+    assert validate_document_name("signers") == "signers"
+    assert signature_blocks(_signed_by(4)) == 4

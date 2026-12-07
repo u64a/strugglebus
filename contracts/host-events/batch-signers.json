@@ -1,0 +1,48 @@
+{
+ "v": 1,
+ "agent": "host-box1-host",
+ "events": [
+  {
+   "id": "00000000-0000-4000-8000-000000000001",
+   "type": "signers-pending",
+   "at": "2026-12-08T09:00:00Z",
+   "serial": 7,
+   "human": "operator",
+   "wait_minutes": 1440
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000002",
+   "type": "signers-applied",
+   "at": "2026-12-09T09:05:00Z",
+   "serial": 7
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000003",
+   "type": "signers-cancelled",
+   "at": "2026-12-10T09:00:00Z",
+   "serial": 8,
+   "human": "chris-breakglass"
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000004",
+   "type": "signers-contested",
+   "at": "2026-12-11T09:00:00Z",
+   "serial": 9,
+   "human": "alice"
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000005",
+   "type": "signers-refused",
+   "at": "2026-12-12T09:00:00Z",
+   "serial": 10,
+   "reason": "signature-invalid"
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000006",
+   "type": "signers-refused",
+   "at": "2026-12-12T09:05:00Z",
+   "serial": 0,
+   "reason": "too-large"
+  }
+ ]
+}
