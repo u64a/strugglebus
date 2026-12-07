@@ -3100,23 +3100,29 @@ id.
 
 ### The site document store
 
-A site's signed documents are opaque bytes. There are two: `fleet`, and
+A site's signed documents are opaque bytes. There are three: `fleet`;
 `tools`, the hash-pinned tools each host's updater installs
-(`worker-host/docs/host-tools.md`). Both are handled the same way, under their
-own name and serial; any other name is refused. The bus stores and returns the
+(`worker-host/docs/host-tools.md`); and `signers`, the site's signer keys per
+human, with its `kind = "cancel"` cancellations under the same name and serial
+(B-121 phase 3). All are handled the same way, under their own name and serial;
+any other name is refused. The bus stores and returns the
 bytes and their detached signature, and refuses a serial that does not rise. It
 never verifies or interprets a document: hosts do, against keys an
 administrator pinned on each host. A compromised bus can withhold a document;
 it cannot forge one. Only the fleet is read by the bus itself (the fleet offer
 and the bulk retire's protections), and those read `fleet` by name alone.
 
-- `POST /api/mobile/site-documents/{fleet,tools}`: an operator device with its write
+- `POST /api/mobile/site-documents/{fleet,tools,signers}`: an operator device with its write
   grant publishes. The body is base64 of exactly the signed bytes, so nothing
   can reformat them, with the armored SSH signature beside it. The limits are
-  64 KB for the document and 4096 characters for the signature.
-- `GET /api/site-documents/{fleet,tools}`: any proved agent reads, which is how a
+  64 KB for the document and 4096 characters for the signature: one SSHSIG
+  block, or for `signers` up to four back to back (one per signing key).
+  Publishing `signers` records `signers-published` (L10): its serial, its kind
+  (from the line `kind = "signers"` or `kind = "cancel"`, the only line the bus
+  looks at), how many signature blocks, and who published it. No key or name.
+- `GET /api/site-documents/{fleet,tools,signers}`: any proved agent reads, which is how a
   worker host fetches it with its own agent credential.
-- `GET /api/mobile/site-documents/{fleet,tools}`: an operator device reads the same.
+- `GET /api/mobile/site-documents/{fleet,tools,signers}`: an operator device reads the same.
 
 Publishing is allowed while agent access is frozen. Removing a coordinator from
 the fleet is something an operator may need to do during the very incident the

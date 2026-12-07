@@ -4,8 +4,10 @@ import hashlib
 from dataclasses import dataclass
 from datetime import datetime
 
+from strugglebus.bus_events import CAPS, Event
 from strugglebus.errors import CredentialConflictError, StorageError
 from strugglebus.models import LifecycleActor
+from strugglebus.store._bus_events import _insert, _keep_newest
 from strugglebus.store._common import _format_utc, _parse_utc, _validate_actor
 
 
@@ -47,12 +49,14 @@ class SiteDocumentMixin:
         reason: str,
         actor: LifecycleActor,
         stored_at: datetime,
+        event: Event | None = None,
     ) -> SiteDocument:
         """Replace a site's document with one whose serial is higher.
 
         This is deliberately allowed while agent access is frozen. Publishing a
         fleet that removes a coordinator is something an operator may need to
-        do during the incident the freeze was declared for.
+        do during the incident the freeze was declared for. An `event` is
+        recorded with it, in the same transaction.
         """
 
         _validate_actor(actor)
@@ -106,6 +110,9 @@ class SiteDocumentMixin:
                     timestamp,
                 ),
             )
+            if event is not None:
+                _insert(connection, event, timestamp)
+                _keep_newest(connection, event.source, None, CAPS[event.source])
             row = connection.execute(
                 "SELECT * FROM site_documents WHERE name = ?", (name,),
             ).fetchone()

@@ -446,6 +446,8 @@ FINGERPRINT = "SHA256:" + "A" * 43
 NEWER = {
     "signers": [{"fingerprint": FINGERPRINT, "key_type": "sk-ssh-ed25519@openssh.com", "namespaces": "strugglebus-fleet,strugglebus-host-command"}],
     "signers_total": 3,
+    # The signers document this PC applied (B-121 phase 3); bus first, until the host's PR B sends it.
+    "signers_serial": 7,
     "sign_in": {"nonce": "n-1", "tool": "gh", "state": "code", "code": "AB12-CD34", "expires_at": "2026-11-28T05:00:00Z"},
     "sign_in_key": {"x25519": "B" * 43 + "=", "fingerprint": FINGERPRINT},
     "claude_token_since": "2026-11-28",
@@ -481,6 +483,10 @@ def test_the_newer_admin_only_fields_are_accepted_together_or_not_at_all_and_hid
         ({"signers": [NEWER["signers"][0]] * 17}, "bad-value:signers"),
         ({"signers_total": -1}, "bad-value:signers_total"),
         ({"signers_total": 1001}, "bad-value:signers_total"),
+        ({"signers_serial": 0}, "bad-value:signers_serial"),
+        ({"signers_serial": "7"}, "bad-value:signers_serial"),
+        ({"signers_serial": True}, "bad-value:signers_serial"),
+        ({"signers_serial": 2**53}, "bad-value:signers_serial"),
         ({"sign_in": {"nonce": "n", "tool": "gh"}}, "missing-field:sign_in"),
         ({"sign_in": {"nonce": "n", "tool": "gh", "state": "waiting"}}, "bad-value:sign_in.state"),
         ({"sign_in": {"nonce": "n", "tool": "gh", "state": "code", "code": "a token, not a code"}}, "bad-value:sign_in.code"),
@@ -1183,3 +1189,8 @@ def test_a_tools_serial_that_is_not_a_whole_number_from_0_is_refused(serial) -> 
 ])
 def test_tools_of_another_shape_are_refused(tools, reason) -> None:
     assert host_status.refusal(snapshot(tools=tools), HOST) == reason
+
+
+def test_a_pc_with_no_signers_document_applied_reports_a_null_serial() -> None:
+    assert host_status.refusal(snapshot(signers_serial=None), HOST) is None
+    assert host_status.refusal(snapshot(signers_serial=2**53 - 1), HOST) is None

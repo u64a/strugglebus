@@ -74,6 +74,11 @@ HOST_FIELDS = {
     "record": "uuid", "unsaved_folders": "int", "unchecked_folders": "int", "agents_retired": "int",
     "agents_unconfirmed": "int", "kv_deleted": "int", "signed_out": "int", "sign_outs": "int",
     "sign_out_failed": "code",
+    # B-121 phase 3: a signers document's serial, the applied human whose key signed or
+    # cancelled it (a bus name, never a key), and the minutes left of its 24-hour wait, as agreed
+    # with the host (strugglebus-work 37920, 37947). A serial is 0 when SYSTEM refused a document
+    # before reading it; the host's `int` kind takes it.
+    "serial": "int", "human": "code", "wait_minutes": "int",
 }
 #: A host's event types: the fields each may carry, and the level the bus gives it. A host sends
 #: no level; how much an event matters is the bus's judgement.
@@ -161,6 +166,18 @@ HOST_TYPES: dict[str, tuple[tuple[str, ...], str]] = {
     "held-by-test-ring": (("version", "test_host", "outcome"), "warning"),
     # The host's clock is behind a release's `not_before`, so it waits. Once per version.
     "clock-behind-release": (("version",), "warning"),
+    # Keys per human (B-121 phase 3, design section 4): what this PC's SYSTEM task did with a
+    # signers document, reported by the host from SYSTEM's record. The bus never verifies one.
+    # A one-human document waits 24 hours (`wait_minutes` left of it, by the PC's own clock;
+    # `at` plus that is when it may apply): L12, so it never passes unseen.
+    "signers-pending": (("serial", "human", "wait_minutes"), "error"),
+    "signers-applied": (("serial",), "warning"),
+    "signers-cancelled": (("serial", "human"), "warning"),
+    # A cancel came from a key the pending change would remove: nothing applies until two
+    # applied humans sign, or an admin re-pins. L12.
+    "signers-contested": (("serial", "human"), "error"),
+    # A document SYSTEM refused, with its short code (`signature-invalid`, `floor`, ...).
+    "signers-refused": (("serial", "reason"), "warning"),
 }
 
 #: The bus's own event types, by source: the fields each may carry and its level. ``reason`` is
@@ -172,6 +189,8 @@ BUS_FIELDS = {
     # retired-identity-used: the retired agent's or revoked service principal's name, and the
     # caller's address as the bus's other security records take it.
     "name": "identity-name", "source": "ip",
+    # signers-published: the document's serial, its kind, and how many SSHSIG blocks signed it.
+    "serial": "seq", "kind": "code", "signer_count": "int",
 }
 #: Where a person acted from: the App, the web console, or root on the server.
 HUMAN_VIAS = ("app", "console", "root")
@@ -225,6 +244,10 @@ BUS_TYPES: dict[str, dict[str, tuple[tuple[str, ...], str]]] = {
         "offboarding-started": ((), "info"),
         "offboarding-step": ((), "info"),
         "offboarding-finished": ((), "info"),
+        # B-121 phase 3: a signers document (`kind` `signers`, or `cancel` for a cancellation)
+        # was published, signed by `signer_count` SSHSIG blocks. L10, as `human-added`. The bus
+        # never verifies it, and the event carries no key, fingerprint or name from it.
+        "signers-published": (("serial", "kind", "signer_count", *_HUMAN), "warning"),
     },
     "bus": {
         "started": (("version", "schema"), "info"),

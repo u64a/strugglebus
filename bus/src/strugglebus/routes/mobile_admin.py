@@ -906,11 +906,13 @@ def add_mobile_admin_routes(router: APIRouter) -> None:
         service = request.app.state.site_document_service
 
         def run():
+            human = service.store.human(identity.human_id)
             return service.publish(
                 name=name, serial=payload.serial, body=decode_document(payload.body),
                 signature=payload.signature,
                 signer_fingerprint=payload.signer_fingerprint,
                 reason=payload.reason, actor=actor,
+                by=None if human is None else human.name,
             )
 
         try:

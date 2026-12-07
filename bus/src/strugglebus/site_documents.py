@@ -13,20 +13,30 @@ import re
 from collections.abc import Callable
 from datetime import datetime
 
+from strugglebus.bus_events import bus_event
 from strugglebus.errors import ConfigurationError
 from strugglebus.models import LifecycleActor
 from strugglebus.store import SQLiteStore, _audit_text, utc_now
 from strugglebus.store._site_documents import SiteDocument
 
-#: The documents a site may publish: the fleet, and the tools its hosts install
-#: (`worker-host/docs/host-tools.md`). Each is stored and served the same way.
-DOCUMENT_NAMES = frozenset({"fleet", "tools"})
+#: The documents a site may publish: the fleet, the tools its hosts install
+#: (`worker-host/docs/host-tools.md`), and the site's signers (B-121 phase 3,
+#: including its `kind = "cancel"` documents). Each is stored and served the same way.
+DOCUMENT_NAMES = frozenset({"fleet", "tools", "signers"})
 MAX_DOCUMENT_BYTES = 64 * 1024
 MAX_SIGNATURE_CHARACTERS = 4096
+#: SSHSIG blocks a document's signature may hold. A signers document may be signed
+#: by several humans' keys, back to back; one hardware-key block is about 375
+#: characters, so four fit in MAX_SIGNATURE_CHARACTERS.
+MAX_SIGNATURE_BLOCKS = {"signers": 4}
 MAX_SERIAL = 2**53 - 1
-_SIGNATURE = re.compile(
-    r"\A-----BEGIN SSH SIGNATURE-----\n[A-Za-z0-9+/=\n]+\n-----END SSH SIGNATURE-----\n?\Z"
-)
+_BLOCK = r"-----BEGIN SSH SIGNATURE-----\n[A-Za-z0-9+/=\n]+\n-----END SSH SIGNATURE-----"
+_SIGNATURE = re.compile(rf"\A{_BLOCK}\n?\Z")
+#: Several blocks, with nothing but whitespace between or around them, as the hosts read them.
+_SIGNATURES = re.compile(rf"\A[ \t\r\n]*(?:{_BLOCK}[ \t\r\n]*)+\Z")
+_BLOCK_START = "-----BEGIN SSH SIGNATURE-----"
+#: The one line of a signers document the bus looks at, for its event only.
+_SIGNERS_KIND = re.compile(rb'^kind = "(signers|cancel)"\r?$', re.MULTILINE)
 #: An OpenSSH key fingerprint, as `ssh-keygen -l` prints it. Recorded for the
 #: audit trail only: the bus does not check that it matches the signature.
 _FINGERPRINT = re.compile(r"\ASHA256:[A-Za-z0-9+/]{43}\Z")
@@ -52,14 +62,32 @@ def decode_document(encoded: str) -> bytes:
     return body
 
 
-def _validate_signature(signature: str) -> str:
+def _validate_signature(signature: str, name: str) -> str:
     normalized = signature.replace("\r\n", "\n") if isinstance(signature, str) else ""
     if (
         len(normalized) > MAX_SIGNATURE_CHARACTERS
-        or _SIGNATURE.fullmatch(normalized) is None
+        or (_SIGNATURES if name in MAX_SIGNATURE_BLOCKS else _SIGNATURE).fullmatch(normalized) is None
     ):
         raise ConfigurationError("the signature is not an armored SSH signature")
+    most = MAX_SIGNATURE_BLOCKS.get(name, 1)
+    if signature_blocks(normalized) > most:
+        raise ConfigurationError(f"a {name} signature holds at most {most} SSH signature blocks")
     return normalized
+
+
+def signature_blocks(signature: str) -> int:
+    """How many armored SSHSIG blocks a stored signature holds. None is checked here."""
+    return signature.count(_BLOCK_START)
+
+
+def signers_kind(body: bytes) -> str | None:
+    """
+    A signers document's kind, `signers` or `cancel`, for its event only: the first line
+    that is exactly `kind = "signers"` or `kind = "cancel"`. The bus parses nothing else
+    and refuses nothing on it; each host verifies the document itself.
+    """
+    found = _SIGNERS_KIND.search(body)
+    return None if found is None else found.group(1).decode("ascii")
 
 
 def _validate_fingerprint(fingerprint: str) -> str:
@@ -91,16 +119,32 @@ class SiteDocumentService:
         signer_fingerprint: str,
         reason: str,
         actor: LifecycleActor,
+        by: str | None = None,
     ) -> SiteDocument:
+        """
+        Stores a document. A signers document is also recorded as `signers-published`,
+        in the same transaction, by the human `by` via the App.
+        """
+        name = validate_document_name(name)
+        serial = _validate_serial(serial)
+        signature = _validate_signature(signature, name)
+        event = None
+        if name == "signers":
+            event = bus_event(
+                "security", "signers-published", "signers", serial=serial,
+                kind=signers_kind(body), signer_count=signature_blocks(signature),
+                by=by, via="app",
+            )
         return self.store.store_site_document(
-            name=validate_document_name(name),
-            serial=_validate_serial(serial),
+            name=name,
+            serial=serial,
             body=body,
-            signature=_validate_signature(signature),
+            signature=signature,
             signer_fingerprint=_validate_fingerprint(signer_fingerprint),
             reason=_audit_text(reason),
             actor=actor,
             stored_at=self._clock(),
+            event=event,
         )
 
     def read(self, name: str) -> SiteDocument | None:

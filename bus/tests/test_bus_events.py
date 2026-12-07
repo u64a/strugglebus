@@ -48,17 +48,19 @@ PINNED = {
     "batch-app-restored.json": "8d758daa0008a77f1c5854157e4e65e626a5c0a13370d221cdd1952f9de9822b",
     "batch-host-offboarded.json": "77b3a08cf47cdd86f3c1ffc98c1f027d9637a7740de120ab0fb640924fa0b05e",
     "batch-browser-started.json": "054806b367ab0118995a6a0f766c145fdac832e2eee6d0b8c54072232e641f70",
+    "batch-signers.json": "a1548f4ef8c384fbd586b58b025232563650e1fd02ec5edae046c709cab50f50",
 }
 #: Types and fields the bus accepts before the worker host sends them (B-82): the bus is released first.
 BUS_FIRST_TYPES = {
     "command-refused", "limits-cannot-admit", "github-token-stored", "copilot-auth", "clone-unsafe-config",
     "worker-stopped", "self-check-failed", "app-restored", "held-by-test-ring", "clock-behind-release",
     "host-offboarded", "browser-started",
+    "signers-pending", "signers-applied", "signers-cancelled", "signers-contested", "signers-refused",
 }
 BUS_FIRST_FIELDS = {
     "command_seq", "worker", "count", "test_host", "outcome", "record", "unsaved_folders",
     "unchecked_folders", "agents_retired", "agents_unconfirmed", "kv_deleted", "signed_out", "sign_outs",
-    "sign_out_failed",
+    "sign_out_failed", "serial", "human", "wait_minutes",
 }
 EVENTS = "/api/hosts/events"
 LOG = "/api/mobile/admin/logs"
@@ -1074,6 +1076,58 @@ def test_a_browser_started_event_carries_no_url_command_line_or_path(extra) -> N
 def test_a_browser_started_on_a_host_is_a_warning() -> None:
     assert bus_events.HOST_TYPES["browser-started"][1] == "warning"
 
+
+# ---- keys per human (B-121 phase 3): what a PC did with a signers document ---------------------
+# Names and fields agreed with the worker host on strugglebus-work, 37920 and 37947. The bus takes them first.
+
+
+def test_the_signers_contract_is_stored_with_the_bus_own_levels(log) -> None:
+    client, secret, grant, key, *_ = log
+    data = contract("batch-signers.json")
+    assert bus_events.host_batch_refusal(data, HOST) is None
+    assert send(client, key, contract_bytes("batch-signers.json")).json() == {"stored": 6}
+    rows = {row["event"]: row for row in host_rows(full(client, secret, grant))}
+    assert {name: rows[name]["level"] for name in rows} == {
+        "signers-pending": "error", "signers-applied": "warning", "signers-cancelled": "warning",
+        "signers-contested": "error", "signers-refused": "warning",
+    }
+
+
+@pytest.mark.parametrize("type_name,fields", [
+    ("signers-pending", {"serial": 7, "human": "operator", "wait_minutes": 0}),
+    ("signers-applied", {"serial": 1}),
+    ("signers-cancelled", {"serial": 8, "human": "chris-breakglass"}),
+    ("signers-contested", {"serial": 9, "human": "alice"}),
+    ("signers-refused", {"serial": 10, "reason": "floor"}),
+    ("signers-refused", {"serial": 10, "reason": "cancel-mismatch"}),
+    # Refused before SYSTEM could read the serial (37947).
+    ("signers-refused", {"serial": 0, "reason": "too-large"}),
+])
+def test_each_signers_event_is_accepted_with_its_fields(type_name, fields) -> None:
+    assert bus_events.host_batch_refusal(batch(event(type_name, **fields)), HOST) is None
+
+
+@pytest.mark.parametrize("type_name,fields,reason", [
+    ("signers-pending", {"serial": 7, "human": "Operator"}, "bad-value"),
+    ("signers-pending", {"serial": "7"}, "bad-value"),
+    ("signers-pending", {"serial": 7, "apply_at": "2026-12-09T10:00:00Z"}, "unknown-field"),
+    ("signers-applied", {"serial": 7, "key": "sk-ssh-ed25519@openssh.com AAAA"}, "unknown-field"),
+    ("signers-applied", {"serial": 7, "human": "operator"}, "unknown-field"),
+    ("signers-contested", {"serial": 7, "fingerprint": "SHA256:" + "A" * 43}, "unknown-field"),
+    ("signers-refused", {"serial": 7, "reason": "the signature did not verify"}, "bad-value"),
+])
+def test_a_signers_event_carries_no_key_and_only_its_agreed_fields(type_name, fields, reason) -> None:
+    assert bus_events.host_batch_refusal(batch(event(type_name, **fields)), HOST) == reason
+
+
+def test_signers_published_is_the_bus_own_l10_event_with_no_key_material() -> None:
+    assert bus_events.BUS_TYPES["security"]["signers-published"][1] == bus_events.BUS_TYPES["security"]["human-added"][1]
+    made = bus_events.bus_event(
+        "security", "signers-published", "signers", serial=7, kind="cancel", signer_count=2,
+        by="operator", via="app", key="sk-ssh-ed25519@openssh.com AAAA", fingerprint="SHA256:x",
+    )
+    assert (made.level, made.subject) == ("warning", "signers")
+    assert made.fields == {"serial": 7, "kind": "cancel", "signer_count": 2, "by": "operator", "via": "app"}
 
 # ---- GET /api/mobile/admin/bus-status (B-140a): what the bus tells the App about itself -----------
 

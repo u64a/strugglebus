@@ -37,7 +37,7 @@ MACHINE = ("cpu_pct", "ram_free_gb", "disk_free_gb", "commit_pct")
 ADMIN_ONLY = (
     ("account",), ("dedicated",), ("warnings",), ("bus", "channel"), ("bus", "channel_state"),
     # Which keys a host trusts, and anything about signing it in, are for the operator alone.
-    ("signers",), ("signers_total",), ("sign_in",), ("sign_in_key",), ("claude_token_since",),
+    ("signers",), ("signers_total",), ("signers_serial",), ("sign_in",), ("sign_in_key",), ("claude_token_since",),
     ("github_token_since",), ("github_token_expires",),
     # The limits a host uses and the figures behind its problem describe the machine's memory.
     ("limits",), ("problem_detail",),
@@ -205,6 +205,9 @@ SNAPSHOT: dict[str, object] = {
         "namespaces": _match(r"[a-z0-9-]{0,64}(?:,[a-z0-9-]{1,64}){0,7}"),
     }, 16)),
     "signers_total": _later(("int", 0, 1000)),
+    # The serial of the signers document this host's PC has applied (B-121 phase 3, from SYSTEM's
+    # `accepted-signers.json`), null while none has been.
+    "signers_serial": _later(_maybe(SEQ)),
     # Signing a host's tools in from the App. Absent unless a sign-in was asked for. A code is
     # the short code a person types at the tool's own website; it is useless once used or expired.
     "sign_in": _later({
