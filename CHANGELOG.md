@@ -9,6 +9,24 @@ before it's published.
 
 Nothing yet.
 
+## Windows App 1.7.32 (9 Dec 2026)
+
+- **Admin → Bus status:** the bus's version, how long it has run, its database schema and whether access is frozen;
+  its updates (automatic on or off, the last check and its result, a newer version, an update in progress, the update
+  window); and a link to the bus log. On a bus older than 0.2.90 it shows what it can and says what's needed (B-140b, #328).
+
+## Bus 0.2.90 (9 Dec 2026)
+
+- **A new look for the web console** (B-139 phase 1, #329): a **Theme** menu with SOP-0006's Fluent light and dark and all
+  19 of the App's themes, following your device's light or dark setting until you pick one; one page frame (top bar,
+  menu, footer); and a redrawn Overview (with a "Needs you" list) and Activity (search, filter pills, paging). Still no
+  scripts, inline styles or images. Other pages keep working in the new frame until their turn.
+- **The bus reports its own status to the App** (`GET /api/mobile/admin/bus-status`, B-140a, #327).
+- **Hosts can report a browser a worker started** (`browser-started`), ahead of the host serial that sends it (#325).
+- **Keys per human, the bus's part, dormant until January** (B-121 phase 3b, #332): the bus stores and serves signers
+  documents as it does the fleet, never verifying them, and accepts the hosts' `signers-*` events. Nothing publishes one
+  yet. The shared vectors are in `contracts/signers/` (#331).
+
 ## Windows App 1.7.31 (7 Dec 2026)
 
 - **Messages render Markdown:** headings, bold, italics, lists, code and tables. HTML and images stay
