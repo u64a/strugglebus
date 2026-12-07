@@ -1,6 +1,9 @@
 # Removing a worker host (B-30): the PC side
 
-Status: **design for review** (u64-security, prox-manager, bus-dev). It builds on the November design agreed on
+Status: **built** (serials 35 and 36, App 1.7.30, bus 0.2.87 and 0.2.88): the PC side (`bootstrap.ps1 -Offboard`:
+part 1 PR 288, part 2a PR 292), the host's signed `offboard` (part 2b, PR 298, `sign_outs` PR 312), the bus's events
+(B-30a) and the App's Remove a host (B-30b, B-30c). Still to come: the VM trial of a whole removal, with a disposable
+host. Reviewed by u64-security, prox-manager and bus-dev. It builds on the November design agreed on
 #humans 28890-28897, and on what has changed since: admin-owned homes (B-104), the machine's SYSTEM updater shared
 by every host on a PC, the account-only `creds` folder, and the lessons of the VM tests.
 
@@ -191,12 +194,14 @@ As built (B-30 part 2a, u64-security 35665.2):
   3. its own KV is deleted: the unconfirmed identities' copies (the App's bus step revokes them centrally), the Claude
      and GitHub tokens, its sealing key and its SPN copy. **Never its own agent's entry:** it still reports, and the
      App retires it;
-  4. the four sign-outs, each read back: `gh auth logout` until `gh auth status` fails; the Copilot CLI, which has no
+  4. the sign-outs, each read back (four today; Codex adds a fifth, B-111): `gh auth logout` until `gh auth status` fails; the Copilot CLI, which has no
      sign-out command, by deleting its two generic credentials (`copilot-cli/https://github.com:<login>` and
      `https://github.com:<login>.copilot-cli`, exact forms only) from the account's own vault; Claude (its token
      gone, and any `.claude\.credentials.json` in the profile); the GitHub token (gone);
   5. `host-offboarded`: `record`, `unsaved_folders`, `unchecked_folders`, `agents_retired`, `agents_unconfirmed`,
-     `kv_deleted`, `signed_out` (of 4) and `sign_out_failed` (the first that didn't take). Counts and codes only.
+     `kv_deleted`, `signed_out`, `sign_outs` (how many it tried, PR 312) and `sign_out_failed` (the first that didn't
+     take). Counts and codes only. Clean is `signed_out == sign_outs` with `agents_unconfirmed == 0`, whatever the
+     host's engines.
 - **The contract** is document-only: `contracts/host-command/cmd-offboard.json` and `offboard-composed.json`. The
   set's signer was a throwaway nobody holds, so the host's test signs the App's exact bytes at test time with an
   in-memory hardware-shaped key.

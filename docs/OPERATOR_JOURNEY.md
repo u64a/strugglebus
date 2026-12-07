@@ -241,13 +241,13 @@ repositories. The hardware key signs, Windows Hello confirms.
 
 | What happened | What the operator does | State |
 |---|---|---|
-| **The app's PC is lost or stolen** | **First, from another enrolled device or the bus's web console: revoke that device (Admin, Devices) and replace the operator grant.** That PC held the device's enrolment and saved operator access; until it is revoked, whoever has the PC and its Windows sign-in is an operator. Then install the app on a new PC, enrol it, set up Windows Hello, get each hardware key's file back (from the key itself if it is a resident key; from a protected copy if it is not), register the keys as site signers again on that PC, and enter the site's repository locations again. The fleet is on the bus | Revoking and re-enrolling work today. **Gap:** restoring a key's file from the key (step 3); this procedure is not written down for the operator |
+| **The app's PC is lost or stolen** | **First, from another enrolled device or the bus's web console: revoke that device (Admin, Devices) and replace the operator grant.** That PC held the device's enrolment and saved operator access; until it is revoked, whoever has the PC and its Windows sign-in is an operator. Then install the app on a new PC, enrol it, set up Windows Hello, get each hardware key's file back (from the key itself if it is a resident key; from a protected copy if it is not), register the keys as site signers again on that PC, and enter the site's repository locations again. The fleet is on the bus | Built: revoking and re-enrolling; restoring a key's file from the key (**Restore your signing key from your security key**, B-113); written down in the manual's [When something goes wrong](../bus/src/strugglebus/selfhost/manual/recovery.md) |
 | A security key is lost | A finder also needs its PIN, and the key locks itself after a few wrong tries, so this is "replace it soon", not an emergency. Register its replacement on Security, then remove the lost one (never below two). Hosts already installed keep trusting it until it is removed on each host | Built in the app. **Gap:** removing it from the hosts needs a visit to each one |
 | A security key is stolen and its PIN may be known | Remove it on Security at once. If any fleet change appears that you did not make, freeze agent access and check the fleet's history of serials | Built. **Gap:** the fleet's history is not shown in the app |
 | A replacement key is added later | Registers it on Security. New hosts trust it. Hosts already installed do not, until re-pinned | **Gap:** the app does not yet show which hosts trust which keys. The hosts report it (bus 0.2.75); the app needs a warning where its set and a host's differ |
-| A host's program sign-in lapses (an expired token, a lapsed licence, an old Claude token) | Signs it in again from the app (step 7) | **Gap:** not built; today only a reinstall |
+| A host's program sign-in lapses (an expired token, a lapsed licence, an old Claude token) | Signs it in again from the host's details on Hosts: a signed device sign-in for Copilot or GitHub, or a sealed Claude or GitHub token | Built (B-93, B-01d) |
 | A host PC is lost or stolen | Removes it from the fleet (Who may task the hosts), then retires its agent and revokes its service principal on Admin. That shuts it off the bus | Built |
-| A host PC is retired or reused | The same, off the bus. The PC itself still holds the host's Windows account, its scheduled task, its profile and its saved sign-ins | Off the bus: built. **Gap:** clearing the PC itself (stop the task, the processes, the profile, the account), which is the worker host's offboarding and is not built |
+| A host PC is retired or reused | The same, off the bus. The PC itself still holds the host's Windows account, its scheduled task, its profile and its saved sign-ins | Built (B-30): **Admin > Hosts**, open the host, then **Remove this host…** guides it, the host tidies itself on a signed `offboard`, and an administrator clears the PC with `bootstrap.ps1 -Offboard` |
 | A worker-host update goes wrong | Nothing. After three quick failures the host puts back the release it had and never retries the failed one. Hosts shows each host's release | Built |
 | The wrong PC used a host code | The comparison in step 6 catches it and shuts it out | Built |
 | A worker is stuck, or still running work its coordinator no longer wants | Hosts, the host's details: **Stop** on that worker's row. The question names the host, the worker, the task and how long it has run. The process ends at once; the worker's folder and any unfinished work in it are kept; the task is reported as interrupted and is not resumed automatically, though its coordinator can resume it. If the host says it could not end the process, someone has to go to the machine | Built (B-101c) |
@@ -280,7 +280,7 @@ bus, hosts listed, agents listed). Nothing new is stored.
 | 2 | ~~A first-run checklist tying the steps together~~ Built: the Set up this site card on Admin | All | Done |
 | 3 | The site's repository locations on a Site card, not on Add a host | Step 4 | The app |
 | 4 | Show only the fleet action that applies (start, or take over) | Step 5 | The app |
-| 5 | Sign a host's agent programs in again from the app: signed commands to a host, the answer shown, a sealed token for Claude. **The largest gap: today it means a reinstall** | Step 7 | The app, to the worker host's design |
+| 5 | ~~Sign a host's agent programs in again from the app~~ Built: signed device sign-ins, and sealed Claude and GitHub tokens, from the host's details | Step 7 | Done |
 | 6 | A warning where the app's keys and a host's pinned keys differ | Step 10 | The app (the hosts report it from bus 0.2.75) |
 | 7 | An in-app review panel for every signed change, instead of message boxes | Steps 5, 6, 8 | The app |
 | 8 | Who created a host code and when; how an agent was enrolled | Steps 6, 8 | Bus 0.2.76, then the app |
@@ -289,7 +289,7 @@ bus, hosts listed, agents listed). Nothing new is stored.
 | 11 | ~~Recovery written down for the operator (lost PC, lost or stolen key, failed bus)~~ Written: the manual's [When something goes wrong](../bus/src/strugglebus/selfhost/manual/recovery.md) | Step 10 | Done |
 | 12 | The fleet's history of serials, shown in the app | Step 10 | The app and the bus |
 | 13 | Prove a new key is real hardware (attestation) | Step 3 | The app, later |
-| 14 | Clear a retired host's PC: its account, task, profile and saved sign-ins | Step 10 | The worker host (offboarding) |
+| 14 | ~~Clear a retired host's PC: its account, task, profile and saved sign-ins~~ Built (B-30): Admin > Hosts, the host, Remove this host…, and `bootstrap.ps1 -Offboard` | Step 10 | Done |
 
 ## Open questions for the owner
 

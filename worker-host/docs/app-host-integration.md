@@ -237,7 +237,11 @@ plus only the fields its type lists, each optional.
 | version | `version`, `previous` | `YYYY.MM.DD` with an optional `.N`, or `manual` |
 | code | `reason`, `code`, `step` | lowercase letters and digits in parts joined by `-` (`memory-high`), at most 64 |
 | type name | `error` | a Python exception type name (`KeyError`, `json.JSONDecodeError`), at most 64 |
-| int | `exit_code`, `attempt` | an integer between -1000000 and 1000000 |
+| int | `exit_code`, `attempt`, and `host-offboarded`'s counts | an integer between -1000000 and 1000000 |
+| seq | `command_seq` | the bus's seq of the message that carried a command, 1 to 2^53 - 1 |
+| worker | `worker` | a worker name, letters, digits, `_` and `-` |
+| tool version | `tool_version` | an agent program's own version (`1.0.117`) |
+| uuid | `record` | a lower-case UUID |
 
 **The types, and the level the bus gives each** (bus-dev's ranking; the host sends no level):
 
@@ -262,6 +266,17 @@ plus only the fields its type lists, each optional.
 | `copilot-update-failed` | — | warning | a Copilot CLI update fails |
 | `pressure` | — | warning | memory or disk pressure begins |
 | `problem-raised`, `problem-cleared` | code | warning, info | the status's `problem.code` (§1) changes |
+| `sign-in-requested`, `sign-in-code-issued`, `sign-in-done`, `sign-in-failed`, `claude-token-stored` | see §4a | | a sign-in from the App (§4a) |
+| `github-token-stored` | — | info | a GitHub token the App sealed to this host is stored (§4a) |
+| `copilot-auth` | code | info | which sign-in the host's Copilot uses: `device`, `token` or `none` |
+| `tool-updated` | code (the tool), tool_version | info | the machine's updater installed a tool from the signed tool list |
+| `tool-update-failed` | code (the tool), reason | warning | it couldn't |
+| `command-refused` | command_seq, reason | warning | a signed command is refused (§4): the reason code only |
+| `limits-cannot-admit` | reason | warning | the host's limits could never admit a first worker (`ram`, `commit`) |
+| `self-check-failed` | reason | error | the host's installed code failed its check at start (B-104) |
+| `clone-unsafe-config` | worker, reason | error | a worker's clone holds a git setting the host refuses to run git under (B-98); a fixed category, never the key |
+| `worker-stopped` | worker, command_seq, reason | warning | one running task was stopped on purpose (`operator` or `coordinator`, B-101) |
+| `host-offboarded` | record, unsaved_folders, unchecked_folders, agents_retired, agents_unconfirmed, kv_deleted, signed_out, sign_outs, sign_out_failed | warning | the host carried out its signed `offboard` (B-30, `host-offboarding.md`): counts and codes only |
 
 ### The host
 

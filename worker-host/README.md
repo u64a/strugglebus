@@ -30,8 +30,10 @@ A small Python program runs as a scheduled task, under its **own** Windows accou
 - **The run:** the winner starts the agent in that worker's own clone, with a fixed preamble plus the brief,
   supervises it, posts `finished`, and cleans up only what can't lose work.
 
-Nothing on the bus can stop, update or reconfigure the host, beyond `cancel` (before a task starts), `set-model` and
-`status`.
+An ordinary bus message can't stop, update or reconfigure the host, beyond `cancel` (of a task not started yet, or
+a coordinator's own started task), `set-model` and `status`. Anything more is a command **signed by a site key in the
+Windows app**: pause, resume, drain, update, `stop-worker`, the sign-ins and `offboard`. The signature is the
+authority, and the bus only carries it ([docs/app-host-integration.md](docs/app-host-integration.md) §4).
 
 ## Trust, in short
 
@@ -76,7 +78,9 @@ The installer adds Python, Git, PowerShell 7, the GitHub CLI and the agent progr
 **Where it puts things:**
 - **The host's home:** `C:\ProgramData\strugglebus\host\<account>`. That's where `config.toml`, `logs\`, `state\`
   and the code (`app\`) live.
-- **Workers' clones:** `C:\sb-workers`.
+- **Workers' clones:** `C:\sb-workers\<account>`, the host's own folder (B-127). The shared root, `C:\sb-workers`,
+  is administrators-only. A host installed before B-127 keeps its clones in the root until an administrator moves
+  it (`bootstrap.ps1 -EngineUpdater -PerAccountWorkers`).
 - **The task:** `StrugglebusWorkerHost`, or `StrugglebusWorkerHost-<account>` if the PC already has a host.
 
 ## Day to day
@@ -143,19 +147,32 @@ minutes), but never one you stopped.
 
 ## Remove a host
 
-1. **In the Windows app, Who may task the hosts:** take the host out of the fleet. From then on, no other host
-   accepts it.
-2. **On the bus:** retire its agent (Admin, Agents).
-3. **On the PC**, as an administrator:
-   1. Drain it (`Send-HostControl drain`, above), and wait until its task is no longer `Running`.
-   2. Remove its scheduled task.
-   3. Remove the account the installer made, recorded in `C:\ProgramData\strugglebus\host-account-<account>.json`,
-      and its profile. The profile may need a restart first.
-   4. Remove its home, `C:\ProgramData\strugglebus\host\<account>`.
+**In the Windows app (1.7.30 or later),** **Admin > Hosts**, open the host, then **Remove this host…** guides the whole removal, in order, and records each
+step on the bus. Use the way for your case: the PC is still here (the normal way), or the PC is lost.
 
-   Worker clones are never deleted for you.
+**The normal way:**
+1. **Out of the fleet, and drained:** the app does both.
+2. **The host tidies itself:** the app sends it the signed `offboard` command. The host writes its own report of
+   unsaved work, retires its worker identities, deletes its own stored secrets, signs out of its agent programs,
+   and reports `host-offboarded`.
+3. **On the PC**, as an administrator, from the signed release's `bootstrap.ps1` in an admin-only folder (never
+   from the host's own folder):
+   - `bootstrap.ps1 -Offboard <account> -PlanOnly` prints what would be removed and changes nothing;
+   - `bootstrap.ps1 -Offboard <account>` removes it: the task, the worker folders, the home (logs included), the
+     host's machine records, the profile, the user rights and the account, then checks for leftovers. It asks you
+     to type the account's name first;
+   - it refuses while a worker folder has unsaved work, unless you add `-DiscardUnsaved` (each one is listed in the
+     report). It never runs git in a worker's folder;
+   - it writes a report to `C:\ProgramData\strugglebus\offboard-reports\` and prints its confirmation code.
+4. **Back in the app:** import that report, compare the code, and finish. The app revokes the host's bus identity
+   itself; its OpenBao login, certificate and SIEM agent are revoked by their owners, and the app records each
+   with the bus post that reports it.
 
-The app doesn't do step 3 yet.
+**The lost way:** the host is revoked centrally instead: its bus identity by the app, and its OpenBao login,
+certificate and SIEM agent by their owners, each recorded in the app. If the PC turns up later, wipe it; don't bring
+it back.
+
+The design and every step's rules are in [docs/host-offboarding.md](docs/host-offboarding.md).
 
 ## By hand, without the app
 

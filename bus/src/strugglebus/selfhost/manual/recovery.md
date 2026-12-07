@@ -175,15 +175,19 @@ again is **ONLINE**, and **Admin > Who may task the hosts** lists it.
 ## Installing a worker host again
 
 **What it means:** the host on a PC is removed and a new one is put in its
-place. Today this is how a host is given a new security key, or has its
-agent programs signed in again. It takes about fifteen minutes, at that PC's
-own keyboard and screen, not over Remote Desktop.
+place. Today this is how a host is given a new security key. (Its agent
+programs no longer need it: see
+[A worker host's programs are signed out](#a-worker-hosts-programs-are-signed-out).)
+It takes about fifteen minutes, at that PC's own keyboard and screen, not
+over Remote Desktop.
 
 **Do this:**
 
-1. **On the PC,** as an administrator: remove the old host as in "Remove a
-   host", step 3, in the
-   [worker host's README](https://github.com/u64a/strugglebus/blob/main/worker-host/README.md#remove-a-host).
+1. **Remove the old host:** **Admin > Hosts**, open the host, then **Remove this host…**, the normal way.
+   It guides each step, including the part an administrator runs on the PC
+   (`bootstrap.ps1 -Offboard`); the
+   [worker host's README](https://github.com/u64a/strugglebus/blob/main/worker-host/README.md#remove-a-host)
+   has the details.
 2. **In the app, Admin > Agents:** **Retire** the old host's agent (its name
    starts with `host-` and the PC's name). Then **Admin > Service
    principals:** **Revoke** its service principal.
@@ -206,10 +210,11 @@ own keyboard and screen, not over Remote Desktop.
 small file that lets the app use it (a new PC, or a lost `.ssh` folder). The
 file is only a handle. It is useless without the key and its PIN.
 
-**Coming:** a button on **Admin > Security** to restore the file from the key.
-It does not exist yet.
+**Do this:** plug the security key in, and on **Admin**, under the signing
+keys, press **Restore your signing key from your security key**. Type the
+key's PIN when it asks, and touch it if it flashes.
 
-**Do this now, meanwhile:**
+**If the button can't restore it:**
 
 - **If you kept a copy** of the key's two files (for example
   `id_ed25519_sk_strugglebus_<name>` and the same name ending `.pub`), copy
@@ -250,16 +255,21 @@ added later. The host's tasks fail.
 
 1. Nothing urgent. Tasks fail, but nothing is at risk.
 
-**Then:** today the only way to sign a host's programs in again is to
-**install the host again**. The host's own Windows account cannot be signed
-in to at the keyboard, so nobody can sign its programs in by hand. Signing in
-again from the app is planned.
+**Then:** sign it in again from the app. On the **Hosts** page, open the
+host's details and use the button for that program:
 
-1. Follow [Installing a worker host again](#installing-a-worker-host-again).
-   Sign the programs in when the installer asks.
+- **Sign this host in to Copilot** or **Sign this host in to GitHub:** the
+  app sends the host a signed command, and shows the one-time code the host
+  reports. Approve it on GitHub.
+- **Give this host a Claude token** or **Give this host a GitHub token:**
+  the app seals the token so only that host can open it, and sends it in a
+  signed command.
 
-**How you know it worked:** the **Hosts** page shows the new host **ONLINE**
-with its agent programs, and its next task does not fail at sign-in.
+Each needs Windows Hello and the site key. Nobody signs in at the host's own
+keyboard.
+
+**How you know it worked:** the host's details show the program signed in,
+and its next task does not fail at sign-in.
 
 ## A worker host PC is lost, stolen, retired or reused
 
@@ -279,10 +289,10 @@ permanently**, and step 2 is **Administration > Service principals**.
 
 **Then,** if you still have the PC and want it clean (retired or reused):
 the PC still holds the host's Windows account, its scheduled task, its files
-and its saved sign-ins. The app does not clear them yet. Follow "Remove a
-host", step 3, in the
-[worker host's README](https://github.com/u64a/strugglebus/blob/main/worker-host/README.md#remove-a-host),
-as an administrator at that PC.
+and its saved sign-ins. Use **Admin > Hosts**, open the host, then **Remove this host…**, the normal way: it
+guides the part an administrator runs at that PC (`bootstrap.ps1 -Offboard`),
+as described in the
+[worker host's README](https://github.com/u64a/strugglebus/blob/main/worker-host/README.md#remove-a-host).
 
 **How you know it worked:** the agent shows as retired on **Admin > Agents**,
 the host is gone from **Admin > Who may task the hosts**, and the **Hosts**

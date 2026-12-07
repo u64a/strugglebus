@@ -118,12 +118,6 @@ In the app, **Admin > Who may task the hosts**:
 
 You can skip this until you want agents to do coding tasks.
 
-> **For now, use App 1.7.14's installer on a test PC only.** From App 1.7.14, the host installer also registers the
-> machine's task that updates the agent programs (`StrugglebusEngineUpdate`, run as SYSTEM). Its final proofs, on a
-> test PC with a signed build, are still under way. Until this note is removed, install new hosts with **App 1.7.13**
-> or earlier on a PC you rely on, or use 1.7.14 on a test PC. Updating the app itself, or a host you already have, is
-> unaffected.
-
 **In the app, Admin > Add a host:**
 1. Name the PC, and choose its agent programs: **Claude Code**, **GitHub Copilot CLI**, or both.
 2. Say where the host may work: for example, your GitHub organisation (`https://github.com/your-org/`). A host is
@@ -207,9 +201,8 @@ and troubleshooting.
 The manual's page [When something goes wrong](../bus/src/strugglebus/selfhost/manual/recovery.md) takes you through
 it step by step: a lost or stolen key, a lost PC, a lapsed sign-in on a host, a bus update that went wrong, and more.
 
-Two limits to know about today:
-- **Signing a host's programs in again** (an expired token, a lapsed licence) isn't in the app yet. For now, it means
-  reinstalling the host.
-- **Removing a host for good:** take it out of the fleet in the app (**Who may task the hosts**), and retire its
-  agent on the bus. Cleaning the PC itself is still a manual job: see
-  [worker-host/README.md](../worker-host/README.md#remove-a-host).
+Two things the app does for a host:
+- **Signing a host's programs in again** (an expired token, a lapsed licence): from the host's details on **Hosts**,
+  with no reinstall. See the manual's page above.
+- **Removing a host for good:** **Admin > Hosts**, open the host, then **Remove this host…** guides it, including the part an administrator runs on
+  the PC (`bootstrap.ps1 -Offboard`). See [worker-host/README.md](../worker-host/README.md#remove-a-host).

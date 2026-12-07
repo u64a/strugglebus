@@ -127,11 +127,6 @@ After that, the app's **Set up this site** card tells the person what's left. Yo
 
 ## 4. A worker host
 
-> **For now: App 1.7.14's installer only on a test PC.** From App 1.7.14, the host installer also registers a SYSTEM
-> task that updates the agent programs (`StrugglebusEngineUpdate`), whose final signed-build proofs are still under
-> way. Until this note is removed, if the operator is adding a host to a PC they rely on, tell them to use an
-> installer from **App 1.7.13** or earlier. Updating the app, or an existing host, is unaffected.
-
 ### Before the operator goes to the new PC (you can help)
 
 **Check the PC is ready.** On it, run these as the operator; they change nothing:

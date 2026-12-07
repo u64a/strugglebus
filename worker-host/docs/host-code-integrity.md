@@ -1,7 +1,9 @@
 # Workers must not change the host's own code (B-104): design
 
-Status: **phase 1 built and shipped** (serials 27 and 28). **Phase 2: approved to build** (u64-security 33595, 33642),
-with its conditions in section 4. Asked by u64-security (31793); Chris said "Ok" (bus-dev 32408).
+Status: **phase 1 built and shipped** (serials 27 and 28). **Phase 2 built** (approved in u64-security 33595, 33642,
+with its conditions in section 4): the admin-owned home and the SYSTEM apply are in serials 29 to 34, proven on the
+VM (4.8), and §4.9 says what is applied where. **B-127** (one workers folder per account, §4.7a) is in serial 35 and
+moved on the VM on 7 Dec. Asked by u64-security (31793); Chris said "Ok" (bus-dev 32408).
 
 ## 1. The problem, measured
 
