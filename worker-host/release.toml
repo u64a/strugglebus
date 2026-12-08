@@ -1,16 +1,16 @@
-serial = 36
+serial = 37
 
 # release.toml: the worker-host code hosts install, signed by a pinned key (release.toml.sig, namespace
 # strugglebus-release). Made by tools/make-release.py; signed and merged with tools/sign-config.ps1 -Pr <n>.
 # Hosts announce it at check_at (01:00) and apply it in their maintenance window (03:00): docs/design.md 10a.
 
-version = "2026.12.06"
-commit = "03ea1162278097c23feb3a76d67d71690ea447c0"
-tree_sha256 = "11c1f2029e2f3ee56dedaef544a779c00f2b92b1aea6571b98968c83f23849dd"
+version = "2026.12.08"
+commit = "42199865e58dcb223f97dff702852273d17c5dd5"
+tree_sha256 = "e658196b549100701b8c72e82429768a5fc7bc87a63c41b4d5e0129b145f1498"
 needs_install = false
-notes = "Removing a host: the report's codes and addresses in the bus's own forms, and how many sign-outs it tried."
-installer_sha256 = "d4fd4478aa04a6cbffccceb2fe205bfe03732ef3202cfd11b07c75c433fd78c5"
-bootstrap_sha256 = "14acb4dd0db76755865e6fb091e9e8163db4a593c74d0659c305c3ba3936a77d"
+notes = "Browsers on the host: a preamble rule and a browser-started warning. Signers documents (keys per human): the readers take valid-after, and SYSTEM's apply and the host's carry are built but dormant until January."
+installer_sha256 = "eef0dea1f664764da7c4cb3b909bdd36566f4211901cceaf537c23956103ee40"
+bootstrap_sha256 = "55b6679a785f493f5007b0507f4f11ebf92a8c79d4560acda165b2832ae643d7"
 authenticode_thumbprints = ["3FF059FA28ED74ACB229CBA2E670CEA565015238"]
 
 [moved_to]
