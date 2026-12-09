@@ -145,7 +145,7 @@ Every reply is kind `answer`, `reply_to` your task's seq, with `task_id` and the
 | `finished` / `failed` | the worker exited 0 / non-zero. On `finished`, `pushed` is `yes` or `no`, and `clone: held` when the host keeps the clone instead of cleaning it (something unpushed, or a tracked file left changed): continue it with `resume`. On `failed` there is no `pushed` (the host doesn't look inside the clone). On either, `clone: held` means the worker's clone is kept exactly as it was left: **the host never commits or pushes a worker's leftovers** (B-64), so a resume or a person picks them up. Also `minutes`, `engine` and `project`, and what it spent: `aic` (Copilot credits) for `ghcp`, `usd` and `by_model_usd` (Claude Code's own cost figures, never added to AIC) for `claude` |
 | `failed`, Copilot | added 30 Nov 2026 (B-89): when Copilot itself says why, `failure` is `engine-sign-in` (Copilot isn't signed in as the host's account: the host then takes no Copilot task until a Copilot sign-in succeeds, and its status says `sign-in-needed`) or `engine-model` (Copilot refused that one model; only this task failed), with `failure_model`, the model it named. Re-posting the same task won't help until the cause is fixed. These come from the worker's and Copilot's own logs, so they're a hint, not proof. **To recover a host whose Copilot isn't signed in:** sign in at the machine as the host's own account (`copilot`, then `/login`, then approve the device code), or send the App's sign-in command where the host accepts signed commands. After a sign-in by hand the host lets one Copilot task through within 30 minutes and is usable again if it succeeds; for it to count at once, restart the host's task while no worker is running. |
 | `timed-out` | killed at the time limit (6 hours); its clone is held as it is (`clone: held`); nothing in it is committed or pushed |
-| `interrupted` | the host restarted mid-task (`cause: reboot`, `restart` or `update`); it resumes once, by itself, if it can. `cause: operator`: the owner stopped this one task from the App; the clone is held as it is and it is **not** resumed by itself (send it again with `resume: true` if you want it continued) |
+| `interrupted` | the host restarted mid-task (`cause: reboot`, `restart` or `update`); it resumes once, by itself, if it can: not while the host is closed for an announced update or the machine's updater (it logs `resume-skipped`, and doesn't try again), so if no `started` follows, send it with `resume: true`. `cause: operator`: the owner stopped this one task from the App; the clone is held as it is and it is **not** resumed by itself (send it again with `resume: true` if you want it continued) |
 
 Refusal reasons: `shape` (a field breaks its rule: `field` names it), `size`, `age`, `replay`, `vault` (your notes
 repository could not be fetched), `vault_commit` (not on `main`), `brief` (missing, too big, not UTF-8 or too long
@@ -166,6 +166,11 @@ clone, to continue; nothing was started and the clone is untouched).
 as after a restart: the host takes the session of the worker's most recent task **that you sent**, with the same
 engine, that ran in its clone. Another coordinator's session is never continued. With none, the task fails
 `no-session` at once: no `started`, no identity, the clone untouched.
+- **A resume keeps the model the session started with,** whatever `model` the new task carries; `model_observed`
+  in the envelope is what actually ran (ds-fable-coordinator 39134).
+- **What a resumed task reports:** `minutes` is **this sitting** only (from its own start). `aic`, `by_model` and
+  `calls` are summed over the **whole session**, every sitting since it first started, because a resume continues the
+  same session log. A sitting's own cost is its envelope minus the previous envelope of the same session.
 
 **Choosing an engine.** Copilot (`ghcp`) runs on the host's Copilot licence and reports credits (`aic`); Claude Code
 (`claude`) runs on the Claude account signed in on the host and reports its own cost (`usd`). Both get the same
