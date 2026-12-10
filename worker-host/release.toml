@@ -1,15 +1,15 @@
-serial = 37
+serial = 38
 
 # release.toml: the worker-host code hosts install, signed by a pinned key (release.toml.sig, namespace
 # strugglebus-release). Made by tools/make-release.py; signed and merged with tools/sign-config.ps1 -Pr <n>.
 # Hosts announce it at check_at (01:00) and apply it in their maintenance window (03:00): docs/design.md 10a.
 
-version = "2026.12.08"
-commit = "42199865e58dcb223f97dff702852273d17c5dd5"
-tree_sha256 = "e658196b549100701b8c72e82429768a5fc7bc87a63c41b4d5e0129b145f1498"
+version = "2026.12.11"
+commit = "7bfd6efff19d5f22fe2d3c73ede9a47e14bc64db"
+tree_sha256 = "80b3a4e1b07d86d1c7429a1da190d80e1233975e5ea10a79e40903625a53e662"
 needs_install = false
-notes = "Browsers on the host: a preamble rule and a browser-started warning. Signers documents (keys per human): the readers take valid-after, and SYSTEM's apply and the host's carry are built but dormant until January."
-installer_sha256 = "eef0dea1f664764da7c4cb3b909bdd36566f4211901cceaf537c23956103ee40"
+notes = "Weekly engine window (B-119): engines update only Sunday 04:00-06:00; never under a running program (in-use: skipped, holders named); a missing link is a failure and is restored; maintenance events 4616-4618; workers set DISABLE_UPDATES=1."
+installer_sha256 = "fe7bdd67dd74a9f437ddc6ebda6566b94aee1572367b53487ba0abc7388a5e6f"
 bootstrap_sha256 = "55b6679a785f493f5007b0507f4f11ebf92a8c79d4560acda165b2832ae643d7"
 authenticode_thumbprints = ["3FF059FA28ED74ACB229CBA2E670CEA565015238"]
 
