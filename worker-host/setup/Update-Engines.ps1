@@ -27,8 +27,19 @@ $Here = Join-Path $SbRoot 'engine-update'
 $ResultFile = Join-Path $Here 'result.json'
 $WingetPackages = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'WinGet\Packages'
 $WingetLinks = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'WinGet\Links'
-$WindowStart, $WindowEnd = '04:00', '06:00'   # the hosts' [ghcp] window; fixed here, never read from a host's config
+# The engines' WEEKLY window (B-119; Chris, #humans 40410: "not nightly, weekly"): fixed here, inside the signed
+# release, never read from a host's config or any file an account can write. Changing it is a new signed serial.
+# 04:00, after the hosts' 03:00 release apply; the task's existing daily 04:00 trigger (repeating every 15 minutes)
+# starts it, so the bootstrap and the task stay as they are.
+$EngineDay, $EngineStart, $EngineMinutes = 'Sunday', '04:00', 120
 $Marker = Join-Path $Here 'updating.json'
+# Asked of the PC's long-lived agent sessions when an engine they run is about to be updated (strugglebus-work 40414):
+# SYSTEM's own file in this admin-only folder, which everyone may read and no account may write. A launcher that
+# sees it exits its session; it relaunches only once this file AND the marker are gone. Nothing is ever read back
+# from an agent: SYSTEM finds who holds an engine itself (Get-EngineHolders), and never stops or signals anything.
+$ExitRequest = Join-Path $Here 'exit-request.json'
+$ExitWaitSeconds = 900                        # how long the window waits for sessions to let go of an engine
+$MaintStartedId, $MaintEngineId, $MaintFinishedId = 4616, 4617, 4618   # Application log, this task's own source
 $BusyFreshSeconds = 900                       # a host's status.json older than this has no live workers
 # The most this task reads of a file in a host's home (Read-HomeFile): the tool list, its signature (the host's own
 # cap, signing.MAX_SIG_BYTES) and status.json (1.6 KB on the VM, 3 Dec).
@@ -44,10 +55,12 @@ $Engines = @(
     @{ tool = 'claude'; id = 'Anthropic.ClaudeCode'; exe = 'claude.exe'; org = 'Anthropic, PBC' }
 )
 
-function Test-InWindow([datetime]$now, [string]$start = $WindowStart, [string]$end = $WindowEnd) {
-    # Pure: is the local time inside [start, end)?
-    $t = $now.ToString('HH:mm')
-    return ($start -le $t) -and ($t -lt $end)
+function Test-EngineWindow([datetime]$now, [string]$day = $EngineDay, [string]$start = $EngineStart, [int]$minutes = $EngineMinutes) {
+    # Pure: is the local time inside the weekly window, [start, start + minutes) on $day? Never across midnight.
+    if ($now.DayOfWeek.ToString() -cne $day) { return $false }
+    $s = [TimeSpan]::ParseExact($start, 'hh\:mm', [Globalization.CultureInfo]::InvariantCulture).TotalMinutes
+    $t = $now.TimeOfDay.TotalMinutes
+    return ($t -ge $s) -and ($t -lt [Math]::Min($s + $minutes, 1440))
 }
 
 function Get-OrgFromSubject($subject) {
@@ -93,7 +106,7 @@ function Get-ShowVersion([string]$showOutput) {
 
 function Test-Newer([string]$candidate, [string]$installed) {
     # Pure: is $candidate a higher version than $installed? By the numeric parts; a suffix (-2) breaks a tie upward.
-    function Split-V([string]$v) { $n, $s = $v -split '-', 2; return @(([version]($n + ('.0' * (3 - ($n -split '\.').Count)))), "$s") }
+    function Split-V([string]$v) { $n, $s = $v -split '-', 2; return @(([version]($n + ('.0' * [Math]::Max(0, 3 - ($n -split '\.').Count)))), "$s") }
     if ($candidate -notmatch $ToolVersionRe -or $installed -notmatch $ToolVersionRe) { return $false }
     $c, $i = (Split-V $candidate), (Split-V $installed)
     if ($c[0] -ne $i[0]) { return $c[0] -gt $i[0] }
@@ -309,6 +322,141 @@ function Get-PackageDir([string]$target, [string]$root = $WingetPackages) {
     return $r + $package
 }
 
+function Get-PackageDirById($engine, [string]$root = $WingetPackages) {
+    # Pure: where winget keeps this engine's machine-scope portable package, whether or not its link exists. Built
+    # from the script's own fixed id; used to find an engine whose link a failed run removed (the DevBox, 11 Dec).
+    return (Join-Path $root ($engine.id + '_Microsoft.Winget.Source_8wekyb3d8bbwe'))
+}
+
+function Test-UnderFolder([string]$path, [string]$dir) {
+    # Pure: is $path inside $dir (case-insensitive, by whole folder names)?
+    if (-not $path -or -not $dir) { return $false }
+    return $path.StartsWith($dir.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)
+}
+
+function Get-EngineLinkPaths($engine, [string]$dir) {
+    # The engine's own link and every other link in the Links folder that points into its package folder: Windows
+    # reports a running program by the path it was started from, which is the LINK, not the package (u64-security
+    # 40403: ds-fable's and prox-manager's copilot.exe showed as WinGet\Links\copilot.exe).
+    $out = @(Join-Path $WingetLinks $engine.exe)
+    foreach ($i in @(Get-ChildItem -LiteralPath $WingetLinks -Force -ErrorAction SilentlyContinue)) {
+        if ($i.LinkType -ne 'SymbolicLink') { continue }
+        if ((Test-UnderFolder ([string](@($i.Target)[0])) $dir) -and ($out -notcontains $i.FullName)) { $out += $i.FullName }
+    }
+    return , $out
+}
+
+function Select-EngineHolders($processes, [string]$dir, [string[]]$links) {
+    # Pure: the processes whose image is one of the engine's links or anything inside its package folder.
+    # $processes: @{ path; pid; session; account }.
+    return , @($processes | Where-Object {
+            $p = [string]$_.path
+            $p -and ((Test-UnderFolder $p $dir) -or @($links | Where-Object { [string]::Equals($_, $p, [StringComparison]::OrdinalIgnoreCase) }).Count)
+        })
+}
+
+function ConvertTo-SafeName([string]$s) {
+    # Pure: a name fit for a log line or the bus: letters, digits, . _ - and \ only, at most 64 characters.
+    $v = ([regex]::Replace("$s", '[^A-Za-z0-9._\\-]', '_'))
+    if ($v.Length -gt 64) { $v = $v.Substring(0, 64) }
+    if (-not $v) { return '-' }
+    return $v
+}
+
+function Format-Holders($holders) {
+    # Pure: "image/pid/session/account" for each holder (at most 8), sanitized; '-' for none. Never a command line,
+    # which can carry anything (an agent's prompt, a token).
+    $h = @($holders)
+    if (-not $h.Count) { return '-' }
+    $parts = @($h | Select-Object -First 8 | ForEach-Object {
+            '{0}/{1}/{2}/{3}' -f (ConvertTo-SafeName (Split-Path -Leaf ([string]$_.path))), [int]$_.pid, [int]$_.session, (ConvertTo-SafeName ([string]$_.account))
+        })
+    if ($h.Count -gt 8) { $parts += "+$($h.Count - 8)" }
+    return ($parts -join ',')
+}
+
+function Test-FileLocked([string]$path) {
+    # Can this file be opened for exclusive write right now? $true when not: Windows refuses that for a program that
+    # is running. A file that doesn't exist isn't locked.
+    if (-not $path -or -not (Test-Path -LiteralPath $path -PathType Leaf)) { return $false }
+    try {
+        $fs = [IO.File]::Open($path, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+        $fs.Dispose()
+        return $false
+    } catch { return $true }
+}
+
+function Get-EngineHolders($engine, [string]$dir) {
+    # Who holds this engine now: every process started from its package folder or any link into it, plus an
+    # exclusive-write test of the program itself (it catches what the process list can't: another reader, a process
+    # whose path isn't visible). @{ held; holders }. Found by SYSTEM itself; nothing an agent writes is read.
+    $links = Get-EngineLinkPaths $engine $dir
+    $procs = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | ForEach-Object {
+            @{ path = $_.ExecutablePath; pid = $_.ProcessId; session = $_.SessionId; cim = $_ } })
+    $holders = @(Select-EngineHolders $procs $dir $links | ForEach-Object {
+            $o = $null
+            try { $o = Invoke-CimMethod -InputObject $_.cim -MethodName GetOwner -ErrorAction Stop } catch { $o = $null }
+            @{ path = $_.path; pid = $_.pid; session = $_.session; account = $(if ($o -and $o.User) { "$($o.Domain)\$($o.User)" } else { '?' }) }
+        })
+    $target = Get-LinkTarget (Join-Path $WingetLinks $engine.exe)
+    if (-not $target) { $target = Join-Path $dir $engine.exe }
+    return @{ held = ($holders.Count -gt 0) -or (Test-FileLocked $target); holders = $holders }
+}
+
+function Write-ExitRequest($tools, [long]$deadline) {
+    # SYSTEM's own request, in the admin-only folder (40414): which engines, and until when the window waits.
+    $body = [ordered]@{ v = 1; window = (Get-Date).ToString('yyyy-MM-dd'); engines = @($tools); deadline_at = $deadline }
+    $tmp = Join-Path $Here ('exit-request-' + [guid]::NewGuid().ToString('n') + '.tmp')
+    [IO.File]::WriteAllText($tmp, ($body | ConvertTo-Json), [Text.UTF8Encoding]::new($false))
+    Move-Item -LiteralPath $tmp -Destination $ExitRequest -Force
+}
+
+function Wait-EnginesFree($engines, [int]$seconds = $ExitWaitSeconds) {
+    # Ask the sessions holding any of these engines to exit, and wait up to $seconds for them to. The request is
+    # removed again whatever happens; an engine still held then is skipped by Update-OneEngine, never forced.
+    $held = @($engines | Where-Object { (Get-EngineHolders $_ (Get-PackageDir (Get-LinkTarget (Join-Path $WingetLinks $_.exe)))).held })
+    if (-not $held.Count) { return }
+    $deadline = (Get-Date).AddSeconds($seconds)
+    Write-ExitRequest @($held | ForEach-Object { $_.tool }) ([DateTimeOffset]$deadline.ToUniversalTime()).ToUnixTimeSeconds()
+    try {
+        while ($held.Count -and (Get-Date) -lt $deadline) {
+            Wait-Beating 20 'waiting'
+            $held = @($held | Where-Object { (Get-EngineHolders $_ (Get-PackageDir (Get-LinkTarget (Join-Path $WingetLinks $_.exe)))).held })
+        }
+    } finally { Remove-Item -LiteralPath $ExitRequest -Force -ErrorAction SilentlyContinue }
+}
+
+function Restore-EngineLink($engine, [string]$target) {
+    # Put the engine's link back to $target, a program inside its own package folder. $true when the link now
+    # resolves there. The Links folder is admin-only (winget's own), so whatever stands in the link's place is
+    # winget's leftover and is replaced; a target outside the package root is refused.
+    $link = Join-Path $WingetLinks $engine.exe
+    if (-not (Get-PackageDir $target) -or -not (Test-Path -LiteralPath $target -PathType Leaf)) { return $false }
+    if ((Get-LinkTarget $link) -eq $target) { return $true }
+    try {
+        if (Test-Path -LiteralPath $link) { Remove-Item -LiteralPath $link -Force -ErrorAction Stop }
+        New-Item -ItemType SymbolicLink -Path $link -Target $target -ErrorAction Stop | Out-Null
+    } catch { return $false }
+    return ((Get-LinkTarget $link) -eq $target)
+}
+
+function Repair-MissingLink($engine) {
+    # An engine whose package folder is there but whose link isn't (a failed winget run removed it: the DevBox,
+    # 11 Dec 04:31). The program in the folder is checked as the pinned publisher's FIRST, then linked again and its
+    # permissions reset. $null when there's nothing to repair (no package folder: not installed); otherwise the
+    # outcome @{ ok; reason }.
+    $dir = Get-PackageDirById $engine
+    $exe = Join-Path $dir $engine.exe
+    if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { return $null }
+    $sig = Get-AuthenticodeSignature -LiteralPath $exe
+    $problem = Get-PublisherProblem $sig.Status $sig.SignerCertificate.SubjectName $engine.org
+    if ($problem) { return @{ ok = $false; reason = "link-missing-$problem" } }
+    if (-not (Restore-EngineLink $engine $exe)) { return @{ ok = $false; reason = 'link-restore-failed' } }
+    $acl = Reset-PackageAcl $engine $dir
+    if ($acl) { return @{ ok = $false; reason = $acl } }
+    return @{ ok = $true; reason = 'link-restored' }
+}
+
 function Invoke-Robocopy([string]$from, [string]$to) {
     $rc = Join-Path ([Environment]::GetFolderPath('Windows')) 'System32\robocopy.exe'
     & $rc $from $to /MIR /R:1 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
@@ -378,21 +526,38 @@ function Invoke-Winget([string]$winget, [string[]]$wingetArgs, [int]$timeoutSeco
 }
 
 function Get-EngineProblem($engine) {
-    # Is this tool, as installed now, the pinned publisher's? $null when it is (or isn't installed at all).
+    # Is this tool, as installed now, the pinned publisher's, reached by its link? $null when it is. A missing link
+    # is a problem, never "not installed": the DevBox (11 Dec 04:31) lost its link to a failed winget run, and this
+    # said "no problem", so nothing was restored and the hosts lost the engine.
     $target = Get-LinkTarget (Join-Path $WingetLinks $engine.exe)
-    if (-not $target) { return $null }
+    if (-not $target) { return 'link-missing' }
     if (-not (Test-Path -LiteralPath $target)) { return 'signature-invalid' }
     $sig = Get-AuthenticodeSignature -LiteralPath $target
     return Get-PublisherProblem $sig.Status $sig.SignerCertificate.SubjectName $engine.org
 }
 
-function Restore-Engine($engine, [string]$dir) {
-    # The package folder back from the copy taken before this run touched it, then checked again: the pinned
-    # publisher's, and runnable by the hosts' standard accounts (robocopy keeps the permissions winget left, which
-    # can be SYSTEM-only). $null when the restored tool passes; otherwise why not.
+function Test-BackupOwned([string]$backup) {
+    # Is every file and folder in the backup owned by Administrators, SYSTEM or TrustedInstaller (u64-security 40403.4)?
+    # Only then is it copied back over a program the hosts run.
+    foreach ($i in @(Get-Item -LiteralPath $backup -Force) + @(Get-ChildItem -LiteralPath $backup -Recurse -Force -ErrorAction Stop)) {
+        if ($i.Attributes -band [IO.FileAttributes]::ReparsePoint) { return $false }
+        $acl = if ($PSVersionTable.PSVersion.Major -ge 6) { [IO.FileSystemAclExtensions]::GetAccessControl($i, 'Owner') } else { $i.GetAccessControl('Owner') }
+        if ($TrustedSids -notcontains $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value) { return $false }
+    }
+    return $true
+}
+
+function Restore-Engine($engine, [string]$dir, [string]$linkTarget = $null) {
+    # The package folder back from the copy taken before this run touched it, and the link back to the program it
+    # pointed at before ($linkTarget; winget can remove it and fail: the DevBox, 11 Dec), then checked again: the
+    # pinned publisher's, reached by its link, and runnable by the hosts' standard accounts (robocopy keeps the
+    # permissions winget left, which can be SYSTEM-only). $null when the restored tool passes; otherwise why not.
     $backup = Join-Path $Here ('backup\' + $engine.id)
     if (-not (Test-Path -LiteralPath $backup)) { return 'no-backup' }
+    try { if (-not (Test-BackupOwned $backup)) { return 'backup-not-admin-owned' } } catch { return 'backup-not-admin-owned' }
     if (-not (Invoke-Robocopy $backup $dir)) { return 'restore-failed' }
+    if (-not $linkTarget) { $linkTarget = Join-Path $dir $engine.exe }
+    if (-not (Restore-EngineLink $engine $linkTarget)) { return 'link-restore-failed' }
     $problem = Get-EngineProblem $engine
     if ($problem) { return $problem }
     return Reset-PackageAcl $engine $dir
@@ -401,10 +566,24 @@ function Restore-Engine($engine, [string]$dir) {
 function Update-OneEngine($engine, [string]$winget) {
     # One tool: @{tool; outcome = updated | current | failed | not-installed; before; after; reason; safe}. `safe` is
     # false only when the tool may be left half-replaced or unverified: then the marker stays (fail closed).
-    $r = @{ tool = $engine.tool; outcome = 'failed'; before = $null; after = $null; reason = $null; safe = $true }
+    # holders, link_before and link_after are for the Application log (Write-MaintEngineEvent).
+    $r = @{ tool = $engine.tool; outcome = 'failed'; before = $null; after = $null; reason = $null; safe = $true
+            holders = '-'; link_before = $null; link_after = $null }
     $link = Join-Path $WingetLinks $engine.exe
-    $dir = Get-PackageDir (Get-LinkTarget $link)
-    if (-not $dir -or -not (Test-Path -LiteralPath $dir)) { $r.outcome = 'not-installed'; return $r }
+    $linkBefore = Get-LinkTarget $link
+    $r.link_before = $linkBefore
+    $dir = Get-PackageDir $linkBefore
+    if (-not $dir) {
+        # No link. A package folder without one is a failed run's leftover (the DevBox, 11 Dec): checked as the pinned
+        # publisher's, linked again, and reported (tool-update-failed reason=link-restored); never updated in that run.
+        $fix = Repair-MissingLink $engine
+        if (-not $fix) { $r.outcome = 'not-installed'; return $r }
+        $r.reason = $fix.reason
+        $r.before = $r.after = Get-ToolVersion $engine
+        $r.link_after = Get-LinkTarget $link
+        return $r
+    }
+    if (-not (Test-Path -LiteralPath $dir)) { $r.outcome = 'not-installed'; return $r }
     $r.before = Get-ToolVersion $engine
     if (-not $r.before) { $r.reason = 'version-unreadable'; return $r }
     $showArgs = @('show', '--id', $engine.id, '--exact', '--source', 'winget', '--disable-interactivity', '--accept-source-agreements')
@@ -424,6 +603,14 @@ function Update-OneEngine($engine, [string]$winget) {
         return $r
     }
     $backup = Join-Path $Here ('backup\' + $engine.id)
+    # Never under a running program (u64-security 40403.1). Windows won't let winget replace a program that runs,
+    # and a failed replacement can take the link with it (the DevBox, 11 Dec). A held engine is skipped, its holders
+    # named, nothing touched: the old, verified program stays (tool-update-failed reason=in-use).
+    $holding = Get-EngineHolders $engine $dir
+    if ($holding.held) {
+        $r.reason, $r.after, $r.holders, $r.link_after = 'in-use', $r.before, (Format-Holders $holding.holders), $linkBefore
+        return $r
+    }
     if (-not (Invoke-Robocopy $dir $backup)) { $r.reason = 'backup-failed'; return $r }
     # From here the tool may change: it is safe again only once checked, or restored and checked.
     $r.safe = $false
@@ -437,15 +624,28 @@ function Update-OneEngine($engine, [string]$winget) {
     $run = Invoke-Winget $winget $upArgs
     $problem = Get-EngineProblem $engine
     if ($problem) {
-        # Condition 2: never leave an unverified program in place. Put the old package back, exactly, and check it.
-        $after = Restore-Engine $engine $dir
+        # Condition 2: never leave an unverified program in place. Put the old package AND its link back, exactly,
+        # and check it (a missing link is a problem too: link-missing).
+        $after = Restore-Engine $engine $dir $linkBefore
         $r.reason, $r.safe = $(if ($after) { 'restore-failed' } else { $problem }), (-not $after)
         # What is in place now, and what winget recorded (which a restore leaves at the refused version).
-        $r.after, $r.registry = (Get-ToolVersion $engine), (Get-InstalledVersion $engine.id)
+        $r.after, $r.registry, $r.link_after = (Get-ToolVersion $engine), (Get-InstalledVersion $engine.id), (Get-LinkTarget $link)
         if ($r.safe) { $script:Touching = $null }
         return $r
     }
+    # Verified: this exact file, by path and hash. The link must still resolve to it, unchanged, once the permissions
+    # are reset (u64-security 40403.5): "some signed file is there" isn't enough.
+    $verified = Get-LinkTarget $link
+    $verifiedHash = Get-FileSha256 $verified
     $aclProblem = Reset-PackageAcl $engine $dir
+    if ((Get-LinkTarget $link) -ne $verified -or (Get-FileSha256 $verified) -ne $verifiedHash) {
+        $after = Restore-Engine $engine $dir $linkBefore
+        $r.reason, $r.safe = $(if ($after) { 'restore-failed' } else { 'changed-after-verify' }), (-not $after)
+        $r.after, $r.link_after = (Get-ToolVersion $engine), (Get-LinkTarget $link)
+        if ($r.safe) { $script:Touching = $null }
+        return $r
+    }
+    $r.link_after = $verified
     $r.safe = $true   # checked: the pinned publisher's program, whatever its version
     $script:Touching = $null
     if ($aclProblem) { $r.reason = $aclProblem; return $r }
@@ -468,7 +668,11 @@ function Repair-AfterInterruption {
     $results = @(foreach ($e in $Engines) {
             $r = @{ tool = $e.tool; outcome = 'current'; before = $null; after = $null; reason = $null; safe = $true }
             $dir = Get-PackageDir (Get-LinkTarget (Join-Path $WingetLinks $e.exe))
-            if (-not $dir) { $r.outcome = 'not-installed' }
+            if (-not $dir) {
+                # No link: not installed, or a dead run's leftover package folder, checked and linked again.
+                $fix = Repair-MissingLink $e
+                if (-not $fix) { $r.outcome = 'not-installed' } else { $r.outcome, $r.reason = 'failed', $fix.reason }
+            }
             elseif ($problem = Get-EngineProblem $e) {
                 $after = Restore-Engine $e $dir
                 $r.outcome, $r.reason, $r.safe = 'failed', $(if ($after) { 'restore-failed' } else { "restored-after-$problem" }), (-not $after)
@@ -1189,6 +1393,48 @@ function Write-AppCheckEvent($entry) {
     # One fixed line in the Application log under this task's own source (registered on first use; SYSTEM may).
     if (-not [Diagnostics.EventLog]::SourceExists($AppCheckSource)) { [Diagnostics.EventLog]::CreateEventSource($AppCheckSource, 'Application') }
     [Diagnostics.EventLog]::WriteEntry($AppCheckSource, $entry.message, [Diagnostics.EventLogEntryType]$entry.type, [int]$entry.id)
+}
+
+function Write-MaintEvent($entry) {
+    # The weekly window's lines (u64-security 40403.6): never a reason for the run itself to fail.
+    try { Write-AppCheckEvent $entry } catch { }
+}
+
+function Get-MaintStartedLine {
+    # The window as this signed script fixes it, and the script's own hash (what the SIEM's file-integrity rule pins).
+    $sha = '-'
+    try { $sha = Get-FileSha256 $PSCommandPath } catch { }
+    return ('MAINTENANCE-STARTED day={0} start={1} minutes={2} engines={3} reboot=never script_sha256={4}' -f
+            $EngineDay, $EngineStart, $EngineMinutes, (($Engines | ForEach-Object { $_.tool }) -join ','), $sha)
+}
+
+function Get-MaintEngineEntry($r) {
+    # One engine's line: versions, the program now behind its link (hash and signer), the link before and after, the
+    # outcome, and who held it if it was skipped. Paths are winget's own, under Program Files; names are sanitized.
+    $target = Get-LinkTarget (Join-Path $WingetLinks (@($Engines | Where-Object { $_.tool -eq $r.tool })[0].exe))
+    $sha, $signer = '-', '-'
+    if ($target -and (Test-Path -LiteralPath $target -PathType Leaf)) {
+        try { $sha = Get-FileSha256 $target } catch { }
+        try { $s = Get-AuthenticodeSignature -LiteralPath $target; $signer = ConvertTo-SafeName ("$(Get-OrgFromSubject $s.SignerCertificate.SubjectName)" -replace ' ', '_') } catch { }
+    }
+    $line = 'MAINTENANCE-ENGINE tool={0} outcome={1} reason={2} before={3} after={4} sha256={5} signer={6} link_before={7} link_after={8} holders={9}' -f
+            $r.tool, $r.outcome, $(if ($r.reason) { $r.reason } else { '-' }), $(if ($r.before) { $r.before } else { '-' }),
+            $(if ($r.after) { $r.after } else { '-' }), $sha, $signer, $(if ($r.link_before) { $r.link_before } else { '-' }),
+            $(if ($r.link_after) { $r.link_after } else { '-' }), $(if ($r.holders) { $r.holders } else { '-' })
+    $type = if ($r.outcome -eq 'failed' -and $r.reason -ne 'in-use') { 'Warning' } else { 'Information' }
+    return @{ id = $MaintEngineId; type = $type; message = $line }
+}
+
+function Get-EnginesWithUpdate([string]$winget) {
+    # The installed engines for which the winget source offers a newer version: only their holders are asked to exit.
+    return , @($Engines | Where-Object {
+            $e = $_
+            if (-not (Get-PackageDir (Get-LinkTarget (Join-Path $WingetLinks $e.exe)))) { return $false }
+            $have = Get-ToolVersion $e
+            $show = Invoke-Winget $winget @('show', '--id', $e.id, '--exact', '--source', 'winget', '--disable-interactivity', '--accept-source-agreements') 120
+            $latest = Get-ShowVersion $show.out
+            $have -and $latest -and (Test-Newer $latest $have)
+        })
 }
 
 function Invoke-AppCheck([string]$hostRoot, [long]$now) {
@@ -2059,6 +2305,8 @@ if (Test-Path -LiteralPath $Marker) {
     $beat = (Get-Item -LiteralPath $Marker).LastWriteTimeUtc
     if (([DateTime]::UtcNow - $beat).TotalSeconds -lt 3 * $BeatSeconds) { exit 0 }   # a live run holds it
     Set-Marker 'recovering'
+    # A dead run's exit request is withdrawn: sessions relaunch once the marker goes too (40414).
+    Remove-Item -LiteralPath $ExitRequest -Force -ErrorAction SilentlyContinue
     $rec = Repair-AfterInterruption
     if ($rec.results.Count) { Write-Result (New-Result $(if ($rec.safe) { 'done' } else { 'interrupted' }) $rec.results @() 'recovery') }
     if ($rec.safe) { Remove-Item -LiteralPath $Marker -Force }
@@ -2084,18 +2332,17 @@ try { [void](Invoke-SignersRequests (Join-Path $SbRoot 'host')) } catch {
     try { Write-AppCheckEvent @{ id = $SignersFailedId; type = 'Error'; message = 'SIGNERS-FAILED reason=signers-error' } } catch { }
 }
 
-# --- 2. The nightly update: the engines inside the window, once a night; the tool list (B-106) inside the window, or
-#        at the hourly trigger when a served host carries a newer signed list. Only when no host on this PC is busy.
+# --- 2. The weekly update (B-119): the engines inside the weekly window, once that day; the tool list (B-106) with
+#        them, or at the hourly trigger when a served host carries a newer signed list. Only when no host is busy.
 $hostRoot = Join-Path $SbRoot 'host'
-$inWindow = Test-InWindow (Get-Date)
+$inWindow = Test-EngineWindow (Get-Date)
 $toolsDue = $false
 try { $toolsDue = Test-ToolsDue $hostRoot } catch { $toolsDue = $false }
 if (-not $inWindow -and -not $toolsDue) { exit 0 }
 $last = Read-LastResult
 $enginesDone = $last -and $last.day -eq (Get-Date).ToString('yyyy-MM-dd') -and $last.state -eq 'done' -and $last.mode -eq 'update'
 $runEngines = $inWindow -and -not $enginesDone
-if (-not $runEngines -and -not $toolsDue -and -not $inWindow) { exit 0 }
-if (-not $runEngines -and -not $toolsDue -and $enginesDone) { exit 0 }
+if (-not $runEngines -and -not $toolsDue) { exit 0 }
 $extraHomes = @((Read-ToolsSettings).homes)
 Set-Marker 'waiting'   # admission closed FIRST (condition 4): from here, no host takes a new task
 Wait-Beating $SettleSeconds 'waiting'   # every host's loop sees the marker; a claim already in flight lands
@@ -2114,9 +2361,13 @@ if ($busy.Count) {
 $results = @()
 $script:Touching = $null
 if ($runEngines) {
+    Write-MaintEvent @{ id = $MaintStartedId; type = 'Information'; message = (Get-MaintStartedLine) }
     try {
         $winget = Get-SystemWinget
         Set-WingetArchiveTar $winget
+        # The sessions holding an engine that has an update waiting are asked to exit, and given time to (40414);
+        # what is still held after that is skipped, by Update-OneEngine's own check, never forced.
+        Wait-EnginesFree @(Get-EnginesWithUpdate $winget)
         foreach ($e in $Engines) {
             Set-Marker 'updating'
             $results += Update-OneEngine $e $winget
@@ -2128,6 +2379,7 @@ if ($runEngines) {
         $done = @($results | ForEach-Object { $_.tool })
         $results += @(foreach ($e in $Engines) { if ($done -notcontains $e.tool) { @{ tool = $e.tool; outcome = 'failed'; reason = $reason; safe = ($e.tool -ne $script:Touching) } } })
     }
+    foreach ($r in $results) { Write-MaintEvent (Get-MaintEngineEntry $r) }
 }
 # The tool list: never the engines' programs, never a reason for the marker to stay (a tool is installed whole into a
 # new folder, or by pip, or not at all), so its failures are reported, never fail closed.
@@ -2137,5 +2389,6 @@ try { $tools = Update-Tools $hostRoot } catch {
 }
 $safe = -not ($results | Where-Object { -not $_.safe })
 Write-Result (New-Result $(if ($safe) { 'done' } else { 'interrupted' }) $results @() $(if ($runEngines) { 'update' } else { 'tools' }) $tools)
+if ($runEngines) { Write-MaintEvent @{ id = $MaintFinishedId; type = $(if ($safe) { 'Information' } else { 'Error' }); message = "MAINTENANCE-FINISHED state=$(if ($safe) { 'done' } else { 'interrupted' })" } }
 if ($safe) { Remove-Item -LiteralPath $Marker -Force }   # admission open again only when every tool is checked
 exit 0

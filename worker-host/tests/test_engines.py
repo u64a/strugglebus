@@ -210,6 +210,7 @@ def test_a_claude_task_launches_claude_code_with_the_prompt_on_stdin(tmp_path, m
     assert seen["stdin"].endswith("Task follows.\n----\nDo the thing.\n")
     assert "Do the thing." not in " ".join(seen["cmd"])
     assert seen["env"]["DISABLE_AUTOUPDATER"] == "1"
+    assert seen["env"]["DISABLE_UPDATES"] == "1"  # not `claude update`/`install` either: the window is the one path
     assert "engine=claude" in seen["head"]
     assert posts["started"]["engine"] == "claude" and posts["started"]["model"] == "opus"
     assert state["engine"] == "claude"

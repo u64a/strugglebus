@@ -82,8 +82,8 @@ own admin-only record). Something installed by hand is never touched.
 The same rules as the engines, and the same task:
 - only while every host on the PC is idle;
 - under the same `updating.json` marker, so hosts admit nothing while a tool is being changed;
-- in the 04:00 to 06:00 window, **and** within the hour after the host fetches a new serial (the task's existing
-  hourly trigger). So a new list is in effect the same day, not the next morning.
+- in the engines' weekly window (Sunday 04:00 to 06:00, B-119), **and** within the hour after the host fetches a new
+  serial (the task's existing hourly trigger). So a new list is in effect the same day, not the next Sunday.
 
 ## 6. What the host reports (31891.5, bus first)
 
@@ -132,8 +132,8 @@ Python wheels (no MSI, no winget package, no npm); a Python the machine doesn't 
   `installed`, `failed` with its reason, or `would-install`) and `tools_dry_run`. The host reports `tools` and logs each
   event once: `tool-updated`, `tool-update-failed` (its reason a fixed code: 100869), or `tool-dry-run` (log only).
 
-**When:** the engines in the 04:00 to 06:00 window, once a night, as before; the tools in the window too, and at the
-hourly trigger whenever a served host carries a higher serial than the one last applied. Always under the marker, and
+**When:** the engines in the weekly window, Sunday 04:00 to 06:00 (B-119; it was nightly until serial 38); the tools
+with them, and at the hourly trigger whenever a served host carries a higher serial than the one last applied. Always under the marker, and
 only when every served host is idle.
 
 **Reasons:** `hash-mismatch`, `publisher-mismatch`, `source-refused` (an address, redirect, tag or file outside the
