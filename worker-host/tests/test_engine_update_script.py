@@ -39,11 +39,18 @@ def run(body: str, shell: str):
 
 
 @pytest.mark.parametrize("shell", SHELLS)
-def test_the_window_is_the_hosts_and_fixed_in_the_script(shell):
-    got = run("ConvertTo-Json @((Test-InWindow ([datetime]'2026-11-29 03:59')), (Test-InWindow ([datetime]'2026-11-29 04:00')),"
-              " (Test-InWindow ([datetime]'2026-11-29 05:59')), (Test-InWindow ([datetime]'2026-11-29 06:00')))", shell)
-    assert got == [False, True, True, False]
-    assert "$WindowStart, $WindowEnd = '04:00', '06:00'" in TEXT and "config.toml" not in TEXT  # never a host's config
+def test_the_window_is_weekly_and_fixed_in_the_script(shell):
+    """B-119 (Chris, #humans 40410): weekly, not nightly. Sunday 04:00 for 120 minutes, after the hosts' 03:00
+    release apply (strugglebus-work 40414/40420), fixed in the signed script: a new window is a new serial."""
+    times = ["2026-12-13 03:59", "2026-12-13 04:00", "2026-12-13 05:59", "2026-12-13 06:00",  # Sunday
+             "2026-12-12 04:30", "2026-12-14 04:30", "2026-12-13 23:59"]                       # Sat, Mon, late Sunday
+    got = run("ConvertTo-Json @(" + ", ".join(f"(Test-EngineWindow ([datetime]'{t}'))" for t in times) + ")", shell)
+    assert got == [False, True, True, False, False, False, False]
+    assert "$EngineDay, $EngineStart, $EngineMinutes = 'Sunday', '04:00', 120" in TEXT
+    assert "config.toml" not in TEXT  # never a host's config
+    # never across midnight, whatever the minutes
+    assert run("ConvertTo-Json @((Test-EngineWindow ([datetime]'2026-12-13 23:30') 'Sunday' '23:00' 120), "
+               "(Test-EngineWindow ([datetime]'2026-12-14 00:30') 'Sunday' '23:00' 120))", shell) == [True, False]
 
 
 @pytest.mark.parametrize("shell", SHELLS)
@@ -85,9 +92,10 @@ def test_the_newest_version_comes_from_winget_show(shell, tmp_path):
 @pytest.mark.parametrize("shell", SHELLS)
 def test_only_a_higher_version_is_newer(shell):
     pairs = [("1.0.117", "1.0.116"), ("1.0.116", "1.0.117"), ("1.0.117", "1.0.117"), ("1.0.118-2", "1.0.118"),
-             ("1.0.118", "1.0.118-2"), ("2.1.332", "2.1.40"), ("1.1", "1.0.9"), ("x", "1.0.0"), ("1.0.1", "")]
+             ("1.0.118", "1.0.118-2"), ("2.1.332", "2.1.40"), ("1.1", "1.0.9"), ("x", "1.0.0"), ("1.0.1", ""),
+             ("99.0.0", "10.0.26100.1"), ("10.0.26100.2", "10.0.26100.1")]   # four parts: allowed, never an error
     got = run("ConvertTo-Json @(" + ", ".join(f"(Test-Newer '{a}' '{b}')" for a, b in pairs) + ")", shell)
-    assert got == [True, False, False, True, False, True, True, False, False]
+    assert got == [True, False, False, True, False, True, True, False, False, True, True]
 
 
 @pytest.mark.parametrize("shell", SHELLS)
@@ -120,7 +128,10 @@ def test_only_a_folder_under_the_winget_packages_root_is_touched(shell):
 
 
 def _function(text: str, name: str) -> str:
-    start = text.index(f"function {name}")
+    m = re.search(rf"^function {re.escape(name)}(?=[\s(\{{])", text, re.M)  # the whole name: not Restore-EngineLink
+    if not m:
+        raise ValueError(f"no function {name}")
+    start = m.start()
     return text[start:text.index("\n}\n", start) + 3]
 
 
@@ -241,11 +252,12 @@ def test_admission_closes_first_and_only_a_safely_finished_run_reopens_it():
     """Fail closed (prox-manager #humans 29445/29449/29453, u64-security 29455)."""
     main = TEXT[TEXT.index("if ($MyInvocation.InvocationName -eq '.') { return }"):]
     # 1. a marker left by a dead run is recovered before anything else, at any hour
-    assert main.index("if (Test-Path -LiteralPath $Marker)") < main.index("Test-InWindow")
-    recovery = main[main.index("if (Test-Path -LiteralPath $Marker)"):main.index("Test-InWindow")]
+    assert main.index("if (Test-Path -LiteralPath $Marker)") < main.index("Test-EngineWindow")
+    recovery = main[main.index("if (Test-Path -LiteralPath $Marker)"):main.index("Test-EngineWindow")]
     assert "Repair-AfterInterruption" in recovery and "if ($rec.safe) { Remove-Item -LiteralPath $Marker" in recovery
+    assert "Remove-Item -LiteralPath $ExitRequest" in recovery  # a dead run's exit request is withdrawn (40414)
     # 2. the update: the marker before the idle check, and removed only when nothing was touched or all is safe
-    update = main[main.index("Test-InWindow"):]
+    update = main[main.index("Test-EngineWindow"):]
     assert update.index("Set-Marker 'waiting'") < update.index("Get-BusyHosts")
     removals = [m.start() for m in re.finditer(r"Remove-Item -LiteralPath \$Marker", update)]
     first_touch = update.index("Update-OneEngine")
@@ -273,7 +285,8 @@ def test_a_start_outside_the_window_with_no_interrupted_marker_does_nothing(shel
     script = tmp_path / "copy.ps1"
     # the real script, pointed at a scratch folder and a window that has already closed
     text = TEXT.replace("$Here = Join-Path $SbRoot 'engine-update'", f"$Here = '{here}'") \
-               .replace("$WindowStart, $WindowEnd = '04:00', '06:00'", "$WindowStart, $WindowEnd = '00:00', '00:00'") \
+               .replace("$EngineDay, $EngineStart, $EngineMinutes = 'Sunday', '04:00', 120",
+                        "$EngineDay, $EngineStart, $EngineMinutes = 'NoDay', '04:00', 120") \
                .replace("'Global\\StrugglebusEngineUpdate'", "'Global\\StrugglebusEngineUpdateTest'")
     script.write_text(text, encoding="ascii")
     r = subprocess.run([shell, "-NoProfile", "-NonInteractive", "-File", str(script)], capture_output=True, text=True,
@@ -384,6 +397,7 @@ def test_recovery_restores_a_broken_tool_from_its_backup_and_checks_it(shell, tm
               "$Engines = @(@{ tool = 'ghcp'; id = 'Test.Tool'; exe = 'tool.exe'; org = 'Microsoft Corporation' }); "
               "function Get-InstalledVersion([string]$id) { '1.0.0' }; "
               "function Reset-PackageAcl($engine, [string]$dir) { $null }; "   # its own tests: above and below
+              "function Test-BackupOwned([string]$backup) { $true }; "         # its own test: B-119 below
               "$rec = Repair-AfterInterruption; ConvertTo-Json -Depth 4 @($rec.safe, $rec.results[0].outcome, $rec.results[0].reason)", shell)
     assert got == [True, "failed", "restored-after-signature-invalid"]
     assert (pkg / "tool.exe").read_bytes() == (here / "backup" / "Test.Tool" / "tool.exe").read_bytes()
@@ -1222,3 +1236,223 @@ def test_every_stop_is_followed_by_a_start_whatever_happens():
         assert after.split("\n", 2)[1].strip() == "Start-ScheduledTask -InputObject $task"
     for name in ("Switch-App", "Restore-App", "New-AppNext"):
         assert "Remove-Item" not in _function(TEXT, name) and "Remove-TreeNoFollow" in _function(TEXT, name), name
+
+
+# --- B-119: the weekly window's safety core (Chris, #humans 40410; u64-security 40403, 40413, 40422) ------------------
+# The DevBox, 11 Dec: winget couldn't replace a copilot.exe that agent sessions were running, removed its link, and
+# this script called the missing link "not installed", so nothing put it back and the host lost Copilot.
+
+WHOAMI = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "whoami.exe")
+
+
+def _can_symlink(where: Path) -> bool:
+    """A file symlink needs an administrator (or Developer Mode): CI has one, a standard account doesn't."""
+    probe = where / "symlink-probe"
+    try:
+        os.symlink(WHOAMI, probe)
+    except OSError:
+        return False
+    probe.unlink()
+    return True
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_a_holder_is_found_by_the_link_path_as_well_as_the_package_folder(shell):
+    """u64-security 40403.1: Windows reported ds-fable's and prox-manager's copilot.exe by its LINK path, so a check of
+    the package folder alone would have found nobody and gone ahead."""
+    pkg = "C:\\Program Files\\WinGet\\Packages\\GitHub.Copilot_x"
+    link = "C:\\Program Files\\WinGet\\Links\\copilot.exe"
+    procs = ("@(@{ path = 'c:\\program files\\winget\\links\\COPILOT.EXE'; pid = 1 }, "
+             f"@{{ path = '{pkg}\\copilot.exe'; pid = 2 }}, "
+             f"@{{ path = '{pkg}\\node\\node.exe'; pid = 3 }}, "
+             f"@{{ path = '{pkg}-other\\copilot.exe'; pid = 4 }}, "
+             "@{ path = 'C:\\Program Files\\WinGet\\Links\\claude.exe'; pid = 5 }, @{ path = $null; pid = 6 })")
+    got = run(f"$h = Select-EngineHolders {procs} '{pkg}' @('{link}'); "
+              "ConvertTo-Json -InputObject @($h | ForEach-Object { $_.pid })", shell)
+    assert got == [1, 2, 3]
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_holders_are_named_without_command_lines_and_sanitized(shell):
+    """u64-security 40403.2: names reach a log line and the bus, so only image, pid, session and account, sanitized;
+    never a command line, which can carry a prompt or a token."""
+    got = run("ConvertTo-Json @((Format-Holders @()), "
+              "(Format-Holders @(@{ path = 'C:\\x\\copilot.exe'; pid = 42; session = 1; account = 'U64-5213\\devhost01' })), "
+              "(Format-Holders @(@{ path = 'C:\\x\\a b;rm.exe'; pid = 7; session = 2; account = 'evil`nname' })), "
+              "(Format-Holders @(1..10 | ForEach-Object { @{ path = 'C:\\x\\c.exe'; pid = $_; session = 1; account = 'a' } })))",
+              shell)
+    assert got[0] == "-"
+    assert got[1] == "copilot.exe/42/1/U64-5213\\devhost01"
+    assert got[2] == "a_b_rm.exe/7/2/evil_nname"
+    assert got[3].count("c.exe/") == 8 and got[3].endswith(",+2")
+    for name in ("Get-EngineHolders", "Select-EngineHolders", "Format-Holders", "Get-MaintEngineEntry"):
+        assert "CommandLine" not in _function(TEXT, name), name
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_a_program_open_elsewhere_counts_as_held(shell, tmp_path):
+    """The exclusive-write test (u64-security 40403.1): it catches a holder the process list can't show."""
+    f = tmp_path / "tool.exe"
+    f.write_bytes(b"MZ")
+    got = run(f"$free = Test-FileLocked '{f}'; $h = [IO.File]::Open('{f}', 'Open', 'Read', 'Read'); "
+              f"$held = Test-FileLocked '{f}'; $h.Dispose(); "
+              f"ConvertTo-Json @($free, $held, (Test-FileLocked '{tmp_path / 'missing.exe'}'))", shell)
+    assert got == [False, True, False]
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_a_missing_link_is_a_problem_not_a_missing_tool(shell, tmp_path):
+    got = run(f"$WingetLinks = '{tmp_path}'; ConvertTo-Json @(Get-EngineProblem @{{ exe = 'gone.exe'; org = 'GitHub, Inc.' }})",
+              shell)
+    assert got == ["link-missing"]
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_a_package_left_without_its_link_is_checked_before_it_is_linked_again(shell, tmp_path):
+    """The DevBox's state after 11 Dec 04:31: the package folder there, its link gone. Linked again only once the
+    program in it is checked as the pinned publisher's; no package folder at all is simply not installed."""
+    pkgs, links = tmp_path / "Packages", tmp_path / "Links"
+    pkg = pkgs / "Test.Tool_Microsoft.Winget.Source_8wekyb3d8bbwe"
+    pkg.mkdir(parents=True)
+    links.mkdir()
+    shutil.copy2(WHOAMI, pkg / "tool.exe")
+    base = (f"$WingetPackages = '{pkgs}'; $WingetLinks = '{links}'; "
+            "function Reset-PackageAcl($engine, [string]$dir) { $null }; ")
+    got = run(base + "ConvertTo-Json -Depth 3 @("
+              "(Repair-MissingLink @{ id = 'Other.Tool'; exe = 'tool.exe'; org = 'Microsoft Corporation' }), "
+              "(Repair-MissingLink @{ id = 'Test.Tool'; exe = 'tool.exe'; org = 'GitHub, Inc.' }).reason)", shell)
+    assert got == [None, "link-missing-publisher-mismatch"]
+    assert not (links / "tool.exe").exists()  # never linked: not the pinned publisher's
+    fixed = run(base + "ConvertTo-Json @((Repair-MissingLink @{ id = 'Test.Tool'; exe = 'tool.exe'; "
+                       "org = 'Microsoft Corporation' }).reason)", shell)
+    if _can_symlink(tmp_path):
+        assert fixed == ["link-restored"]
+        assert Path(os.readlink(links / "tool.exe")).resolve() == (pkg / "tool.exe").resolve()
+    else:
+        assert fixed == ["link-restore-failed"]  # no right to make a link here: reported, nothing else touched
+
+
+def _race_driver(pkg: Path, here: Path, pkgs: Path, links: Path, restore: str) -> str:
+    """Update-OneEngine with nobody holding the engine at the check, then winget failing on a lock that appeared in
+    between (a session started by hand) and taking the link with it, as on the DevBox."""
+    return (f"$WingetPackages = '{pkgs}'; $WingetLinks = '{links}'; $Here = '{here}'; $Marker = '{here / 'updating.json'}'; "
+            "function Get-EngineHolders($engine, [string]$dir) { @{ held = $false; holders = @() } }; "
+            "function Invoke-Winget($w, $a, $t = 0) { if ($a[0] -eq 'show') { return @{ out = 'Version: 99.0.0'; code = 0; timedOut = $false } }; "
+            f"Remove-Item -LiteralPath '{links / 'tool.exe'}' -Force; "
+            "return @{ out = 'remove: Access is denied'; code = 1; timedOut = $false } }; "
+            "function Get-InstalledVersion([string]$id) { '1.0.0' }; function Reset-PackageAcl($engine, [string]$dir) { $null }; "
+            "function Get-ToolVersion($engine) { if (Get-LinkTarget (Join-Path $WingetLinks $engine.exe)) { '1.0.0' } }; "
+            + restore +
+            "$e = @{ tool = 'ghcp'; id = 'Test.Tool'; exe = 'tool.exe'; org = 'Microsoft Corporation' }; "
+            "$r = Update-OneEngine $e 'winget.exe'; "
+            "ConvertTo-Json @($r.outcome, $r.reason, $r.safe, $r.link_before, $r.link_after)")
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_winget_failing_on_a_lock_after_the_check_takes_the_restore_path(shell, tmp_path):
+    """u64-security 40422: the in-use check and winget aren't atomic. A lock that appears in between makes winget fail,
+    and the missing link it leaves goes through the same restore of the folder and the link, with the link's target
+    from BEFORE the run. (Here the "link" is the package's own file, so no symlink right is needed.)"""
+    pkgs, here = tmp_path / "Packages", tmp_path / "engine-update"
+    pkg = pkgs / "Test.Tool_x"
+    pkg.mkdir(parents=True)
+    here.mkdir()
+    shutil.copy2(WHOAMI, pkg / "tool.exe")
+    restore = ("function Restore-Engine($engine, [string]$dir, [string]$linkTarget) { "
+               f"Copy-Item -LiteralPath '{WHOAMI}' -Destination $linkTarget; $null }}; ")
+    got = run(_race_driver(pkg, here, pkgs, pkg, restore), shell)
+    target = str(pkg / "tool.exe")
+    assert got == ["failed", "link-missing", True, target, target]
+    assert (pkg / "tool.exe").exists()
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_a_real_restore_puts_back_the_folder_and_the_link(shell, tmp_path):
+    """The same failure end to end, with real links: the backup copied back, the link made again to its old target,
+    then checked. Needs the right to make a symlink and an admin-owned backup: an administrator (CI)."""
+    if not _can_symlink(tmp_path):
+        pytest.skip("no symlink right here (a standard account): runs in CI")
+    pkgs, links, here = tmp_path / "Packages", tmp_path / "Links", tmp_path / "engine-update"
+    pkg = pkgs / "Test.Tool_x"
+    pkg.mkdir(parents=True)
+    links.mkdir()
+    here.mkdir()
+    shutil.copy2(WHOAMI, pkg / "tool.exe")
+    os.symlink(pkg / "tool.exe", links / "tool.exe")
+    got = run(_race_driver(pkg, here, pkgs, links, ""), shell)
+    if got[1] == "backup-not-admin-owned":
+        pytest.skip("files here aren't owned by Administrators")
+    target = str(pkg / "tool.exe")
+    assert got == ["failed", "link-missing", True, target, target]
+    assert Path(os.readlink(links / "tool.exe")).resolve() == (pkg / "tool.exe").resolve()
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_sessions_are_asked_to_exit_by_systems_own_file_which_is_always_withdrawn(shell, tmp_path):
+    """40414: exit-request.json in the admin-only folder names the engines and the deadline; it is removed when the
+    engines are free, or at the deadline, whatever happens. Nothing is stopped or signalled."""
+    here = tmp_path / "engine-update"
+    here.mkdir()
+    body = (f"$Here = '{here}'; $ExitRequest = '{here / 'exit-request.json'}'; $WingetLinks = '{tmp_path}'; "
+            "$script:n = 0; $script:seen = $null; "
+            "function Wait-Beating($s, $p) { }; "
+            "function Get-EngineHolders($engine, [string]$dir) { $script:n++; "
+            "if ($script:n -eq 2) { $script:seen = [IO.File]::ReadAllText($ExitRequest) }; @{ held = ($script:n -lt 3); holders = @() } }; "
+            "Wait-EnginesFree @(@{ tool = 'ghcp'; exe = 'copilot.exe' }) 60; "
+            "ConvertTo-Json @($script:seen, (Test-Path -LiteralPath $ExitRequest), $script:n)")
+    got = run(body, shell)
+    seen = json.loads(got[0])
+    assert seen["v"] == 1 and seen["engines"] == ["ghcp"] and seen["deadline_at"] > time.time()
+    assert got[1] is False and got[2] == 3  # withdrawn once free
+    assert "$ExitRequest = Join-Path $Here 'exit-request.json'" in TEXT  # the admin-only folder
+    for word in ("Stop-Process", "Kill(", ".Kill"):
+        assert word not in TEXT, word  # nothing is ever stopped: only winget's own child, by taskkill, on its timeout
+    assert TEXT.count("taskkill.exe") == 1 and "taskkill.exe" in _function(TEXT, "Invoke-Winget")
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_only_an_admin_owned_backup_without_links_is_restored(shell, tmp_path):
+    """u64-security 40403.4: a restore copies back only files owned by Administrators, SYSTEM or TrustedInstaller, and
+    never through a junction. (Who owns a new file depends on who runs the test, so the expectation is read here.)"""
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    (plain / "tool.exe").write_bytes(b"MZ")
+    linked = tmp_path / "linked"
+    linked.mkdir()
+    if not _junction(linked / "j", plain):
+        pytest.skip("can't make a junction here")
+    got = run(f"$i = Get-Item -LiteralPath '{plain / 'tool.exe'}'; "
+              "$a = if ($PSVersionTable.PSVersion.Major -ge 6) { [IO.FileSystemAclExtensions]::GetAccessControl($i, 'Owner') } "
+              "else { $i.GetAccessControl('Owner') }; "
+              "$mine = $TrustedSids -contains $a.GetOwner([Security.Principal.SecurityIdentifier]).Value; "
+              f"ConvertTo-Json @($mine, (Test-BackupOwned '{plain}'), (Test-BackupOwned '{linked}'))", shell)
+    assert got[1] == got[0]   # restored only when admin-owned
+    assert got[2] is False    # a junction inside: never
+
+
+def test_a_held_engine_is_skipped_before_anything_is_touched():
+    upgrade = _function(TEXT, "Update-OneEngine")
+    assert (upgrade.index("Get-EngineHolders $engine $dir") < upgrade.index("Invoke-Robocopy $dir $backup")
+            < upgrade.index("Invoke-Winget $winget $upArgs"))
+    held = upgrade[upgrade.index("if ($holding.held)"):upgrade.index("Invoke-Robocopy $dir $backup")]
+    assert "'in-use'" in held and "return $r" in held and "$r.safe = $false" not in held
+    restore = _function(TEXT, "Restore-Engine")
+    assert (restore.index("Test-BackupOwned $backup") < restore.index("Invoke-Robocopy $backup $dir")
+            < restore.index("Restore-EngineLink $engine $linkTarget") < restore.index("Get-EngineProblem $engine"))
+    assert "Restore-Engine $engine $dir $linkBefore" in upgrade  # the link's target from before the run
+    # the verified file itself, by path and hash, is what reopens the hosts (u64-security 40403.5)
+    after = upgrade[upgrade.index("$verifiedHash = Get-FileSha256 $verified"):]
+    assert after.index("Reset-PackageAcl $engine $dir") < after.index("(Get-FileSha256 $verified) -ne $verifiedHash") < after.index("$r.safe = $true")
+
+
+def test_the_window_logs_start_each_engine_and_finish():
+    """u64-security 40403.6 / 40413: start, a line per engine, finish, under the task's own source."""
+    assert "$MaintStartedId, $MaintEngineId, $MaintFinishedId = 4616, 4617, 4618" in TEXT
+    main = TEXT[TEXT.index("if ($MyInvocation.InvocationName -eq '.') { return }"):]
+    update = main[main.index("if ($runEngines) {"):]
+    assert (update.index("Get-MaintStartedLine") < update.index("Wait-EnginesFree")
+            < update.index("Update-OneEngine $e $winget") < update.index("Get-MaintEngineEntry $r")
+            < update.index("MAINTENANCE-FINISHED"))
+    entry = _function(TEXT, "Get-MaintEngineEntry")
+    for field in ("sha256=", "signer=", "link_before=", "link_after=", "holders=", "before=", "after="):
+        assert field in entry, field

@@ -31,7 +31,10 @@ The Claude Code launch follows the GHCP rules:
 - --output-format stream-json --verbose: the log keeps moving while the worker runs (the stall check reads it), and
   the final `result` line carries the cost;
 - the session id is the host's (--session-id, or --resume for a resume), so `resume` works the same way;
-- DISABLE_AUTOUPDATER=1: the CLI never updates itself under a running worker.
+- DISABLE_AUTOUPDATER=1: the CLI never updates itself under a running worker; and DISABLE_UPDATES=1, which also
+  refuses `claude update` and `claude install` (Anthropic's setup docs: the first alone "only stops the background
+  check"), so a worker can't put a copy of its own in the account's profile. The machine's weekly window (SYSTEM,
+  setup\\Update-Engines.ps1) is the one way the engine changes (B-119; u64-security 40403.5).
 
 Usage: Claude Code's cost is reported in US dollars under its own keys (usd, by_model_usd), never added to AIC.
 """
@@ -59,7 +62,7 @@ CLAUDE_KEYS = {"exe", "default_model", "allowed", "denied"}
 CLAUDE_REPO_NOTE = """Repository instructions: before anything else, read the repository's own instruction files if they exist:
 AGENTS.md, CLAUDE.md and .github/copilot-instructions.md. Follow them, except where they conflict with the rules above.
 """
-CLAUDE_ENV = {"DISABLE_AUTOUPDATER": "1"}
+CLAUDE_ENV = {"DISABLE_AUTOUPDATER": "1", "DISABLE_UPDATES": "1"}
 
 
 @dataclass(frozen=True)

@@ -916,7 +916,11 @@ two hosts, 28-29 Nov). So the machine updates them instead. (#humans 29443; u64-
   C:\ProgramData\strugglebus\engine-update\Update-Engines.ps1`.
 - **The script:** copied from the **verified** stage (it's covered by `installer_sha256`) into that folder, which
   only administrators and SYSTEM can write.
-- **Its triggers:** every 15 minutes from 04:00 to 06:00 (the window), and hourly all day (recovery only).
+- **Its triggers:** every 15 minutes from 04:00 to 06:00, and every 5 minutes all day (recovery, the hourly checks,
+  the tool list). The triggers are daily, but **the engines run only in the weekly window, Sunday 04:00 to 06:00**
+  (B-119; Chris, #humans 40410: "not nightly, weekly"). The window is a constant in the signed script
+  (`$EngineDay, $EngineStart, $EngineMinutes`), so changing it is a new signed serial; nothing a host or an account
+  writes can move it. 04:00 follows the hosts' 03:00 release apply.
 - **Who may start it:** no one else. The task keeps the default ACL (administrators), and **the host account has no
   right to start it**, so nothing the account can write decides what a run does.
 
@@ -926,7 +930,8 @@ two hosts, 28-29 Nov). So the machine updates them instead. (#humans 29443; u64-
    If one is there, it waits until no `winget` or `WindowsPackageManagerServer` process remains, checks **every**
    tool's publisher, and restores any that fail from its backup. It removes the marker **only** if every tool
    passes. This happens at any hour.
-3. **Otherwise, only in the window, and once a night.** Any other start writes nothing and exits.
+3. **Otherwise, only in the weekly window, once that day** (or for the tool list, when a host carries a newer signed
+   list). Any other start writes nothing and exits.
 4. **Admission closes first.** It writes the marker, which doubles as a heartbeat rewritten every 30 s, including
    while winget runs. A dedicated host takes **no new task while the marker exists**, however old (`maintenance`).
    It waits 30 s so a claim already in flight lands, then holds the marker for up to 10 minutes until no host on
@@ -935,7 +940,24 @@ two hosts, 28-29 Nov). So the machine updates them instead. (#humans 29443; u64-
 5. **For each tool** (fixed ids, `GitHub.Copilot` and `Anthropic.ClaudeCode`):
    - **The versions:** the installed one comes from HKLM's uninstall entry, the newest from
      `winget show --source winget`. As SYSTEM, `winget list` can't see an administrator's portable install.
-   - **If newer,** it backs up the package folder, then runs `winget install --id <id> --exact --scope machine
+   - **Never under a running program** (B-119; the DevBox, 11 Dec: winget couldn't replace a `copilot.exe` that two
+     agent sessions were running, removed its link, and the host lost Copilot). Windows reports a running program
+     by the path it was started from, which is the **link** (`WinGet\Links\copilot.exe`), so SYSTEM looks for every
+     process whose image is the engine's link, any other link into its package folder, or anything inside that
+     folder, and also tries to open the program for exclusive write (u64-security 40403.1). It reads nothing an
+     agent writes, logs holders by image, pid, session and account only (never a command line), and **never stops
+     or signals anything.**
+     - **First, the exit request.** For each engine with a newer version that someone holds, SYSTEM writes
+       `engine-update\exit-request.json` (admin-only; everyone may read it):
+       `{"v":1,"window":"<date>","engines":["ghcp"],"deadline_at":<unix seconds>}`, and waits up to 15 minutes. It
+       removes the file when the engines are free or at the deadline, whatever happens (and recovery removes a dead
+       run's). **A launcher's side** (strugglebus-work 40414): while the file exists and its session runs a named
+       engine, checkpoint and exit; relaunch only once **both** `exit-request.json` and `updating.json` are gone.
+       Agents turn their own self-update off, so this window is the one way an engine changes: `DISABLE_UPDATES=1`
+       for Claude Code, `COPILOT_AUTO_UPDATE=false` and `--no-auto-update` for Copilot.
+     - **Still held: skipped**, `tool-update-failed reason=in-use`, the holders named in the Application log.
+       Nothing is touched; the old, verified program stays.
+   - **If newer and free,** it backs up the package folder, then runs `winget install --id <id> --exact --scope machine
      --force --source winget --skip-dependencies`.
      - winget runs by full path: App Installer's, Microsoft-signed, with its VCLibs runtime on **this process's**
        PATH only.
@@ -943,14 +965,28 @@ two hosts, 28-29 Nov). So the machine updates them instead. (#humans 29443; u64-
        defaultState\settings.json`, SYSTEM-only), set `archiveExtractionMethod` to `tar`. The default extractor
        fails as SYSTEM.
      - Each call is killed with its children after 15 minutes (`winget-timeout`).
-   - **Then the publisher check**, before anything runs the new program: a valid Authenticode signature with
-     `O="GitHub, Inc."` or `O="Anthropic, PBC"` (pinned from the installed copies). If it fails, the backup goes
-     back and is checked again (`publisher-mismatch`, `signature-invalid`; `restore-failed` if that fails too).
+   - **Then the publisher check**, before anything runs the new program: the engine's link must resolve, to a valid
+     Authenticode signature with `O="GitHub, Inc."` or `O="Anthropic, PBC"` (pinned from the installed copies). If
+     it fails, the backup goes back **and the link is made again to the program it pointed at before the run**, and
+     both are checked again (`publisher-mismatch`, `signature-invalid`, `link-missing`; `restore-failed` if that
+     fails too). A **missing link is a failure**, never "not installed": a winget run that fails on a lock can remove
+     it (u64-security 40422). A backup is copied back only if every file in it is owned by Administrators, SYSTEM or
+     TrustedInstaller and none is a link (`backup-not-admin-owned`).
    - **Then the permission reset** to Program Files' (users read and run). Without it, a SYSTEM install leaves the
-     tool unusable for the host: seen on the test VM, where the host lost `ghcp` until the reset.
+     tool unusable for the host: seen on the test VM, where the host lost `ghcp` until the reset. The link must
+     still resolve to **the same file, with the same SHA-256**, that the publisher check passed; otherwise it is
+     restored (`changed-after-verify`).
+   - **A package folder whose link is gone** (a failed run's leftover) is checked as the pinned publisher's, linked
+     again and reported (`tool-update-failed reason=link-restored`); it isn't updated in that run.
    - A tool is **unsafe** from the first touch until it has been checked. An error in between leaves the marker.
 6. **The result** goes to `engine-update\result.json` (admin-only). The marker is removed **only** if every tool is
    safe.
+7. **The Application log** (source `StrugglebusEngineUpdate`, u64-security 40403.6), so the SIEM can tell the window
+   from an incident:
+   - **4616** `MAINTENANCE-STARTED day= start= minutes= engines= reboot=never script_sha256=`;
+   - **4617** `MAINTENANCE-ENGINE tool= outcome= reason= before= after= sha256= signer= link_before= link_after=
+     holders=`, one per engine (Warning for a failure other than `in-use`);
+   - **4618** `MAINTENANCE-FINISHED state=done|interrupted` (Error when interrupted).
 
 **What the host does** (`workerhost/engineupdate.py`):
 - **It never runs winget itself** on a dedicated host.
