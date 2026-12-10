@@ -1245,6 +1245,13 @@ def test_every_stop_is_followed_by_a_start_whatever_happens():
 WHOAMI = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "whoami.exe")
 
 
+def _link_points_at(link: Path, target: Path) -> bool:
+    """os.readlink on Windows can return the target with the \\\\?\\ prefix (CI, 11 Dec): compare the plain paths."""
+    def plain(p) -> str:
+        return os.path.normcase(os.path.normpath(str(p).removeprefix("\\\\?\\")))
+    return plain(os.readlink(link)) == plain(target)
+
+
 def _can_symlink(where: Path) -> bool:
     """A file symlink needs an administrator (or Developer Mode): CI has one, a standard account doesn't."""
     probe = where / "symlink-probe"
@@ -1327,7 +1334,7 @@ def test_a_package_left_without_its_link_is_checked_before_it_is_linked_again(sh
                        "org = 'Microsoft Corporation' }).reason)", shell)
     if _can_symlink(tmp_path):
         assert fixed == ["link-restored"]
-        assert Path(os.readlink(links / "tool.exe")).resolve() == (pkg / "tool.exe").resolve()
+        assert _link_points_at(links / "tool.exe", pkg / "tool.exe")
     else:
         assert fixed == ["link-restore-failed"]  # no right to make a link here: reported, nothing else touched
 
@@ -1384,7 +1391,7 @@ def test_a_real_restore_puts_back_the_folder_and_the_link(shell, tmp_path):
         pytest.skip("files here aren't owned by Administrators")
     target = str(pkg / "tool.exe")
     assert got == ["failed", "link-missing", True, target, target]
-    assert Path(os.readlink(links / "tool.exe")).resolve() == (pkg / "tool.exe").resolve()
+    assert _link_points_at(links / "tool.exe", pkg / "tool.exe")
 
 
 @pytest.mark.parametrize("shell", SHELLS)
