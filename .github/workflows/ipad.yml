@@ -1,0 +1,108 @@
+name: iPad app
+
+# The only place the iPad app compiles: nobody has a Mac. Builds and tests, never signs or uploads.
+on:
+  pull_request:
+    paths:
+      - 'app/ipad/**'
+      - '.github/workflows/ipad.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'app/ipad/**'
+      - '.github/workflows/ipad.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ipad-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: app/ipad
+
+env:
+  XCODE_APP: /Applications/Xcode_26.3.app
+  SIMULATOR: platform=iOS Simulator,name=iPad Pro 11-inch (M4),OS=26.2
+
+jobs:
+  test:
+    name: Test iPad app
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Validate Gradle wrapper
+        uses: gradle/actions/wrapper-validation@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Select Xcode
+        run: |
+          sudo xcode-select --switch "$XCODE_APP/Contents/Developer"
+          xcodebuild -version
+          sw_vers
+
+      - name: Shared module tests (jvm and iosSimulatorArm64)
+        run: |
+          chmod +x ./gradlew
+          ./gradlew :shared:allTests
+
+      - name: Build the app and its UI tests for the iPad simulator
+        run: |
+          xcodebuild build-for-testing \
+            -project iosApp/iosApp.xcodeproj \
+            -scheme iosApp \
+            -configuration Debug \
+            -destination "$SIMULATOR" \
+            -derivedDataPath build/derived \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Run the UI tests on the iPad simulator
+        run: |
+          xcodebuild test-without-building \
+            -project iosApp/iosApp.xcodeproj \
+            -scheme iosApp \
+            -destination "$SIMULATOR" \
+            -derivedDataPath build/derived \
+            -resultBundlePath build/ipad-uitests.xcresult \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Export screenshots
+        if: always()
+        run: |
+          if [ -d build/ipad-uitests.xcresult ]; then
+            mkdir -p build/ipad-screenshots
+            xcrun xcresulttool export attachments \
+              --path build/ipad-uitests.xcresult \
+              --output-path build/ipad-screenshots
+            ls -l build/ipad-screenshots
+          fi
+
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ipad-screenshots
+          path: app/ipad/build/ipad-screenshots
+          if-no-files-found: error
+
+      - name: Upload test reports
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ipad-test-reports
+          path: |
+            app/ipad/shared/build/reports/tests
+            app/ipad/build/ipad-uitests.xcresult
+          if-no-files-found: ignore
