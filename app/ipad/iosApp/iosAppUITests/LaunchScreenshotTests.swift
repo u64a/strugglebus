@@ -21,6 +21,14 @@ final class LaunchScreenshotTests: XCTestCase {
         XCTAssertTrue(shown, "The placeholder screen's \"Not enrolled\" never appeared")
 
         XCUIDevice.shared.orientation = .landscapeLeft
+        let window = app.windows.firstMatch
+        let landscape = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in window.frame.width > window.frame.height },
+            object: nil
+        )
+        XCTAssertEqual(XCTWaiter().wait(for: [landscape], timeout: 30), .completed, "The app never turned to landscape")
+        // Let the rotation animation finish, so the screenshot isn't taken mid-turn.
+        Thread.sleep(forTimeInterval: 2)
         XCTAssertTrue(notEnrolled.waitForExistence(timeout: 30))
         keepScreenshot(of: app, named: "launch-landscape")
     }
