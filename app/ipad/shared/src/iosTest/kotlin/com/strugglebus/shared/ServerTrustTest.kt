@@ -23,6 +23,7 @@ import kotlin.io.encoding.ExperimentalEncodingApi
 import kotlin.test.Test
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class ServerTrustTest {
@@ -32,7 +33,7 @@ class ServerTrustTest {
     @Test
     fun acceptsAChainToTheEnrolledCa() {
         withServerTrust(TestCertificates.serverFromEnrolledCa) { trust ->
-            assertTrue(trustsOnlyAnchor(trust, enrolledCa, TestCertificates.HOST, AT_2027_06_01))
+            assertNull(refusalOf(trust, enrolledCa, TestCertificates.HOST, AT_2027_06_01))
         }
     }
 

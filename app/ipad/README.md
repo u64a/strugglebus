@@ -15,7 +15,7 @@ January. Until then, a fix to the protocol or the screens' logic is made in both
 |---|---|
 | `commonMain` | wire models and contracts, the enrolment parser, the SSE stream and reconnect policy, the screens' logic, the palettes, and `MobileApi` |
 | `jvmMain` | `actual fun sha256` (`java.security.MessageDigest`) |
-| `iosMain` | the iOS `actual`s (`sha256` via CommonCrypto, the Keychain stores, the pinned Darwin client: B-144-2), the QR scanner and the app's entry point (B-144-3) |
+| `iosMain` | `actual fun sha256` (CommonCrypto), `KeychainCredentialStore`, `DarwinPinnedClientFactory` and `MainViewController` (below); the QR scanner and `KeychainGrantStore` (B-144-3) |
 
 - **`MobileApi`** is built on a Ktor `HttpClient` that the platform makes, through `PinnedClientFactory`: it trusts
   only the CA the device enrolled with. The bus's host always comes from the enrolment (`StoredSession.endpoint`).
@@ -64,7 +64,40 @@ On Windows, from `app/ipad`:
 ```
 
 The tests read the shared contract fixtures from the repository's `contracts/` folder (host status, themes, bus
-status). The iOS targets compile only on a Mac: see [Building](#building).
+status). The iOS targets compile only on a Mac: see "Building the iOS app" below.
+
+## Building the iOS app
+
+**It can't be built on Windows.** The iOS targets and the app need Xcode, and nobody has a Mac, so GitHub's macOS
+runner is the only place the iOS code compiles.
+
+`iosApp/` is the SwiftUI shell that hosts the shared module's Compose UI (`ComposeUIViewController`), in the layout
+of JetBrains' Kotlin Multiplatform template: a checked-in Xcode project whose "Compile Kotlin Framework" build phase
+runs `./gradlew :shared:embedAndSignAppleFrameworkForXcode`. No CocoaPods. iPad only, iPadOS 17 or later, bundle id
+`com.strugglebus.ipad`, and no team id committed: release signing is the release workflow's.
+
+**CI is the iOS build.** `.github/workflows/ipad.yml` runs on `macos-15`, with Xcode pinned by `xcode-select`, for
+every pull request and push to `main` that touches `app/ipad/**` or the workflow:
+
+1. `./gradlew :shared:allTests`: the JVM tests, and the `iosSimulatorArm64` tests (the pinned trust check, the
+   Keychain store and `sha256`) on a booted iPad simulator, because the Keychain and trust evaluation need its
+   securityd and trustd (`-Pstrugglebus.iosTestDevice=<udid>`);
+2. `xcodebuild build-for-testing` and `test-without-building` for an iPad simulator, with `CODE_SIGNING_ALLOWED=NO`;
+3. an XCUITest that launches the app against a fake bus and photographs every screen, in light and dark,
+   portrait and landscape, to the `ipad-screenshots` artifact (see "The fake bus for the UI tests" below).
+
+It has no secrets and no environment, and never signs or uploads.
+
+### The iOS layer (`shared/src/iosMain`)
+
+- `DarwinPinnedClientFactory`: a Ktor `HttpClient(Darwin)` that trusts only the bus's CA, never the system roots
+  (`SecTrustSetAnchorCertificates` with the CA alone and `SecTrustSetAnchorCertificatesOnly(true)`, under the
+  default SSL policy for the bus's host name). Any other challenge is cancelled.
+- `KeychainCredentialStore`: the enrolled session as generic-password items under the service
+  `com.strugglebus.ipad`, `kSecAttrAccessibleWhenUnlockedThisDeviceOnly` (no iCloud sync, not in backups).
+  `clear()` removes every item under the service.
+- The trust tests' certificates are test-only and no key for them exists:
+  `shared/src/iosTest/resources/make_test_certs.py` makes them.
 
 ## Versions and dependency verification
 
@@ -75,42 +108,6 @@ review its diff:
 ```
 .\gradlew.bat --write-verification-metadata sha256 :shared:jvmTest :shared:compileKotlinMetadata
 ```
-
-A Kotlin Multiplatform build: `shared/` holds the app's logic and Compose UI, and `iosApp/` is the SwiftUI shell
-that hosts it (`ComposeUIViewController`), in the layout of JetBrains' Kotlin Multiplatform template: a checked-in
-Xcode project whose "Compile Kotlin Framework" build phase runs `./gradlew :shared:embedAndSignAppleFrameworkForXcode`.
-No CocoaPods.
-
-## Building
-
-**It can't be built on Windows.** The iOS targets need Xcode, so a Windows host builds and tests only the shared
-module's JVM target:
-
-```
-cd app/ipad
-./gradlew.bat :shared:jvmTest
-```
-
-**CI is the iOS build.** `.github/workflows/ipad.yml` runs on GitHub's macOS runner (`macos-15`, with Xcode pinned
-by `xcode-select`) for every pull request and push to `main` that touches `app/ipad/**` or the workflow:
-
-1. `./gradlew :shared:allTests`: the JVM tests and the `iosSimulatorArm64` tests (the pinned trust check, the
-   Keychain store and `sha256`);
-2. `xcodebuild build-for-testing` and `test-without-building` for an iPad simulator, with `CODE_SIGNING_ALLOWED=NO`;
-3. the XCUITest that launches the app saves screenshots (portrait and landscape) to the `ipad-screenshots`
-   artifact.
-
-It has no secrets and never signs or uploads; that is the release workflow's job.
-
-## The iOS layer (`shared/src/iosMain`)
-
-- `DarwinPinnedClientFactory`: a Ktor `HttpClient(Darwin)` that trusts only the bus's CA, never the system roots
-  (`SecTrustSetAnchorCertificates` with the CA alone and `SecTrustSetAnchorCertificatesOnly(true)`, under the
-  default SSL policy for the bus's host name).
-- `KeychainCredentialStore`: the enrolled session as generic-password items under the service
-  `com.strugglebus.ipad`, `kSecAttrAccessibleWhenUnlockedThisDeviceOnly` (no iCloud sync, not in backups).
-- The trust tests' certificates are test-only and have no key: `shared/src/iosTest/resources/make_test_certs.py`
-  makes them.
 
 ## The screens (`shared/src/commonMain/.../ui/`, B-144-3)
 
