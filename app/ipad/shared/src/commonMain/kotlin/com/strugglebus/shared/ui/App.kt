@@ -11,14 +11,18 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import com.strugglebus.shared.ui.theme.Themes
 
-// A fixed palette until Palettes lands from the shared module's port; B-144-3 replaces this screen.
+// The default dark palette (Retro 82), as the other apps start; B-144-3 replaces this screen.
+private val Colours = Themes.derive(Themes.find(null, light = false)).toArgb()
+
 private val PlaceholderColours = darkColorScheme(
-    primary = Color(0xFFF2B33D),
-    background = Color(0xFF14161A),
-    surface = Color(0xFF14161A),
-    onBackground = Color(0xFFE8E8EA),
-    onSurface = Color(0xFFE8E8EA),
+    primary = Color(Colours.accent),
+    onPrimary = Color(Colours.onAccent),
+    background = Color(Colours.bg),
+    surface = Color(Colours.bg),
+    onBackground = Color(Colours.fg),
+    onSurface = Color(Colours.fg),
 )
 
 /** The app's root: for now only its name and that the iPad is not enrolled. */
