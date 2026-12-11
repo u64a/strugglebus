@@ -1,0 +1,240 @@
+name: iPad release
+
+# Builds the iPad app from a tag on main, has Apple sign it with a
+# cloud-managed distribution certificate, and uploads it to App Store Connect
+# for TestFlight (internal testing only). See app/ipad/RELEASE.md.
+#
+# Runs only for a tag named ipad/vX[.Y[.Z]]: when the tag is pushed, or by hand
+# (Run workflow, "Use workflow from" the tag). No pull request of any kind can
+# start it. The release job runs in the ios-release environment, which Chris
+# approves for each run; only that job can read the App Store Connect API key.
+# No certificate or signing key is stored anywhere: Apple signs in the cloud.
+on:
+  push:
+    tags:
+      - 'ipad/v*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ipad-release-${{ github.ref }}
+  cancel-in-progress: false
+
+# Keep in step with .github/workflows/ipad.yml: the same image, Xcode,
+# project, scheme and simulator.
+env:
+  XCODE_APP: /Applications/Xcode_26.3.app
+  XCODE_PROJECT: iosApp/iosApp.xcodeproj
+  XCODE_SCHEME: iosApp
+  IPAD_SIMULATOR: 'platform=iOS Simulator,name=iPad (A16)'
+
+defaults:
+  run:
+    working-directory: app/ipad
+
+jobs:
+  # Tests first, without the environment: Chris is asked to approve only a
+  # build whose tests have passed, and no test code runs where the key is.
+  test:
+    name: Check the tag and run the tests
+    if: github.repository == 'u64a/strugglebus' && startsWith(github.ref, 'refs/tags/ipad/v')
+    runs-on: macos-15
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - name: Check out the tagged commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The whole history, so the next step can see whether the tag is on main.
+          fetch-depth: 0
+
+      - name: Refuse unless the tag is ipad/vX[.Y[.Z]] on a commit on main
+        working-directory: .
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          if ! [[ "$TAG_NAME" =~ ^ipad/v([0-9]+(\.[0-9]+){0,2})$ ]]; then
+            echo "::error::Run this from a tag named ipad/vX, ipad/vX.Y or ipad/vX.Y.Z, not '$TAG_NAME'."
+            exit 1
+          fi
+          version="${BASH_REMATCH[1]}"
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::Tag $TAG_NAME ($GITHUB_SHA) is not a commit on main. Only a commit on main is released. Delete this tag and tag a commit on main."
+            exit 1
+          fi
+          echo "Tag $TAG_NAME is version $version, on main."
+          echo "MARKETING_VERSION=$version" >> "$GITHUB_ENV"
+
+      - name: Select Xcode
+        run: sudo xcode-select -s "$XCODE_APP" && xcodebuild -version
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      # The Gradle wrapper jar in the repository must be one Gradle published,
+      # before anything runs it.
+      - name: Check the Gradle wrapper
+        uses: gradle/actions/wrapper-validation@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+
+      - name: Run the shared module's tests (JVM and iOS simulator)
+        run: |
+          chmod +x ./gradlew
+          ./gradlew --no-daemon :shared:allTests
+
+      - name: Run the app's tests on the iPad simulator
+        run: |
+          xcodebuild test \
+            -project "$XCODE_PROJECT" \
+            -scheme "$XCODE_SCHEME" \
+            -destination "$IPAD_SIMULATOR" \
+            CODE_SIGNING_ALLOWED=NO
+
+  release:
+    name: Archive, sign in the cloud and upload to TestFlight
+    needs: test
+    runs-on: macos-15
+    timeout-minutes: 60
+    # Chris approves each run. The environment only accepts main and ipad/v*,
+    # and holds ASC_KEY_ID, ASC_ISSUER_ID and ASC_KEY_P8.
+    environment: ios-release
+    permissions:
+      contents: read
+    steps:
+      - name: Check out the tagged commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      # Checked again here: this job is the one that can read the key.
+      - name: Refuse unless the tag is ipad/vX[.Y[.Z]] on a commit on main
+        working-directory: .
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          if ! [[ "$TAG_NAME" =~ ^ipad/v([0-9]+(\.[0-9]+){0,2})$ ]]; then
+            echo "::error::Run this from a tag named ipad/vX, ipad/vX.Y or ipad/vX.Y.Z, not '$TAG_NAME'."
+            exit 1
+          fi
+          version="${BASH_REMATCH[1]}"
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::Tag $TAG_NAME ($GITHUB_SHA) is not a commit on main. Only a commit on main is released. Delete this tag and tag a commit on main."
+            exit 1
+          fi
+          echo "Tag $TAG_NAME is version $version, on main."
+          echo "MARKETING_VERSION=$version" >> "$GITHUB_ENV"
+
+      - name: Select Xcode
+        run: sudo xcode-select -s "$XCODE_APP" && xcodebuild -version
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Check the Gradle wrapper
+        uses: gradle/actions/wrapper-validation@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+
+      - name: Check the team id variable is set
+        env:
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+        run: |
+          if ! [[ "$APPLE_TEAM_ID" =~ ^[A-Z0-9]{10}$ ]]; then
+            echo "::error::The repository variable APPLE_TEAM_ID is missing or is not a 10-character team id. See app/ipad/RELEASE.md."
+            exit 1
+          fi
+
+      # Owner-only file in this job's temporary folder. The key is never echoed:
+      # it goes from the environment straight into the file.
+      - name: Write the App Store Connect API key to a temporary file
+        env:
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          umask 077
+          key_dir="$RUNNER_TEMP/asc-key"
+          mkdir -p "$key_dir"
+          printf '%s\n' "$ASC_KEY_P8" > "$key_dir/AuthKey.p8"
+          if ! grep -q -- '-----BEGIN PRIVATE KEY-----' "$key_dir/AuthKey.p8"; then
+            echo "::error::ASC_KEY_P8 does not look like a .p8 private key. Paste the whole file, BEGIN and END lines included."
+            exit 1
+          fi
+          echo "ASC_KEY_PATH=$key_dir/AuthKey.p8" >> "$GITHUB_ENV"
+
+      # Automatic signing with the API key: Xcode fetches or creates the
+      # provisioning profile, and Apple holds the distribution certificate.
+      - name: Archive
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+          BUILD_NUMBER: ${{ github.run_number }}
+        run: |
+          chmod +x ./gradlew
+          xcodebuild archive \
+            -project "$XCODE_PROJECT" \
+            -scheme "$XCODE_SCHEME" \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/iosApp.xcarchive" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$ASC_KEY_PATH" \
+            -authenticationKeyID "$ASC_KEY_ID" \
+            -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
+            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
+            CODE_SIGN_STYLE=Automatic \
+            CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
+            MARKETING_VERSION="$MARKETING_VERSION"
+
+      # destination = upload: the export signs with the cloud-managed Apple
+      # Distribution certificate and uploads to App Store Connect.
+      - name: Export, sign in the cloud and upload to App Store Connect
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+        run: |
+          cp iosApp/ExportOptions.plist "$RUNNER_TEMP/ExportOptions.plist"
+          plutil -replace teamID -string "$APPLE_TEAM_ID" "$RUNNER_TEMP/ExportOptions.plist"
+          xcodebuild -exportArchive \
+            -archivePath "$RUNNER_TEMP/iosApp.xcarchive" \
+            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" \
+            -exportPath "$RUNNER_TEMP/export" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$ASC_KEY_PATH" \
+            -authenticationKeyID "$ASC_KEY_ID" \
+            -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+
+      # An .xcarchive is a folder, so its SHA-256 is that of a manifest: one
+      # "sha256  path" line per file, sorted by path.
+      - name: Write the build number and the archive's SHA-256 to the job summary
+        env:
+          BUILD_NUMBER: ${{ github.run_number }}
+        run: |
+          archive="$RUNNER_TEMP/iosApp.xcarchive"
+          digest=$(cd "$archive" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 shasum -a 256 | shasum -a 256 | cut -d' ' -f1)
+          {
+            echo "## iPad release ${GITHUB_REF_NAME}"
+            echo ""
+            echo "| | |"
+            echo "|---|---|"
+            echo "| Version | \`${MARKETING_VERSION}\` |"
+            echo "| Build number | \`${BUILD_NUMBER}\` |"
+            echo "| Commit | \`${GITHUB_SHA}\` |"
+            echo "| Archive SHA-256 | \`${digest}\` |"
+            echo ""
+            echo "The archive's SHA-256 is that of its file manifest: \`find . -type f -print0 | LC_ALL=C sort -z | xargs -0 shasum -a 256 | shasum -a 256\`, run inside the .xcarchive."
+            echo ""
+            echo "Uploaded to App Store Connect. It appears in TestFlight for internal testers once Apple has processed it."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Delete the API key file
+        if: always()
+        run: rm -f "$RUNNER_TEMP/asc-key/AuthKey.p8"
