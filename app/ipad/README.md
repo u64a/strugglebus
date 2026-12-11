@@ -40,7 +40,8 @@ January. Until then, a fix to the protocol or the screens' logic is made in both
   - `java.util.Base64` and `java.net.URI` become `enrollment/JavaBase64` and `enrollment/JavaUri`;
   - OkHttp's `HttpUrl` becomes `network/BusUrl`.
 
-  The `jvmTest` source set checks each one against the real library.
+  The `jvmTest` source set checks each one against the real library. The code ported from Moshi and OkHttp is
+  listed, with its licence, in `THIRD_PARTY_NOTICES.md`.
 
 ### Where the port can't be exactly Android
 
