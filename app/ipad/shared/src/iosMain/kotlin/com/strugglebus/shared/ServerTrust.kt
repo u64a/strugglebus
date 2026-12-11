@@ -2,11 +2,14 @@
 
 package com.strugglebus.shared
 
+import kotlinx.cinterop.COpaquePointerVar
 import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.UByteVar
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.allocArrayOf
 import kotlinx.cinterop.convert
 import kotlinx.cinterop.memScoped
+import kotlinx.cinterop.ptr
 import kotlinx.cinterop.reinterpret
 import kotlinx.cinterop.usePinned
 import platform.CoreFoundation.CFArrayCreate
@@ -52,7 +55,7 @@ internal fun trustsOnlyAnchor(
         val policy = SecPolicyCreateSSL(true, hostName).also { created += it } ?: return false
         val anchors = memScoped {
             val values = allocArrayOf(anchor)
-            CFArrayCreate(null, values.reinterpret(), 1, kCFTypeArrayCallBacks.ptr)
+            CFArrayCreate(null, values.reinterpret<COpaquePointerVar>(), 1, kCFTypeArrayCallBacks.ptr)
         }.also { created += it } ?: return false
 
         if (SecTrustSetPolicies(trust, policy) != errSecSuccess) return false
@@ -71,7 +74,7 @@ internal fun trustsOnlyAnchor(
 /** A certificate from its DER bytes, or null if they aren't one. The caller releases it. */
 internal fun certificateFromDer(der: ByteArray): SecCertificateRef? {
     if (der.isEmpty()) return null
-    val data = der.usePinned { CFDataCreate(null, it.addressOf(0).reinterpret(), der.size.convert()) }
+    val data = der.usePinned { CFDataCreate(null, it.addressOf(0).reinterpret<UByteVar>(), der.size.convert()) }
         ?: return null
     try {
         return SecCertificateCreateWithData(null, data)

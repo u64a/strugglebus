@@ -3,6 +3,7 @@
 package com.strugglebus.shared
 
 import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.UByteVar
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.convert
 import kotlinx.cinterop.reinterpret
@@ -16,7 +17,7 @@ actual fun sha256(bytes: ByteArray): ByteArray {
     val digest = ByteArray(CC_SHA256_DIGEST_LENGTH)
     input.usePinned { src ->
         digest.usePinned { out ->
-            CC_SHA256(src.addressOf(0), bytes.size.convert(), out.addressOf(0).reinterpret())
+            CC_SHA256(src.addressOf(0), bytes.size.convert(), out.addressOf(0).reinterpret<UByteVar>())
         }
     }
     return digest

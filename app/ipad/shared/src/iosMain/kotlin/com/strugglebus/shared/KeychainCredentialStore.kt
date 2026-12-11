@@ -3,6 +3,7 @@
 package com.strugglebus.shared
 
 import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.UByteVar
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.alloc
 import kotlinx.cinterop.convert
@@ -27,6 +28,8 @@ import platform.CoreFoundation.CFStringCreateWithCString
 import platform.CoreFoundation.CFStringRef
 import platform.CoreFoundation.CFTypeRef
 import platform.CoreFoundation.CFTypeRefVar
+import platform.CoreFoundation.__CFData
+import platform.CoreFoundation.__CFDictionary
 import platform.CoreFoundation.kCFBooleanTrue
 import platform.CoreFoundation.kCFStringEncodingUTF8
 import platform.CoreFoundation.kCFTypeDictionaryKeyCallBacks
@@ -128,7 +131,7 @@ class KeychainCredentialStore(private val service: String = SERVICE) : Credentia
                 ),
                 result.ptr,
             )
-            val data: CFDataRef? = result.value?.reinterpret()
+            val data: CFDataRef? = result.value?.reinterpret<__CFData>()
             scope.adopt(data)
             if (status != errSecSuccess || data == null) {
                 null
@@ -152,7 +155,7 @@ class KeychainCredentialStore(private val service: String = SERVICE) : Credentia
                 ),
                 result.ptr,
             )
-            val attributes: CFDictionaryRef? = result.value?.reinterpret()
+            val attributes: CFDictionaryRef? = result.value?.reinterpret<__CFDictionary>()
             scope.adopt(attributes)
             status == errSecSuccess && attributes != null &&
                 CFEqual(CFDictionaryGetValue(attributes, kSecAttrAccessible), expected)
@@ -182,7 +185,7 @@ private class CfScope {
 
     fun data(value: ByteArray): CFDataRef? {
         val bytes = if (value.isEmpty()) ByteArray(1) else value
-        return bytes.usePinned { CFDataCreate(null, it.addressOf(0).reinterpret(), value.size.convert()) }
+        return bytes.usePinned { CFDataCreate(null, it.addressOf(0).reinterpret<UByteVar>(), value.size.convert()) }
             .also { adopt(it) }
     }
 

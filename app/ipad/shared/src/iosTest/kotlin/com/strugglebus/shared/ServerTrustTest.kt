@@ -2,6 +2,7 @@
 
 package com.strugglebus.shared
 
+import kotlinx.cinterop.COpaquePointerVar
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.alloc
 import kotlinx.cinterop.allocArrayOf
@@ -77,7 +78,7 @@ class ServerTrustTest {
         val policy = SecPolicyCreateBasicX509()
         try {
             memScoped {
-                val certificates = CFArrayCreate(null, allocArrayOf(leaf).reinterpret(), 1, kCFTypeArrayCallBacks.ptr)
+                val certificates = CFArrayCreate(null, allocArrayOf(leaf).reinterpret<COpaquePointerVar>(), 1, kCFTypeArrayCallBacks.ptr)
                 val trustVar = alloc<SecTrustRefVar>()
                 val status = SecTrustCreateWithCertificates(certificates, policy, trustVar.ptr)
                 CFRelease(certificates)

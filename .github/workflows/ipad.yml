@@ -86,7 +86,7 @@ jobs:
             xcrun xcresulttool export attachments \
               --path build/ipad-uitests.xcresult \
               --output-path build/ipad-screenshots
-            ls -l build/ipad-screenshots
+            ls -l build/ipad-screenshots/*.png
           fi
 
       - name: Upload screenshots
@@ -95,7 +95,7 @@ jobs:
         with:
           name: ipad-screenshots
           path: app/ipad/build/ipad-screenshots
-          if-no-files-found: error
+          if-no-files-found: warn
 
       - name: Upload test reports
         if: failure()
