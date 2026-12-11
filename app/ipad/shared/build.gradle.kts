@@ -49,3 +49,12 @@ tasks.withType<Test>().configureEach {
     // The contract fixtures are read from the repository's contracts/ folder, the one copy every side tests.
     systemProperty("strugglebus.contracts", rootProject.projectDir.resolve("../../contracts").canonicalPath)
 }
+
+// The Keychain and trust evaluation need a booted simulator's securityd and trustd, which the default
+// standalone spawn lacks (errSecNotAvailable). The ipad workflow boots one and names it here.
+providers.gradleProperty("strugglebus.iosTestDevice").orNull?.let { testDevice ->
+    tasks.withType<org.jetbrains.kotlin.gradle.targets.native.tasks.KotlinNativeSimulatorTest>().configureEach {
+        device.set(testDevice)
+        standalone.set(false)
+    }
+}

@@ -53,10 +53,16 @@ jobs:
           xcodebuild -version
           sw_vers
 
+      - name: Boot an iPad simulator for the shared module's iOS tests
+        run: |
+          udid=$(xcrun simctl create "StruggleBus iOS tests" "iPad Pro 11-inch (M4)" com.apple.CoreSimulator.SimRuntime.iOS-26-2)
+          xcrun simctl bootstatus "$udid" -b
+          echo "IOS_TEST_DEVICE=$udid" >> "$GITHUB_ENV"
+
       - name: Shared module tests (jvm and iosSimulatorArm64)
         run: |
           chmod +x ./gradlew
-          ./gradlew :shared:allTests
+          ./gradlew :shared:allTests -Pstrugglebus.iosTestDevice="$IOS_TEST_DEVICE"
 
       - name: Build the app and its UI tests for the iPad simulator
         run: |
