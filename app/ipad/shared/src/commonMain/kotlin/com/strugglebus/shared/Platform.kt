@@ -25,6 +25,20 @@ interface CredentialStore {
 }
 
 /**
+ * The operator write grant `POST /api/mobile/grants` gave this device, as Android's
+ * `AndroidOperatorGrantStore` keeps it: the device ID and the grant secret. The bus gives a grant
+ * no expiry; it lasts until it is replaced or the device is revoked. The secret is never logged.
+ */
+data class StoredGrant(val deviceId: String, val grantSecret: String)
+
+/** The platform's secure store for the write grant (the iOS Keychain). */
+interface GrantStore {
+    fun save(grant: StoredGrant)
+    fun load(): StoredGrant?
+    fun clear()
+}
+
+/**
  * The platform's HTTP client that trusts ONLY [caDer][create] as its anchor, for the bus at host.
  *
  * The same client carries the SSE stream, so it must not time out a read that is merely waiting
