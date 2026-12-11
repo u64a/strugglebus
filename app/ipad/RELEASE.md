@@ -3,7 +3,9 @@
 The iPad app is built, signed and uploaded by `.github/workflows/ipad-release.yml` on GitHub's macOS runner.
 Nobody needs a Mac. Apple signs the app with a **cloud-managed** Apple Distribution certificate that Apple keeps
 itself, so no certificate or signing key is exported or stored anywhere. The one secret is an App Store Connect API
-key, which lives in the GitHub environment `ios-release` and only the release job can read it.
+key, which lives in the GitHub environment `ios-release`. Only the release job can read it, and that job runs no
+code from this repository: it checks the archive the build job made, then runs only Apple's `xcodebuild` (export,
+cloud signing and upload) and the workflow's own shell.
 
 Builds go to **TestFlight, internal testing only**: no external group, no public link, no App Review.
 
@@ -25,17 +27,30 @@ included: you paste it into GitHub yourself.
      key (see "Why Admin" below);
    - download the `.p8` (it can be downloaded only once), and note the **Key ID** and the **Issuer ID** shown on
      the page.
-3. **The `ios-release` environment.** In GitHub, `u64a/strugglebus`, Settings, Environments, New environment,
-   `ios-release`:
-   - **Required reviewers:** you;
-   - **Deployment branches and tags:** selected branches and tags only: the branch `main` and the tag pattern
-     `ipad/v*`;
-   - **Environment secrets:**
-     - `ASC_KEY_ID`: the Key ID;
-     - `ASC_ISSUER_ID`: the Issuer ID;
-     - `ASC_KEY_P8`: the whole contents of the `.p8` file, including the `BEGIN` and `END` lines.
+3. **Who can start a release, and the `ios-release` environment.** All in GitHub, `u64a/strugglebus`, Settings.
+   Without the rulesets, anyone with write access could push an `ipad/v*` tag, and your approval would be the
+   only gate.
+   1. **Rules, Rulesets, "Release tags cannot be moved or deleted":** under Target tags, Add target, Include by
+      pattern, add `ipad/v*`. It then covers `windows/v*`, `bus/v*` and `ipad/v*`. Keep its rules ("Restrict
+      updates" and "Restrict deletions") and its empty bypass list as they are. Save.
+   2. **Rules, Rulesets, New ruleset, New tag ruleset:**
+      - name `iPad release tags: only the admin creates them`, enforcement **Active**;
+      - **Bypass list:** add **Repository admin** (you), set to **Always allow**. Nobody else;
+      - **Target tags:** Include by pattern `ipad/v*`;
+      - **Rules:** tick **Restrict creations** only;
+      - Create.
+   3. **Environments, New environment, `ios-release`:**
+      - **Required reviewers:** you. Leave "Prevent self-review" off, since you are also the one who tags;
+      - **Deployment branches and tags:** "Selected branches and tags", then Add deployment branch or tag rule,
+        Ref type **Tag**, pattern `ipad/v*`. **Only that one rule: not `main`, no branches.**
+      - **Environment secrets:**
+        - `ASC_KEY_ID`: the Key ID;
+        - `ASC_ISSUER_ID`: the Issuer ID;
+        - `ASC_KEY_P8`: the whole contents of the `.p8` file, including the `BEGIN` and `END` lines.
 
-   Then delete the downloaded `.p8` from your device.
+      Then delete the downloaded `.p8` from your device.
+
+   Tell u64-security when these are in place: it reads them back.
 4. **The team id.** In GitHub, Settings, Secrets and variables, Actions, **Variables** (not Secrets), add the
    repository variable `APPLE_TEAM_ID`: your 10-character Team ID, from the Apple Developer site's Membership
    details. It isn't secret.
@@ -71,14 +86,26 @@ certificate access, pick that instead, and tell bus-dev and u64-security.
    git push origin ipad/v1.0.0
    ```
 
-3. The tests run first (the shared module's `:shared:allTests`, and the app's tests on the iPad simulator).
-4. GitHub then asks you to approve the `ios-release` deployment. Approve it in **GitHub Mobile** (Notifications, or
-   the run's "Review deployments").
-5. The release job archives the app, Apple signs it, and it is uploaded to App Store Connect. The run's summary
-   shows the version, the build number (the workflow's run number) and the archive's SHA-256.
+3. The run has three jobs:
+   - **test:** the shared module's `:shared:allTests`, and the app's tests on the iPad simulator;
+   - **build:** builds the app into an **unsigned** archive and records its SHA-256. Neither of these two jobs can
+     read the key;
+   - **release:** the only job in `ios-release`, and the only one that can read the key. It builds nothing.
+4. GitHub then asks you to approve the `ios-release` deployment, in **GitHub Mobile** (Notifications, or the run's
+   "Review deployments"). **Before you approve, open the run and check its commit** (the short SHA beside the tag
+   at the top of the run) **is the one you tagged on `main`.** If it isn't, reject it.
+5. The release job checks the archive is the one the build job made, Apple signs it, and it is uploaded to App
+   Store Connect. The run's summary shows the version, the build number and the archive's SHA-256.
 
-To re-run a release, use Actions, iPad release, Run workflow, and choose the tag under "Use workflow from". The
-workflow refuses anything that isn't an `ipad/v*` tag on a commit on `main`.
+**The build number** is `<run number>.<run attempt>`, for example `42.1`, and the version is the tag's number. App
+Store Connect refuses a build number it has already seen, so a re-run (attempt 2 gives `42.2`) or a new run never
+collides with an earlier upload.
+
+To re-run a release, use the run's "Re-run all jobs" (a new attempt and so a new build number), or Actions, iPad
+release, Run workflow, choosing the tag under "Use workflow from". "Re-run failed jobs" re-runs only the release
+job with the build job's old archive and build number. That's fine if the upload never happened, but App Store
+Connect refuses it if the upload did. The workflow refuses anything that isn't an `ipad/v*` tag on a commit on
+`main`.
 
 ## Where the build appears
 

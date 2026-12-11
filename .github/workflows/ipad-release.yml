@@ -6,9 +6,18 @@ name: iPad release
 #
 # Runs only for a tag named ipad/vX[.Y[.Z]]: when the tag is pushed, or by hand
 # (Run workflow, "Use workflow from" the tag). No pull request of any kind can
-# start it. The release job runs in the ios-release environment, which Chris
-# approves for each run; only that job can read the App Store Connect API key.
-# No certificate or signing key is stored anywhere: Apple signs in the cloud.
+# start it. No certificate or signing key is stored anywhere: Apple signs in
+# the cloud.
+#
+# Three jobs, so that no repository code ever runs where the key is:
+#   test     the tests. No environment, no secrets.
+#   build    the unsigned archive. No environment, no secrets. Records the
+#            archive's SHA-256 in its outputs.
+#   release  the ios-release environment, which Chris approves for each run and
+#            which alone holds the App Store Connect API key. No Gradle, no JDK,
+#            no build: it checks the archive against build's SHA-256, then runs
+#            only Apple's xcodebuild (export, cloud signing and upload) and the
+#            shell in this file.
 on:
   push:
     tags:
@@ -35,8 +44,6 @@ defaults:
     working-directory: app/ipad
 
 jobs:
-  # Tests first, without the environment: Chris is asked to approve only a
-  # build whose tests have passed, and no test code runs where the key is.
   test:
     name: Check the tag and run the tests
     if: github.repository == 'u64a/strugglebus' && startsWith(github.ref, 'refs/tags/ipad/v')
@@ -61,13 +68,11 @@ jobs:
             echo "::error::Run this from a tag named ipad/vX, ipad/vX.Y or ipad/vX.Y.Z, not '$TAG_NAME'."
             exit 1
           fi
-          version="${BASH_REMATCH[1]}"
           if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
             echo "::error::Tag $TAG_NAME ($GITHUB_SHA) is not a commit on main. Only a commit on main is released. Delete this tag and tag a commit on main."
             exit 1
           fi
-          echo "Tag $TAG_NAME is version $version, on main."
-          echo "MARKETING_VERSION=$version" >> "$GITHUB_ENV"
+          echo "Tag $TAG_NAME is version ${BASH_REMATCH[1]}, on main."
 
       - name: Select Xcode
         run: sudo xcode-select -s "$XCODE_APP" && xcodebuild -version
@@ -96,16 +101,18 @@ jobs:
             -destination "$IPAD_SIMULATOR" \
             CODE_SIGNING_ALLOWED=NO
 
-  release:
-    name: Archive, sign in the cloud and upload to TestFlight
+  build:
+    name: Build the unsigned archive
     needs: test
     runs-on: macos-15
     timeout-minutes: 60
-    # Chris approves each run. The environment only accepts main and ipad/v*,
-    # and holds ASC_KEY_ID, ASC_ISSUER_ID and ASC_KEY_P8.
-    environment: ios-release
     permissions:
       contents: read
+    outputs:
+      version: ${{ steps.tag.outputs.version }}
+      build_number: ${{ steps.archive.outputs.build_number }}
+      archive_sha256: ${{ steps.digest.outputs.archive_sha256 }}
+      tarball_sha256: ${{ steps.digest.outputs.tarball_sha256 }}
     steps:
       - name: Check out the tagged commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -113,8 +120,8 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
 
-      # Checked again here: this job is the one that can read the key.
       - name: Refuse unless the tag is ipad/vX[.Y[.Z]] on a commit on main
+        id: tag
         working-directory: .
         env:
           TAG_NAME: ${{ github.ref_name }}
@@ -129,7 +136,7 @@ jobs:
             exit 1
           fi
           echo "Tag $TAG_NAME is version $version, on main."
-          echo "MARKETING_VERSION=$version" >> "$GITHUB_ENV"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
 
       - name: Select Xcode
         run: sudo xcode-select -s "$XCODE_APP" && xcodebuild -version
@@ -143,7 +150,126 @@ jobs:
       - name: Check the Gradle wrapper
         uses: gradle/actions/wrapper-validation@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
 
-      - name: Check the team id variable is set
+      - name: Build the shared framework
+        run: |
+          chmod +x ./gradlew
+          ./gradlew --no-daemon :shared:linkReleaseFrameworkIosArm64
+
+      # Unsigned: there is no key in this job. The release job's export signs
+      # it in the cloud. run_attempt keeps a re-run's build number new, as
+      # App Store Connect refuses one it has seen.
+      - name: Archive, unsigned
+        id: archive
+        env:
+          MARKETING_VERSION: ${{ steps.tag.outputs.version }}
+          BUILD_NUMBER: ${{ github.run_number }}.${{ github.run_attempt }}
+        run: |
+          xcodebuild archive \
+            -project "$XCODE_PROJECT" \
+            -scheme "$XCODE_SCHEME" \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/iosApp.xcarchive" \
+            CODE_SIGNING_ALLOWED=NO \
+            CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
+            MARKETING_VERSION="$MARKETING_VERSION"
+          echo "build_number=$BUILD_NUMBER" >> "$GITHUB_OUTPUT"
+
+      # An .xcarchive is a folder, so its SHA-256 is that of a manifest: one
+      # "sha256  path" line per file, sorted by path. It travels as a tarball,
+      # which keeps executable bits and symlinks that an artifact zip drops;
+      # the release job checks the tarball before unpacking it and the
+      # manifest after.
+      - name: Pack the archive and record its SHA-256
+        id: digest
+        run: |
+          archive_sha256=$(cd "$RUNNER_TEMP/iosApp.xcarchive" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 shasum -a 256 | shasum -a 256 | cut -d' ' -f1)
+          mkdir -p "$RUNNER_TEMP/out"
+          tar -C "$RUNNER_TEMP" -czf "$RUNNER_TEMP/out/iosApp.xcarchive.tar.gz" iosApp.xcarchive
+          tarball_sha256=$(shasum -a 256 "$RUNNER_TEMP/out/iosApp.xcarchive.tar.gz" | cut -d' ' -f1)
+          echo "Archive manifest SHA-256: $archive_sha256"
+          echo "Tarball SHA-256: $tarball_sha256"
+          {
+            echo "archive_sha256=$archive_sha256"
+            echo "tarball_sha256=$tarball_sha256"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Keep the archive for the release job
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ipad-xcarchive
+          path: ${{ runner.temp }}/out/iosApp.xcarchive.tar.gz
+          if-no-files-found: error
+          retention-days: 1
+
+  release:
+    name: Sign in the cloud and upload to TestFlight
+    needs: build
+    runs-on: macos-15
+    timeout-minutes: 30
+    # Chris approves each run. The environment accepts only ipad/v* tags, and
+    # holds ASC_KEY_ID, ASC_ISSUER_ID and ASC_KEY_P8.
+    environment: ios-release
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      # Only ExportOptions.plist, with the whole history for the main check.
+      - name: Check out ExportOptions.plist from the tagged commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          sparse-checkout: app/ipad/iosApp/ExportOptions.plist
+          sparse-checkout-cone-mode: false
+
+      # Checked again here: this job is the one that can read the key.
+      - name: Refuse unless the tag is ipad/vX[.Y[.Z]] on a commit on main
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          if ! [[ "$TAG_NAME" =~ ^ipad/v([0-9]+(\.[0-9]+){0,2})$ ]]; then
+            echo "::error::Run this from a tag named ipad/vX, ipad/vX.Y or ipad/vX.Y.Z, not '$TAG_NAME'."
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::Tag $TAG_NAME ($GITHUB_SHA) is not a commit on main. Only a commit on main is released. Delete this tag and tag a commit on main."
+            exit 1
+          fi
+          echo "Tag $TAG_NAME is version ${BASH_REMATCH[1]}, on main."
+
+      - name: Select Xcode
+        run: sudo xcode-select -s "$XCODE_APP" && xcodebuild -version
+
+      - name: Download the archive
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ipad-xcarchive
+          path: ${{ runner.temp }}/in
+
+      - name: Refuse unless the archive is the one the build job made
+        env:
+          WANT_TARBALL_SHA256: ${{ needs.build.outputs.tarball_sha256 }}
+          WANT_ARCHIVE_SHA256: ${{ needs.build.outputs.archive_sha256 }}
+        run: |
+          tarball="$RUNNER_TEMP/in/iosApp.xcarchive.tar.gz"
+          got=$(shasum -a 256 "$tarball" | cut -d' ' -f1)
+          if [[ -z "$WANT_TARBALL_SHA256" || "$got" != "$WANT_TARBALL_SHA256" ]]; then
+            echo "::error::The downloaded tarball's SHA-256 ($got) is not the build job's ($WANT_TARBALL_SHA256). Not releasing it."
+            exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP/archive"
+          tar -C "$RUNNER_TEMP/archive" -xzf "$tarball"
+          got=$(cd "$RUNNER_TEMP/archive/iosApp.xcarchive" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 shasum -a 256 | shasum -a 256 | cut -d' ' -f1)
+          if [[ -z "$WANT_ARCHIVE_SHA256" || "$got" != "$WANT_ARCHIVE_SHA256" ]]; then
+            echo "::error::The archive's manifest SHA-256 ($got) is not the build job's ($WANT_ARCHIVE_SHA256). Not releasing it."
+            exit 1
+          fi
+          echo "Archive manifest SHA-256 $got matches the build job's."
+
+      - name: Write the export options with the team id
         env:
           APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
         run: |
@@ -151,6 +277,8 @@ jobs:
             echo "::error::The repository variable APPLE_TEAM_ID is missing or is not a 10-character team id. See app/ipad/RELEASE.md."
             exit 1
           fi
+          cp app/ipad/iosApp/ExportOptions.plist "$RUNNER_TEMP/ExportOptions.plist"
+          plutil -replace teamID -string "$APPLE_TEAM_ID" "$RUNNER_TEMP/ExportOptions.plist"
 
       # Owner-only file in this job's temporary folder. The key is never echoed:
       # it goes from the environment straight into the file.
@@ -168,43 +296,16 @@ jobs:
           fi
           echo "ASC_KEY_PATH=$key_dir/AuthKey.p8" >> "$GITHUB_ENV"
 
-      # Automatic signing with the API key: Xcode fetches or creates the
-      # provisioning profile, and Apple holds the distribution certificate.
-      - name: Archive
-        env:
-          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
-          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
-          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
-          BUILD_NUMBER: ${{ github.run_number }}
-        run: |
-          chmod +x ./gradlew
-          xcodebuild archive \
-            -project "$XCODE_PROJECT" \
-            -scheme "$XCODE_SCHEME" \
-            -configuration Release \
-            -destination 'generic/platform=iOS' \
-            -archivePath "$RUNNER_TEMP/iosApp.xcarchive" \
-            -allowProvisioningUpdates \
-            -authenticationKeyPath "$ASC_KEY_PATH" \
-            -authenticationKeyID "$ASC_KEY_ID" \
-            -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
-            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
-            CODE_SIGN_STYLE=Automatic \
-            CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
-            MARKETING_VERSION="$MARKETING_VERSION"
-
-      # destination = upload: the export signs with the cloud-managed Apple
-      # Distribution certificate and uploads to App Store Connect.
+      # destination = upload: Xcode fetches or creates the provisioning
+      # profile, Apple signs with the cloud-managed Apple Distribution
+      # certificate, and the build is uploaded to App Store Connect.
       - name: Export, sign in the cloud and upload to App Store Connect
         env:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
-          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
         run: |
-          cp iosApp/ExportOptions.plist "$RUNNER_TEMP/ExportOptions.plist"
-          plutil -replace teamID -string "$APPLE_TEAM_ID" "$RUNNER_TEMP/ExportOptions.plist"
           xcodebuild -exportArchive \
-            -archivePath "$RUNNER_TEMP/iosApp.xcarchive" \
+            -archivePath "$RUNNER_TEMP/archive/iosApp.xcarchive" \
             -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" \
             -exportPath "$RUNNER_TEMP/export" \
             -allowProvisioningUpdates \
@@ -212,29 +313,27 @@ jobs:
             -authenticationKeyID "$ASC_KEY_ID" \
             -authenticationKeyIssuerID "$ASC_ISSUER_ID"
 
-      # An .xcarchive is a folder, so its SHA-256 is that of a manifest: one
-      # "sha256  path" line per file, sorted by path.
+      - name: Delete the API key file
+        if: always()
+        run: rm -f "$RUNNER_TEMP/asc-key/AuthKey.p8"
+
       - name: Write the build number and the archive's SHA-256 to the job summary
         env:
-          BUILD_NUMBER: ${{ github.run_number }}
+          VERSION: ${{ needs.build.outputs.version }}
+          BUILD_NUMBER: ${{ needs.build.outputs.build_number }}
+          ARCHIVE_SHA256: ${{ needs.build.outputs.archive_sha256 }}
         run: |
-          archive="$RUNNER_TEMP/iosApp.xcarchive"
-          digest=$(cd "$archive" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 shasum -a 256 | shasum -a 256 | cut -d' ' -f1)
           {
             echo "## iPad release ${GITHUB_REF_NAME}"
             echo ""
             echo "| | |"
             echo "|---|---|"
-            echo "| Version | \`${MARKETING_VERSION}\` |"
+            echo "| Version | \`${VERSION}\` |"
             echo "| Build number | \`${BUILD_NUMBER}\` |"
             echo "| Commit | \`${GITHUB_SHA}\` |"
-            echo "| Archive SHA-256 | \`${digest}\` |"
+            echo "| Archive SHA-256 | \`${ARCHIVE_SHA256}\` |"
             echo ""
-            echo "The archive's SHA-256 is that of its file manifest: \`find . -type f -print0 | LC_ALL=C sort -z | xargs -0 shasum -a 256 | shasum -a 256\`, run inside the .xcarchive."
+            echo "The archive's SHA-256 is that of its file manifest: \`find . -type f -print0 | LC_ALL=C sort -z | xargs -0 shasum -a 256 | shasum -a 256\`, run inside the .xcarchive. The build job computed it and this job checked it before signing."
             echo ""
             echo "Uploaded to App Store Connect. It appears in TestFlight for internal testers once Apple has processed it."
           } >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Delete the API key file
-        if: always()
-        run: rm -f "$RUNNER_TEMP/asc-key/AuthKey.p8"
