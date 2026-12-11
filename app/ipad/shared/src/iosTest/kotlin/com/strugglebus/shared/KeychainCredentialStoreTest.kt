@@ -15,6 +15,7 @@ class KeychainCredentialStoreTest {
 
     private val session = StoredSession(
         endpoint = "https://bus.test:8443",
+        host = "bus.test",
         credential = "test-credential-not-real",
         caDer = byteArrayOf(0x30, 0x03, 0x02, 0x01, 0x00),
         deviceLabel = "Test iPad",
@@ -30,6 +31,7 @@ class KeychainCredentialStoreTest {
 
         val loaded = assertNotNull(store.load())
         assertEquals(session.endpoint, loaded.endpoint)
+        assertEquals(session.host, loaded.host)
         assertEquals(session.credential, loaded.credential)
         assertContentEquals(session.caDer, loaded.caDer)
         assertEquals(session.deviceLabel, loaded.deviceLabel)

@@ -4,9 +4,8 @@ import com.strugglebus.shared.model.BusAgent
 import com.strugglebus.shared.model.BusMessage
 import com.strugglebus.shared.model.HumanChannel
 import com.strugglebus.shared.model.HumanMessageKind
-import com.strugglebus.shared.time.JavaDuration
-import com.strugglebus.shared.time.JavaTime
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Instant
@@ -33,10 +32,8 @@ object FeedLogic {
     val ACTIVE_WINDOW: Duration = 5.minutes
     val IDLE_WINDOW: Duration = 1.hours
 
-    private val ACTIVE = JavaDuration.ofSeconds(ACTIVE_WINDOW.inWholeSeconds)
-    private val IDLE = JavaDuration.ofSeconds(IDLE_WINDOW.inWholeSeconds)
-    private val ONE_MINUTE = JavaDuration.ofSeconds(60)
-    private val ONE_DAY = JavaDuration.ofSeconds(86_400)
+    private val ONE_MINUTE = 1.minutes
+    private val ONE_DAY = 1.days
 
     // Mirrors the server's mention pattern (strugglebus service.py): a name must contain a hyphen.
     private val MENTION = Regex(
@@ -87,31 +84,32 @@ object FeedLogic {
             message.agentName.contains(query.text, ignoreCase = true)
     }
 
-    fun lastSeen(agent: BusAgent): Instant? = runCatching { JavaTime.parseInstant(agent.lastSeenAt) }.getOrNull()
+    fun lastSeen(agent: BusAgent): Instant? = runCatching { Instant.parse(agent.lastSeenAt) }.getOrNull()
 
     fun presence(lastSeen: Instant?, now: Instant): AgentPresence {
         if (lastSeen == null) return AgentPresence.OFFLINE
-        val age = JavaDuration.between(lastSeen, now)
+        val age = now - lastSeen
         return when {
-            age <= ACTIVE -> AgentPresence.ACTIVE
-            age <= IDLE -> AgentPresence.IDLE
+            age <= ACTIVE_WINDOW -> AgentPresence.ACTIVE
+            age <= IDLE_WINDOW -> AgentPresence.IDLE
             else -> AgentPresence.OFFLINE
         }
     }
 
     fun presenceLabel(lastSeen: Instant?, now: Instant): String {
         if (lastSeen == null) return "never seen"
-        val age = JavaDuration.between(lastSeen, now)
+        val age = now - lastSeen
         return when {
             age < ONE_MINUTE -> "active now"
-            age <= ACTIVE -> "active ${age.toMinutes()}m ago"
-            age <= IDLE -> "idle ${age.toMinutes()}m"
-            age < ONE_DAY -> "seen ${age.toHours()}h ago"
-            else -> "seen ${age.toDays()}d ago"
+            age <= ACTIVE_WINDOW -> "active ${age.inWholeMinutes}m ago"
+            age <= IDLE_WINDOW -> "idle ${age.inWholeMinutes}m"
+            age < ONE_DAY -> "seen ${age.inWholeHours}h ago"
+            else -> "seen ${age.inWholeDays}d ago"
         }
     }
 
-    private val INSTANT_MIN = Instant.fromEpochSeconds(JavaTime.MIN_SECOND)
+    // The earliest Instant there is: fromEpochSeconds clamps to it.
+    private val INSTANT_MIN = Instant.fromEpochSeconds(Long.MIN_VALUE)
 
     /** Agents for the monitor strip: most recently seen first, then by name. */
     fun sortAgents(agents: List<BusAgent>): List<BusAgent> =

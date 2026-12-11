@@ -19,7 +19,6 @@ import com.strugglebus.shared.model.MobileDevice
 import com.strugglebus.shared.model.SnapshotResult
 import com.strugglebus.shared.model.WriteGrantResult
 import com.strugglebus.shared.text.Utf8
-import com.strugglebus.shared.time.JavaTime
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.expectSuccess
 import io.ktor.client.request.HttpRequestBuilder
@@ -32,11 +31,11 @@ import io.ktor.client.statement.bodyAsChannel
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
-import io.ktor.http.Url
 import io.ktor.http.content.ByteArrayContent
 import io.ktor.utils.io.readAvailable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.datetime.format.DateTimeComponents
 import kotlinx.io.IOException
 import kotlinx.serialization.KSerializer
 import kotlin.concurrent.atomics.AtomicReference
@@ -71,10 +70,10 @@ class MobileApi(
     ): EnrollmentResult {
         val body = WireJson.encode(EnrollmentRequestWire.serializer(), EnrollmentRequestWire(requestId = requestId))
         return send(
-            client = clientFor(payload.caDer, payload.endpoint),
+            client = clientFor(payload.caDer, payload.host),
             configure = {
                 method = HttpMethod.Post
-                url(endpointUrl(payload.endpoint, "api/mobile/enrollments/redeem").toString())
+                url(endpointUrl(payload.endpoint, payload.host, "api/mobile/enrollments/redeem").toString())
                 header(HttpHeaders.Authorization, "Bearer ${payload.enrollmentToken}")
                 header(HttpHeaders.Accept, JSON_MEDIA_TYPE)
                 setBody(jsonBody(body))
@@ -131,10 +130,10 @@ class MobileApi(
     }
 
     override suspend fun status(session: StoredSession): BusStatus =
-        busStatusOf(getJson(session, endpointUrl(session.endpoint, "api/mobile/status")) { decode(StatusWire.serializer(), it) })
+        busStatusOf(getJson(session, endpointUrl(session.endpoint, session.host, "api/mobile/status")) { decode(StatusWire.serializer(), it) })
 
     override suspend fun snapshot(session: StoredSession): SnapshotResult {
-        val messages = getMessages(session, snapshotUrl(session.endpoint))
+        val messages = getMessages(session, snapshotUrl(session.endpoint, session.host))
         requireNonNegativeSequences(messages)
         requireAscendingSequences(messages)
         val channels = getList(session, "api/mobile/channels", ChannelWire.serializer())
@@ -160,7 +159,7 @@ class MobileApi(
         before: Long?,
         limit: Int,
     ): List<BusMessage> {
-        val target = historyUrl(session.endpoint, channel, agent, before, limit)
+        val target = historyUrl(session.endpoint, session.host, channel, agent, before, limit)
         return getMessages(session, target).sortedBy(BusMessage::sequence)
     }
 
@@ -168,13 +167,13 @@ class MobileApi(
         session: StoredSession,
         query: String,
         limit: Int,
-    ): List<BusMessage> = getMessages(session, searchUrl(session.endpoint, query, limit))
+    ): List<BusMessage> = getMessages(session, searchUrl(session.endpoint, session.host, query, limit))
 
     override suspend fun hostsStatus(session: StoredSession): HostsStatus =
-        HostReports.read(getJson(session, endpointUrl(session.endpoint, "api/mobile/hosts/status"), WireJson::decodeTree))
+        HostReports.read(getJson(session, endpointUrl(session.endpoint, session.host, "api/mobile/hosts/status"), WireJson::decodeTree))
 
     override suspend fun busDetails(session: StoredSession): BusDetails =
-        getJson(session, endpointUrl(session.endpoint, BUS_STATUS_PATH)) { BusDetailsReader.read(it) }
+        getJson(session, endpointUrl(session.endpoint, session.host, BUS_STATUS_PATH)) { BusDetailsReader.read(it) }
 
     /**
      * Sets up the operator write grant, as Android's `MobileWriteApiClient.establishGrant` does:
@@ -213,9 +212,9 @@ class MobileApi(
         onOpen: () -> Unit,
         onMessage: (BusMessage) -> Unit,
     ): StreamEnd = try {
-        clientFor(session.caDer, session.endpoint).prepareRequest {
+        clientFor(session.caDer, session.host).prepareRequest {
             method = HttpMethod.Get
-            url(streamUrl(session.endpoint, cursor, channel).toString())
+            url(streamUrl(session.endpoint, session.host, cursor, channel).toString())
             header(HttpHeaders.Accept, "text/event-stream")
             header(HttpHeaders.Authorization, "Bearer ${session.credential}")
             header(HttpHeaders.LastEventID, cursor.toString())
@@ -334,10 +333,10 @@ class MobileApi(
         getJson(session, target) { WireJson.decodeList(MessageWire.serializer(), it) }.map { it!!.toDomain() }
 
     private suspend fun <T : Any> getList(session: StoredSession, path: String, serializer: KSerializer<T>): List<T> =
-        getJson(session, endpointUrl(session.endpoint, path)) { WireJson.decodeList(serializer, it) }.map { it!! }
+        getJson(session, endpointUrl(session.endpoint, session.host, path)) { WireJson.decodeList(serializer, it) }.map { it!! }
 
     private suspend fun <T> getJson(session: StoredSession, target: BusUrl, parser: (String) -> T?): T =
-        clientFor(session.caDer, session.endpoint).prepareRequest {
+        clientFor(session.caDer, session.host).prepareRequest {
             method = HttpMethod.Get
             url(target.toString())
             header(HttpHeaders.Authorization, "Bearer ${session.credential}")
@@ -363,10 +362,10 @@ class MobileApi(
         expectedStatus: Int,
         parser: (String) -> T?,
     ): T = send(
-        client = clientFor(session.caDer, session.endpoint),
+        client = clientFor(session.caDer, session.host),
         configure = {
             method = HttpMethod.Post
-            url(endpointUrl(session.endpoint, path).toString())
+            url(endpointUrl(session.endpoint, session.host, path).toString())
             header(HttpHeaders.Authorization, "Bearer ${session.credential}")
             header(HttpHeaders.Accept, JSON_MEDIA_TYPE)
             setBody(ByteArrayContent(body, JSON_CONTENT_TYPE))
@@ -410,8 +409,7 @@ class MobileApi(
     private fun <T : Any> decode(serializer: KSerializer<T>, text: String): T? = WireJson.decode(serializer, text)
 
     /** The client for the CA and host in use, made once and kept until they change. */
-    private fun clientFor(caDer: ByteArray, endpoint: String): HttpClient {
-        val host = Url(endpoint).host
+    private fun clientFor(caDer: ByteArray, host: String): HttpClient {
         cached.load()?.takeIf { it.caDer.contentEquals(caDer) && it.host == host }?.let { return it.client }
         val fresh = CachedClient(caDer.copyOf(), host, clientFactory.create(caDer.copyOf(), host))
         val previous = cached.exchange(fresh)
@@ -436,8 +434,8 @@ class MobileApi(
                 return seconds.coerceAtLeast(0L).coerceAtMost(3_600L) * 1_000L
             }
             return runCatching {
-                val retryAt = JavaTime.parseRfc1123(value)
-                (JavaTime.toEpochMilli(retryAt) - JavaTime.toEpochMilli(clock.now())).coerceAtLeast(0L)
+                val retryAt = DateTimeComponents.Formats.RFC_1123.parse(value).toInstantUsingOffset()
+                (retryAt - clock.now()).inWholeMilliseconds.coerceAtLeast(0L)
             }.getOrDefault(1_000L)
         }
     }
@@ -447,28 +445,28 @@ class MobileApi(
 // without a server.
 
 /** The cold-start read: the newest [MobileApi.SNAPSHOT_LIMIT] messages on the board. */
-internal fun snapshotUrl(endpoint: String): BusUrl =
-    endpointUrl(endpoint, "api/mobile/snapshot")
+internal fun snapshotUrl(endpoint: String, host: String): BusUrl =
+    endpointUrl(endpoint, host, "api/mobile/snapshot")
         .addQueryParameter("limit", MobileApi.SNAPSHOT_LIMIT.toString())
 
 /** Older history for a channel or an agent; a blank filter is left out, and one of the two is required. */
-internal fun historyUrl(endpoint: String, channel: String?, agent: String?, before: Long?, limit: Int): BusUrl {
+internal fun historyUrl(endpoint: String, host: String, channel: String?, agent: String?, before: Long?, limit: Int): BusUrl {
     require(!channel.isNullOrBlank() || !agent.isNullOrBlank()) { "History needs a channel or an agent." }
-    return endpointUrl(endpoint, "api/mobile/snapshot")
+    return endpointUrl(endpoint, host, "api/mobile/snapshot")
         .addQueryParameter("limit", limit.toString())
         .addQueryParameterIfNotBlank("channel", channel)
         .addQueryParameterIfNotBlank("agent", agent)
         .addQueryParameterIfNotBlank("before", before?.toString())
 }
 
-internal fun searchUrl(endpoint: String, query: String, limit: Int): BusUrl =
-    endpointUrl(endpoint, "api/mobile/search")
+internal fun searchUrl(endpoint: String, host: String, query: String, limit: Int): BusUrl =
+    endpointUrl(endpoint, host, "api/mobile/search")
         .addQueryParameter("query", query)
         .addQueryParameter("limit", limit.toString())
 
 /** The live stream from [cursor]; a channel is sent whenever one is given, even a blank one. */
-internal fun streamUrl(endpoint: String, cursor: Long, channel: String?): BusUrl {
-    val url = endpointUrl(endpoint, "api/mobile/stream")
+internal fun streamUrl(endpoint: String, host: String, cursor: Long, channel: String?): BusUrl {
+    val url = endpointUrl(endpoint, host, "api/mobile/stream")
         .addQueryParameter("since", cursor.toString())
     if (channel != null) url.addQueryParameter("channel", channel)
     return url

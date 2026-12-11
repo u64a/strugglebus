@@ -6,10 +6,9 @@ import com.strugglebus.shared.model.HostReport
 import com.strugglebus.shared.model.HostSnapshot
 import com.strugglebus.shared.model.HostWorker
 import com.strugglebus.shared.model.HostsStatus
-import com.strugglebus.shared.time.JavaDuration
-import com.strugglebus.shared.time.JavaFormat
-import com.strugglebus.shared.time.JavaTime
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.days
+import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 import kotlinx.datetime.TimeZone
@@ -44,15 +43,14 @@ object HostsLogic {
     const val UNSUPPORTED = "Worker host status needs StruggleBus 0.2.74 or later."
     const val NONE = "No worker hosts are marked on this bus yet."
 
-    private val WINDOW = JavaDuration.ofSeconds(REPORTING_WINDOW.inWholeSeconds)
-    private val NINETY_SECONDS = JavaDuration.ofSeconds(90)
-    private val TWO_HOURS = JavaDuration.ofSeconds(2 * 3_600)
-    private val TWO_DAYS = JavaDuration.ofSeconds(2 * 86_400)
+    private val NINETY_SECONDS = 90.seconds
+    private val TWO_HOURS = 2.hours
+    private val TWO_DAYS = 2.days
 
     /** Whether a host is reporting: the bus's receipt time against the bus's own clock, nothing the host says. */
     fun isReporting(receivedAt: Instant?, now: Instant): Boolean =
-        receivedAt != null && receivedAt <= JavaTime.plusSeconds(now, REPORTING_WINDOW.inWholeSeconds) &&
-            JavaDuration.between(receivedAt, now) <= WINDOW
+        receivedAt != null && receivedAt <= now + REPORTING_WINDOW &&
+            now - receivedAt <= REPORTING_WINDOW
 
     fun cards(status: HostsStatus, zone: TimeZone = TimeZone.currentSystemDefault()): List<HostCard> =
         status.hosts.map { card(it, status.now, zone) }
@@ -114,17 +112,17 @@ object HostsLogic {
     /** A time of day for today on the bus's clock, otherwise the day as well. */
     internal fun since(received: Instant, now: Instant, zone: TimeZone): String {
         val at = received.toLocalDateTime(zone)
-        return if (at.date == now.toLocalDateTime(zone).date) JavaFormat.hourMinute(at) else JavaFormat.dayMonthTime(at)
+        return if (at.date == now.toLocalDateTime(zone).date) DisplayFormat.hourMinute(at) else DisplayFormat.dayMonthTime(at)
     }
 
     internal fun seen(receivedAt: Instant?, now: Instant): String {
         if (receivedAt == null) return "It has not reported to the bus yet."
-        val age = JavaDuration.between(receivedAt, now)
+        val age = now - receivedAt
         return when {
             age < NINETY_SECONDS -> "reported less than a minute ago"
-            age < TWO_HOURS -> "last reported ${age.toMinutes()} minutes ago"
-            age < TWO_DAYS -> "last reported ${age.toHours()} hours ago"
-            else -> "last reported ${age.toDays()} days ago"
+            age < TWO_HOURS -> "last reported ${age.inWholeMinutes} minutes ago"
+            age < TWO_DAYS -> "last reported ${age.inWholeHours} hours ago"
+            else -> "last reported ${age.inWholeDays} days ago"
         }
     }
 
@@ -184,8 +182,8 @@ object HostsLogic {
 
     internal fun machineLine(machine: HostMachine): String = joined(
         listOf(
-            machine.ramFreeGb?.let { "${JavaFormat.oneDecimal(it)} GB memory free" }.orEmpty(),
-            machine.diskFreeGb?.let { "${JavaFormat.oneDecimal(it)} GB disk free" }.orEmpty(),
+            machine.ramFreeGb?.let { "${DisplayFormat.oneDecimal(it)} GB memory free" }.orEmpty(),
+            machine.diskFreeGb?.let { "${DisplayFormat.oneDecimal(it)} GB disk free" }.orEmpty(),
         ),
     )
 

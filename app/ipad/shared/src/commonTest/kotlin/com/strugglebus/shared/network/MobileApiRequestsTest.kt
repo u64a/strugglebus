@@ -11,6 +11,7 @@ import kotlin.test.assertNull
 /** What the read API asks the bus for, and how it checks what comes back, without a server. */
 class MobileApiRequestsTest {
     private val endpoint = "https://bus.example.test:8443/"
+    private val host = "bus.example.test"
 
     // OkHttp's HttpUrl accessors, read from the URL the API sends.
     private val BusUrl.encodedPath: String get() = Url(toString()).encodedPath
@@ -21,21 +22,23 @@ class MobileApiRequestsTest {
     fun theSnapshotAsksForTheNewestHundred() {
         assertEquals(
             "https://bus.example.test:8443/api/mobile/snapshot?limit=100",
-            snapshotUrl(endpoint).toString(),
+            snapshotUrl(endpoint, host).toString(),
         )
     }
 
     @Test
-    fun theRouteGoesUnderTheEndpointsOwnPath() {
-        assertEquals(
-            "https://bus.example.test:8443/bus/api/mobile/snapshot?limit=100",
-            snapshotUrl("https://bus.example.test:8443/bus/").toString(),
-        )
+    fun requestsAreBuiltOnlyFromTheEnrolledHost() {
+        // Enrollment refuses an endpoint with a path, so a stored one never has one; and the
+        // endpoint must be the enrolled host's origin, never a second reading of some other host.
+        for (stored in listOf("https://bus.example.test:8443/bus/", "https://other.test:8443", "https://bus.example.test.evil:8443")) {
+            assertFailsWith<IllegalArgumentException>(stored) { snapshotUrl(stored, host) }
+        }
+        assertEquals("https://bus.example.test/api/mobile/snapshot?limit=100", snapshotUrl("https://bus.example.test:443", host).toString())
     }
 
     @Test
     fun historySendsEveryFilterItIsGiven() {
-        val url = historyUrl(endpoint, channel = "announce", agent = "example-agent", before = 42, limit = 100)
+        val url = historyUrl(endpoint, host, channel = "announce", agent = "example-agent", before = 42, limit = 100)
 
         assertEquals("/api/mobile/snapshot", url.encodedPath)
         assertEquals("100", url.queryParameter("limit"))
@@ -46,8 +49,8 @@ class MobileApiRequestsTest {
 
     @Test
     fun historyLeavesOutBlankAndMissingFilters() {
-        val byChannel = historyUrl(endpoint, channel = "announce", agent = " ", before = null, limit = 50)
-        val byAgent = historyUrl(endpoint, channel = null, agent = "example-agent", before = null, limit = 50)
+        val byChannel = historyUrl(endpoint, host, channel = "announce", agent = " ", before = null, limit = 50)
+        val byAgent = historyUrl(endpoint, host, channel = null, agent = "example-agent", before = null, limit = 50)
 
         assertEquals(setOf("limit", "channel"), byChannel.queryParameterNames)
         assertEquals(setOf("limit", "agent"), byAgent.queryParameterNames)
@@ -55,7 +58,7 @@ class MobileApiRequestsTest {
 
     @Test
     fun historyEncodesAFilterRatherThanLettingItChangeTheQuery() {
-        val url = historyUrl(endpoint, channel = "a&before=1", agent = null, before = null, limit = 10)
+        val url = historyUrl(endpoint, host, channel = "a&before=1", agent = null, before = null, limit = 10)
 
         assertEquals("a&before=1", url.queryParameter("channel"))
         assertNull(url.queryParameter("before"))
@@ -64,16 +67,16 @@ class MobileApiRequestsTest {
     @Test
     fun historyWithNeitherAChannelNorAnAgentIsRefused() {
         assertFailsWith<IllegalArgumentException> {
-            historyUrl(endpoint, channel = null, agent = null, before = 5, limit = 100)
+            historyUrl(endpoint, host, channel = null, agent = null, before = 5, limit = 100)
         }
         assertFailsWith<IllegalArgumentException> {
-            historyUrl(endpoint, channel = "", agent = "  ", before = null, limit = 100)
+            historyUrl(endpoint, host, channel = "", agent = "  ", before = null, limit = 100)
         }
     }
 
     @Test
     fun searchSendsTheQueryAndLimit() {
-        val url = searchUrl(endpoint, query = "rebase main", limit = 50)
+        val url = searchUrl(endpoint, host, query = "rebase main", limit = 50)
 
         assertEquals("/api/mobile/search", url.encodedPath)
         assertEquals("rebase main", url.queryParameter("query"))
@@ -82,8 +85,8 @@ class MobileApiRequestsTest {
 
     @Test
     fun theStreamStartsFromTheCursorAndSendsAChannelOnlyWhenGiven() {
-        val global = streamUrl(endpoint, cursor = 1234, channel = null)
-        val filtered = streamUrl(endpoint, cursor = 0, channel = "humans")
+        val global = streamUrl(endpoint, host, cursor = 1234, channel = null)
+        val filtered = streamUrl(endpoint, host, cursor = 0, channel = "humans")
 
         assertEquals("/api/mobile/stream", global.encodedPath)
         assertEquals(setOf("since"), global.queryParameterNames)
@@ -93,7 +96,7 @@ class MobileApiRequestsTest {
 
     @Test
     fun aBlankStreamChannelIsStillSent() {
-        assertEquals("", streamUrl(endpoint, cursor = 0, channel = "").queryParameter("channel"))
+        assertEquals("", streamUrl(endpoint, host, cursor = 0, channel = "").queryParameter("channel"))
     }
 
     @Test

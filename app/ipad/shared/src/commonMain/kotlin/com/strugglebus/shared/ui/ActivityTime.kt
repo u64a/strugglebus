@@ -1,9 +1,7 @@
 package com.strugglebus.shared.ui
 
-import com.strugglebus.shared.time.JavaDuration
-import com.strugglebus.shared.time.JavaFormat
-import com.strugglebus.shared.time.JavaTime
 import kotlin.time.Clock
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
@@ -17,12 +15,12 @@ fun formatActivityTime(
     createdAt: String,
     now: Instant = Clock.System.now(),
     zone: TimeZone = TimeZone.currentSystemDefault(),
-    monthNames: List<String> = JavaFormat.UK_SHORT_MONTHS,
+    monthNames: List<String> = DisplayFormat.UK_SHORT_MONTHS,
 ): String {
-    val created = runCatching { JavaTime.parseInstant(createdAt) }.getOrNull() ?: return createdAt
-    val elapsed = JavaDuration.between(created, now)
-    if (elapsed.isNegative) {
-        return if (elapsed.seconds >= -120) {
+    val created = runCatching { Instant.parse(createdAt) }.getOrNull() ?: return createdAt
+    val elapsed = now - created
+    if (elapsed.isNegative()) {
+        return if (elapsed >= (-120).seconds) {
             "JUST NOW"
         } else {
             fallback(created, zone, monthNames)
@@ -30,13 +28,13 @@ fun formatActivityTime(
     }
 
     return when {
-        elapsed.seconds < 60 -> "JUST NOW"
-        elapsed.toMinutes() < 60 -> "${elapsed.toMinutes()}M AGO"
-        elapsed.toHours() < 24 -> "${elapsed.toHours()}H AGO"
-        elapsed.toDays() < 7 -> "${elapsed.toDays()}D AGO"
+        elapsed < 60.seconds -> "JUST NOW"
+        elapsed.inWholeMinutes < 60 -> "${elapsed.inWholeMinutes}M AGO"
+        elapsed.inWholeHours < 24 -> "${elapsed.inWholeHours}H AGO"
+        elapsed.inWholeDays < 7 -> "${elapsed.inWholeDays}D AGO"
         else -> fallback(created, zone, monthNames)
     }
 }
 
 private fun fallback(created: Instant, zone: TimeZone, monthNames: List<String>): String =
-    JavaFormat.paddedDayMonthTime(created.toLocalDateTime(zone), monthNames).uppercase()
+    DisplayFormat.paddedDayMonthTime(created.toLocalDateTime(zone), monthNames).uppercase()

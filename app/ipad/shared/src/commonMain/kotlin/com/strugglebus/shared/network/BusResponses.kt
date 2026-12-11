@@ -48,7 +48,7 @@ internal suspend fun <T> parseBody(response: HttpResponse, parser: (String) -> T
 }
 
 /** The bus route [path] under the enrolled [endpoint]. */
-internal fun endpointUrl(endpoint: String, path: String): BusUrl = BusUrl.of(endpoint, path)
+internal fun endpointUrl(endpoint: String, host: String, path: String): BusUrl = BusUrl.of(endpoint, host, path)
 
 /** A header as OkHttp's `Response.header(name)` reads it: the last value sent under that name. */
 internal fun HttpResponse.lastHeader(name: String): String? = headers.getAll(name)?.lastOrNull()

@@ -56,6 +56,7 @@ internal class FakeBus : AutoCloseable {
 
     fun session(credential: String = DEVICE_CREDENTIAL) = StoredSession(
         endpoint = endpoint,
+        host = "bus.example.test",
         credential = credential,
         caDer = byteArrayOf(1, 2, 3),
         deviceLabel = "Test phone",
