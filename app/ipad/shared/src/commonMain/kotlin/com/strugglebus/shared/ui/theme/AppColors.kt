@@ -1,7 +1,5 @@
 package com.strugglebus.shared.ui.theme
 
-import com.strugglebus.shared.ui.port.ThemePalette
-import com.strugglebus.shared.ui.port.Themes
 
 /**
  * The colours the screens draw with, from one of the App's palettes. Every text colour is pushed

@@ -3,9 +3,9 @@ package com.strugglebus.shared.ui
 import com.strugglebus.shared.CredentialStore
 import com.strugglebus.shared.StoredSession
 import com.strugglebus.shared.model.EnrollmentPayload
-import com.strugglebus.shared.ui.port.EnrollmentPayloadParser
-import com.strugglebus.shared.ui.port.EnrollmentStrandedException
-import com.strugglebus.shared.ui.port.GrantStore
+import com.strugglebus.shared.enrollment.EnrollmentPayloadParser
+import com.strugglebus.shared.network.EnrollmentStrandedException
+import com.strugglebus.shared.GrantStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow

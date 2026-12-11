@@ -2,10 +2,10 @@ package com.strugglebus.shared.ui
 
 import com.strugglebus.shared.CredentialStore
 import com.strugglebus.shared.StoredSession
-import com.strugglebus.shared.ui.port.EnrollmentPayloadParser
-import com.strugglebus.shared.ui.port.GrantStore
-import com.strugglebus.shared.ui.port.ThemePalette
-import com.strugglebus.shared.ui.port.Themes
+import com.strugglebus.shared.enrollment.EnrollmentPayloadParser
+import com.strugglebus.shared.GrantStore
+import com.strugglebus.shared.ui.theme.ThemePalette
+import com.strugglebus.shared.ui.theme.Themes
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob

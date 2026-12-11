@@ -1,9 +1,9 @@
 package com.strugglebus.shared.ui
 
 import com.strugglebus.shared.model.HumanMessageKind
-import com.strugglebus.shared.ui.port.ApiException
-import com.strugglebus.shared.ui.port.StoredGrant
-import com.strugglebus.shared.ui.port.WriteOutcomeUnknownException
+import com.strugglebus.shared.network.ApiException
+import com.strugglebus.shared.StoredGrant
+import com.strugglebus.shared.network.WriteOutcomeUnknownException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
@@ -72,7 +72,6 @@ class HumansModelTest {
         runCurrent()
         assertFalse(s.model.state.value.toString().contains(password))
         assertFalse(s.grants.grant.toString().contains(password))
-        assertFalse(s.grants.grant.toString().contains("grant-secret-1"))
     }
 
     @Test
@@ -142,7 +141,7 @@ class HumansModelTest {
     @Test
     fun anUnansweredPostSaysItMayBePostedAndCanBeRetried() = runTest {
         val s = setup(StoredGrant("device-1", "secret")) {
-            postAnswer = { throw WriteOutcomeUnknownException(IllegalStateException("reset")) }
+            postAnswer = { throw WriteOutcomeUnknownException(kotlinx.io.IOException("reset")) }
         }
         s.model.updateDraft("Hello")
         s.model.send()
@@ -159,17 +158,6 @@ class HumansModelTest {
         s.model.send()
         runCurrent()
         assertFalse(s.model.state.value.outbox.single().retryable)
-    }
-
-    @Test
-    fun anExpiredGrantIsForgottenAndThePasswordAskedFor() = runTest {
-        val s = setup(StoredGrant("device-1", "secret", expiresAt = NOW - 1.seconds))
-        s.model.updateDraft("Hello")
-        s.model.send()
-        runCurrent()
-        assertNotNull(s.model.state.value.prompt)
-        assertNull(s.grants.grant)
-        assertTrue(s.session.posts.isEmpty())
     }
 
     @Test

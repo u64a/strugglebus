@@ -14,8 +14,6 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
-import com.strugglebus.shared.ui.port.ThemePalette
-import com.strugglebus.shared.ui.port.Themes
 
 fun Int.toColor(): Color = Color(0xFF000000.toInt() or this)
 

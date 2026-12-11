@@ -44,8 +44,8 @@ import com.strugglebus.shared.ui.LiveFeed
 import com.strugglebus.shared.ui.OutgoingPost
 import com.strugglebus.shared.ui.OutgoingStatus
 import com.strugglebus.shared.ui.PasswordPrompt
-import com.strugglebus.shared.ui.port.MessagePreview
-import com.strugglebus.shared.ui.port.formatActivityTime
+import com.strugglebus.shared.ui.MessagePreview
+import com.strugglebus.shared.ui.formatActivityTime
 import com.strugglebus.shared.ui.theme.LocalAppColors
 import com.strugglebus.shared.ui.theme.toColor
 import kotlinx.datetime.TimeZone
@@ -72,7 +72,7 @@ fun HumansScreen(model: HumansModel, feed: LiveFeed, clock: Clock, zone: TimeZon
             Column(Modifier.fillMaxSize()) {
                 val title = state.threads.firstOrNull { it.key == state.selected }?.let { "Conversation" } ?: "#humans"
                 ScreenTitle(title) {
-                    StatusPill(com.strugglebus.shared.ui.port.connectionDescription(live.connection), connectionTone(live.connection))
+                    StatusPill(com.strugglebus.shared.ui.connectionDescription(live.connection), connectionTone(live.connection))
                 }
                 Thread(state, bySequence, model, now, zone, Modifier.weight(1f))
                 Composer(state, model)

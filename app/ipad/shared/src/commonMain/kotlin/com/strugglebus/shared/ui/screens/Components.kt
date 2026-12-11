@@ -42,11 +42,11 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.strugglebus.shared.model.BusMessage
 import com.strugglebus.shared.model.HumanChannel
-import com.strugglebus.shared.ui.port.ConnectionState
-import com.strugglebus.shared.ui.port.FeedLogic
-import com.strugglebus.shared.ui.port.MessagePreview
-import com.strugglebus.shared.ui.port.SegmentKind
-import com.strugglebus.shared.ui.port.formatActivityTime
+import com.strugglebus.shared.ui.ConnectionState
+import com.strugglebus.shared.ui.FeedLogic
+import com.strugglebus.shared.ui.MessagePreview
+import com.strugglebus.shared.ui.SegmentKind
+import com.strugglebus.shared.ui.formatActivityTime
 import com.strugglebus.shared.ui.theme.LocalAppColors
 import com.strugglebus.shared.ui.theme.toColor
 import kotlinx.datetime.TimeZone

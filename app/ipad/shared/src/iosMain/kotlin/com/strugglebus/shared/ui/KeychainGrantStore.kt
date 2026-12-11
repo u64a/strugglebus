@@ -2,8 +2,8 @@
 
 package com.strugglebus.shared.ui
 
-import com.strugglebus.shared.ui.port.GrantStore
-import com.strugglebus.shared.ui.port.StoredGrant
+import com.strugglebus.shared.GrantStore
+import com.strugglebus.shared.StoredGrant
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.UByteVar
 import kotlinx.cinterop.addressOf
@@ -51,7 +51,6 @@ import platform.Security.kSecMatchLimitOne
 import platform.Security.kSecReturnAttributes
 import platform.Security.kSecReturnData
 import platform.Security.kSecValueData
-import kotlin.time.Instant
 
 /**
  * The #humans write grant in the Keychain, beside the session (KeychainCredentialStore) under its own
@@ -64,11 +63,10 @@ class KeychainGrantStore(private val service: String = SERVICE) : GrantStore {
 
     override fun save(grant: StoredGrant) {
         clear()
-        val fields = buildList {
-            add(DEVICE_ID to grant.deviceId.encodeToByteArray())
-            add(GRANT_SECRET to grant.grantSecret.encodeToByteArray())
-            grant.expiresAt?.let { add(EXPIRES_AT to it.toString().encodeToByteArray()) }
-        }
+        val fields = listOf(
+            DEVICE_ID to grant.deviceId.encodeToByteArray(),
+            GRANT_SECRET to grant.grantSecret.encodeToByteArray(),
+        )
         for ((account, value) in fields) {
             val status = cf { scope ->
                 SecItemAdd(
@@ -92,8 +90,7 @@ class KeychainGrantStore(private val service: String = SERVICE) : GrantStore {
     override fun load(): StoredGrant? {
         val deviceId = read(DEVICE_ID) ?: return null
         val grantSecret = read(GRANT_SECRET) ?: return null
-        val expiresAt = read(EXPIRES_AT)?.let { runCatching { Instant.parse(it.decodeToString()) }.getOrNull() }
-        return StoredGrant(deviceId.decodeToString(), grantSecret.decodeToString(), expiresAt)
+        return StoredGrant(deviceId.decodeToString(), grantSecret.decodeToString())
     }
 
     override fun clear() {
@@ -112,8 +109,7 @@ class KeychainGrantStore(private val service: String = SERVICE) : GrantStore {
 
     /** Whether every stored field is WhenUnlockedThisDeviceOnly. For tests. */
     internal fun allFieldsWhenUnlockedThisDeviceOnly(): Boolean =
-        listOf(DEVICE_ID, GRANT_SECRET).all { account -> accessibilityIs(account, kSecAttrAccessibleWhenUnlockedThisDeviceOnly) } &&
-            (read(EXPIRES_AT) == null || accessibilityIs(EXPIRES_AT, kSecAttrAccessibleWhenUnlockedThisDeviceOnly))
+        listOf(DEVICE_ID, GRANT_SECRET).all { account -> accessibilityIs(account, kSecAttrAccessibleWhenUnlockedThisDeviceOnly) }
 
     private fun read(account: String): ByteArray? = cf { scope ->
         memScoped {
@@ -163,7 +159,6 @@ class KeychainGrantStore(private val service: String = SERVICE) : GrantStore {
         const val SERVICE = "com.strugglebus.ipad.grant"
         private const val DEVICE_ID = "device-id"
         private const val GRANT_SECRET = "grant-secret"
-        private const val EXPIRES_AT = "expires-at"
     }
 }
 

@@ -7,7 +7,8 @@ import com.strugglebus.shared.ui.AppModel
 import com.strugglebus.shared.ui.KeychainGrantStore
 import com.strugglebus.shared.ui.UserDefaultsSettingsStore
 import com.strugglebus.shared.ui.platformQrScanner
-import com.strugglebus.shared.ui.port.HttpBusGateway
+import com.strugglebus.shared.network.MobileApi
+import com.strugglebus.shared.ui.MobileBusGateway
 import kotlinx.coroutines.MainScope
 import platform.Foundation.NSBundle
 import platform.Foundation.NSProcessInfo
@@ -23,7 +24,7 @@ fun MainViewController(): UIViewController {
     val launchedOnFakeBus = NSProcessInfo.processInfo.arguments.any { it == FAKE_BUS_ARGUMENT }
     val fake = if (launchedOnFakeBus) fakeBus(version) else null
     val dependencies = fake?.first ?: AppDependencies(
-        gateway = HttpBusGateway(DarwinPinnedClientFactory()),
+        gateway = MobileBusGateway(MobileApi(DarwinPinnedClientFactory())),
         credentials = KeychainCredentialStore(),
         grants = KeychainGrantStore(),
         settings = UserDefaultsSettingsStore(),

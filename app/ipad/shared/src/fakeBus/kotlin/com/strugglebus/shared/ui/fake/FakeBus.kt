@@ -16,9 +16,10 @@ import com.strugglebus.shared.sha256
 import com.strugglebus.shared.ui.AppDependencies
 import com.strugglebus.shared.ui.MemorySettingsStore
 import com.strugglebus.shared.ui.QrScanner
-import com.strugglebus.shared.ui.port.GrantStore
-import com.strugglebus.shared.ui.port.HttpBusGateway
-import com.strugglebus.shared.ui.port.StoredGrant
+import com.strugglebus.shared.GrantStore
+import com.strugglebus.shared.network.MobileApi
+import com.strugglebus.shared.ui.MobileBusGateway
+import com.strugglebus.shared.StoredGrant
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.MockRequestHandleScope
@@ -28,6 +29,7 @@ import io.ktor.client.request.HttpResponseData
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.content.ByteArrayContent
 import io.ktor.http.content.TextContent
 import io.ktor.http.headersOf
 import io.ktor.utils.io.ByteChannel
@@ -39,7 +41,7 @@ import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Instant
 
 /**
- * A bus that answers from fixtures, through the app's real [HttpBusGateway] on a Ktor [MockEngine],
+ * A bus that answers from fixtures, through the app's real [MobileBusGateway] and [MobileApi] on a Ktor [MockEngine],
  * so the screenshots show what the real calls parse. It holds nothing secret: every token, credential
  * and grant in it is a made-up placeholder, and it never touches the network or the Keychain.
  */
@@ -58,7 +60,7 @@ class FakeBus(private val clock: Clock = Clock.System) {
     }
 
     fun dependencies(appVersion: String): AppDependencies = AppDependencies(
-        gateway = HttpBusGateway(PinnedClientFactory { _, _ -> HttpClient(MockEngine { answer(it) }) }),
+        gateway = MobileBusGateway(MobileApi(PinnedClientFactory { _, _ -> HttpClient(MockEngine { answer(it) }) }, clock)),
         credentials = MemoryCredentials(),
         grants = MemoryGrants(),
         settings = MemorySettingsStore(),
@@ -100,14 +102,18 @@ class FakeBus(private val clock: Clock = Clock.System) {
                 HttpStatusCode.Created,
             )
             request.method == HttpMethod.Post && path == "api/mobile/humans/messages" -> {
-                val body = (request.body as? TextContent)?.text.orEmpty()
+                val body = when (val content = request.body) {
+                    is TextContent -> content.text
+                    is ByteArrayContent -> content.bytes().decodeToString()
+                    else -> ""
+                }
                 val text = Regex("\"body\":\"((?:[^\"\\\\]|\\\\.)*)\"").find(body)?.groupValues?.get(1).orEmpty()
                 val reply = Regex("\"reply_to\":(\\d+)").find(body)?.groupValues?.get(1)
                 val message = message(100 + ++sequence, "humans", "human:operator", text, "chat", reply?.toLong(), Duration.ZERO)
                 posted += message
                 json(message, HttpStatusCode.Created)
             }
-            else -> json("""{"detail":"The fake bus has no $path."}""", HttpStatusCode.NotFound)
+            else -> json("""{"detail":"The fake bus has no ${request.method.value} ${request.url}."}""", HttpStatusCode.NotFound)
         }
     }
 

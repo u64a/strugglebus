@@ -4,13 +4,10 @@ import com.strugglebus.shared.model.BusAgent
 import com.strugglebus.shared.model.BusMessage
 import com.strugglebus.shared.model.HumanChannel
 import com.strugglebus.shared.model.HumanMessageKind
-import com.strugglebus.shared.ui.port.ApiException
-import com.strugglebus.shared.ui.port.FeedLogic
-import com.strugglebus.shared.ui.port.GrantStore
-import com.strugglebus.shared.ui.port.MessagePreview
-import com.strugglebus.shared.ui.port.ReplyHandOff
-import com.strugglebus.shared.ui.port.StoredGrant
-import com.strugglebus.shared.ui.port.WriteOutcomeUnknownException
+import com.strugglebus.shared.network.ApiException
+import com.strugglebus.shared.GrantStore
+import com.strugglebus.shared.StoredGrant
+import com.strugglebus.shared.network.WriteOutcomeUnknownException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -208,7 +205,7 @@ class HumansModel(
         scope.launch {
             try {
                 grants.clear()
-                val result = session.establishGrant(newRequestId(), password)
+                val result = session.establishGrant(newRequestId(), password.toCharArray())
                 grants.save(StoredGrant(result.deviceId, result.grantSecret))
                 val next = afterGrant
                 afterGrant = null
@@ -233,16 +230,8 @@ class HumansModel(
         form.update { it.copy(prompt = PasswordPrompt(), grantConfigured = false, error = null) }
     }
 
-    /** The grant, unless it has passed its expiry (then it is forgotten). */
-    private fun currentGrant(): StoredGrant? {
-        val grant = runCatching { grants.load() }.getOrNull() ?: return null
-        val expiry = grant.expiresAt
-        if (expiry != null && expiry <= clock.now()) {
-            grants.clear()
-            return null
-        }
-        return grant
-    }
+    /** The stored grant. It has no expiry of its own: the bus refusing it (a 401) forgets it, as on Android. */
+    private fun currentGrant(): StoredGrant? = runCatching { grants.load() }.getOrNull()
 
     private fun deliver(post: OutgoingPost) {
         val requestId = post.requestId

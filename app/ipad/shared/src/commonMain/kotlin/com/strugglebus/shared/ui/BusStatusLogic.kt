@@ -1,38 +1,13 @@
 package com.strugglebus.shared.ui
 
+import com.strugglebus.shared.model.BusDetails
+import com.strugglebus.shared.model.BusUpdateOperation
+import com.strugglebus.shared.model.BusUpdateWindow
+import com.strugglebus.shared.model.BusUpdates
 import kotlin.time.Duration
 import kotlin.time.Instant
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
-
-/**
- * What `GET /api/mobile/admin/bus-status` answers (contracts/bus-status). Every value is the bus's
- * own: a version, a time, a number or a short code. [updates] is null when the bus could not read
- * its updater, and [updatesUnavailable] then says why.
- */
-data class BusStatusReport(
-    val version: String,
-    val releaseId: String,
-    val startedAt: Instant?,
-    val schema: Int,
-    val access: String,
-    val updates: BusStatusUpdates?,
-    val updatesUnavailable: String?,
-)
-
-data class BusStatusUpdates(
-    val automatic: Boolean,
-    val state: String,
-    val lastCheckAt: Instant?,
-    val lastCheckResult: String?,
-    val availableVersion: String?,
-    val operation: BusStatusOperation?,
-    val window: BusStatusWindow?,
-)
-
-data class BusStatusOperation(val action: String, val phase: String, val finishedAt: Instant?)
-
-data class BusStatusWindow(val days: List<String>, val start: String, val timezone: String)
 
 /** One line of the Status screen: what it is, and what the bus says, in words. */
 data class BusStatusRow(val label: String, val value: String)
@@ -99,20 +74,20 @@ object BusStatusLogic {
 
     private val MONTHS = listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 
-    fun view(status: BusStatusReport, now: Instant, zone: TimeZone): BusStatusView = BusStatusView(
+    fun view(status: BusDetails, now: Instant, zone: TimeZone): BusStatusView = BusStatusView(
         about = about(status, now, zone),
         updates = status.updates?.let { updates(it, zone) }.orEmpty(),
         updatesUnavailable = if (status.updates == null) updatesUnavailableText(status.updatesUnavailable) else null,
     )
 
-    fun about(status: BusStatusReport, now: Instant, zone: TimeZone): List<BusStatusRow> = listOf(
+    fun about(status: BusDetails, now: Instant, zone: TimeZone): List<BusStatusRow> = listOf(
         BusStatusRow(VERSION, versionText(status.version, status.releaseId)),
         BusStatusRow(RUNNING_SINCE, running(status.startedAt, now, zone)),
         BusStatusRow(SCHEMA, status.schema.toString()),
         BusStatusRow(ACCESS, accessText(status.access)),
     )
 
-    fun updates(updates: BusStatusUpdates, zone: TimeZone): List<BusStatusRow> = listOf(
+    fun updates(updates: BusUpdates, zone: TimeZone): List<BusStatusRow> = listOf(
         BusStatusRow(AUTOMATIC, if (updates.automatic) "On" else "Off"),
         BusStatusRow(LAST_CHECK, lastCheckText(updates.lastCheckAt, updates.lastCheckResult, zone)),
         BusStatusRow(NEWER_VERSION, updates.availableVersion ?: "None"),
@@ -158,14 +133,14 @@ object BusStatusLogic {
     }
 
     /** "Installing an update: running"; "None" when the updater is doing nothing. */
-    fun operationText(operation: BusStatusOperation?, zone: TimeZone): String {
+    fun operationText(operation: BusUpdateOperation?, zone: TimeZone): String {
         if (operation == null) return "None"
         val text = "${word(ACTIONS, operation.action)}: ${word(PHASES, operation.phase)}"
         return operation.finishedAt?.let { "$text, ${whenText(it, zone)}" } ?: text
     }
 
     /** "Every day from 02:00, Australia/Brisbane time"; "Not set" when the bus has no window. */
-    fun windowText(window: BusStatusWindow?): String {
+    fun windowText(window: BusUpdateWindow?): String {
         if (window == null) return "Not set"
         val days = if (window.days.isEmpty()) "No days" else window.days.joinToString(", ") { word(DAYS, it) }
         return "$days from ${window.start}, ${window.timezone} time"

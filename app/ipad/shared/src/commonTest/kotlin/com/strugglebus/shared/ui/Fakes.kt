@@ -1,5 +1,6 @@
 package com.strugglebus.shared.ui
 
+import com.strugglebus.shared.model.BusDetails
 import com.strugglebus.shared.CredentialStore
 import com.strugglebus.shared.StoredSession
 import com.strugglebus.shared.model.BusAgent
@@ -11,9 +12,9 @@ import com.strugglebus.shared.model.HumanMessageKind
 import com.strugglebus.shared.model.SnapshotResult
 import com.strugglebus.shared.model.WriteGrantResult
 import com.strugglebus.shared.network.StreamEnd
-import com.strugglebus.shared.ui.port.GrantStore
-import com.strugglebus.shared.ui.port.HostsStatus
-import com.strugglebus.shared.ui.port.StoredGrant
+import com.strugglebus.shared.GrantStore
+import com.strugglebus.shared.model.HostsStatus
+import com.strugglebus.shared.StoredGrant
 import kotlinx.coroutines.awaitCancellation
 import kotlin.time.Clock
 import kotlin.time.Instant
@@ -64,7 +65,7 @@ data class Post(val requestId: String, val body: String, val kind: HumanMessageK
 
 class FakeSession : BusSession {
     var status = BusStatus.READY
-    var report: () -> BusStatusReport = { error("no report") }
+    var report: () -> BusDetails = { error("no report") }
     var snapshot = SnapshotResult(0, listOf(BusChannel("c1", "humans", "")), emptyList(), emptyList())
     var hosts: () -> HostsStatus = { HostsStatus(NOW, emptyList()) }
     /** Null keeps the stream open until it is cancelled. */
@@ -76,7 +77,7 @@ class FakeSession : BusSession {
     var closed = false
 
     override suspend fun status(): BusStatus = status
-    override suspend fun busStatus(): BusStatusReport = report()
+    override suspend fun busStatus(): BusDetails = report()
     override suspend fun snapshot(): SnapshotResult = snapshot
     override suspend fun hostsStatus(): HostsStatus = hosts()
 
@@ -85,7 +86,7 @@ class FakeSession : BusSession {
         return streamEnd ?: awaitCancellation()
     }
 
-    override suspend fun establishGrant(requestId: String, password: String): WriteGrantResult {
+    override suspend fun establishGrant(requestId: String, password: CharArray): WriteGrantResult {
         grantRequests += requestId
         return grantAnswer()
     }

@@ -1,9 +1,7 @@
 package com.strugglebus.shared.ui
 
-import com.strugglebus.shared.ui.port.ApiException
-import com.strugglebus.shared.ui.port.ConnectionState
-import com.strugglebus.shared.ui.port.CredentialEndedException
-import com.strugglebus.shared.ui.port.connectionDescription
+import com.strugglebus.shared.network.ApiException
+import com.strugglebus.shared.network.CredentialEndedException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job

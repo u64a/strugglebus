@@ -19,7 +19,7 @@ import androidx.compose.ui.unit.dp
 import com.strugglebus.shared.ui.LiveFeed
 import com.strugglebus.shared.ui.StatusModel
 import com.strugglebus.shared.ui.StatusUiState
-import com.strugglebus.shared.ui.port.ConnectionState
+import com.strugglebus.shared.ui.ConnectionState
 
 /** Status: the bus's version and health, as the Windows App's Admin, Bus status shows them. */
 @Composable

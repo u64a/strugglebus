@@ -6,10 +6,7 @@ import com.strugglebus.shared.model.BusStatus
 import com.strugglebus.shared.network.ReconnectDecision
 import com.strugglebus.shared.network.TerminalState
 import com.strugglebus.shared.network.endsCredential
-import com.strugglebus.shared.ui.port.ConnectionState
-import com.strugglebus.shared.ui.port.CredentialEndedException
-import com.strugglebus.shared.ui.port.MonitorLogic
-import com.strugglebus.shared.ui.port.MonitorRetryState
+import com.strugglebus.shared.network.CredentialEndedException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job

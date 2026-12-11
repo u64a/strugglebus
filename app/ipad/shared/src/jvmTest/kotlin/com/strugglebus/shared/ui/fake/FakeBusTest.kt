@@ -4,7 +4,7 @@ import com.strugglebus.shared.ui.AppModel
 import com.strugglebus.shared.ui.AppScreen
 import com.strugglebus.shared.ui.Destination
 import com.strugglebus.shared.ui.StatusUiState
-import com.strugglebus.shared.ui.port.ConnectionState
+import com.strugglebus.shared.ui.ConnectionState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -32,7 +32,8 @@ class FakeBusTest {
             app.enrol.scanned(bus.payload())
             assertEquals(FakeBus.DEVICE_LABEL, app.enrol.state.value.preview?.deviceLabel)
             app.enrol.enrol()
-            app.state.await { it.screen == AppScreen.Main(Destination.STATUS) }
+            runCatching { app.state.await { it.screen == AppScreen.Main(Destination.STATUS) } }
+                .onFailure { throw AssertionError("Enrol did not finish: ${app.enrol.state.value}", it) }
             val session = app.session.await { it != null }!!
 
             val status = session.status.state.await { it.read.view != null && it.connection == ConnectionState.CONNECTED }

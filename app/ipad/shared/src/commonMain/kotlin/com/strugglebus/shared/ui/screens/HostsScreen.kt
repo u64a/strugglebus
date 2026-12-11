@@ -22,8 +22,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.strugglebus.shared.ui.HostsModel
-import com.strugglebus.shared.ui.port.HostCard
-import com.strugglebus.shared.ui.port.HostTone
+import com.strugglebus.shared.ui.HostCard
+import com.strugglebus.shared.ui.HostTone
 import com.strugglebus.shared.ui.theme.LocalAppColors
 import com.strugglebus.shared.ui.theme.toColor
 

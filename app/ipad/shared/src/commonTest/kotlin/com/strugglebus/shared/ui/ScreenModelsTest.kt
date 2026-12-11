@@ -1,17 +1,17 @@
 package com.strugglebus.shared.ui
 
+import com.strugglebus.shared.model.BusDetails
 import com.strugglebus.shared.model.BusStatus
 import com.strugglebus.shared.network.StreamEnd
 import com.strugglebus.shared.sha256
-import com.strugglebus.shared.ui.port.ApiException
-import com.strugglebus.shared.ui.port.CredentialEndedException
-import com.strugglebus.shared.ui.port.EnrollmentPayloadParser
-import com.strugglebus.shared.ui.port.EnrollmentStrandedException
-import com.strugglebus.shared.ui.port.HostReport
-import com.strugglebus.shared.ui.port.HostsLogic
-import com.strugglebus.shared.ui.port.HostsStatus
-import com.strugglebus.shared.ui.port.StoredGrant
-import com.strugglebus.shared.ui.port.Themes
+import com.strugglebus.shared.network.ApiException
+import com.strugglebus.shared.network.CredentialEndedException
+import com.strugglebus.shared.enrollment.EnrollmentPayloadParser
+import com.strugglebus.shared.network.EnrollmentStrandedException
+import com.strugglebus.shared.model.HostReport
+import com.strugglebus.shared.model.HostsStatus
+import com.strugglebus.shared.StoredGrant
+import com.strugglebus.shared.ui.theme.Themes
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -118,7 +118,7 @@ class EnrolModelTest {
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class StatusModelTest {
-    private val report = BusStatusReport("0.2.95", "r-1", NOW - 90.minutes, 41, "available", null, "timeout")
+    private val report = BusDetails("0.2.95", "r-1", NOW - 90.minutes, 41, "available", null, "timeout")
 
     @Test
     fun showsTheBussRowsAndTheConnection() = runTest {
@@ -133,7 +133,7 @@ class StatusModelTest {
         assertEquals(BusStatusRow(BusStatusLogic.VERSION, BusStatusLogic.versionText("0.2.95", "r-1")), view.about.first())
         assertEquals(BusStatusLogic.updatesUnavailableText("timeout"), view.updatesUnavailable)
         assertEquals("Read at 10:00:00", state.read.readAt)
-        assertEquals(com.strugglebus.shared.ui.port.ConnectionState.CONNECTED, state.connection)
+        assertEquals(com.strugglebus.shared.ui.ConnectionState.CONNECTED, state.connection)
         assertEquals("Connected", state.connectionText)
         assertEquals(StatusUiState.AVAILABLE, state.busAccess)
     }
@@ -407,7 +407,7 @@ class LiveFeedTest {
         val feed = LiveFeed(session, backgroundScope) {}
         feed.start()
         runCurrent()
-        assertEquals(com.strugglebus.shared.ui.port.ConnectionState.FROZEN, feed.state.value.connection)
+        assertEquals(com.strugglebus.shared.ui.ConnectionState.FROZEN, feed.state.value.connection)
         assertTrue(feed.state.value.isFrozen)
     }
 

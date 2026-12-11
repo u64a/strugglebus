@@ -2,10 +2,6 @@ package com.strugglebus.shared.ui
 
 import com.strugglebus.shared.model.BusAgent
 import com.strugglebus.shared.model.BusMessage
-import com.strugglebus.shared.ui.port.AgentSearch
-import com.strugglebus.shared.ui.port.AgentSearchResult
-import com.strugglebus.shared.ui.port.FeedLogic
-import com.strugglebus.shared.ui.port.FeedQuery
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted

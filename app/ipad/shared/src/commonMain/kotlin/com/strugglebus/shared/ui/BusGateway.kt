@@ -1,19 +1,23 @@
 package com.strugglebus.shared.ui
 
+import com.strugglebus.shared.HumanWriteService
+import com.strugglebus.shared.MobileService
 import com.strugglebus.shared.StoredSession
+import com.strugglebus.shared.model.BusDetails
 import com.strugglebus.shared.model.BusMessage
 import com.strugglebus.shared.model.BusStatus
 import com.strugglebus.shared.model.EnrollmentPayload
+import com.strugglebus.shared.model.HostsStatus
 import com.strugglebus.shared.model.HumanMessageKind
 import com.strugglebus.shared.model.SnapshotResult
 import com.strugglebus.shared.model.WriteGrantResult
+import com.strugglebus.shared.network.MobileApi
 import com.strugglebus.shared.network.StreamEnd
-import com.strugglebus.shared.ui.port.HostsStatus
 
 /**
- * Everything the screens ask of the bus. [HttpBusGateway][com.strugglebus.shared.ui.port.HttpBusGateway] is the
- * real one (until the shared `MobileApi` lands); the view models' tests use fakes. Nothing here keeps a secret: the credential and
- * the grant are passed in by the caller and are never logged.
+ * Everything the screens ask of the bus, with the session bound in. [MobileBusGateway] is the real
+ * one, on the shared [MobileApi]; the view models' tests use fakes. Nothing here keeps a secret: the
+ * credential and the grant are passed in by the caller and are never logged.
  */
 interface BusGateway {
     /** Redeems the one-time enrolment in [payload] and returns the session to store. */
@@ -28,7 +32,7 @@ interface BusSession {
     suspend fun status(): BusStatus
 
     /** `GET /api/mobile/admin/bus-status`: version, start, schema and updates (B-140a). */
-    suspend fun busStatus(): BusStatusReport
+    suspend fun busStatus(): BusDetails
 
     /** The newest messages, with the channels and agents. */
     suspend fun snapshot(): SnapshotResult
@@ -40,10 +44,10 @@ interface BusSession {
     suspend fun stream(cursor: Long, onOpen: () -> Unit, onMessage: (BusMessage) -> Unit): StreamEnd
 
     /**
-     * Exchanges the device owner's [password] for a write grant. The password is used for this
-     * one request only: the caller drops it straight after, and it is never stored or logged.
+     * Exchanges the device owner's [password] for a write grant. The password is sent once and
+     * never kept: it is filled with zeros once the request is done, whatever the outcome.
      */
-    suspend fun establishGrant(requestId: String, password: String): WriteGrantResult
+    suspend fun establishGrant(requestId: String, password: CharArray): WriteGrantResult
 
     /** Posts in #humans with [grantSecret]. The only write v1 makes. */
     suspend fun postHumanMessage(
@@ -56,4 +60,54 @@ interface BusSession {
 
     /** Releases the connection. */
     fun close()
+}
+
+/** [BusGateway] on the shared [MobileApi], whose client trusts only the CA the device enrolled with. */
+class MobileBusGateway(
+    private val api: MobileApi,
+    private val newRequestId: () -> String = { kotlin.uuid.Uuid.random().toString() },
+) : BusGateway {
+    override suspend fun enrol(payload: EnrollmentPayload): StoredSession {
+        val result = api.redeem(payload, newRequestId())
+        return StoredSession(payload.endpoint, result.credential, payload.caDer, result.device.label)
+    }
+
+    override fun open(session: StoredSession): BusSession = MobileBusSession(api, api, session) { api.close() }
+
+    companion object {
+        /** What the bus records as the reason for the iPad's grant. */
+        const val GRANT_REASON = "Establish iPad operator access to reply in #humans"
+    }
+}
+
+/** A [BusSession] over any [MobileService] and [HumanWriteService], for [session]. */
+class MobileBusSession(
+    private val reads: MobileService,
+    private val writes: HumanWriteService,
+    private val session: StoredSession,
+    private val onClose: () -> Unit = {},
+) : BusSession {
+    override suspend fun status(): BusStatus = reads.status(session)
+
+    override suspend fun busStatus(): BusDetails = reads.busDetails(session)
+
+    override suspend fun snapshot(): SnapshotResult = reads.snapshot(session)
+
+    override suspend fun hostsStatus(): HostsStatus = reads.hostsStatus(session)
+
+    override suspend fun stream(cursor: Long, onOpen: () -> Unit, onMessage: (BusMessage) -> Unit): StreamEnd =
+        reads.stream(session, cursor, null, onOpen, onMessage)
+
+    override suspend fun establishGrant(requestId: String, password: CharArray): WriteGrantResult =
+        writes.establishGrant(session, requestId, password, MobileBusGateway.GRANT_REASON)
+
+    override suspend fun postHumanMessage(
+        requestId: String,
+        body: String,
+        kind: HumanMessageKind,
+        replyTo: Long?,
+        grantSecret: String,
+    ): BusMessage = writes.postHumanMessage(session, requestId, body, kind, replyTo, grantSecret)
+
+    override fun close() = onClose()
 }

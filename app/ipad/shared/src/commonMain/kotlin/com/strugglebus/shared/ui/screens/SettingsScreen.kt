@@ -35,8 +35,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.strugglebus.shared.ui.AppState
 import com.strugglebus.shared.ui.ThemeMode
-import com.strugglebus.shared.ui.port.ThemePalette
-import com.strugglebus.shared.ui.port.Themes
+import com.strugglebus.shared.ui.theme.ThemePalette
+import com.strugglebus.shared.ui.theme.Themes
 import com.strugglebus.shared.ui.theme.LocalAppColors
 import com.strugglebus.shared.ui.theme.toColor
 

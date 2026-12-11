@@ -1,14 +1,12 @@
 package com.strugglebus.shared.ui
 
-import com.strugglebus.shared.ui.port.StoredGrant
+import com.strugglebus.shared.StoredGrant
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
-import kotlin.time.Instant
 
 class KeychainGrantStoreTest {
     // Its own service, so the test never touches a real grant.
@@ -20,27 +18,21 @@ class KeychainGrantStoreTest {
 
     @Test
     fun roundTripsTheGrant() {
-        val grant = StoredGrant("device-test", "test-grant-not-real", Instant.parse("2026-12-20T10:00:00Z"))
+        val grant = StoredGrant("device-test", "test-grant-not-real")
         store.save(grant)
         assertEquals(grant, store.load())
     }
 
     @Test
-    fun aGrantWithoutExpiryStaysWithoutOne() {
-        store.save(StoredGrant("device-test", "test-grant-not-real"))
-        assertNull(assertNotNull(store.load()).expiresAt)
-    }
-
-    @Test
     fun savingAgainReplacesTheGrant() {
-        store.save(StoredGrant("device-test", "first", Instant.parse("2026-12-20T10:00:00Z")))
+        store.save(StoredGrant("device-test", "first"))
         store.save(StoredGrant("device-test", "second"))
         assertEquals(StoredGrant("device-test", "second"), store.load())
     }
 
     @Test
     fun itemsAreWhenUnlockedThisDeviceOnly() {
-        store.save(StoredGrant("device-test", "test-grant-not-real", Instant.parse("2026-12-20T10:00:00Z")))
+        store.save(StoredGrant("device-test", "test-grant-not-real"))
         assertTrue(store.allFieldsWhenUnlockedThisDeviceOnly())
     }
 
