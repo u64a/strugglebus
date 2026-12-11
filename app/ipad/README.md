@@ -152,6 +152,9 @@ through `BusGateway`, which `MobileBusGateway` implements on `MobileApi`.
   which `KeychainGrantStore` keeps (`WhenUnlockedThisDeviceOnly`); the password is never stored or logged.
 - **Settings:** theme (light, dark, the App's palettes; text colours are raised to 4.5:1), sign out, app version.
 
+Screenshots of every screen, light and dark, landscape and portrait, are in `docs/screenshots/`
+(`<light|dark>-<NN>-<screen>[-<orientation>].png`), from the UI tests' `ipad-screenshots` artifact.
+
 ### The fake bus for the UI tests
 
 The XCUITest photographs every screen against a fake bus: `shared/src/fakeBus/`, a `MobileApi` on a Ktor
