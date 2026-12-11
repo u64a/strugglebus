@@ -15,7 +15,7 @@ January. Until then, a fix to the protocol or the screens' logic is made in both
 |---|---|
 | `commonMain` | wire models and contracts, the enrolment parser, the SSE stream and reconnect policy, the screens' logic, the palettes, and `MobileApi` |
 | `jvmMain` | `actual fun sha256` (`java.security.MessageDigest`) |
-| `iosMain` | `actual fun sha256` (CommonCrypto), `KeychainCredentialStore`, `KeychainGrantStore`, `DarwinPinnedClientFactory` and `MainViewController` (below) |
+| `iosMain` | `actual fun sha256` (CommonCrypto), `KeychainCredentialStore`, `KeychainGrantStore`, `DarwinPinnedClientFactory` and `MainViewController` (below); the QR scanner (B-144-3) |
 
 - **`MobileApi`** is built on a Ktor `HttpClient` that the platform makes, through `PinnedClientFactory`: it trusts
   only the CA the device enrolled with. The bus's host is worked out once, at enrolment (`enrollment/BusEndpoint`), from Ktor's
@@ -111,8 +111,8 @@ every pull request and push to `main` that touches `app/ipad/**` or the workflow
    securityd and trustd (`-Pstrugglebus.iosTestDevice=<udid>`). The test executable carries test-only simulated
    entitlements (`shared/src/iosTest/simulator-test.entitlements`) so the simulator's Keychain accepts it;
 2. `xcodebuild build-for-testing` and `test-without-building` for an iPad simulator, with `CODE_SIGNING_ALLOWED=NO`;
-3. an XCUITest that launches the app and saves screenshots (portrait and landscape) to the `ipad-screenshots`
-   artifact.
+3. an XCUITest that launches the app against a fake bus and photographs every screen, in light and dark,
+   portrait and landscape, to the `ipad-screenshots` artifact (see "The fake bus for the UI tests" below).
 
 It has no secrets and no environment, and never signs or uploads. Dependency verification covers the macOS-only
 artifacts too (Compose desktop and Skiko for macOS, which the Mac resolves and Windows doesn't): when a version
@@ -139,3 +139,27 @@ review its diff:
 ```
 .\gradlew.bat --write-verification-metadata sha256 :shared:jvmTest :shared:compileKotlinMetadata
 ```
+
+## The screens (`shared/src/commonMain/.../ui/`, B-144-3)
+
+Compose Multiplatform, with a navigation rail (Status, Humans, Hosts, Activity, Settings) and a list beside its
+detail wherever there is a list. Each screen's state lives in a view model (`AppModel`, `EnrolModel`, `StatusModel`,
+`HumansModel`, `HostsModel`, `ActivityModel`) tested in `commonTest`; the screens only draw it. They reach the bus
+through `BusGateway`, which `MobileBusGateway` implements on `MobileApi`.
+
+- **Enrol:** scan the QR (`QrScanner`: AVFoundation on iOS, `iosMain/.../ui/QrScanner.ios.kt`) or paste the payload.
+- **Humans:** replying is v1's only write. The first reply asks for the owner's password once for the operator grant,
+  which `KeychainGrantStore` keeps (`WhenUnlockedThisDeviceOnly`); the password is never stored or logged.
+- **Settings:** theme (light, dark, the App's palettes; text colours are raised to 4.5:1), sign out, app version.
+
+Screenshots of every screen, light and dark, landscape and portrait, are in `docs/screenshots/`
+(`<light|dark>-<NN>-<screen>[-<orientation>].png`), from the UI tests' `ipad-screenshots` artifact.
+
+### The fake bus for the UI tests
+
+The XCUITest photographs every screen against a fake bus: `shared/src/fakeBus/`, a `MobileApi` on a Ktor
+`MockEngine`. It is compiled into the framework only when the Gradle property `strugglebusFakeBus=true` is set,
+which CI sets for its Debug `build-for-testing` step alone, and the build refuses that property for any Release
+configuration. Without it, `iosRealBus/` supplies a switch that always answers "no fake bus". With it, the app uses
+the fake only when launched with `-StruggleBusFakeBus`, which only `iosAppUITests` passes. The tests also pass
+`-StruggleBusTheme DARK` or `LIGHT`, which the fake build alone reads, to set the theme mode for each run.
