@@ -9,6 +9,11 @@ cloud signing and upload) and the workflow's own shell.
 
 Builds go to **TestFlight, internal testing only**: no external group, no public link, no App Review.
 
+**No agent ever pushes an `ipad/v*` tag or approves an `ios-release` deployment, by the API or otherwise. Both are
+Chris's alone, done by hand. u64-security reports every `ios-release` deployment, so one Chris didn't start shows
+up.** Every agent's `gh` runs as Chris's account, so a GitHub setting can't tell an agent from Chris. This rule,
+Chris's approval of each run, and u64-security's report are what hold the line.
+
 ## Chris's one-time steps, in order
 
 You need to be a member of the Apple Developer Program first. Never send a key's contents to anyone, an agent
@@ -27,19 +32,11 @@ included: you paste it into GitHub yourself.
      key (see "Why Admin" below);
    - download the `.p8` (it can be downloaded only once), and note the **Key ID** and the **Issuer ID** shown on
      the page.
-3. **Who can start a release, and the `ios-release` environment.** All in GitHub, `u64a/strugglebus`, Settings.
-   Without the rulesets, anyone with write access could push an `ipad/v*` tag, and your approval would be the
-   only gate.
+3. **The release tags and the `ios-release` environment.** Both in GitHub, `u64a/strugglebus`, Settings.
    1. **Rules, Rulesets, "Release tags cannot be moved or deleted":** under Target tags, Add target, Include by
       pattern, add `ipad/v*`. It then covers `windows/v*`, `bus/v*` and `ipad/v*`. Keep its rules ("Restrict
       updates" and "Restrict deletions") and its empty bypass list as they are. Save.
-   2. **Rules, Rulesets, New ruleset, New tag ruleset:**
-      - name `iPad release tags: only the admin creates them`, enforcement **Active**;
-      - **Bypass list:** add **Repository admin** (you), set to **Always allow**. Nobody else;
-      - **Target tags:** Include by pattern `ipad/v*`;
-      - **Rules:** tick **Restrict creations** only;
-      - Create.
-   3. **Environments, New environment, `ios-release`:**
+   2. **Environments, New environment, `ios-release`:**
       - **Required reviewers:** you. Leave "Prevent self-review" off, since you are also the one who tags;
       - **Deployment branches and tags:** "Selected branches and tags", then Add deployment branch or tag rule,
         Ref type **Tag**, pattern `ipad/v*`. **Only that one rule: not `main`, no branches.**
