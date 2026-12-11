@@ -21,19 +21,18 @@ import platform.CoreFoundation.CFDictionaryAddValue
 import platform.CoreFoundation.CFDictionaryCreateMutable
 import platform.CoreFoundation.CFDictionaryGetValue
 import platform.CoreFoundation.CFDictionaryRef
-import platform.CoreFoundation.CFEqual
 import platform.CoreFoundation.CFMutableDictionaryRef
 import platform.CoreFoundation.CFRelease
+import platform.CoreFoundation.CFRetain
 import platform.CoreFoundation.CFStringCreateWithCString
 import platform.CoreFoundation.CFStringRef
 import platform.CoreFoundation.CFTypeRef
 import platform.CoreFoundation.CFTypeRefVar
-import platform.CoreFoundation.__CFData
-import platform.CoreFoundation.__CFDictionary
 import platform.CoreFoundation.kCFBooleanTrue
 import platform.CoreFoundation.kCFStringEncodingUTF8
 import platform.CoreFoundation.kCFTypeDictionaryKeyCallBacks
 import platform.CoreFoundation.kCFTypeDictionaryValueCallBacks
+import platform.Foundation.CFBridgingRelease
 import platform.Security.SecItemAdd
 import platform.Security.SecItemCopyMatching
 import platform.Security.SecItemDelete
@@ -131,7 +130,7 @@ class KeychainCredentialStore(private val service: String = SERVICE) : Credentia
                 ),
                 result.ptr,
             )
-            val data: CFDataRef? = result.value?.reinterpret<__CFData>()
+            val data: CFDataRef? =             result.value?.reinterpret()
             scope.adopt(data)
             if (status != errSecSuccess || data == null) {
                 null
@@ -155,10 +154,10 @@ class KeychainCredentialStore(private val service: String = SERVICE) : Credentia
                 ),
                 result.ptr,
             )
-            val attributes: CFDictionaryRef? = result.value?.reinterpret<__CFDictionary>()
+            val attributes: CFDictionaryRef? = result.value?.reinterpret()
             scope.adopt(attributes)
             status == errSecSuccess && attributes != null &&
-                CFEqual(CFDictionaryGetValue(attributes, kSecAttrAccessible), expected)
+                CFDictionaryGetValue(attributes, kSecAttrAccessible).bridgedString() == expected.bridgedString()
         }
     }
 
@@ -206,6 +205,9 @@ private class CfScope {
         owned.clear()
     }
 }
+
+/** A copy of a Core Foundation string as a Kotlin one. */
+private fun CFTypeRef?.bridgedString(): String? = this?.let { CFBridgingRelease(CFRetain(it)) as? String }
 
 private inline fun <T> cf(block: (CfScope) -> T): T {
     val scope = CfScope()
