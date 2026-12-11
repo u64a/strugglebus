@@ -6,12 +6,17 @@ import io.ktor.client.HttpClient
 expect fun sha256(bytes: ByteArray): ByteArray
 
 /**
- * What the device keeps after enrolling: the bus's endpoint, the device credential, the bus CA it
- * enrolled with (DER), and the label it enrolled as. The credential and the CA are secrets of the
- * device and are never logged.
+ * What the device keeps after enrolling: the bus's endpoint, its host, the device credential, the
+ * bus CA it enrolled with (DER), and the label it enrolled as. The credential and the CA are
+ * secrets of the device and are never logged.
+ *
+ * [host] is [EnrollmentPayload.host][com.strugglebus.shared.model.EnrollmentPayload.host]: lower
+ * case, no trailing dot, worked out once at enrollment. It is the host the pinned client is made
+ * for and every request goes to; nothing parses [endpoint] for a host again.
  */
 data class StoredSession(
     val endpoint: String,
+    val host: String,
     val credential: String,
     val caDer: ByteArray,
     val deviceLabel: String,

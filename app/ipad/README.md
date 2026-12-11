@@ -18,7 +18,10 @@ January. Until then, a fix to the protocol or the screens' logic is made in both
 | `iosMain` | not in this build's first PR: the iOS `actual`s (`sha256` via CommonCrypto, Keychain stores, the pinned Darwin client) are B-144-2's |
 
 - **`MobileApi`** is built on a Ktor `HttpClient` that the platform makes, through `PinnedClientFactory`: it trusts
-  only the CA the device enrolled with. The bus's host always comes from the enrolment (`StoredSession.endpoint`).
+  only the CA the device enrolled with. The bus's host is worked out once, at enrolment (`enrollment/BusEndpoint`), from Ktor's
+  `Url`: lower case, no trailing dot. It is kept as `StoredSession.host`, beside the endpoint; the pinned client is
+  made for it and every request URL is built from it (`network/BusUrl`), never re-parsed. An endpoint is refused at
+  enrolment unless every reader gives that same host.
   It covers:
   - enrolment;
   - status;
@@ -34,21 +37,44 @@ January. Until then, a fix to the protocol or the screens' logic is made in both
 - **Interfaces the platform implements:** `CredentialStore` (the device credential and the enrolled CA DER),
   `GrantStore` (the operator grant: device ID and secret, as Android keeps it) and `PinnedClientFactory`. The clock
   is `kotlin.time.Clock`.
-- **The JVM-only APIs Android uses are replaced by common code that behaves the same:**
-  - Moshi becomes `json/WireJson`: unknown fields are refused wherever Android refuses them;
-  - `java.time` and `String.format` become `time/JavaTime` and `time/JavaFormat`;
-  - `java.util.Base64` and `java.net.URI` become `enrollment/JavaBase64` and `enrollment/JavaUri`;
-  - OkHttp's `HttpUrl` becomes `network/BusUrl`.
+- **The JVM-only APIs Android uses are replaced by multiplatform ones (no JDK code is copied):**
+  - Moshi becomes `json/WireJson` (a port of Moshi's `JsonReader`): unknown fields are refused wherever Android
+    refuses them; its number parsing is `json/WireNumbers`, on Kotlin's own `toLongOrNull` and `toDoubleOrNull`;
+  - `java.time` becomes `kotlin.time.Instant` and `Duration`, and kotlinx-datetime for RFC 1123 `Retry-After`;
+  - `String.format` and the date display formats become `ui/DisplayFormat` (kotlinx-datetime formats);
+  - `java.util.Base64` becomes `kotlin.io.encoding.Base64`, decoding strictly;
+  - `java.net.URI` becomes Ktor's `Url`, with the enrolment rules in `enrollment/BusEndpoint`;
+  - OkHttp's `HttpUrl` becomes `network/BusUrl`;
+  - `text/Utf8` is this project's own UTF-8 encoder and decoder, written from the Unicode standard.
 
-  The `jvmTest` source set checks each one against the real library. The code ported from Moshi and OkHttp is
+  The `jvmTest` source set checks the JSON and URL code against the real Moshi, OkHttp and `java.net.URI`, and
+  Android's time rules against `java.time` (as test references only). The code ported from Moshi and OkHttp is
   listed, with its licence, in `THIRD_PARTY_NOTICES.md`.
+- **Malformed input** (truncated, nested past 256, very long strings, huge or odd numbers, lone surrogates,
+  repeated keys, trailing data) ends in the reader's own exceptions, as Moshi's on Android: `JsonDataException`,
+  or an `IOException` (`JsonEncodingException`, `EOFException`); the enrolment parser adds its own
+  `IllegalArgumentException` refusals (`json/MalformedInputTest`). A repeated field is refused, as Moshi refuses
+  it; in a map, a repeated key is refused unless its first value was null, when the last wins, as in Moshi.
 
 ### Where the port can't be exactly Android
 
+- **Where the replacement libraries differ from the JDK** (the enrolment *rules* are Android's; the tests keep them):
+  - the endpoint is stored canonical: lower case, no trailing dot, no trailing `/`, no `:443`. Android kept the
+    raw text less a trailing `/`;
+  - IPv6 literals, IDN or other non-ASCII hosts, `%` encodings, `_`, labels over 63 characters and non-canonical
+    IPv4 (`127.1`, `010.0.2.2`, `0x7f.0.0.1`, a single integer) are refused ("Endpoint host is not supported."), as
+    is an empty or odd port; some of these Android accepted;
+  - a backslash, a space or another non-URI character in the endpoint is refused as "not a valid HTTPS URL";
+  - `ca_der` must be strict base64: padded, with zero pad bits. `java.util.Base64` accepts it unpadded;
+  - timestamps (`expires_at`, the wire's, the hosts' reports) are read by `kotlin.time.Instant.parse`, which may
+    accept or refuse a few ISO 8601 forms that `OffsetDateTime` and `java.time.Instant` treat differently;
+  - `Retry-After` as an HTTP date is read by kotlinx-datetime's RFC 1123 format;
+  - time arithmetic at the far ends of `Instant`'s range clamps instead of throwing;
+  - quoted numbers with a Java type suffix (`"1d"`, `"1f"`), hex floats, `NaN`, `Infinity` and non-ASCII digits
+    are refused; Moshi accepts some of these through `Double.parseDouble`;
+  - `%.1f` rounds the binary value half up (`0.15` shows `0.1`, Android `0.2`), and `-0.0` shows `0.0`.
 - **The month names in activity times** are a parameter, UK English by default. Android takes them from the
   phone's locale.
-- **`%.1f` (hosts' load figures):** on iOS, the digits come from Kotlin/Native's `Double.toString`, which can
-  differ from the JDK's in rare last-digit cases.
 - **Gone with OkHttp:**
   - OkHttp's "Response has no body" path does not exist in Ktor;
   - calls are not moved to `Dispatchers.IO`, because Ktor's engine does its own I/O.

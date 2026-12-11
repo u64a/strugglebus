@@ -1,6 +1,5 @@
 package com.strugglebus.shared.model
 
-import com.strugglebus.shared.time.JavaTime
 import kotlin.time.Instant
 
 /** One agent program (engine) a worker host can run, as the host reported it. */
@@ -144,8 +143,7 @@ object HostReports {
     private fun time(parent: Any?, name: String): Instant? {
         val value = property(parent, name) as? String ?: return null
         if (value.length > 64) return null
-        return runCatching { JavaTime.parseOffsetDateTime(value) }.getOrNull()
-            ?: runCatching { JavaTime.parseInstant(value) }.getOrNull()
+        return runCatching { Instant.parse(value) }.getOrNull()
     }
 
     private fun text(parent: Any?, name: String): String = clean(property(parent, name))
@@ -192,8 +190,9 @@ object HostReports {
     }
 
     /**
-     * Character.getType(point) is CONTROL (Cc) or FORMAT (Cf), by the Unicode 13 tables of the
-     * JDK 17 the Android app is tested on. Kotlin has no code-point category lookup in common code.
+     * The code point is in Unicode's general category Cc (control) or Cf (format), as Android's
+     * Character.getType gives them. The ranges are the Cf entries of the Unicode 13 character
+     * database (UnicodeData.txt); Kotlin has no code-point category lookup in common code.
      */
     internal fun isControlOrFormat(point: Int): Boolean {
         if (point <= 0x1F || point in 0x7F..0x9F) return true

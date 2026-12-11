@@ -4,7 +4,6 @@ import com.strugglebus.shared.model.BusDetails
 import com.strugglebus.shared.model.BusUpdateOperation
 import com.strugglebus.shared.model.BusUpdateWindow
 import com.strugglebus.shared.model.BusUpdates
-import com.strugglebus.shared.time.JavaTime
 import kotlin.time.Instant
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -94,5 +93,5 @@ object BusDetailsReader {
 
     /** An ISO 8601 time with an offset or a Z, as the bus writes them. */
     private fun time(value: String): Instant =
-        runCatching { JavaTime.parseOffsetDateTime(value) }.getOrElse { JavaTime.parseInstant(value) }
+        Instant.parse(value)
 }

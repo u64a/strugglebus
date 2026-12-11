@@ -6,7 +6,7 @@ licences.
 ## Moshi
 
 - **Where:** `shared/src/commonMain/kotlin/com/strugglebus/shared/json/` (`JsonReader.kt`, and the Moshi
-  reading and writing rules followed in `WireJson.kt` and `JavaNumbers.kt`).
+  reading and writing rules followed in `WireJson.kt` and `WireNumbers.kt`).
 - **Ported from:** Square's Moshi 1.15.1, <https://github.com/square/moshi>, whose `JsonReader` derives from
   Google's Gson.
 - Copyright (C) 2010 Google Inc.
@@ -16,10 +16,14 @@ licences.
 ## OkHttp
 
 - **Where:** `shared/src/commonMain/kotlin/com/strugglebus/shared/network/BusUrl.kt`, which ports `HttpUrl`'s
-  query canonicalisation and its IPv6 and IPv4 host decoding and printing.
+  query canonicalisation.
 - **Ported from:** Square's OkHttp 4.12.0, <https://github.com/square/okhttp>.
 - Copyright (C) 2015 Square, Inc.
 - Licensed under the Apache License, Version 2.0.
+
+No code is copied from the JDK (OpenJDK). The JVM-only APIs are replaced by Kotlin's standard library,
+kotlinx-datetime and Ktor; `java.time`, `java.net.URI` and `java.util.Base64` appear only in the JVM tests, as
+references.
 
 ## Apache License, Version 2.0
 

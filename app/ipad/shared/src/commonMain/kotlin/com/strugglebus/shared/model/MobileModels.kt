@@ -4,6 +4,8 @@ import kotlin.time.Instant
 
 data class EnrollmentPayload(
     val endpoint: String,
+    /** The bus's host, lower case and without a trailing dot, the one host every reader of [endpoint] agrees on. */
+    val host: String,
     val enrollmentToken: String,
     val caDer: ByteArray,
     val caSha256: String,

@@ -1,17 +1,22 @@
 package com.strugglebus.shared.network
 
+import com.strugglebus.shared.enrollment.BusEndpoint
+import io.ktor.http.Url
 import java.net.URI
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import kotlin.test.fail
 import okhttp3.HttpUrl.Companion.toHttpUrl
 
 /**
  * BusUrl against OkHttp's HttpUrl, built as the Android app builds its requests:
- * `endpoint.toHttpUrl().newBuilder().addPathSegments(path)` then `addQueryParameter`. BusUrl
- * only handles endpoints the enrollment parser accepts, so random endpoints are first passed
- * through the Android parser's java.net.URI checks and stored without a trailing "/", as it does.
+ * `endpoint.toHttpUrl().newBuilder().addPathSegments(path)` then `addQueryParameter`. Endpoints
+ * go through the port's enrollment rules ([BusEndpoint]) first; every endpoint they accept must be
+ * one Android's java.net.URI checks accept too, and must give the one stored host to every reader:
+ * java.net.URI, OkHttp and Ktor, on the raw endpoint and on the stored one.
  */
 class BusUrlDifferentialTest {
     private val paths = listOf(
@@ -19,15 +24,31 @@ class BusUrlDifferentialTest {
         "api/mobile/hosts", "api/mobile/admin/workers",
     )
 
-    // The Android EnrollmentPayloadParser.validateEndpoint, or null where it refuses.
-    private fun enrolled(rawEndpoint: String): String? {
-        if (rawEndpoint != rawEndpoint.trim()) return null
-        val uri = runCatching { URI(rawEndpoint) }.getOrNull() ?: return null
-        if (!uri.scheme.equals("https", ignoreCase = true)) return null
-        if (uri.host.isNullOrBlank() || uri.userInfo != null) return null
-        if (uri.query != null || uri.fragment != null) return null
-        if (!(uri.path.isNullOrEmpty() || uri.path == "/")) return null
-        return rawEndpoint.removeSuffix("/")
+    // The Android EnrollmentPayloadParser.validateEndpoint: does it accept the endpoint?
+    private fun androidAccepts(rawEndpoint: String): Boolean {
+        if (rawEndpoint != rawEndpoint.trim()) return false
+        val uri = runCatching { URI(rawEndpoint) }.getOrNull() ?: return false
+        if (!uri.scheme.equals("https", ignoreCase = true)) return false
+        if (uri.host.isNullOrBlank() || uri.userInfo != null) return false
+        if (uri.query != null || uri.fragment != null) return false
+        return uri.path.isNullOrEmpty() || uri.path == "/"
+    }
+
+    private class Enrolled(val endpoint: String, val host: String)
+
+    /** The port's enrollment of [rawEndpoint], checked against every other reader, or null where it refuses. */
+    private fun enrolled(rawEndpoint: String): Enrolled? {
+        val accepted = runCatching { BusEndpoint.of(rawEndpoint) }.getOrNull() ?: return null
+        assertTrue(androidAccepts(rawEndpoint), "<$rawEndpoint> is accepted here but refused on Android")
+        val host = accepted.host
+        fun normal(value: String?) = value?.lowercase()?.removeSuffix(".")
+        assertEquals(host, normal(URI(rawEndpoint).host), "java.net.URI's host for <$rawEndpoint>")
+        assertEquals(host, normal(rawEndpoint.toHttpUrl().host), "OkHttp's host for <$rawEndpoint>")
+        assertEquals(host, URI(accepted.endpoint).host, "java.net.URI's host for the stored <${accepted.endpoint}>")
+        assertEquals(host, accepted.endpoint.toHttpUrl().host, "OkHttp's host for the stored <${accepted.endpoint}>")
+        assertEquals(host, Url(accepted.endpoint).host, "Ktor's host for the stored <${accepted.endpoint}>")
+        assertEquals(rawEndpoint.toHttpUrl().port, accepted.endpoint.toHttpUrl().port, "port of <$rawEndpoint>")
+        return Enrolled(accepted.endpoint, host)
     }
 
     private fun okhttp(endpoint: String, path: String, query: List<Pair<String, String>>): String = try {
@@ -38,21 +59,21 @@ class BusUrlDifferentialTest {
         "fail"
     }
 
-    private fun port(endpoint: String, path: String, query: List<Pair<String, String>>): String = try {
-        val url = BusUrl.of(endpoint, path)
+    private fun port(endpoint: Enrolled, path: String, query: List<Pair<String, String>>): String = try {
+        val url = BusUrl.of(endpoint.endpoint, endpoint.host, path)
         query.forEach { (name, value) -> url.addQueryParameter(name, value) }
         "ok $url"
     } catch (e: IllegalArgumentException) {
         "fail"
     }
 
-    private class Case(val endpoint: String, val path: String, val query: List<Pair<String, String>>)
+    private class Case(val endpoint: Enrolled, val path: String, val query: List<Pair<String, String>>)
 
     private fun check(cases: List<Case>) {
         val mismatches = cases.mapNotNull { case ->
-            val expected = okhttp(case.endpoint, case.path, case.query)
+            val expected = okhttp(case.endpoint.endpoint, case.path, case.query)
             val actual = runCatching { port(case.endpoint, case.path, case.query) }.getOrElse { "threw $it" }
-            if (expected == actual) null else "<${case.endpoint}> ${case.path} ${case.query}\n  okhttp: $expected\n  port:   $actual"
+            if (expected == actual) null else "<${case.endpoint.endpoint}> ${case.path} ${case.query}\n  okhttp: $expected\n  port:   $actual"
         }
         if (mismatches.isNotEmpty()) {
             fail("${mismatches.size} of ${cases.size} URLs differ from OkHttp:\n" + mismatches.take(15).joinToString("\n"))
@@ -78,16 +99,22 @@ class BusUrlDifferentialTest {
     )
 
     @Test
-    fun anEndpointsOwnPathIsKeptAsOkHttpKeepsIt() {
-        val okPaths = listOf("/bus", "/bus/", "/a/b/", "//", "/a//b", "/v1;x=1/", "/~user/", "/a:b@c/")
-        val cases = okPaths.map { Case("https://bus.test:8443$it", "api/mobile/snapshot", listOf("limit" to "100")) }
-        check(cases)
-        // Paths OkHttp would rewrite are refused, never sent differently.
-        for (path in listOf("/./", "/a/../", "/%41/", "/a b/", "/\u00e9/", "/?x=1", "/#f")) {
-            val endpoint = "https://bus.test$path"
-            val ok = runCatching { port(endpoint, "api/mobile/status", emptyList()) }.getOrThrow()
-            if (ok != "fail") assertEquals(okhttp(endpoint, "api/mobile/status", emptyList()), ok)
+    fun anEndpointWithAPathIsRefused() {
+        for (path in listOf("/bus", "/bus/", "//", "/./", "/a/../", "/%41/", "/?x=1", "/#f")) {
+            assertNull(enrolled("https://bus.test:8443$path"), path)
         }
+    }
+
+    @Test
+    fun theOddHostsAndPortsThatAreAcceptedGiveOneHost() {
+        val accepted = mutableListOf<String>()
+        for (scheme in schemes) for (host in hosts) for (port in ports) for (slash in listOf("", "/")) {
+            val raw = "$scheme://$host$port$slash"
+            if (enrolled(raw) != null) accepted += raw
+        }
+        assertTrue("https://bus.test:8443/" in accepted && "HTTPS://BUS.Test" in accepted && "https://10.0.2.2" in accepted)
+        assertTrue("https://Bus.TEST.:8443" in accepted, "a trailing dot is dropped, not refused")
+        assertTrue(accepted.none { '[' in it || '%' in it || '_' in it || "010." in it }, accepted.toString())
     }
 
     @Test
@@ -103,9 +130,11 @@ class BusUrlDifferentialTest {
     @Test
     fun queryParametersAreEncodedAsOkHttpEncodesThem() {
         val cases = mutableListOf<Case>()
-        for (name in values) for (value in values) cases += Case("https://bus.test", "api/mobile/search", listOf(name to value))
-        cases += Case("https://bus.test", "api/mobile/snapshot", listOf("limit" to "200", "since" to "17"))
-        cases += Case("https://bus.test:8443", "api/mobile/stream", listOf("channel" to "#ops", "since" to "0"))
+        val bus = enrolled("https://bus.test")!!
+        val busPort = enrolled("https://bus.test:8443")!!
+        for (name in values) for (value in values) cases += Case(bus, "api/mobile/search", listOf(name to value))
+        cases += Case(bus, "api/mobile/snapshot", listOf("limit" to "200", "since" to "17"))
+        cases += Case(busPort, "api/mobile/stream", listOf("channel" to "#ops", "since" to "0"))
         check(cases)
     }
 

@@ -470,7 +470,7 @@ internal class JsonReader(text: String) {
         }
         peeked = PEEKED_BUFFERED
         val text = peekedString!!
-        val result = JavaNumbers.parseDouble(text)
+        val result = WireNumbers.parseDouble(text)
             ?: throw JsonDataException("Expected a double but was $text at path $path")
         if (result.isNaN() || result.isInfinite()) {
             throw JsonEncodingException("JSON forbids NaN and infinities: $result at path $path")
@@ -493,7 +493,7 @@ internal class JsonReader(text: String) {
             PEEKED_DOUBLE_QUOTED -> {
                 val quoted = nextQuotedValue()
                 peekedString = quoted
-                JavaNumbers.parseLong(quoted)?.let { parsed ->
+                WireNumbers.parseLong(quoted)?.let { parsed ->
                     peekedString = null
                     peeked = PEEKED_NONE
                     pathIndices[stackSize - 1]++
@@ -505,7 +505,7 @@ internal class JsonReader(text: String) {
         }
         peeked = PEEKED_BUFFERED
         val text = peekedString!!
-        val result = JavaNumbers.bigDecimalLongValueExact(text)
+        val result = WireNumbers.exactLong(text)
             ?: throw JsonDataException("Expected a long but was $text at path $path")
         peekedString = null
         peeked = PEEKED_NONE
@@ -529,7 +529,7 @@ internal class JsonReader(text: String) {
             PEEKED_DOUBLE_QUOTED -> {
                 val quoted = nextQuotedValue()
                 peekedString = quoted
-                JavaNumbers.parseInt(quoted)?.let { parsed ->
+                WireNumbers.parseInt(quoted)?.let { parsed ->
                     peekedString = null
                     peeked = PEEKED_NONE
                     pathIndices[stackSize - 1]++
@@ -541,7 +541,7 @@ internal class JsonReader(text: String) {
         }
         peeked = PEEKED_BUFFERED
         val text = peekedString!!
-        val asDouble = JavaNumbers.parseDouble(text)
+        val asDouble = WireNumbers.parseDouble(text)
             ?: throw JsonDataException("Expected an int but was $text at path $path")
         val result = asDouble.toInt()
         if (result.toDouble() != asDouble) {
