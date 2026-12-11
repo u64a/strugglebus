@@ -78,3 +78,30 @@ providers.gradleProperty("strugglebus.iosTestDevice").orNull?.let { testDevice -
         standalone.set(false)
     }
 }
+
+// The simulator's Keychain refuses a process without entitlements (errSecMissingEntitlement). Like Xcode's
+// simulator builds, the test executable carries test-only simulated entitlements in its __entitlements
+// (XML) and __ents_der (DER) sections. Only the simulator test binary; the app and framework are untouched.
+val iosTestEntitlements: File = file("src/iosTest/simulator-test.entitlements")
+val iosTestEntitlementsDer: Provider<RegularFile> = layout.buildDirectory.file("ios-test-entitlements/simulator-test.der")
+val iosTestEntitlementsToDer by tasks.registering(Exec::class) {
+    inputs.file(iosTestEntitlements)
+    outputs.file(iosTestEntitlementsDer)
+    doFirst { iosTestEntitlementsDer.get().asFile.parentFile.mkdirs() }
+    commandLine(
+        "/usr/bin/derq", "query", "-f", "xml",
+        "-i", iosTestEntitlements.absolutePath,
+        "-o", iosTestEntitlementsDer.get().asFile.absolutePath,
+        "--raw",
+    )
+}
+kotlin.iosSimulatorArm64().binaries.withType<org.jetbrains.kotlin.gradle.plugin.mpp.TestExecutable>().configureEach {
+    linkerOpts(
+        "-sectcreate", "__TEXT", "__entitlements", iosTestEntitlements.absolutePath,
+        "-sectcreate", "__TEXT", "__ents_der", iosTestEntitlementsDer.get().asFile.absolutePath,
+    )
+    linkTaskProvider.configure {
+        dependsOn(iosTestEntitlementsToDer)
+        inputs.file(iosTestEntitlements)
+    }
+}
