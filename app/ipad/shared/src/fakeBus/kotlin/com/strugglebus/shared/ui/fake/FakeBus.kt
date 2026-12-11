@@ -15,6 +15,7 @@ import com.strugglebus.shared.StoredSession
 import com.strugglebus.shared.sha256
 import com.strugglebus.shared.ui.AppDependencies
 import com.strugglebus.shared.ui.MemorySettingsStore
+import com.strugglebus.shared.ui.ThemeSettings
 import com.strugglebus.shared.ui.QrScanner
 import com.strugglebus.shared.GrantStore
 import com.strugglebus.shared.network.MobileApi
@@ -59,11 +60,11 @@ class FakeBus(private val clock: Clock = Clock.System) {
         }
     }
 
-    fun dependencies(appVersion: String): AppDependencies = AppDependencies(
+    fun dependencies(appVersion: String, theme: ThemeSettings = ThemeSettings()): AppDependencies = AppDependencies(
         gateway = MobileBusGateway(MobileApi(PinnedClientFactory { _, _ -> HttpClient(MockEngine { answer(it) }) }, clock)),
         credentials = MemoryCredentials(),
         grants = MemoryGrants(),
-        settings = MemorySettingsStore(),
+        settings = MemorySettingsStore(theme),
         appVersion = "$appVersion (fake bus)",
         clock = clock,
     )

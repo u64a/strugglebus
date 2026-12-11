@@ -28,7 +28,7 @@ final class LaunchScreenshotTests: XCTestCase {
         XCUIDevice.shared.appearance = appearance
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
-        app.launchArguments = [fakeBusArgument]
+        app.launchArguments = [fakeBusArgument, "-StruggleBusTheme", appearance == .dark ? "DARK" : "LIGHT"]
         app.launch()
 
         // Enrol: the first run, then the scanned code's preview (the fake bus's camera reads its own code).
@@ -41,7 +41,7 @@ final class LaunchScreenshotTests: XCTestCase {
 
         for (orientation, name) in [(UIDeviceOrientation.landscapeLeft, "landscape"), (.portrait, "portrait")] {
             XCUIDevice.shared.orientation = orientation
-
+            sleep(2) // let the rotation finish before the first screenshot
             tap(app, "Status")
             waitFor(app, "0.2.95", contains: true)
             keep(app, "\(prefix)-03-status-\(name)")
@@ -92,12 +92,19 @@ final class LaunchScreenshotTests: XCTestCase {
     @MainActor
     private func tap(_ app: XCUIApplication, _ label: String) {
         waitFor(app, label)
-        element(app, label).tap()
+        let target = element(app, label)
+        if target.isHittable {
+            target.tap()
+        } else {
+            // Compose can expose a control's text, not the control, under the label: tap where the text is.
+            target.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        }
     }
 
     @MainActor
     private func keep(_ app: XCUIApplication, _ name: String) {
-        let attachment = XCTAttachment(screenshot: app.screenshot())
+        // The whole screen: app.screenshot() crops a landscape app into a portrait frame on the simulator.
+        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         attachment.name = name
         attachment.lifetime = .keepAlways
         add(attachment)

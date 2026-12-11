@@ -17,8 +17,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.sp
 import com.strugglebus.shared.ui.screens.ActivityScreen
 import com.strugglebus.shared.ui.screens.EnrolScreen
@@ -76,7 +74,6 @@ private fun Main(model: AppModel, state: AppState, destination: Destination, ses
                     onClick = { model.navigate(place) },
                     icon = { Text(place.glyph(), fontSize = 22.sp, modifier = Modifier.clearAndSetSemantics {}) },
                     label = { Text(place.label) },
-                    modifier = Modifier.semantics { contentDescription = place.label },
                 )
             }
         }

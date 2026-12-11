@@ -127,4 +127,5 @@ The XCUITest photographs every screen against a fake bus: `shared/src/fakeBus/`,
 `MockEngine`. It is compiled into the framework only when the Gradle property `strugglebusFakeBus=true` is set,
 which CI sets for its Debug `build-for-testing` step alone, and the build refuses that property for any Release
 configuration. Without it, `iosRealBus/` supplies a switch that always answers "no fake bus". With it, the app uses
-the fake only when launched with `-StruggleBusFakeBus`, which only `iosAppUITests` passes.
+the fake only when launched with `-StruggleBusFakeBus`, which only `iosAppUITests` passes. The tests also pass
+`-StruggleBusTheme DARK` or `LIGHT`, which the fake build alone reads, to set the theme mode for each run.
