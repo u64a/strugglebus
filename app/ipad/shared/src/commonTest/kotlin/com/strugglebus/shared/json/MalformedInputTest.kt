@@ -189,7 +189,7 @@ class MalformedInputTest {
                 when (random.nextInt(3)) {
                     0 -> chars.insert(at, alphabet[random.nextInt(alphabet.length)])
                     1 -> if (at < chars.length) chars.deleteAt(at)
-                    else -> if (at < chars.length) chars.setCharAt(at, alphabet[random.nextInt(alphabet.length)])
+                    else -> if (at < chars.length) chars[at] = alphabet[random.nextInt(alphabet.length)]
                 }
             }
             val input = chars.toString()
