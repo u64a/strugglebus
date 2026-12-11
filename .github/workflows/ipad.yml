@@ -70,20 +70,6 @@ jobs:
           done
           exit 1
 
-      - name: TEMP write verification metadata (diagnostic, to be removed)
-        continue-on-error: true
-        run: |
-          ./gradlew --write-verification-metadata sha256 --dry-run \
-            :shared:allTests :shared:linkDebugFrameworkIosSimulatorArm64 \
-            -Pstrugglebus.iosTestDevice="$IOS_TEST_DEVICE"
-
-      - name: TEMP upload verification metadata
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: verification-metadata-dryrun
-          path: app/ipad/gradle/verification-metadata.dryrun.xml
-          if-no-files-found: warn
-
       - name: Shared module tests (jvm and iosSimulatorArm64)
         run: |
           ./gradlew :shared:allTests -Pstrugglebus.iosTestDevice="$IOS_TEST_DEVICE"

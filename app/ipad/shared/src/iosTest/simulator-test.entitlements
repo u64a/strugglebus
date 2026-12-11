@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Test-only simulated entitlements for the iosSimulatorArm64 test executable, so the simulator's
+     Keychain accepts it. Never used by the app; the identifier is not a real team's. -->
+<plist version="1.0">
+<dict>
+	<key>application-identifier</key>
+	<string>SBTEST0000.com.strugglebus.ipad.test</string>
+	<key>keychain-access-groups</key>
+	<array>
+		<string>SBTEST0000.com.strugglebus.ipad.test</string>
+	</array>
+</dict>
+</plist>
