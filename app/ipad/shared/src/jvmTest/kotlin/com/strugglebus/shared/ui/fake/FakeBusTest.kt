@@ -1,0 +1,64 @@
+package com.strugglebus.shared.ui.fake
+
+import com.strugglebus.shared.ui.AppModel
+import com.strugglebus.shared.ui.AppScreen
+import com.strugglebus.shared.ui.Destination
+import com.strugglebus.shared.ui.StatusUiState
+import com.strugglebus.shared.ui.port.ConnectionState
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+/** The UI tests' fake bus, through the real gateway: every screen they photograph has its data. */
+class FakeBusTest {
+    private suspend fun <T> StateFlow<T>.await(condition: (T) -> Boolean): T = withTimeout(10_000) { first(condition) }
+
+    @Test
+    fun everyScreenHasItsData() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val bus = FakeBus()
+            val app = AppModel(bus.dependencies("1.0 (1)"), scope)
+            assertEquals(AppScreen.Enrol(canCancel = false), app.state.value.screen)
+
+            app.enrol.scanned(bus.payload())
+            assertEquals(FakeBus.DEVICE_LABEL, app.enrol.state.value.preview?.deviceLabel)
+            app.enrol.enrol()
+            app.state.await { it.screen == AppScreen.Main(Destination.STATUS) }
+            val session = app.session.await { it != null }!!
+
+            val status = session.status.state.await { it.read.view != null && it.connection == ConnectionState.CONNECTED }
+            assertEquals(StatusUiState.AVAILABLE, status.busAccess)
+            assertTrue(status.read.view!!.about.any { "0.2.95" in it.value })
+
+            val humans = session.humans.state.await { it.threads.isNotEmpty() }
+            assertEquals(listOf(6L, 5L, 2L), humans.threads.map { it.key })
+
+            val hosts = session.hosts.state.await { it.cards.isNotEmpty() }
+            assertEquals(setOf("id-host-devbox2", "id-host-buildbox"), hosts.cards.map { it.agentId }.toSet())
+
+            val activity = session.activity.state.await { it.messages.size == 8 }
+            assertTrue(activity.roster.isNotEmpty())
+
+            session.humans.updateDraft("Looks good")
+            session.humans.send()
+            session.humans.state.await { it.prompt != null }
+            session.humans.submitPassword("a long enough device password")
+            session.humans.state.await { it.prompt == null && it.outbox.isEmpty() && it.grantConfigured }
+            session.feed.state.await { state -> state.messages.any { it.body == "Looks good" } }
+
+            app.signOut()
+            assertEquals(AppScreen.Enrol(canCancel = false), app.state.value.screen)
+        } finally {
+            scope.cancel()
+        }
+    }
+}
