@@ -35,7 +35,9 @@ final class LaunchScreenshotTests: XCTestCase {
 
     @MainActor
     private func keepScreenshot(of app: XCUIApplication, named name: String) {
-        let attachment = XCTAttachment(screenshot: app.screenshot())
+        // The whole screen as shown: the app element's own screenshot is cropped in portrait coordinates
+        // once the device turns to landscape.
+        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         attachment.name = name
         attachment.lifetime = .keepAlways
         add(attachment)
