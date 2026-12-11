@@ -4,7 +4,6 @@ import androidx.compose.ui.window.ComposeUIViewController
 import com.strugglebus.shared.ui.App
 import com.strugglebus.shared.ui.AppDependencies
 import com.strugglebus.shared.ui.AppModel
-import com.strugglebus.shared.ui.KeychainGrantStore
 import com.strugglebus.shared.ui.UserDefaultsSettingsStore
 import com.strugglebus.shared.ui.platformQrScanner
 import com.strugglebus.shared.network.MobileApi

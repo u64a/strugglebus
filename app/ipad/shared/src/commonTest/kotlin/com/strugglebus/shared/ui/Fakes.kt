@@ -37,7 +37,7 @@ fun message(
 fun agent(name: String, lastSeen: String = "2025-12-20T09:59:00Z") =
     BusAgent("id-$name", name, "", "host-1", "registered", "seen", lastSeen)
 
-val SESSION = StoredSession("https://bus.example.test", "credential-secret", byteArrayOf(1, 2, 3), "chris-ipad")
+val SESSION = StoredSession("https://bus.example.test", "bus.example.test", "credential-secret", byteArrayOf(1, 2, 3), "chris-ipad")
 
 class MemoryCredentialStore(var session: StoredSession? = null) : CredentialStore {
     override fun save(session: StoredSession) {

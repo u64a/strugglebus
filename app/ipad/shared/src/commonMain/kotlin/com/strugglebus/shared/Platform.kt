@@ -6,16 +6,26 @@ import io.ktor.client.HttpClient
 expect fun sha256(bytes: ByteArray): ByteArray
 
 /**
- * What the device keeps after enrolling: the bus's endpoint, the device credential, the bus CA it
- * enrolled with (DER), and the label it enrolled as. The credential and the CA are secrets of the
- * device and are never logged.
+ * What the device keeps after enrolling: the bus's endpoint, its host, the device credential, the
+ * bus CA it enrolled with (DER), and the label it enrolled as. The credential and the CA are
+ * secrets of the device and are never logged.
+ *
+ * [host] is [EnrollmentPayload.host][com.strugglebus.shared.model.EnrollmentPayload.host]: lower
+ * case, no trailing dot, worked out once at enrollment. It is the host the pinned client is made
+ * for and every request goes to; nothing parses [endpoint] for a host again.
  */
 data class StoredSession(
     val endpoint: String,
+    val host: String,
     val credential: String,
     val caDer: ByteArray,
     val deviceLabel: String,
-)
+) {
+    /** Names the session without its secrets: no credential, no CA bytes. */
+    override fun toString(): String =
+        "StoredSession(endpoint=$endpoint, host=$host, credential=<redacted>, caDer=<${caDer.size} bytes>, " +
+            "deviceLabel=$deviceLabel)"
+}
 
 /** The platform's secure store for the one enrolled session (the iOS Keychain). */
 interface CredentialStore {
@@ -29,7 +39,10 @@ interface CredentialStore {
  * `AndroidOperatorGrantStore` keeps it: the device ID and the grant secret. The bus gives a grant
  * no expiry; it lasts until it is replaced or the device is revoked. The secret is never logged.
  */
-data class StoredGrant(val deviceId: String, val grantSecret: String)
+data class StoredGrant(val deviceId: String, val grantSecret: String) {
+    /** Names the grant without its secret. */
+    override fun toString(): String = "StoredGrant(deviceId=$deviceId, grantSecret=<redacted>)"
+}
 
 /** The platform's secure store for the write grant (the iOS Keychain). */
 interface GrantStore {

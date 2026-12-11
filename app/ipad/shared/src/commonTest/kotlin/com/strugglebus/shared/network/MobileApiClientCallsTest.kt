@@ -33,6 +33,7 @@ class MobileApiClientCallsTest {
 
     private val enrollment get() = EnrollmentPayload(
         endpoint = bus.endpoint,
+        host = "bus.example.test",
         enrollmentToken = ENROLLMENT_TOKEN,
         caDer = byteArrayOf(1, 2, 3),
         caSha256 = "00",
@@ -177,6 +178,24 @@ class MobileApiClientCallsTest {
         assertEquals("application/json", request.getHeader("Accept"))
         assertEquals(0, request.body.size)
         request.assertCredentialOnlyInAuthorization(DEVICE_CREDENTIAL)
+    }
+
+    @Test
+    fun theClientIsMadeForAndTheRequestSentToTheStoredHost() = runTest {
+        bus.answer(200, """{"api_version":1,"server_time":"2030-01-01T00:00:00Z","state":"available","new":1}""")
+
+        client.status(bus.session())
+
+        assertEquals(listOf("bus.example.test"), bus.clientsMade.map { it.second })
+        assertEquals("https://bus.example.test:8443/api/mobile/status", bus.request().url)
+    }
+
+    @Test
+    fun aSessionWhoseEndpointIsNotItsHostsIsRefusedBeforeAnythingIsSent() = runTest {
+        val mismatched = bus.session().copy(host = "other.example.test")
+
+        assertFailsWith<IllegalArgumentException> { client.status(mismatched) }
+        assertEquals(0, bus.requestCount)
     }
 
     @Test

@@ -69,7 +69,7 @@ class MobileBusGateway(
 ) : BusGateway {
     override suspend fun enrol(payload: EnrollmentPayload): StoredSession {
         val result = api.redeem(payload, newRequestId())
-        return StoredSession(payload.endpoint, result.credential, payload.caDer, result.device.label)
+        return StoredSession(payload.endpoint, payload.host, result.credential, payload.caDer, result.device.label)
     }
 
     override fun open(session: StoredSession): BusSession = MobileBusSession(api, api, session) { api.close() }

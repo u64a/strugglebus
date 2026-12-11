@@ -1,9 +1,7 @@
 @file:OptIn(ExperimentalForeignApi::class)
 
-package com.strugglebus.shared.ui
+package com.strugglebus.shared
 
-import com.strugglebus.shared.GrantStore
-import com.strugglebus.shared.StoredGrant
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.UByteVar
 import kotlinx.cinterop.addressOf
@@ -53,20 +51,15 @@ import platform.Security.kSecReturnData
 import platform.Security.kSecValueData
 
 /**
- * The #humans write grant in the Keychain, beside the session (KeychainCredentialStore) under its own
- * [service]: one generic-password item per field, each kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
- * so it never syncs to iCloud or goes into a backup. The device owner's password is never given to it.
- *
- * Never logs a value: errors carry only the Keychain's status code.
+ * Generic-password items under one Keychain [service], each kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
+ * so nothing syncs to iCloud or goes into a backup. A value is never logged and never put in an
+ * exception: errors carry only what was being stored and the Keychain's status code.
  */
-class KeychainGrantStore(private val service: String = SERVICE) : GrantStore {
+internal class KeychainItems(private val service: String) {
 
-    override fun save(grant: StoredGrant) {
-        clear()
-        val fields = listOf(
-            DEVICE_ID to grant.deviceId.encodeToByteArray(),
-            GRANT_SECRET to grant.grantSecret.encodeToByteArray(),
-        )
+    /** Replaces [accounts]' items with [fields]; on a failure none of them is left behind. */
+    fun replace(accounts: List<String>, fields: List<Pair<String, ByteArray>>, what: String) {
+        delete(accounts, what)
         for ((account, value) in fields) {
             val status = cf { scope ->
                 SecItemAdd(
@@ -81,37 +74,13 @@ class KeychainGrantStore(private val service: String = SERVICE) : GrantStore {
                 )
             }
             if (status != errSecSuccess) {
-                clear()
-                throw IllegalStateException("Keychain refused to save the grant (OSStatus $status)")
+                delete(accounts, what)
+                throw IllegalStateException("Keychain refused to save the $what (OSStatus $status)")
             }
         }
     }
 
-    override fun load(): StoredGrant? {
-        val deviceId = read(DEVICE_ID) ?: return null
-        val grantSecret = read(GRANT_SECRET) ?: return null
-        return StoredGrant(deviceId.decodeToString(), grantSecret.decodeToString())
-    }
-
-    override fun clear() {
-        val status = cf { scope ->
-            SecItemDelete(
-                scope.dictionary(
-                    kSecClass to kSecClassGenericPassword,
-                    kSecAttrService to scope.string(service),
-                ),
-            )
-        }
-        check(status == errSecSuccess || status == errSecItemNotFound) {
-            "Keychain refused to clear the grant (OSStatus $status)"
-        }
-    }
-
-    /** Whether every stored field is WhenUnlockedThisDeviceOnly. For tests. */
-    internal fun allFieldsWhenUnlockedThisDeviceOnly(): Boolean =
-        listOf(DEVICE_ID, GRANT_SECRET).all { account -> accessibilityIs(account, kSecAttrAccessibleWhenUnlockedThisDeviceOnly) }
-
-    private fun read(account: String): ByteArray? = cf { scope ->
+    fun read(account: String): ByteArray? = cf { scope ->
         memScoped {
             val result = alloc<CFTypeRefVar>()
             val status = SecItemCopyMatching(
@@ -135,6 +104,27 @@ class KeychainGrantStore(private val service: String = SERVICE) : GrantStore {
         }
     }
 
+    fun delete(accounts: List<String>, what: String) {
+        for (account in accounts) {
+            val status = cf { scope ->
+                SecItemDelete(
+                    scope.dictionary(
+                        kSecClass to kSecClassGenericPassword,
+                        kSecAttrService to scope.string(service),
+                        kSecAttrAccount to scope.string(account),
+                    ),
+                )
+            }
+            check(status == errSecSuccess || status == errSecItemNotFound) {
+                "Keychain refused to clear the $what (OSStatus $status)"
+            }
+        }
+    }
+
+    /** Whether every one of [accounts] is stored, WhenUnlockedThisDeviceOnly. For tests. */
+    fun allWhenUnlockedThisDeviceOnly(accounts: List<String>): Boolean =
+        accounts.all { account -> accessibilityIs(account, kSecAttrAccessibleWhenUnlockedThisDeviceOnly) }
+
     private fun accessibilityIs(account: String, expected: CFStringRef?): Boolean = cf { scope ->
         memScoped {
             val result = alloc<CFTypeRefVar>()
@@ -156,15 +146,11 @@ class KeychainGrantStore(private val service: String = SERVICE) : GrantStore {
     }
 
     companion object {
-        const val SERVICE = "com.strugglebus.ipad.grant"
-        private const val DEVICE_ID = "device-id"
-        private const val GRANT_SECRET = "grant-secret"
+        const val SERVICE = "com.strugglebus.ipad"
     }
 }
-
-// The same Core Foundation handling as KeychainCredentialStore's (kept private there).
-
-private class CfScope {
+/** Core Foundation objects created in a [cf] block, released when it ends. */
+internal class CfScope {
     private val owned = mutableListOf<CFTypeRef>()
 
     fun adopt(ref: CFTypeRef?) {
@@ -198,9 +184,10 @@ private class CfScope {
     }
 }
 
-private fun CFTypeRef?.bridgedString(): String? = this?.let { CFBridgingRelease(CFRetain(it)) as? String }
+/** A copy of a Core Foundation string as a Kotlin one. */
+internal fun CFTypeRef?.bridgedString(): String? = this?.let { CFBridgingRelease(CFRetain(it)) as? String }
 
-private inline fun <T> cf(block: (CfScope) -> T): T {
+internal inline fun <T> cf(block: (CfScope) -> T): T {
     val scope = CfScope()
     try {
         return block(scope)

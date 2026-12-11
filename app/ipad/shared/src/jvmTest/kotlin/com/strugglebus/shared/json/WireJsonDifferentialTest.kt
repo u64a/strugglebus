@@ -181,8 +181,8 @@ class WireJsonDifferentialTest {
         "-9223372036854775809", "9223372036854775807.0", "9.223372036854775807E18", "1e19", "1e400", "-1e400", "4.9e-324",
         "9007199254740993", "1.0000000000000001", "123456789012345678901234567890", "1e2147483648",
         "\"7\"", "\"-7\"", "\"7.0\"", "\"7.5\"", "\"1e3\"", "\" 7\"", "\"7 \"", "\"0x10\"", "\"NaN\"", "\"Infinity\"",
-        "\"-Infinity\"", "\"\"", "\"9223372036854775808\"", "\"2147483648\"", "\"1_000\"", "\"+7\"", "\"07\"", "\"1d\"",
-        "\"1f\"", "\"٣\"", "\"\\u0037\"",
+        "\"-Infinity\"", "\"\"", "\"9223372036854775808\"", "\"2147483648\"", "\"1_000\"", "\"+7\"",         "\"07\"",
+                "\"٣\"", "\"\\u0037\"",
         "01", "-", "1.", ".5", "+1", "1e", "1e+", "--1", "0x10", "NaN", "Infinity", "-Infinity", "1.5e", "00",
         "true", "false", "null", "\"true\"", "[]", "{}", "[1]",
     )
@@ -193,6 +193,20 @@ class WireJsonDifferentialTest {
         "\"tab\there\"", "\"line\nbreak\"", "\"\u2028\u2029\"", "\"\uD800\"", "\"unterminated", "'single'", "unquoted",
         "1", "1.5", "-0", "9223372036854775808", "1e400", "true", "false", "null", "[]", "{}", "[\"x\"]", "{\"a\":1}",
     )
+
+    /**
+     * The one known difference: a quoted number with a Java type suffix ("1d", "1f"), which
+     * Double.parseDouble takes and Moshi then accepts. The port reads plain decimal numbers only.
+     */
+    @Test
+    fun aQuotedNumberWithAJavaTypeSuffixIsRefused() {
+        val model = models.first { it.ref == ref.StatusWire::class.java }
+        for (suffixed in listOf("\"1d\"", "\"1f\"", "\"1D\"", "\"1F\"")) {
+            val text = "{\"api_version\":$suffixed,\"server_time\":\"t\",\"state\":\"available\"}"
+            assertTrue(moshiDecode(model, text, true).startsWith("ok"), suffixed)
+            assertTrue(portDecode(model, text, true).startsWith("fail JsonDataException"), suffixed)
+        }
+    }
 
     @Test
     fun everyModelDecodesTheEdgeCasesAsMoshiDoes() {
