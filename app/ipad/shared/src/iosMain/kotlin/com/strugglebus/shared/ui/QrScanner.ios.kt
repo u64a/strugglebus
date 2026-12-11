@@ -26,7 +26,7 @@ import platform.AVFoundation.AVMetadataMachineReadableCodeObject
 import platform.AVFoundation.AVMetadataObjectTypeQRCode
 import platform.AVFoundation.authorizationStatusForMediaType
 import platform.AVFoundation.requestAccessForMediaType
-import platform.CoreGraphics.CGRectZero
+import platform.CoreGraphics.CGRectMake
 import platform.UIKit.UIColor
 import platform.UIKit.UIView
 import platform.darwin.DISPATCH_QUEUE_PRIORITY_DEFAULT
@@ -55,7 +55,7 @@ object AvFoundationQrScanner : QrScanner {
     }
 }
 
-private class PreviewView : UIView(frame = CGRectZero) {
+private class PreviewView : UIView(frame = CGRectMake(0.0, 0.0, 0.0, 0.0)) {
     var preview: AVCaptureVideoPreviewLayer? = null
 
     override fun layoutSubviews() {
