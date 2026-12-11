@@ -1,0 +1,55 @@
+package com.strugglebus.shared
+
+import io.ktor.client.HttpClient
+
+/** The SHA-256 digest of [bytes]. The JVM uses MessageDigest; iOS uses CommonCrypto. */
+expect fun sha256(bytes: ByteArray): ByteArray
+
+/**
+ * What the device keeps after enrolling: the bus's endpoint, its host, the device credential, the
+ * bus CA it enrolled with (DER), and the label it enrolled as. The credential and the CA are
+ * secrets of the device and are never logged.
+ *
+ * [host] is [EnrollmentPayload.host][com.strugglebus.shared.model.EnrollmentPayload.host]: lower
+ * case, no trailing dot, worked out once at enrollment. It is the host the pinned client is made
+ * for and every request goes to; nothing parses [endpoint] for a host again.
+ */
+data class StoredSession(
+    val endpoint: String,
+    val host: String,
+    val credential: String,
+    val caDer: ByteArray,
+    val deviceLabel: String,
+)
+
+/** The platform's secure store for the one enrolled session (the iOS Keychain). */
+interface CredentialStore {
+    fun save(session: StoredSession)
+    fun load(): StoredSession?
+    fun clear()
+}
+
+/**
+ * The operator write grant `POST /api/mobile/grants` gave this device, as Android's
+ * `AndroidOperatorGrantStore` keeps it: the device ID and the grant secret. The bus gives a grant
+ * no expiry; it lasts until it is replaced or the device is revoked. The secret is never logged.
+ */
+data class StoredGrant(val deviceId: String, val grantSecret: String)
+
+/** The platform's secure store for the write grant (the iOS Keychain). */
+interface GrantStore {
+    fun save(grant: StoredGrant)
+    fun load(): StoredGrant?
+    fun clear()
+}
+
+/**
+ * The platform's HTTP client that trusts ONLY [caDer][create] as its anchor, for the bus at host.
+ *
+ * The same client carries the SSE stream, so it must not time out a read that is merely waiting
+ * for the next event (Android's stream client has no read timeout), and it must not resend a POST
+ * by itself (Android's write client has retry on connection failure turned off).
+ */
+fun interface PinnedClientFactory {
+    fun create(caDer: ByteArray, host: String): HttpClient
+}
