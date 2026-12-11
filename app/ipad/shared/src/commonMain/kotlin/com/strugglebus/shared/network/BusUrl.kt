@@ -27,8 +27,35 @@ internal class BusUrl private constructor(private val origin: String, private va
         /** The bus route [path] under the enrolled [endpoint], as `endpoint.toHttpUrl().newBuilder().addPathSegments(path)`. */
         fun of(endpoint: String, path: String): BusUrl {
             val origin = parseOrigin(endpoint)
-            return BusUrl(origin, "/$path")
+            return BusUrl(origin, endpointPath(endpoint) + path)
         }
+
+        // Characters OkHttp keeps as they are in a path segment; anything else would need its encoding.
+        private const val PLAIN_PATH_CHARS = "-._~!$&'()*+,;=:@"
+
+        /**
+         * The endpoint's own path, ending in "/", as OkHttp keeps it before `addPathSegments` (which
+         * replaces a trailing empty segment). Enrollment only accepts "" or "/", so the app only ever
+         * gets "/"; a path OkHttp would rewrite (a dot segment, an encoded or other character, a
+         * query or fragment) is refused rather than sent differently.
+         */
+        private fun endpointPath(endpoint: String): String {
+            val authorityStart = endpoint.indexOf("://") + 3
+            val slash = endpoint.indexOf('/', authorityStart)
+            require('?' !in endpoint.substring(authorityStart) && '#' !in endpoint.substring(authorityStart)) {
+                "Endpoint must not contain a query or fragment."
+            }
+            if (slash < 0) return "/"
+            val segments = endpoint.substring(slash + 1).split('/')
+            val kept = if (segments.last().isEmpty()) segments.dropLast(1) else segments
+            require(kept.none { it == "." || it == ".." }) { "Endpoint path is not supported." }
+            require(kept.all { segment -> segment.all { it.isAsciiLetterOrDigit() || it in PLAIN_PATH_CHARS } }) {
+                "Endpoint path is not supported."
+            }
+            return kept.joinToString("") { "/$it" } + "/"
+        }
+
+        private fun Char.isAsciiLetterOrDigit() = this in 'a'..'z' || this in 'A'..'Z' || this in '0'..'9'
 
         private const val QUERY_COMPONENT_ENCODE_SET = " !\"#$&'(),/:;<=>?@[]\\^`{|}~"
         private const val HEX = "0123456789ABCDEF"

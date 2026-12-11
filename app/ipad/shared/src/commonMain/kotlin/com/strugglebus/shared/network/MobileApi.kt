@@ -72,7 +72,7 @@ class MobileApi(
         val body = WireJson.encode(EnrollmentRequestWire.serializer(), EnrollmentRequestWire(requestId = requestId))
         return send(
             client = clientFor(payload.caDer, payload.endpoint),
-            build = {
+            configure = {
                 method = HttpMethod.Post
                 url(endpointUrl(payload.endpoint, "api/mobile/enrollments/redeem").toString())
                 header(HttpHeaders.Authorization, "Bearer ${payload.enrollmentToken}")
@@ -364,7 +364,7 @@ class MobileApi(
         parser: (String) -> T?,
     ): T = send(
         client = clientFor(session.caDer, session.endpoint),
-        build = {
+        configure = {
             method = HttpMethod.Post
             url(endpointUrl(session.endpoint, path).toString())
             header(HttpHeaders.Authorization, "Bearer ${session.credential}")
@@ -384,14 +384,16 @@ class MobileApi(
      */
     private suspend fun <T> send(
         client: HttpClient,
-        build: HttpRequestBuilder.() -> Unit,
+        configure: HttpRequestBuilder.() -> Unit,
         unanswered: (IOException) -> Throwable,
         handle: suspend (HttpResponse) -> T,
     ): T {
         var answered = false
         return try {
             client.prepareRequest {
-                build()
+                // Not `build()`: inside this block that is HttpRequestBuilder's own build(), which
+                // would leave the request an empty GET.
+                configure()
                 expectSuccess = false
             }.execute { response ->
                 answered = true

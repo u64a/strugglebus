@@ -72,7 +72,7 @@ internal object JavaBase64 {
             }
             12 -> throw IllegalArgumentException("Last unit does not have enough valid bits")
         }
-        if (sp < sl) throw IllegalArgumentException("Input byte array has incorrect ending byte at ${sp + 1}")
+        if (sp < sl) throw IllegalArgumentException("Input byte array has incorrect ending byte at $sp")
         return dp
     }
 }
