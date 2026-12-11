@@ -1,6 +1,8 @@
 plugins {
     alias(libs.plugins.kotlin.multiplatform)
     alias(libs.plugins.kotlin.serialization)
+    alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.compose.multiplatform)
 }
 
 // The repository's contracts/ folder: the one copy of the fixtures every side of the bus tests against.
@@ -43,6 +45,13 @@ kotlin {
             implementation(libs.kotlinx.datetime)
             implementation(libs.kotlinx.io.core)
             implementation(libs.ktor.client.core)
+            implementation(libs.compose.runtime)
+            implementation(libs.compose.foundation)
+            implementation(libs.compose.ui)
+            implementation(libs.compose.material3)
+        }
+        iosMain.dependencies {
+            implementation(libs.ktor.client.darwin)
         }
         commonTest {
             kotlin.srcDir(generateContractsPath)
@@ -58,5 +67,41 @@ kotlin {
             // And OkHttp's HttpUrl, the reference for how bus URLs are built.
             implementation(libs.okhttp)
         }
+    }
+}
+
+// The Keychain and trust evaluation need a booted simulator's securityd and trustd, which the default
+// standalone spawn lacks (errSecNotAvailable). The ipad workflow boots one and names it here.
+providers.gradleProperty("strugglebus.iosTestDevice").orNull?.let { testDevice ->
+    tasks.withType<org.jetbrains.kotlin.gradle.targets.native.tasks.KotlinNativeSimulatorTest>().configureEach {
+        device.set(testDevice)
+        standalone.set(false)
+    }
+}
+
+// The simulator's Keychain refuses a process without entitlements (errSecMissingEntitlement). Like Xcode's
+// simulator builds, the test executable carries test-only simulated entitlements in its __entitlements
+// (XML) and __ents_der (DER) sections. Only the simulator test binary; the app and framework are untouched.
+val iosTestEntitlements: File = file("src/iosTest/simulator-test.entitlements")
+val iosTestEntitlementsDer: Provider<RegularFile> = layout.buildDirectory.file("ios-test-entitlements/simulator-test.der")
+val iosTestEntitlementsToDer by tasks.registering(Exec::class) {
+    inputs.file(iosTestEntitlements)
+    outputs.file(iosTestEntitlementsDer)
+    doFirst { iosTestEntitlementsDer.get().asFile.parentFile.mkdirs() }
+    commandLine(
+        "/usr/bin/derq", "query", "-f", "xml",
+        "-i", iosTestEntitlements.absolutePath,
+        "-o", iosTestEntitlementsDer.get().asFile.absolutePath,
+        "--raw",
+    )
+}
+kotlin.iosSimulatorArm64().binaries.withType<org.jetbrains.kotlin.gradle.plugin.mpp.TestExecutable>().configureEach {
+    linkerOpts(
+        "-sectcreate", "__TEXT", "__entitlements", iosTestEntitlements.absolutePath,
+        "-sectcreate", "__TEXT", "__ents_der", iosTestEntitlementsDer.get().asFile.absolutePath,
+    )
+    linkTaskProvider.configure {
+        dependsOn(iosTestEntitlementsToDer)
+        inputs.file(iosTestEntitlements)
     }
 }
