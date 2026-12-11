@@ -9,6 +9,8 @@ cloud signing and upload) and the workflow's own shell.
 
 Builds go to **TestFlight, internal testing only**: no external group, no public link, no App Review.
 
+## Agents
+
 **No agent ever pushes an `ipad/v*` tag or approves an `ios-release` deployment, by the API or otherwise. Both are
 Chris's alone, done by hand. u64-security reports every `ios-release` deployment, so one Chris didn't start shows
 up.** Every agent's `gh` runs as Chris's account, so a GitHub setting can't tell an agent from Chris. This rule,
@@ -84,14 +86,17 @@ certificate access, pick that instead, and tell bus-dev and u64-security.
    ```
 
 3. The run has three jobs:
-   - **test:** the shared module's `:shared:allTests`, and the app's tests on the iPad simulator;
-   - **build:** builds the app into an **unsigned** archive and records its SHA-256. Neither of these two jobs can
-     read the key;
+   - **test:** the shared module's `:shared:allTests` (JVM and the iPad simulator). The app's UI tests don't run
+     here: they need the UI tests' fake bus built into the app, which the release workflow never does. They ran
+     on the same commit in `.github/workflows/ipad.yml` when it reached `main`;
+   - **build:** builds the app into an **unsigned** archive, refuses it if the app's binary contains the fake
+     bus, and records its SHA-256. Neither of these two jobs can read the key;
    - **release:** the only job in `ios-release`, and the only one that can read the key. It builds nothing.
 4. GitHub then asks you to approve the `ios-release` deployment, in **GitHub Mobile** (Notifications, or the run's
    "Review deployments"). **Before you approve, open the run and check its commit** (the short SHA beside the tag
    at the top of the run) **is the one you tagged on `main`.** If it isn't, reject it.
-5. The release job checks the archive is the one the build job made, Apple signs it, and it is uploaded to App
+5. The release job checks the archive is the one the build job made and that no symlink in it leads outside it,
+   all before it writes the key. Then Apple signs it, and it is uploaded to App
    Store Connect. The run's summary shows the version, the build number and the archive's SHA-256.
 
 **The build number** is `<run number>.<run attempt>`, for example `42.1`, and the version is the tag's number. App

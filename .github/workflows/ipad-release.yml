@@ -31,13 +31,14 @@ concurrency:
   group: ipad-release-${{ github.ref }}
   cancel-in-progress: false
 
-# Keep in step with .github/workflows/ipad.yml: the same image, Xcode,
-# project, scheme and simulator.
+# Keep in step with .github/workflows/ipad.yml: the same image (macos-15),
+# Xcode, project, scheme and simulator.
 env:
   XCODE_APP: /Applications/Xcode_26.3.app
   XCODE_PROJECT: iosApp/iosApp.xcodeproj
   XCODE_SCHEME: iosApp
-  IPAD_SIMULATOR: 'platform=iOS Simulator,name=iPad (A16)'
+  SIMULATOR_DEVICE_TYPE: iPad Pro 11-inch (M4)
+  SIMULATOR_RUNTIME: com.apple.CoreSimulator.SimRuntime.iOS-26-2
 
 defaults:
   run:
@@ -75,7 +76,9 @@ jobs:
           echo "Tag $TAG_NAME is version ${BASH_REMATCH[1]}, on main."
 
       - name: Select Xcode
-        run: sudo xcode-select -s "$XCODE_APP" && xcodebuild -version
+        run: |
+          sudo xcode-select --switch "$XCODE_APP/Contents/Developer"
+          xcodebuild -version
 
       - name: Set up JDK 17
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
@@ -88,18 +91,29 @@ jobs:
       - name: Check the Gradle wrapper
         uses: gradle/actions/wrapper-validation@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
 
-      - name: Run the shared module's tests (JVM and iOS simulator)
+      - name: Boot an iPad simulator for the shared module's iOS tests
+        run: |
+          udid=$(xcrun simctl create "StruggleBus iOS tests" "$SIMULATOR_DEVICE_TYPE" "$SIMULATOR_RUNTIME")
+          xcrun simctl bootstatus "$udid" -b
+          echo "IOS_TEST_DEVICE=$udid" >> "$GITHUB_ENV"
+
+      # services.gradle.org sometimes drops the connection mid-download; the wrapper checks the sha256 either way.
+      - name: Download Gradle
         run: |
           chmod +x ./gradlew
-          ./gradlew --no-daemon :shared:allTests
+          for attempt in 1 2 3; do
+            ./gradlew --version && exit 0
+            echo "Gradle download failed (attempt $attempt), retrying"
+            sleep 15
+          done
+          exit 1
 
-      - name: Run the app's tests on the iPad simulator
+      # Only the shared module's tests. The app's UI tests need the fake bus
+      # compiled in, which never happens in this workflow: they already ran on
+      # this commit in ipad.yml when it reached main.
+      - name: Run the shared module's tests (JVM and iOS simulator)
         run: |
-          xcodebuild test \
-            -project "$XCODE_PROJECT" \
-            -scheme "$XCODE_SCHEME" \
-            -destination "$IPAD_SIMULATOR" \
-            CODE_SIGNING_ALLOWED=NO
+          ./gradlew --no-daemon :shared:allTests -Pstrugglebus.iosTestDevice="$IOS_TEST_DEVICE"
 
   build:
     name: Build the unsigned archive
@@ -139,7 +153,9 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
       - name: Select Xcode
-        run: sudo xcode-select -s "$XCODE_APP" && xcodebuild -version
+        run: |
+          sudo xcode-select --switch "$XCODE_APP/Contents/Developer"
+          xcodebuild -version
 
       - name: Set up JDK 17
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
@@ -174,6 +190,34 @@ jobs:
             CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
             MARKETING_VERSION="$MARKETING_VERSION"
           echo "build_number=$BUILD_NUMBER" >> "$GITHUB_OUTPUT"
+
+      # Belt and braces: Gradle already refuses the UI tests' fake bus in a
+      # Release build. A build with it carries the class name
+      # com.strugglebus.shared.ui.fake.FakeBus (Kotlin/Native keeps class names
+      # in the binary), so it shows "FakeBus" here. Two "FakeBus" strings are in
+      # every build and select nothing on their own, so they are taken out
+      # first: the launch-argument constant -StruggleBusFakeBus (iosMain's
+      # MainViewController.kt) and the name of the real-bus FakeBusSwitch.kt.
+      - name: Refuse an archive with the fake bus in it
+        run: |
+          app=$(find "$RUNNER_TEMP/iosApp.xcarchive/Products/Applications" -maxdepth 1 -name '*.app' -type d)
+          if [[ -z "$app" || $(printf '%s\n' "$app" | wc -l) -ne 1 ]]; then
+            echo "::error::Expected exactly one .app in the archive, found: '$app'."
+            exit 1
+          fi
+          executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Info.plist")
+          binary="$app/$executable"
+          if [[ ! -f "$binary" ]]; then
+            echo "::error::The app's executable $binary is missing."
+            exit 1
+          fi
+          found=$(strings -a "$binary" | sed -e 's/-StruggleBusFakeBus//g' -e 's/FakeBusSwitch//g' | grep FakeBus || true)
+          if [[ -n "$found" ]]; then
+            echo "::error::The app binary contains the UI tests' fake bus. Not releasing it."
+            printf '%s\n' "$found" | head -n 20
+            exit 1
+          fi
+          echo "No fake bus in $executable."
 
       # An .xcarchive is a folder, so its SHA-256 is that of a manifest: one
       # "sha256  path" line per file, sorted by path. It travels as a tarball,
@@ -241,7 +285,9 @@ jobs:
           echo "Tag $TAG_NAME is version ${BASH_REMATCH[1]}, on main."
 
       - name: Select Xcode
-        run: sudo xcode-select -s "$XCODE_APP" && xcodebuild -version
+        run: |
+          sudo xcode-select --switch "$XCODE_APP/Contents/Developer"
+          xcodebuild -version
 
       - name: Download the archive
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -268,6 +314,27 @@ jobs:
             exit 1
           fi
           echo "Archive manifest SHA-256 $got matches the build job's."
+
+      # Before the key exists: a symlink pointing outside the archive (at the
+      # key file, say) could otherwise carry it into the exported app.
+      - name: Refuse an archive with a symlink that leads outside it
+        run: |
+          root=$(realpath "$RUNNER_TEMP/archive/iosApp.xcarchive")
+          bad=0
+          while IFS= read -r -d '' link; do
+            if ! target=$(realpath "$link" 2>/dev/null); then
+              echo "::error::Symlink $link does not resolve: $(readlink "$link")"
+              bad=1
+            elif [[ "$target" != "$root" && "$target" != "$root"/* ]]; then
+              echo "::error::Symlink $link leads outside the archive, to $target"
+              bad=1
+            fi
+          done < <(find "$root" -type l -print0)
+          if [[ "$bad" -ne 0 ]]; then
+            echo "::error::Not releasing an archive with symlinks that lead outside it."
+            exit 1
+          fi
+          echo "Every symlink in the archive stays inside it."
 
       - name: Write the export options with the team id
         env:
