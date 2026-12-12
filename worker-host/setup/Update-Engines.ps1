@@ -348,11 +348,12 @@ function Get-EngineLinkPaths($engine, [string]$dir) {
 
 function Select-EngineHolders($processes, [string]$dir, [string[]]$links) {
     # Pure: the processes whose image is one of the engine's links or anything inside its package folder.
-    # $processes: @{ path; pid; session; account }.
-    return , @($processes | Where-Object {
-            $p = [string]$_.path
-            $p -and ((Test-UnderFolder $p $dir) -or @($links | Where-Object { [string]::Equals($_, $p, [StringComparison]::OrdinalIgnoreCase) }).Count)
-        })
+    # $processes: @{ path; pid; session; account }. Emitted one by one, never as `return , @(...)`: callers pipe it,
+    # and a wrapped array arrives as ONE item (the DevBox, 13 Dec: an empty result became a phantom holder).
+    $processes | Where-Object {
+        $p = [string]$_.path
+        $p -and ((Test-UnderFolder $p $dir) -or @($links | Where-Object { [string]::Equals($_, $p, [StringComparison]::OrdinalIgnoreCase) }).Count)
+    }
 }
 
 function ConvertTo-SafeName([string]$s) {
@@ -1051,7 +1052,12 @@ function Expand-SafeZip([string]$zip, [string]$dest) {
 }
 
 function Read-ToolsState {
-    try { $s = Get-Content -LiteralPath $ToolsStateFile -Raw -Encoding UTF8 | ConvertFrom-Json } catch { $s = $null }
+    # Optional: none until this task first installs a tool. Looked for first, so a missing file isn't an error in the
+    # PowerShell log the SIEM reads (u64-security 41523).
+    $s = $null
+    if (Test-Path -LiteralPath $ToolsStateFile -PathType Leaf) {
+        try { $s = Get-Content -LiteralPath $ToolsStateFile -Raw -Encoding UTF8 | ConvertFrom-Json } catch { $s = $null }
+    }
     $installed = @{}
     if ($s -and $s.installed) { foreach ($r in @($s.installed)) { $installed[[string]$r.key] = $r } }
     return @{ serial = $(if ($s -and $s.serial) { [long]$s.serial } else { 0L }); installed = $installed }
@@ -1068,7 +1074,11 @@ function Read-ToolsSettings {
     # Admin-only: tools_dry_run (verify, download and check, install nothing: u64-security 33207.10) and host_homes,
     # an owner-account host's home whose list (and busy state) this task also serves. DRY RUN UNLESS the file says
     # tools_dry_run = false: a machine's first runs install nothing until an administrator has seen what they would do.
-    try { $s = Get-Content -LiteralPath $ToolsSettingsFile -Raw -Encoding UTF8 | ConvertFrom-Json } catch { $s = $null }
+    # Optional (a missing file means a dry run): looked for first, so its absence isn't an error in the PowerShell log.
+    $s = $null
+    if (Test-Path -LiteralPath $ToolsSettingsFile -PathType Leaf) {
+        try { $s = Get-Content -LiteralPath $ToolsSettingsFile -Raw -Encoding UTF8 | ConvertFrom-Json } catch { $s = $null }
+    }
     return @{ dry_run = -not ($s -and $s.tools_dry_run -eq $false); homes = @($(if ($s -and $s.host_homes) { $s.host_homes } else { @() })) }
 }
 
@@ -1427,14 +1437,16 @@ function Get-MaintEngineEntry($r) {
 
 function Get-EnginesWithUpdate([string]$winget) {
     # The installed engines for which the winget source offers a newer version: only their holders are asked to exit.
-    return , @($Engines | Where-Object {
-            $e = $_
-            if (-not (Get-PackageDir (Get-LinkTarget (Join-Path $WingetLinks $e.exe)))) { return $false }
-            $have = Get-ToolVersion $e
-            $show = Invoke-Winget $winget @('show', '--id', $e.id, '--exact', '--source', 'winget', '--disable-interactivity', '--accept-source-agreements') 120
-            $latest = Get-ShowVersion $show.out
-            $have -and $latest -and (Test-Newer $latest $have)
-        })
+    # Emitted one by one: the caller wraps it in @(...), and `return , @(...)` made that ONE item, an array, so
+    # Wait-EnginesFree threw on it and the first window ended `error` for both engines (the DevBox, 13 Dec 04:00).
+    $Engines | Where-Object {
+        $e = $_
+        if (-not (Get-PackageDir (Get-LinkTarget (Join-Path $WingetLinks $e.exe)))) { return $false }
+        $have = Get-ToolVersion $e
+        $show = Invoke-Winget $winget @('show', '--id', $e.id, '--exact', '--source', 'winget', '--disable-interactivity', '--accept-source-agreements') 120
+        $latest = Get-ShowVersion $show.out
+        $have -and $latest -and (Test-Newer $latest $have)
+    }
 }
 
 function Invoke-AppCheck([string]$hostRoot, [long]$now) {

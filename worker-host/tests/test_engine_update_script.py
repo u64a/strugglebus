@@ -1463,3 +1463,126 @@ def test_the_window_logs_start_each_engine_and_finish():
     entry = _function(TEXT, "Get-MaintEngineEntry")
     for field in ("sha256=", "signer=", "link_before=", "link_after=", "holders=", "before=", "after="):
         assert field in entry, field
+
+
+# --- The first Sunday window (the DevBox, 13 Dec 04:00): both engines `error` in 5 s, nothing touched. Two functions
+# returned `return , @(...)` to callers that wrapped or piped them again, so an array arrived as ONE item. The tests
+# above mocked exactly those functions; these run them for real.
+
+def _two_engines(tmp_path: Path) -> tuple[Path, str]:
+    """A package folder holding stand-ins for both engines, with the "links" folder pointed at it (no symlink right
+    needed: Get-LinkTarget falls back to the file itself, which is inside the package root)."""
+    pkgs = tmp_path / "Packages"
+    pkg = pkgs / "Test.Engines_x"
+    pkg.mkdir(parents=True)
+    for exe in ("copilot.exe", "claude.exe"):
+        shutil.copy2(WHOAMI, pkg / exe)
+    head = (f"$WingetPackages = '{pkgs}'; $WingetLinks = '{pkg}'; $Here = '{tmp_path}'; "
+            f"$ExitRequest = '{tmp_path / 'exit-request.json'}'; $Marker = '{tmp_path / 'updating.json'}'; ")
+    return pkg, head
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_the_engines_with_an_update_arrive_as_engines_not_as_one_array(shell, tmp_path):
+    """The caller does Wait-EnginesFree @(Get-EnginesWithUpdate ...): each engine must arrive on its own."""
+    _, head = _two_engines(tmp_path)
+    got = run(head + "function Get-ToolVersion($engine) { '1.0.0' }; "
+              "function Invoke-Winget($w, $a, $t = 0) { @{ out = 'Version: 9.9.9'; code = 0; timedOut = $false } }; "
+              "$w = @(Get-EnginesWithUpdate 'winget.exe'); "
+              "ConvertTo-Json @($w.Count, @($w | ForEach-Object { $_.tool }))", shell)
+    assert got == [2, ["ghcp", "claude"]]
+    none = run(head + "function Get-ToolVersion($engine) { '9.9.9' }; "
+               "function Invoke-Winget($w, $a, $t = 0) { @{ out = 'Version: 9.9.9'; code = 0; timedOut = $false } }; "
+               "ConvertTo-Json @(@(Get-EnginesWithUpdate 'winget.exe').Count)", shell)
+    assert none == [0]   # nothing newer: nothing at all, not one empty array
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_an_engine_nobody_runs_is_free_and_one_running_is_held_by_that_process(shell, tmp_path):
+    """The real Get-EngineHolders: the process list (Win32_Process) and the exclusive-write open. Nobody running it is
+    free with no holders (13 Dec: an empty result became one phantom holder, held=True); a process started from the
+    package folder is a holder, named by its own pid."""
+    pkg, head = _two_engines(tmp_path)
+    ping = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "PING.EXE")
+    shutil.copy2(ping, pkg / "copilot.exe")   # a program that stays running when asked to
+    engine = "@{ tool = 'ghcp'; id = 'Test.Engines'; exe = 'copilot.exe'; org = 'x' }"
+    free = run(head + f"$h = Get-EngineHolders {engine} '{pkg}'; ConvertTo-Json @($h.held, @($h.holders).Count)", shell)
+    assert free == [False, 0]
+    proc = subprocess.Popen([str(pkg / "copilot.exe"), "-n", "60", "127.0.0.1"], stdout=subprocess.DEVNULL)
+    try:
+        time.sleep(1)
+        held = run(head + f"$h = Get-EngineHolders {engine} '{pkg}'; "
+                   "ConvertTo-Json -Depth 3 @($h.held, @($h.holders).Count, @($h.holders | ForEach-Object { [int]$_.pid }))",
+                   shell)
+    finally:
+        proc.kill()
+        proc.wait()
+    assert held[0] is True and held[1] == 1 and held[2] == [proc.pid]
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_the_window_asks_nobody_to_exit_when_nobody_holds_an_engine(shell, tmp_path):
+    """Wait-EnginesFree with the real Get-EnginesWithUpdate and Get-EngineHolders: two engines with an update, nobody
+    running them. It returns at once, writes no exit request, and doesn't throw (13 Dec: it threw on the wrapped array)."""
+    _, head = _two_engines(tmp_path)
+    got = run(head + "function Get-ToolVersion($engine) { '1.0.0' }; "
+              "function Invoke-Winget($w, $a, $t = 0) { @{ out = 'Version: 9.9.9'; code = 0; timedOut = $false } }; "
+              "function Write-ExitRequest($tools, [long]$deadline) { throw 'asked-to-exit' }; "
+              "$t0 = Get-Date; Wait-EnginesFree @(Get-EnginesWithUpdate 'winget.exe') 60; "
+              "ConvertTo-Json @([int]((Get-Date) - $t0).TotalSeconds, (Test-Path -LiteralPath $ExitRequest))", shell)
+    assert got[0] < 30 and got[1] is False
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_two_engines_due_and_both_held_are_both_skipped_in_use(shell, tmp_path):
+    """bus-dev 41524: both engines due at once (the DevBox's shape on 13 Dec), through Wait-EnginesFree and the
+    per-engine loop, with a real process running each. Each is asked to exit, then skipped `in-use` with its own
+    holder named; nothing is touched, nothing is stopped, the request is withdrawn."""
+    pkg, head = _two_engines(tmp_path)
+    ping = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "PING.EXE")
+    for exe in ("copilot.exe", "claude.exe"):
+        shutil.copy2(ping, pkg / exe)
+    procs = [subprocess.Popen([str(pkg / exe), "-n", "120", "127.0.0.1"], stdout=subprocess.DEVNULL)
+             for exe in ("copilot.exe", "claude.exe")]
+    try:
+        time.sleep(1)
+        got = run(head + "function Get-ToolVersion($engine) { '1.0.0' }; "
+                  "function Invoke-Winget($w, $a, $t = 0) { if ($a[0] -ne 'show') { throw 'winget-must-not-install' }; "
+                  "@{ out = 'Version: 9.9.9'; code = 0; timedOut = $false } }; "
+                  "$script:asked = $null; function Wait-Beating($s, $p) { if (-not $script:asked) { "
+                  "$script:asked = [IO.File]::ReadAllText($ExitRequest) }; Start-Sleep -Milliseconds 300 }; "
+                  "Wait-EnginesFree @(Get-EnginesWithUpdate 'winget.exe') 2; "
+                  "$r = @(foreach ($e in $Engines) { Update-OneEngine $e 'winget.exe' }); "
+                  "ConvertTo-Json -Depth 4 @($script:asked, (Test-Path -LiteralPath $ExitRequest), "
+                  "@($r | ForEach-Object { $_.tool + ':' + $_.outcome + ':' + $_.reason + ':' + $_.safe + ':' + $_.holders }))",
+                  shell)
+    finally:
+        for p in procs:
+            p.kill()
+            p.wait()
+    asked = json.loads(got[0])
+    assert sorted(asked["engines"]) == ["claude", "ghcp"]
+    assert got[1] is False   # withdrawn
+    for line, proc in zip(got[2], procs):
+        tool, outcome, reason, safe, holders = line.split(":", 4)
+        assert (outcome, reason, safe) == ("failed", "in-use", "True"), line
+        assert f"/{proc.pid}/" in holders, line   # its own process, by pid
+    assert [ln.split(":")[0] for ln in got[2]] == ["ghcp", "claude"]
+    assert not (tmp_path / "backup").exists()   # nothing was even backed up
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_the_optional_settings_and_record_are_read_without_an_error(shell, tmp_path):
+    """u64-security 41523: settings.json and tools-installed.json are optional; their absence isn't an error in the
+    PowerShell log the SIEM reads."""
+    got = run(f"$ToolsSettingsFile = '{tmp_path / 'none.json'}'; $ToolsStateFile = '{tmp_path / 'none2.json'}'; "
+              "$Error.Clear(); $a = Read-ToolsSettings; $b = Read-ToolsState; "
+              "ConvertTo-Json @($a.dry_run, $b.serial, $Error.Count)", shell)
+    assert got == [True, 0, 0]
+
+
+def test_no_function_the_window_pipes_or_wraps_returns_a_wrapped_array():
+    for name in ("Select-EngineHolders", "Get-EnginesWithUpdate"):
+        code = "\n".join(ln for ln in _function(TEXT, name).splitlines() if not ln.strip().startswith("#"))
+        assert "return ," not in code, name
+    assert "Wait-EnginesFree @(Get-EnginesWithUpdate $winget)" in TEXT
