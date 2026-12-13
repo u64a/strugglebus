@@ -97,6 +97,15 @@ jobs:
             -resultBundlePath build/ipad-uitests.xcresult \
             CODE_SIGNING_ALLOWED=NO
 
+      # For the pull request: the app's icon as the iPad shows it. The shared tests' simulator is still booted.
+      - name: Photograph the home screen with the app installed
+        continue-on-error: true
+        run: |
+          xcrun simctl install "$IOS_TEST_DEVICE" build/derived/Build/Products/Debug-iphonesimulator/iosApp.app
+          sleep 20
+          mkdir -p build/ipad-screenshots
+          xcrun simctl io "$IOS_TEST_DEVICE" screenshot build/ipad-screenshots/home-screen.png
+
       - name: Export screenshots
         if: always()
         run: |
@@ -125,3 +134,191 @@ jobs:
             app/ipad/shared/build/reports/tests
             app/ipad/build/ipad-uitests.xcresult
           if-no-files-found: ignore
+
+  bundle:
+    name: Check the release app bundle
+    # What App Store Connect validates: the icon, CFBundleIconName and the privacy manifest, in a Release
+    # build for devices made as ipad-release.yml makes it (unsigned; nothing here signs).
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Validate Gradle wrapper
+        uses: gradle/actions/wrapper-validation@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Select Xcode
+        run: |
+          sudo xcode-select --switch "$XCODE_APP/Contents/Developer"
+          xcodebuild -version
+
+      - name: Download Gradle
+        run: |
+          chmod +x ./gradlew
+          for attempt in 1 2 3; do
+            ./gradlew --version && exit 0
+            echo "Gradle download failed (attempt $attempt), retrying"
+            sleep 15
+          done
+          exit 1
+
+      - name: Archive the app for devices, unsigned
+        run: |
+          xcodebuild archive \
+            -project iosApp/iosApp.xcodeproj \
+            -scheme iosApp \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/iosApp.xcarchive" \
+            CODE_SIGNING_ALLOWED=NO
+          app="$RUNNER_TEMP/iosApp.xcarchive/Products/Applications/iosApp.app"
+          if [[ ! -d "$app" ]]; then
+            echo "::error::The archive has no iosApp.app."
+            exit 1
+          fi
+          echo "APP=$app" >> "$GITHUB_ENV"
+
+      - name: Check the icon, CFBundleIconName and the privacy manifest
+        run: |
+          fail=0
+          source_icon=iosApp/iosApp/Assets.xcassets/AppIcon.appiconset/AppIcon.png
+          if [[ "$(sips -g pixelWidth -g pixelHeight -g hasAlpha "$source_icon" | awk 'NR > 1 { printf "%s ", $2 }')" != "1024 1024 no " ]]; then
+            echo "::error::$source_icon must be 1024x1024 with no alpha channel."
+            sips -g pixelWidth -g pixelHeight -g hasAlpha "$source_icon"
+            fail=1
+          fi
+          if [[ ! -f "$APP/Assets.car" ]]; then
+            echo "::error::The app has no Assets.car (the compiled asset catalog)."
+            fail=1
+          elif ! xcrun assetutil --info "$APP/Assets.car" | grep -q '"Name" *: *"AppIcon"'; then
+            echo "::error::Assets.car has no AppIcon."
+            fail=1
+          fi
+          icon_name=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconName' "$APP/Info.plist" 2>/dev/null || true)
+          if [[ "$icon_name" != AppIcon ]]; then
+            echo "::error::The app's Info.plist has CFBundleIconName '$icon_name', not 'AppIcon'."
+            fail=1
+          fi
+          # The iPad icon file App Store Connect asked for in ipad/v1.0.0: actool writes it from the 1024 one.
+          ipad_152=no
+          for png in "$APP"/AppIcon*~ipad.png; do
+            [[ -f "$png" ]] || continue
+            size=$(sips -g pixelWidth -g pixelHeight "$png" | awk 'NR > 1 { printf "%s ", $2 }')
+            echo "$(basename "$png"): $size"
+            [[ "$size" == "152 152 " ]] && ipad_152=yes
+          done
+          if [[ "$ipad_152" != yes ]]; then
+            echo "::error::The app has no 152x152 iPad icon file."
+            fail=1
+          fi
+          if [[ ! -f "$APP/PrivacyInfo.xcprivacy" ]]; then
+            echo "::error::The app has no PrivacyInfo.xcprivacy."
+            fail=1
+          elif ! plutil -lint "$APP/PrivacyInfo.xcprivacy"; then
+            fail=1
+          fi
+          exit $fail
+
+      # Apple's required-reason APIs (developer.apple.com/documentation/bundleresources/describing-use-of-required-reason-api),
+      # looked for in every Mach-O file in the app: C functions and Foundation constants among its imported
+      # symbols, Objective-C classes and selectors among its strings (Kotlin/Native calls them by name).
+      # Each category found must be declared in PrivacyInfo.xcprivacy, with a reason.
+      - name: Check the privacy manifest covers the required-reason APIs the binary uses
+        run: |
+          python3 - <<'PY'
+          import os, plistlib, subprocess
+
+          app = os.environ["APP"]
+          categories = {
+              "NSPrivacyAccessedAPICategoryFileTimestamp": (
+                  {"stat", "stat64", "fstat", "fstat64", "fstatat", "fstatat64", "lstat", "lstat64",
+                   "getattrlist", "fgetattrlist", "getattrlistat", "getattrlistbulk",
+                   "NSFileCreationDate", "NSFileModificationDate",
+                   "NSURLContentModificationDateKey", "NSURLCreationDateKey"},
+                  {"creationDate", "modificationDate", "fileModificationDate"},
+              ),
+              "NSPrivacyAccessedAPICategorySystemBootTime": (
+                  {"mach_absolute_time"},
+                  {"systemUptime"},
+              ),
+              "NSPrivacyAccessedAPICategoryDiskSpace": (
+                  {"statfs", "statfs64", "statvfs", "fstatfs", "fstatfs64", "fstatvfs",
+                   "getattrlist", "fgetattrlist", "getattrlistat",
+                   "NSFileSystemFreeSize", "NSFileSystemSize",
+                   "NSURLVolumeAvailableCapacityKey", "NSURLVolumeAvailableCapacityForImportantUsageKey",
+                   "NSURLVolumeAvailableCapacityForOpportunisticUsageKey", "NSURLVolumeTotalCapacityKey"},
+                  set(),
+              ),
+              "NSPrivacyAccessedAPICategoryActiveKeyboards": (
+                  set(),
+                  {"activeInputModes"},
+              ),
+              "NSPrivacyAccessedAPICategoryUserDefaults": (
+                  {"OBJC_CLASS_$_NSUserDefaults"},
+                  {"NSUserDefaults"},
+              ),
+          }
+
+          def is_macho(path):
+              with open(path, "rb") as f:
+                  return f.read(4) in (b"\xcf\xfa\xed\xfe", b"\xce\xfa\xed\xfe", b"\xca\xfe\xba\xbe")
+
+          def run(*args):
+              return subprocess.run(args, check=True, capture_output=True, text=True, errors="replace").stdout
+
+          found = {}
+          for root, _, files in os.walk(app):
+              for name in files:
+                  path = os.path.join(root, name)
+                  if os.path.islink(path) or not is_macho(path):
+                      continue
+                  rel = os.path.relpath(path, app)
+                  imports = {s[1:] if s.startswith("_") else s for s in run("nm", "-u", "-j", path).split()}
+                  strings = set(run("strings", "-a", path).splitlines())
+                  print(f"{rel}: {len(imports)} imported symbols")
+                  for category, (symbols, names) in categories.items():
+                      for hit in sorted(imports & symbols):
+                          found.setdefault(category, set()).add(f"{hit} (import, {rel})")
+                      for hit in sorted(strings & names):
+                          found.setdefault(category, set()).add(f"{hit} (name, {rel})")
+
+          with open(os.path.join(app, "PrivacyInfo.xcprivacy"), "rb") as f:
+              manifest = plistlib.load(f)
+          declared = {
+              entry["NSPrivacyAccessedAPIType"]: entry.get("NSPrivacyAccessedAPITypeReasons", [])
+              for entry in manifest.get("NSPrivacyAccessedAPITypes", [])
+          }
+
+          failed = False
+          if manifest.get("NSPrivacyTracking") is not False:
+              print("::error::NSPrivacyTracking must be false.")
+              failed = True
+          lines = ["| Category | Found in the binary | Declared reasons |", "| --- | --- | --- |"]
+          for category in categories:
+              evidence = sorted(found.get(category, ()))
+              reasons = declared.get(category)
+              lines.append(f"| {category} | {'<br>'.join(evidence) or 'not found'} | {', '.join(reasons or []) or '-'} |")
+              if evidence and not reasons:
+                  print(f"::error::The binary uses {category} ({', '.join(evidence)}) but PrivacyInfo.xcprivacy gives no reason for it.")
+                  failed = True
+              elif reasons and not evidence:
+                  print(f"::warning::PrivacyInfo.xcprivacy declares {category} but nothing in the binary was found for it.")
+          for category in sorted(set(declared) - set(categories)):
+              print(f"::error::PrivacyInfo.xcprivacy declares an unknown category {category}.")
+              failed = True
+
+          report = "\n".join(lines)
+          print(report)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              summary.write("### Required-reason APIs in the release binary\n\n" + report + "\n")
+          raise SystemExit(1 if failed else 0)
+          PY
