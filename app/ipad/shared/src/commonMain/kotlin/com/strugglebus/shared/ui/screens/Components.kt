@@ -56,6 +56,23 @@ import kotlin.time.Instant
 val TWO_PANE_WIDTH: Dp = 640.dp
 
 /**
+ * The Humans chat's bubbles, as the Windows App draws them (`MainWindow.xaml`, HumansList): the operator's on
+ * AccentSoft ([com.strugglebus.shared.ui.theme.AppColors.selected]) edged in Accent, agents' on S1 edged in Line.
+ */
+object ChatBubbleStyle {
+    val Corner: Dp = 10.dp
+    val PaddingHorizontal: Dp = 14.dp
+    val PaddingVertical: Dp = 10.dp
+    val EdgeMargin: Dp = 20.dp
+    /** Between runs; bubbles within one run sit [RunGap] apart. */
+    val Gap: Dp = 6.dp
+    val RunGap: Dp = 2.dp
+    val MaxWidth: Dp = 760.dp
+    val Border: Dp = 1.dp
+    val MarkedBorder: Dp = 2.dp
+}
+
+/**
  * A list beside its detail when there is room, else one at a time: the list, or the detail with a
  * way back to the list once something is picked.
  */
@@ -183,8 +200,8 @@ fun messageText(text: String, highlight: String?): AnnotatedString {
 }
 
 /**
- * One bus message, as on Android: the author, channel, kind and time, the body (long ones
- * folded to a preview), and a chip for the message it replies to.
+ * One bus message, as on Android: the author, channel, kind and time, the body in Markdown (long
+ * ones folded to a plain preview), and a chip for the message it replies to.
  */
 @Composable
 fun MessageRow(
@@ -235,12 +252,19 @@ fun MessageRow(
         if (message.replyTo != null) {
             ReplyChip(message.replyTo, parent)
         }
-        Text(
-            messageText(if (expanded || !summary.expandable) message.body else summary.preview, highlight),
-            style = MaterialTheme.typography.bodyMedium,
-            color = colors.text.toColor(),
-            modifier = Modifier.padding(top = 4.dp),
-        )
+        if (expanded || !summary.expandable) {
+            MessageText(message.body, Modifier.padding(top = 4.dp), highlight = highlight)
+        } else {
+            // A folded preview stays plain: one line with its marks as written.
+            Text(
+                messageText(summary.preview, highlight),
+                style = MaterialTheme.typography.bodyMedium,
+                color = colors.text.toColor(),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = 4.dp),
+            )
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
             if (summary.expandable) {
                 TextButton(onClick = { expanded = !expanded }) {

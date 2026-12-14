@@ -1,20 +1,33 @@
 package com.strugglebus.shared.ui.screens
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -27,9 +40,19 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -37,6 +60,10 @@ import androidx.compose.ui.unit.dp
 import com.strugglebus.shared.model.BusMessage
 import com.strugglebus.shared.model.HumanChannel
 import com.strugglebus.shared.model.HumanMessageKind
+import com.strugglebus.shared.ui.ChatBubble
+import com.strugglebus.shared.ui.ChatDay
+import com.strugglebus.shared.ui.ChatItem
+import com.strugglebus.shared.ui.ChatLogic
 import com.strugglebus.shared.ui.HumanThread
 import com.strugglebus.shared.ui.HumansModel
 import com.strugglebus.shared.ui.HumansUiState
@@ -48,10 +75,13 @@ import com.strugglebus.shared.ui.MessagePreview
 import com.strugglebus.shared.ui.formatActivityTime
 import com.strugglebus.shared.ui.theme.LocalAppColors
 import com.strugglebus.shared.ui.theme.toColor
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toLocalDateTime
 import kotlin.time.Clock
 
-/** Humans: the #humans conversations beside the open one, with the reply box under it. */
+/** Humans: the #humans conversations beside the open one, as a chat, with the composer under it. */
 @Composable
 fun HumansScreen(model: HumansModel, feed: LiveFeed, clock: Clock, zone: TimeZone) {
     val state by model.state.collectAsState()
@@ -148,55 +178,229 @@ private fun Thread(
     zone: TimeZone,
     modifier: Modifier,
 ) {
+    val today = now.toLocalDateTime(zone).date
+    val items = remember(state.shown, today, zone) { ChatLogic.items(state.shown, now, zone) }
     val list = rememberLazyListState()
-    LaunchedEffect(state.selected, state.shown.size) {
-        if (state.shown.isNotEmpty()) list.scrollToItem(state.shown.size - 1)
+    val scope = rememberCoroutineScope()
+    // The last row is an empty spacer: scrolling to it is scrolling to the very bottom, however tall the last bubble.
+    val bottom = items.size + state.outbox.size
+    // Pinned while the operator is at the bottom; only their own scrolling changes it, so a new message doesn't.
+    var pinned by remember(state.selected) { mutableStateOf(true) }
+    var unseen by remember(state.selected) { mutableStateOf(false) }
+    var flashed by remember { mutableStateOf<Long?>(null) }
+    LaunchedEffect(list) {
+        snapshotFlow { list.firstVisibleItemIndex to list.firstVisibleItemScrollOffset }.collect {
+            pinned = !list.canScrollForward
+            if (pinned) unseen = false
+        }
     }
-    LazyColumn(modifier.fillMaxWidth(), state = list) {
-        if (state.shown.isEmpty()) item { Note("No messages here yet.") }
-        items(state.shown, key = { it.sequence }) { message ->
-            MessageRow(
-                message,
-                now,
-                zone,
-                parent = message.replyTo?.let(bySequence::get),
-                showChannel = false,
-                selected = state.replyTo?.sequence == message.sequence,
-            ) {
-                if (!HumanChannel.isHumanPost(message)) {
-                    TextButton(onClick = { model.replyTo(message) }) { Text("Reply") }
+    LaunchedEffect(state.selected, items.isNotEmpty()) {
+        if (items.isNotEmpty()) list.scrollToItem(bottom)
+        pinned = true
+    }
+    val newest = state.shown.lastOrNull()
+    LaunchedEffect(newest?.sequence, state.outbox.size) {
+        if (newest == null) return@LaunchedEffect
+        if (pinned || HumanChannel.isHumanPost(newest)) list.animateScrollToItem(bottom) else unseen = true
+    }
+    Box(modifier.fillMaxWidth()) {
+        LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(top = 8.dp)) {
+            if (items.isEmpty()) item(key = "empty") { Note("No messages here yet.") }
+            items(items, key = ChatItem::key) { item ->
+                when (item) {
+                    is ChatDay -> DaySeparator(item.label)
+                    is ChatBubble -> Bubble(
+                        item,
+                        parent = item.message.replyTo?.let(bySequence::get),
+                        marked = state.replyTo?.sequence == item.message.sequence || flashed == item.message.sequence,
+                        model = model,
+                        onJump = { sequence ->
+                            val index = items.indexOfFirst { it is ChatBubble && it.message.sequence == sequence }
+                            if (index >= 0) {
+                                scope.launch {
+                                    list.animateScrollToItem(index)
+                                    flashed = sequence
+                                    delay(1_500)
+                                    if (flashed == sequence) flashed = null
+                                }
+                            }
+                        },
+                    )
                 }
-                TextButton(onClick = { model.quote(message) }) { Text("Quote") }
+            }
+            items(state.outbox, key = { "out-${it.requestId}" }) { OutboxBubble(it, model) }
+            item(key = "bottom") { Spacer(Modifier.height(8.dp)) }
+        }
+        if (unseen && !pinned) {
+            Button(
+                onClick = {
+                    unseen = false
+                    scope.launch { list.animateScrollToItem(bottom) }
+                },
+                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp),
+            ) { Text("New messages ↓") }
+        }
+    }
+}
+
+@Composable
+private fun DaySeparator(label: String) {
+    val colors = LocalAppColors.current
+    Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), horizontalArrangement = Arrangement.Center) {
+        Text(
+            label,
+            style = MaterialTheme.typography.labelMedium,
+            color = colors.muted.toColor(),
+            modifier = Modifier
+                .background(colors.surface.toColor(), RoundedCornerShape(50))
+                .padding(horizontal = 12.dp, vertical = 3.dp)
+                .semantics { heading() },
+        )
+    }
+}
+
+/** How far a bubble may reach across: the rest is left for the other side, as in any chat app. */
+private const val OTHER_SIDE = 0.15f
+
+/** One side of the chat: the operator's own on the right, everyone else's on the left. */
+@Composable
+private fun Side(mine: Boolean, content: @Composable () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = ChatBubbleStyle.EdgeMargin), horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start) {
+        if (mine) Spacer(Modifier.fillMaxWidth(OTHER_SIDE))
+        Column(Modifier.weight(1f, fill = false).widthIn(max = ChatBubbleStyle.MaxWidth), horizontalAlignment = if (mine) Alignment.End else Alignment.Start) {
+            content()
+        }
+        if (!mine) Spacer(Modifier.fillMaxWidth(OTHER_SIDE))
+    }
+}
+
+private val bubbleShape: Shape = RoundedCornerShape(ChatBubbleStyle.Corner)
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun Bubble(item: ChatBubble, parent: BusMessage?, marked: Boolean, model: HumansModel, onJump: (Long) -> Unit) {
+    val colors = LocalAppColors.current
+    val message = item.message
+    var menu by remember { mutableStateOf(false) }
+    @Suppress("DEPRECATION")
+    val clipboard = LocalClipboardManager.current
+    Column(Modifier.fillMaxWidth().padding(top = if (item.showName) ChatBubbleStyle.Gap else ChatBubbleStyle.RunGap)) {
+        if (item.showName && !item.mine) {
+            Text(
+                message.agentName,
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                color = colors.accentText.toColor(),
+                modifier = Modifier.padding(start = ChatBubbleStyle.EdgeMargin + 2.dp, bottom = 2.dp),
+            )
+        }
+        Side(item.mine) {
+            message.replyTo?.let { ReplyQuote(it, parent, onJump) }
+            val background = if (item.mine) colors.selected else colors.surface
+            val shape = bubbleShape
+            Box {
+                Column(
+                    Modifier
+                        .background(background.toColor(), shape)
+                        .border(
+                            if (marked) ChatBubbleStyle.MarkedBorder else ChatBubbleStyle.Border,
+                            (if (marked) colors.accentText else if (item.mine) colors.accent else colors.line).toColor(),
+                            shape,
+                        )
+                        .combinedClickable(onClickLabel = null, onLongClickLabel = "Copy or reply", onClick = {}, onLongClick = { menu = true })
+                        .padding(horizontal = ChatBubbleStyle.PaddingHorizontal, vertical = ChatBubbleStyle.PaddingVertical),
+                ) {
+                    if (message.kind != HumanMessageKind.CHAT.wireName) {
+                        Text(
+                            message.kind,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.muted.toColor(),
+                            modifier = Modifier.padding(bottom = 2.dp),
+                        )
+                    }
+                    MessageText(message.body)
+                }
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    DropdownMenuItem(text = { Text("Copy") }, onClick = {
+                        menu = false
+                        clipboard.setText(AnnotatedString(message.body))
+                    })
+                    if (!item.mine) {
+                        DropdownMenuItem(text = { Text("Reply") }, onClick = {
+                            menu = false
+                            model.replyTo(message)
+                        })
+                    }
+                    DropdownMenuItem(text = { Text("Quote") }, onClick = {
+                        menu = false
+                        model.quote(message)
+                    })
+                }
+            }
+            item.time?.let {
+                Text(it, style = MaterialTheme.typography.labelSmall, color = colors.muted.toColor(), modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
             }
         }
     }
+}
+
+/** The message a reply answers, in one line; tapping it goes to that message when it is loaded. */
+@Composable
+private fun ReplyQuote(sequence: Long, parent: BusMessage?, onJump: (Long) -> Unit) {
+    val colors = LocalAppColors.current
+    val words = if (parent == null) {
+        "↩ Reply to message #$sequence"
+    } else {
+        "↩ ${if (HumanChannel.isHumanPost(parent)) "You" else parent.agentName}: ${ChatLogic.firstLine(parent.body, 70)}"
+    }
+    Text(
+        words,
+        style = MaterialTheme.typography.labelMedium,
+        color = colors.muted.toColor(),
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier
+            .padding(bottom = 3.dp)
+            .background(colors.raised.toColor(), RoundedCornerShape(8.dp))
+            .then(if (parent != null) Modifier.clickable(onClickLabel = "Show the message it answers") { onJump(sequence) } else Modifier)
+            .padding(horizontal = 10.dp, vertical = 4.dp)
+            .semantics { contentDescription = "In reply to message $sequence" },
+    )
 }
 
 @Composable
 private fun Composer(state: HumansUiState, model: HumansModel) {
     val colors = LocalAppColors.current
     HorizontalDivider(color = colors.line.toColor())
-    Column(Modifier.fillMaxWidth().background(colors.surface.toColor()).padding(horizontal = 16.dp, vertical = 10.dp)) {
-        state.outbox.forEach { OutboxRow(it, model) }
+    Column(Modifier.fillMaxWidth().background(colors.surface.toColor()).padding(horizontal = 16.dp, vertical = 8.dp)) {
         state.replyTo?.let { target ->
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    "Replying to ${target.author}: ${target.preview}",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = colors.muted.toColor(),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                TextButton(onClick = model::cancelReply) { Text("Cancel reply") }
+            Row(
+                Modifier.fillMaxWidth().padding(bottom = 6.dp).height(IntrinsicSize.Min),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(Modifier.width(3.dp).fillMaxHeight().background(colors.accent.toColor(), RoundedCornerShape(2.dp)))
+                Column(Modifier.weight(1f).padding(start = 8.dp)) {
+                    Text("Replying to ${target.author}", style = MaterialTheme.typography.labelMedium, color = colors.accentText.toColor())
+                    Text(
+                        target.preview,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.muted.toColor(),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                TextButton(onClick = model::cancelReply, modifier = Modifier.semantics { contentDescription = "Cancel reply" }) {
+                    Text("×", style = MaterialTheme.typography.titleLarge)
+                }
             }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        // The kind goes with the post; quietly, as the bubbles show it.
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
             HumanMessageKind.entries.forEach { kind ->
                 FilterChip(
                     selected = state.kind == kind,
                     onClick = { model.selectKind(kind) },
-                    label = { Text(kind.wireName.replaceFirstChar(Char::uppercase)) },
+                    label = { Text(kind.wireName.replaceFirstChar(Char::uppercase), style = MaterialTheme.typography.labelSmall) },
+                    modifier = Modifier.height(28.dp),
                 )
             }
         }
@@ -204,36 +408,42 @@ private fun Composer(state: HumansUiState, model: HumansModel) {
             OutlinedTextField(
                 value = state.draft,
                 onValueChange = model::updateDraft,
-                label = { Text("Message to #humans") },
+                placeholder = { Text("Message #humans") },
                 minLines = 1,
                 maxLines = 6,
+                shape = RoundedCornerShape(20.dp),
                 modifier = Modifier.weight(1f),
             )
-            Spacer(Modifier.width(12.dp))
-            Button(onClick = model::send, enabled = state.draft.isNotBlank()) { Text("Send") }
+            Spacer(Modifier.width(10.dp))
+            Button(onClick = model::send, enabled = state.draft.isNotBlank(), modifier = Modifier.padding(bottom = 4.dp)) { Text("Send") }
         }
         state.error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = colors.badText.toColor(), modifier = Modifier.padding(top = 4.dp)) }
     }
 }
 
+/** A post on its way, or one that failed, as a faded bubble of the operator's at the bottom of the chat. */
 @Composable
-private fun OutboxRow(post: OutgoingPost, model: HumansModel) {
+private fun OutboxBubble(post: OutgoingPost, model: HumansModel) {
     val colors = LocalAppColors.current
-    Column(Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
-        Text(
-            post.body,
-            style = MaterialTheme.typography.bodySmall,
-            color = colors.text.toColor(),
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-        )
-        when (post.status) {
-            OutgoingStatus.SENDING -> Text("Sending…", style = MaterialTheme.typography.labelSmall, color = colors.muted.toColor())
-            OutgoingStatus.FAILED -> {
-                post.error?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = colors.badText.toColor()) }
-                Row {
-                    if (post.retryable) TextButton(onClick = { model.retry(post.requestId) }) { Text("Retry") }
-                    TextButton(onClick = { model.discard(post.requestId) }) { Text("Discard") }
+    Column(Modifier.fillMaxWidth().padding(top = ChatBubbleStyle.Gap)) {
+        Side(mine = true) {
+            Box(
+                Modifier
+                    .alpha(0.6f)
+                    .background(colors.selected.toColor(), bubbleShape)
+                    .border(ChatBubbleStyle.Border, colors.accent.toColor(), bubbleShape)
+                    .padding(horizontal = ChatBubbleStyle.PaddingHorizontal, vertical = ChatBubbleStyle.PaddingVertical),
+            ) {
+                MessageText(post.body)
+            }
+            when (post.status) {
+                OutgoingStatus.SENDING -> Text("Sending…", style = MaterialTheme.typography.labelSmall, color = colors.muted.toColor(), modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
+                OutgoingStatus.FAILED -> {
+                    post.error?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = colors.badText.toColor(), modifier = Modifier.padding(top = 2.dp)) }
+                    Row {
+                        if (post.retryable) TextButton(onClick = { model.retry(post.requestId) }) { Text("Retry") }
+                        TextButton(onClick = { model.discard(post.requestId) }) { Text("Discard") }
+                    }
                 }
             }
         }

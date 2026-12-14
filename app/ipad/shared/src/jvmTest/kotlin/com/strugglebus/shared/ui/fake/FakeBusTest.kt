@@ -41,12 +41,15 @@ class FakeBusTest {
             assertTrue(status.read.view!!.about.any { "0.2.95" in it.value })
 
             val humans = session.humans.state.await { it.threads.isNotEmpty() }
-            assertEquals(listOf(6L, 5L, 2L), humans.threads.map { it.key })
+            assertEquals(listOf(10L, 8L, 7L, 6L, 3L, 1L), humans.threads.map { it.key })
+            val chat = humans.shown.joinToString("\n") { it.body }
+            assertTrue("```kotlin\n" in chat && "**Morning summary**\n- iPad" in chat, chat)
+            assertTrue(humans.shown.any { it.replyTo != null })
 
             val hosts = session.hosts.state.await { it.cards.isNotEmpty() }
             assertEquals(setOf("id-host-devbox2", "id-host-buildbox"), hosts.cards.map { it.agentId }.toSet())
 
-            val activity = session.activity.state.await { it.messages.size == 8 }
+            val activity = session.activity.state.await { it.messages.size == 11 }
             assertTrue(activity.roster.isNotEmpty())
 
             session.humans.updateDraft("Looks good")

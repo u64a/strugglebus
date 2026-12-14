@@ -48,14 +48,28 @@ final class LaunchScreenshotTests: XCTestCase {
 
             tap(app, "Humans")
             waitFor(app, "All of #humans")
+            waitFor(app, "Windows 1.7.33 shipped", contains: true)
             keep(app, "\(prefix)-04-humans-\(name)")
             if orientation == .landscapeLeft {
+                // Long-press a bubble for Copy and Reply; Reply puts "Replying to …" above the composer.
+                if openMenu(app, on: "Windows 1.7.33 shipped") {
+                    keep(app, "\(prefix)-05-humans-menu-\(name)")
+                    tap(app, "Reply")
+                    waitFor(app, "Replying to bus-dev")
+                    keep(app, "\(prefix)-05-humans-reply-\(name)")
+                    _ = openMenu(app, on: "Windows 1.7.33 shipped")
+                    tap(app, "Quote")
+                } else {
+                    // The long-press never reached the bubble: write the reply by hand instead.
+                    tap(app, "Message #humans")
+                    app.typeText("Looks good")
+                }
                 // The first reply asks for the device owner's password. Nothing is typed: the dialog is cancelled.
-                tap(app, "Quote")
                 tap(app, "Send")
                 waitFor(app, "Allow replies from this iPad")
                 keep(app, "\(prefix)-05-humans-password-\(name)")
                 tap(app, "Cancel")
+                if element(app, "Cancel reply").exists { tap(app, "Cancel reply") }
             }
 
             tap(app, "Hosts")
@@ -80,6 +94,14 @@ final class LaunchScreenshotTests: XCTestCase {
             : NSPredicate(format: "label == %@ OR identifier == %@", label, label)
         let button = app.buttons.matching(predicate).firstMatch
         return button.exists ? button : app.descendants(matching: .any).matching(predicate).firstMatch
+    }
+
+    @MainActor
+    private func openMenu(_ app: XCUIApplication, on text: String) -> Bool {
+        let bubble = element(app, text, contains: true)
+        guard bubble.waitForExistence(timeout: 10) else { return false }
+        bubble.press(forDuration: 1.2)
+        return element(app, "Reply").waitForExistence(timeout: 5)
     }
 
     @MainActor
