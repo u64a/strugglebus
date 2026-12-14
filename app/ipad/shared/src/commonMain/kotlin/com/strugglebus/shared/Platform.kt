@@ -85,14 +85,24 @@ fun interface PinnedClientFactory {
 class BusTrustRecord {
     private val accepted = AtomicBoolean(false)
     private val refusal = AtomicReference<String?>(null)
+    private val latest = AtomicReference<String?>(null)
 
     /** Whether this client has ever accepted the bus's certificate: until then nothing reached the bus. */
     val everAccepted: Boolean get() = accepted.load()
 
-    fun accept() = accepted.store(true)
+    /** The latest check's outcome, for diagnostics: "not called", "accepted" or "refused: <reason>". */
+    val state: String get() = latest.load() ?: "not called"
+
+    fun accept() {
+        accepted.store(true)
+        latest.store("accepted")
+    }
 
     /** Why a check refused the bus: host names and the Security framework's words, never a URL or secret. */
-    fun refuse(reason: String) = refusal.store(reason)
+    fun refuse(reason: String) {
+        refusal.store(reason)
+        latest.store("refused: $reason")
+    }
 
     /** The latest refusal's reason, once. */
     fun takeRefusal(): String? = refusal.exchange(null)

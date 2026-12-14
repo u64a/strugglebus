@@ -13,6 +13,9 @@ import com.strugglebus.shared.network.ConnectionFailureKind.UNKNOWN
 import io.ktor.client.engine.darwin.DarwinHttpRequestException
 import io.ktor.client.network.sockets.SocketTimeoutException
 import kotlinx.cinterop.UnsafeNumber
+import platform.Foundation.NSError
+import platform.Foundation.NSNumber
+import platform.Foundation.NSUnderlyingErrorKey
 import platform.Foundation.NSURLErrorCancelled
 import platform.Foundation.NSURLErrorCannotConnectToHost
 import platform.Foundation.NSURLErrorCannotFindHost
@@ -37,11 +40,36 @@ import platform.Foundation.NSURLErrorTimedOut
 actual fun classifyConnectionFailure(failure: Throwable): ConnectionFailure {
     for (cause in generateSequence(failure) { it.cause }) {
         when (cause) {
-            is DarwinHttpRequestException -> return classifyUrlError(cause.origin.domain, cause.origin.code.toLong())
+            is DarwinHttpRequestException -> return classifyNsError(cause.origin)
             is SocketTimeoutException -> return ConnectionFailure(TIMED_OUT, NSURLErrorDomain, NSURLErrorTimedOut.toLong())
         }
     }
     return ConnectionFailure(UNKNOWN)
+}
+
+/**
+ * The NSURLSession error's kind, plus what a failed handshake leaves in its userInfo: the
+ * underlying error's domain and code, and the CFStream error domain and code (the SecureTransport
+ * status), from the error itself or else its underlying error. Never the URL keys.
+ */
+internal fun classifyNsError(error: NSError): ConnectionFailure {
+    val underlying = error.userInfo[NSUnderlyingErrorKey] as? NSError
+    return classifyUrlError(error.domain, error.code.toLong()).copy(
+        underlying = underlying?.let { "${it.domain} ${it.code}" },
+        stream = streamErrorOf(error.userInfo) ?: underlying?.let { streamErrorOf(it.userInfo) },
+    )
+}
+
+private fun streamErrorOf(info: Map<Any?, *>): String? {
+    val domain = numberOf(info["_kCFStreamErrorDomainKey"])
+    val code = numberOf(info["_kCFStreamErrorCodeKey"])
+    return if (domain == null && code == null) null else "${domain ?: "?"} ${code ?: "?"}"
+}
+
+private fun numberOf(value: Any?): Long? = when (value) {
+    is NSNumber -> value.longLongValue
+    is Number -> value.toLong()
+    else -> null
 }
 
 internal fun classifyUrlError(domain: String?, code: Long): ConnectionFailure {

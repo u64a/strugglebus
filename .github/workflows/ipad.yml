@@ -70,9 +70,122 @@ jobs:
           done
           exit 1
 
+      # The end-to-end TLS test (shared/src/iosTest/.../TlsEndToEndTest.kt): three TLS 1.3 servers on 127.0.0.1,
+      # each presenting a live-shaped chain (leaf + issuing CA, never the root) from make_test_certs.py --e2e,
+      # with bus.example.test mapped to 127.0.0.1 in the runner's /etc/hosts, which the simulator resolves through.
+      # 8443: the bus's chain; 8444: a leaf for another name; 8445: a chain from another root. Test-only keys.
+      - name: Start the TLS servers for the end-to-end TLS test
+        run: |
+          dir="$RUNNER_TEMP/tls-e2e"
+          python3 -m venv "$RUNNER_TEMP/tls-venv"
+          "$RUNNER_TEMP/tls-venv/bin/pip" install --quiet 'cryptography==44.0.0'
+          "$RUNNER_TEMP/tls-venv/bin/python" shared/src/iosTest/resources/make_test_certs.py --e2e "$dir"
+          openssl x509 -inform der -in "$dir/root.der" -out "$dir/root.pem"
+          cat > "$dir/server.py" <<'PY'
+          import http.server, json, os, ssl, sys, threading
+
+          DIR = sys.argv[1]
+
+          def log(text):
+              print(text, flush=True)
+
+          class Handler(http.server.BaseHTTPRequestHandler):
+              protocol_version = "HTTP/1.1"
+
+              def answer(self, code, body):
+                  data = json.dumps(body).encode()
+                  self.send_response(code)
+                  self.send_header("Content-Type", "application/json")
+                  self.send_header("Content-Length", str(len(data)))
+                  self.end_headers()
+                  self.wfile.write(data)
+
+              def do_GET(self):
+                  if self.path == "/api/mobile/status":
+                      self.answer(200, {"api_version": 1, "server_time": "2027-01-01T00:00:00Z", "state": "available"})
+                  else:
+                      self.answer(404, {"detail": "not found"})
+
+              def do_POST(self):
+                  self.rfile.read(int(self.headers.get("Content-Length", "0")))
+                  if self.path == "/api/mobile/enrollments/redeem":
+                      self.answer(201, {"device_id": "tls-e2e-device", "device_label": "TLS e2e",
+                                        "credential_id": "tls-e2e", "credential_secret": "tls-e2e-not-a-secret",
+                                        "guidance": "test"})
+                  else:
+                      self.answer(404, {"detail": "not found"})
+
+              def log_message(self, format, *args):
+                  log(f"{self.server.server_address[1]}: request {format % args}")
+
+          class Server(http.server.ThreadingHTTPServer):
+              def get_request(self):
+                  sock, address = self.socket.accept()
+                  port = self.server_address[1]
+                  try:
+                      tls = self.context.wrap_socket(sock, server_side=True)
+                  except Exception as failure:
+                      log(f"{port}: handshake failed: {failure!r}")
+                      sock.close()
+                      raise OSError("handshake failed") from failure
+                  log(f"{port}: handshake ok: {tls.version()} {tls.cipher()[0]}")
+                  return tls, address
+
+          def serve(port, name):
+              context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+              context.minimum_version = ssl.TLSVersion.TLSv1_3
+              context.load_cert_chain(os.path.join(DIR, f"{name}.pem"), os.path.join(DIR, f"{name}.key"))
+              server = Server(("127.0.0.1", port), Handler)
+              server.context = context
+              log(f"{port}: serving {name} ({ssl.OPENSSL_VERSION})")
+              server.serve_forever()
+
+          threads = [threading.Thread(target=serve, args=a) for a in ((8443, "bus"), (8444, "wrong_name"), (8445, "other_ca"))]
+          for thread in threads:
+              thread.start()
+          for thread in threads:
+              thread.join()
+          PY
+          nohup "$RUNNER_TEMP/tls-venv/bin/python" "$dir/server.py" "$dir" > "$dir/server.log" 2>&1 &
+          echo "127.0.0.1 bus.example.test" | sudo tee -a /etc/hosts
+          sudo dscacheutil -flushcache
+          sudo killall -HUP mDNSResponder
+          for attempt in 1 2 3 4 5 6 7 8 9 10; do
+            curl -sS --cacert "$dir/root.pem" https://bus.example.test:8443/api/mobile/status && break
+            sleep 1
+          done
+          echo
+          # The runner's own check of the servers: the good chain verifies, the other two must not.
+          curl -sS --fail --cacert "$dir/root.pem" https://bus.example.test:8443/api/mobile/status
+          echo
+          for port in 8444 8445; do
+            if curl -sS --cacert "$dir/root.pem" "https://bus.example.test:$port/api/mobile/status"; then
+              echo "::error::curl accepted the server on $port"
+              exit 1
+            fi
+          done
+          echo "TLS_E2E_DIR=$dir" >> "$GITHUB_ENV"
+          cat "$dir/server.log"
+
       - name: Shared module tests (jvm and iosSimulatorArm64)
         run: |
-          ./gradlew :shared:allTests -Pstrugglebus.iosTestDevice="$IOS_TEST_DEVICE"
+          ./gradlew :shared:allTests -Pstrugglebus.iosTestDevice="$IOS_TEST_DEVICE" -Pstrugglebus.tlsE2eDir="$TLS_E2E_DIR"
+
+      # Proof the end-to-end test reached the servers rather than skipping: the enrolment answered 201 on 8443,
+      # and the iPad's client hung up on the other two.
+      - name: Check the end-to-end TLS test reached the servers
+        if: always()
+        run: |
+          log="$TLS_E2E_DIR/server.log"
+          cat "$log"
+          grep -q '^8443: request "POST /api/mobile/enrollments/redeem HTTP/1.1" 201' "$log"
+          grep -q '^8443: request "GET /api/mobile/status HTTP/1.1" 200' "$log"
+          for port in 8444 8445; do
+            if grep -q "^$port: request" "$log"; then
+              echo "::error::a request reached the server on $port"
+              exit 1
+            fi
+          done
 
       - name: Build the app and its UI tests for the iPad simulator
         # The UI tests' fake bus is compiled in only here (a Debug build); Gradle refuses it for Release.

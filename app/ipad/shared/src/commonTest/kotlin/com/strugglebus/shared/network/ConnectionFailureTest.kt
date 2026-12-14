@@ -8,6 +8,7 @@ import com.strugglebus.shared.model.HumanMessageKind
 import com.strugglebus.shared.network.ConnectionFailureKind.CERTIFICATE_REFUSED
 import com.strugglebus.shared.network.ConnectionFailureKind.CONNECTION_LOST
 import com.strugglebus.shared.network.ConnectionFailureKind.HOST_NOT_FOUND
+import com.strugglebus.shared.network.ConnectionFailureKind.SECURE_CONNECTION_FAILED
 import com.strugglebus.shared.network.ConnectionFailureKind.TIMED_OUT
 import com.strugglebus.shared.network.FakeBus.Companion.ENROLLMENT_TOKEN
 import io.ktor.client.plugins.HttpTimeoutConfig
@@ -109,7 +110,42 @@ class ConnectionFailureTest {
         val failure = assertFailsWith<EnrollmentStrandedException> { api.redeem(enrollment, "r") }
 
         assertTrue(failure.message!!.startsWith("The connection dropped while enrolling."))
-        assertTrue(failure.message!!.endsWith("(NSURLErrorDomain -1005)"))
+        assertTrue(failure.message!!.endsWith("(NSURLErrorDomain -1005; trust handler not called)"), failure.message)
+    }
+
+    /** What the iPad showed on 14 Dec, now with what lies under it and what the certificate check did. */
+    @Test
+    fun aFailedHandshakeSaysWhatLiesUnderItAndWhatTheCertificateCheckDid() = runTest {
+        val handshake = ConnectionFailure(
+            SECURE_CONNECTION_FAILED, "NSURLErrorDomain", -1200,
+            underlying = "kCFErrorDomainCFNetwork -1200", stream = "3 -9807",
+        )
+        val trust = BusTrustRecord()
+        val api = api(trust = trust, classify = { handshake })
+        bus.dropConnection()
+
+        val enrol = assertFailsWith<EnrollmentNotSentException> { api.redeem(enrollment, "r") }
+
+        assertTrue(enrol.message!!.startsWith("Couldn't set up a secure connection to the bus."), enrol.message)
+        assertTrue(
+            enrol.message!!.endsWith(
+                "(NSURLErrorDomain -1200; underlying kCFErrorDomainCFNetwork -1200; stream 3 -9807; " +
+                    "trust handler not called)",
+            ),
+            enrol.message,
+        )
+
+        trust.accept()
+        bus.dropConnection()
+        val read = assertFailsWith<BusConnectionException> { api.status(bus.session()) }
+
+        assertEquals(
+            "Couldn't set up a secure connection to the bus. (NSURLErrorDomain -1200; underlying " +
+                "kCFErrorDomainCFNetwork -1200; stream 3 -9807; trust handler accepted)",
+            read.message,
+        )
+        assertFalse(read.message!!.contains("bus.example.test"))
+        assertFalse(read.message!!.contains(bus.session().credential))
     }
 
     @Test
