@@ -1322,13 +1322,13 @@ def test_bus_status_a_self_hosted_updater_is_read_from_its_files_as_codes(surfac
     selfhost.switch_path.parent.mkdir(parents=True, exist_ok=True)
     selfhost.switch_path.write_text("off\n")
     selfhost.status_path.write_text(json.dumps({
-        "checked_at": STATUS_CHECKED, "result": "unreachable", "latest_version": "0.2.91",
+        "checked_at": STATUS_CHECKED, "result": "unreachable", "latest_version": "9.9.9",
         "detail": "could not reach https://user:token@example.invalid/ from /srv/bus",
     }))
     updates = bus_status(client, secret)["updates"]
     assert updates == {
         "automatic": False, "state": "idle", "last_check_at": "2026-12-08T02:00:00Z",
-        "last_check_result": "source-unreachable", "available_version": "0.2.91",
+        "last_check_result": "source-unreachable", "available_version": "9.9.9",
         "operation": None, "window": None,
     }
     selfhost.status_path.write_text(json.dumps({"checked_at": STATUS_CHECKED, "result": "a free sentence"}))
