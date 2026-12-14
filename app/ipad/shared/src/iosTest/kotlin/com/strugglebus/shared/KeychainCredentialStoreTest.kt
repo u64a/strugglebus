@@ -19,6 +19,7 @@ class KeychainCredentialStoreTest {
         credential = "test-credential-not-real",
         caDer = byteArrayOf(0x30, 0x03, 0x02, 0x01, 0x00),
         deviceLabel = "Test iPad",
+        busIps = listOf("192.0.2.10", "2001:db8::10"),
     )
 
     @BeforeTest
@@ -35,6 +36,41 @@ class KeychainCredentialStoreTest {
         assertEquals(session.credential, loaded.credential)
         assertContentEquals(session.caDer, loaded.caDer)
         assertEquals(session.deviceLabel, loaded.deviceLabel)
+        assertEquals(session.busIps, loaded.busIps)
+    }
+
+    @Test
+    fun roundTripsASessionWithoutBusIps() {
+        store.save(session.copy(busIps = emptyList()))
+
+        assertEquals(emptyList<String>(), assertNotNull(store.load()).busIps)
+    }
+
+    /** A session saved before B-130 has no `bus-ips` item, and still loads, with no IPs. */
+    @Test
+    fun loadsASessionSavedBeforeBusIps() {
+        KeychainItems("com.strugglebus.ipad.test").replace(
+            listOf("endpoint", "host", "credential", "ca-der", "device-label"),
+            listOf(
+                "endpoint" to session.endpoint.encodeToByteArray(),
+                "host" to session.host.encodeToByteArray(),
+                "credential" to session.credential.encodeToByteArray(),
+                "ca-der" to session.caDer,
+                "device-label" to session.deviceLabel.encodeToByteArray(),
+            ),
+            "session",
+        )
+
+        val loaded = assertNotNull(store.load())
+        assertEquals(session.credential, loaded.credential)
+        assertEquals(session.deviceLabel, loaded.deviceLabel)
+        assertEquals(emptyList<String>(), loaded.busIps)
+    }
+
+    @Test
+    fun storedBusIpsKeepOnlyValidLiterals() {
+        assertEquals(listOf("192.0.2.1"), KeychainCredentialStore.decodeBusIps("192.0.2.1\nbus.example.test".encodeToByteArray()))
+        assertEquals(emptyList<String>(), KeychainCredentialStore.decodeBusIps("bus.example.test".encodeToByteArray()))
     }
 
     @Test

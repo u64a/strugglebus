@@ -13,6 +13,9 @@ expect fun sha256(bytes: ByteArray): ByteArray
  * [host] is [EnrollmentPayload.host][com.strugglebus.shared.model.EnrollmentPayload.host]: lower
  * case, no trailing dot, worked out once at enrollment. It is the host the pinned client is made
  * for and every request goes to; nothing parses [endpoint] for a host again.
+ *
+ * [busIps] are the IP literals an enrolment payload of version 2 gave for [host] (B-130), empty for
+ * version 1. They are kept for a later fallback when [host] won't resolve; nothing connects to them yet.
  */
 data class StoredSession(
     val endpoint: String,
@@ -20,11 +23,12 @@ data class StoredSession(
     val credential: String,
     val caDer: ByteArray,
     val deviceLabel: String,
+    val busIps: List<String> = emptyList(),
 ) {
     /** Names the session without its secrets: no credential, no CA bytes. */
     override fun toString(): String =
         "StoredSession(endpoint=$endpoint, host=$host, credential=<redacted>, caDer=<${caDer.size} bytes>, " +
-            "deviceLabel=$deviceLabel)"
+            "deviceLabel=$deviceLabel, busIps=$busIps)"
 }
 
 /** The platform's secure store for the one enrolled session (the iOS Keychain). */

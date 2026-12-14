@@ -40,6 +40,15 @@ data class StatusWire(
     val state: String,
 )
 
+/**
+ * The status answer's optional `bus_ips` (B-130), read on its own beside [StatusWire] so the
+ * status fields stay exactly Android's. Present only when the bus's IPs setting is on.
+ */
+@Serializable
+data class StatusBusIpsWire(
+    @SerialName("bus_ips") val busIps: List<String?>? = null,
+)
+
 @Serializable
 data class SnapshotWire(
     @SerialName("api_version") val apiVersion: Int,
