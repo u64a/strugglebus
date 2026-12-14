@@ -9,6 +9,15 @@ before it's published.
 
 Nothing yet.
 
+## Bus 0.2.91 (15 Dec 2026)
+
+- **Reach the bus by IP when its name won't resolve** (#306, B-130a, #350). The bus can put its own IP addresses in a
+  device's enrolment QR (payload version 2, `bus_ips`), and reports them in the mobile status for apps to refresh.
+  **Off by default:** set `STRUGGLEBUS_ENROLLMENT_INCLUDE_IPS=true` and list the addresses yourself in
+  `STRUGGLEBUS_ENROLLMENT_IPS` (IP literals only, at most 4; never detected). Turn it on only once your apps accept
+  version 2: Android 1.11 and Windows App 1.7.33 (the iPad app accepts it too, from the release that fixes its
+  enrolment). Older apps refuse a version 2 QR.
+
 ## Windows App 1.7.32 (9 Dec 2026)
 
 - **Admin → Bus status:** the bus's version, how long it has run, its database schema and whether access is frozen;
