@@ -31,6 +31,8 @@ fun MainViewController(): UIViewController {
     )
     val scanner = fake?.second ?: platformQrScanner()
     val model = AppModel(dependencies, MainScope())
+    // Null in every build without -PstrugglebusFakeBus=true: only the TLS end-to-end UI test passes one.
+    testEnrolmentPayload()?.let(model.enrol::updatePasted)
     return ComposeUIViewController { App(model, scanner) }
 }
 

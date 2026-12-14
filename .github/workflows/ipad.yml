@@ -200,8 +200,13 @@ jobs:
             -derivedDataPath build/derived \
             CODE_SIGNING_ALLOWED=NO
 
+      # TlsEndToEndUITests enrols the real app (its Info.plist and ATS, no fake bus) against the 8443 server, with
+      # the root as the payload's CA. TEST_RUNNER_ hands the root to the UI test process.
       - name: Run the UI tests on the iPad simulator
         run: |
+          redeems_before=$(grep -c '^8443: request "POST /api/mobile/enrollments/redeem HTTP/1.1" 201' "$TLS_E2E_DIR/server.log" || true)
+          echo "REDEEMS_BEFORE_UI_TESTS=$redeems_before" >> "$GITHUB_ENV"
+          TEST_RUNNER_STRUGGLEBUS_TLS_E2E_ROOT="$(base64 < "$TLS_E2E_DIR/root.der" | tr -d '\n')" \
           xcodebuild test-without-building \
             -project iosApp/iosApp.xcodeproj \
             -scheme iosApp \
@@ -209,6 +214,17 @@ jobs:
             -derivedDataPath build/derived \
             -resultBundlePath build/ipad-uitests.xcresult \
             CODE_SIGNING_ALLOWED=NO
+
+      - name: Check the app's end-to-end TLS enrolment reached the server
+        if: always()
+        run: |
+          log="$TLS_E2E_DIR/server.log"
+          cat "$log"
+          redeems=$(grep -c '^8443: request "POST /api/mobile/enrollments/redeem HTTP/1.1" 201' "$log" || true)
+          if [ "$redeems" -le "${REDEEMS_BEFORE_UI_TESTS:-0}" ]; then
+            echo "::error::the app's enrolment never reached the TLS server"
+            exit 1
+          fi
 
       # For the pull request: the app's icon as the iPad shows it. The shared tests' simulator is still booted.
       - name: Photograph the home screen with the app installed
