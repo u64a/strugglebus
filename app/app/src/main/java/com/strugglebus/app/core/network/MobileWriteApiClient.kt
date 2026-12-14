@@ -274,7 +274,7 @@ class MobileWriteApiClient(
             .post(json.toRequestBody(JSON_MEDIA_TYPE.toMediaType()))
             .build()
         val response = try {
-            clientProvider.writeClient(session.caDer).newCall(request).execute()
+            clientProvider.writeClient(session.caDer, session.savedIps()).newCall(request).execute()
         } catch (failure: IOException) {
             throw WriteOutcomeUnknownException(failure)
         }

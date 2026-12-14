@@ -5,6 +5,7 @@ import com.squareup.moshi.JsonClass
 import com.squareup.moshi.Moshi
 import com.strugglebus.app.core.EnrollmentParser
 import com.strugglebus.app.core.model.EnrollmentPayload
+import com.strugglebus.app.core.network.BusIps
 import java.net.URI
 import java.time.Clock
 import java.time.Duration
@@ -20,6 +21,7 @@ class EnrollmentPayloadParser(
     // Each refusal is checked in this order, so a payload with several faults is always refused for the first.
     override fun parse(rawPayload: String): EnrollmentPayload {
         val wire = decodeWire(rawPayload)
+        val busIps = validBusIps(wire)
         requireWellFormedIdentity(wire)
         val caDer = verifiedCaDer(wire)
         val endpoint = validateEndpoint(wire.endpoint)
@@ -32,16 +34,31 @@ class EnrollmentPayloadParser(
             caSha256 = wire.caSha256,
             deviceLabel = wire.deviceLabel,
             expiresAt = expiresAt,
+            busIps = busIps,
         )
     }
 
-    /** The payload as JSON of the one version this app understands, with no field it does not know. */
+    /** The payload as JSON of a version this app understands, with no field it does not know. */
     private fun decodeWire(rawPayload: String): EnrollmentPayloadWire {
         require(rawPayload.isNotBlank()) { "Enrollment payload is required." }
         val wire = adapter.fromJson(rawPayload)
             ?: throw IllegalArgumentException("Enrollment payload is empty.")
-        require(wire.version == SUPPORTED_VERSION) { "Unsupported enrollment payload version." }
+        require(wire.version in SUPPORTED_VERSIONS) { "Unsupported enrollment payload version." }
         return wire
+    }
+
+    /**
+     * Version 2's bus addresses: the valid IP literals among them, at most 4; anything else is
+     * dropped, and none left means no fallback. Version 1 has none.
+     */
+    private fun validBusIps(wire: EnrollmentPayloadWire): List<String> {
+        val busIps = wire.busIps
+        if (wire.version == 1) {
+            require(busIps == null) { "Bus addresses need enrollment payload version 2." }
+            return emptyList()
+        }
+        require(busIps != null) { "Bus addresses are required." }
+        return BusIps.usable(busIps)
     }
 
     /** The one-time token and the device label, exactly as the bus issued them. */
@@ -104,7 +121,7 @@ class EnrollmentPayloadParser(
     }
 
     private companion object {
-        const val SUPPORTED_VERSION = 1
+        val SUPPORTED_VERSIONS = setOf(1, 2)
         val MAX_TTL: Duration = Duration.ofMinutes(5)
         val CA_FINGERPRINT = Regex("[0-9a-f]{64}")
     }
@@ -119,6 +136,7 @@ private data class EnrollmentPayloadWire(
     @Json(name = "device_label") val deviceLabel: String,
     val enrollment: String,
     @Json(name = "expires_at") val expiresAt: String,
+    @Json(name = "bus_ips") val busIps: List<String>? = null,
 ) {
     val enrollmentToken: String get() = enrollment
 }

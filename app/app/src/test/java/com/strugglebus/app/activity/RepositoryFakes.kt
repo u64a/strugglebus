@@ -7,6 +7,7 @@ import com.strugglebus.app.core.model.BusAgent
 import com.strugglebus.app.core.model.BusChannel
 import com.strugglebus.app.core.model.BusMessage
 import com.strugglebus.app.core.model.BusStatus
+import com.strugglebus.app.core.model.BusStatusReport
 import com.strugglebus.app.core.model.EnrollmentPayload
 import com.strugglebus.app.core.model.HostsStatus
 import com.strugglebus.app.core.model.MobileDevice
@@ -42,13 +43,19 @@ internal class RecordingProfileStore(var session: StoredMobileSession = testSess
     val calls = mutableListOf<String>()
     val sequences = mutableListOf<Long>()
     var saved: Triple<String, String, ByteArray>? = null
+    var savedBusIps: List<String>? = null
+    val updatedBusIps = mutableListOf<List<String>>()
 
     override fun isEnrolled(): Boolean = true.also { calls += "isEnrolled" }
     override fun deviceInstanceId(): String = "test-instance"
     override fun enrollmentRequestId(): String = "test-enrollment-request"
-    override fun saveEnrollment(endpoint: String, credential: String, caDer: ByteArray) {
+    override fun saveEnrollment(endpoint: String, credential: String, caDer: ByteArray, busIps: List<String>) {
         calls += "saveEnrollment"
         saved = Triple(endpoint, credential, caDer)
+        savedBusIps = busIps
+    }
+    override fun updateBusIps(busIps: List<String>) {
+        updatedBusIps += busIps
     }
     override fun loadSession(): StoredMobileSession = session.also { calls += "loadSession" }
     override fun updateLastAcceptedSequence(sequence: Long) {
@@ -91,6 +98,7 @@ internal class RecordingService : MobileService {
     val agentList = listOf(BusAgent("agent_1", "test-agent", "", "host-1", "active", "active", "2026-11-30T10:00:00Z"))
     val page = listOf(testMessage(5))
     val hostsStatus = HostsStatus(Instant.parse("2026-11-30T10:00:00Z"), emptyList())
+    var statusBusIps: List<String>? = null
 
     override suspend fun redeem(payload: EnrollmentPayload, requestId: String): EnrollmentResult {
         redeemed = payload
@@ -99,6 +107,8 @@ internal class RecordingService : MobileService {
     }
 
     override suspend fun status(session: StoredMobileSession) = BusStatus.FROZEN
+
+    override suspend fun statusReport(session: StoredMobileSession) = BusStatusReport(status(session), statusBusIps)
 
     override suspend fun snapshot(session: StoredMobileSession) =
         SnapshotResult(77L, channelList, agentList, emptyList())

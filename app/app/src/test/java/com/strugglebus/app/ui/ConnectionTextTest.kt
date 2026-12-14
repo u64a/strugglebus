@@ -1,7 +1,16 @@
 package com.strugglebus.app.ui
 
+import com.strugglebus.app.core.network.ConnectionFailure
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
+import java.io.IOException
+import java.net.ConnectException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
+import java.security.cert.CertificateException
+import javax.net.ssl.SSLHandshakeException
+import javax.net.ssl.SSLPeerUnverifiedException
 
 class ConnectionTextTest {
     @Test
@@ -23,5 +32,21 @@ class ConnectionTextTest {
         for ((state, line) in expected) {
             assertEquals(state.name, line, connectionDescription(state))
         }
+    }
+
+    @Test
+    fun theThreeWaysOfNotReachingTheBusAreToldApart() {
+        val cases = mapOf(
+            UnknownHostException("bus.example.test") to "Couldn't find the bus by name.",
+            ConnectException("refused") to "Found the bus's address but couldn't reach it.",
+            SocketTimeoutException("connect timed out") to "Found the bus's address but couldn't reach it.",
+            SSLPeerUnverifiedException("Hostname bus.example.test not verified") to "The bus's certificate was refused.",
+            SSLHandshakeException("handshake").apply { initCause(CertificateException("untrusted")) } to
+                "The bus's certificate was refused.",
+        )
+        for ((failure, line) in cases) {
+            assertEquals(failure.toString(), line, ConnectionFailure.of(failure)?.let(::connectionFailureDescription))
+        }
+        assertNull(ConnectionFailure.of(IOException("stream reset")))
     }
 }

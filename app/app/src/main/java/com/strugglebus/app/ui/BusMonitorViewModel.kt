@@ -9,9 +9,11 @@ import com.strugglebus.app.core.model.BusChannel
 import com.strugglebus.app.core.model.BusMessage
 import com.strugglebus.app.core.model.BusStatus
 import com.strugglebus.app.core.network.ApiException
+import com.strugglebus.app.core.network.ConnectionFailure
 import com.strugglebus.app.core.network.EnrollmentStrandedException
 import com.strugglebus.app.core.network.ReconnectDecision
 import com.strugglebus.app.core.network.TerminalState
+import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -446,7 +448,8 @@ class BusMonitorViewModel(
                         detail = if (decision.quiet) {
                             null
                         } else {
-                            "Connection interrupted; retrying."
+                            decision.failure?.let { "${connectionFailureDescription(it)} Retrying." }
+                                ?: "Connection interrupted; retrying."
                         },
                     )
                 }
@@ -480,7 +483,8 @@ class BusMonitorViewModel(
     }
 
     private fun Throwable.safeMessage(): String =
-        message?.takeIf(String::isNotBlank) ?: "Unable to connect to StruggleBus."
+        (this as? IOException)?.let(ConnectionFailure::of)?.let(::connectionFailureDescription)
+            ?: message?.takeIf(String::isNotBlank) ?: "Unable to connect to StruggleBus."
 
     private companion object {
         const val MAX_MESSAGES = 200

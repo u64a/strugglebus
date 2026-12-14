@@ -1,0 +1,1 @@
+{"version":2,"base_url":"https://bus.example.test","ca_der":"bWFkZS11cCB0ZXN0IGNh","ca_sha256":"a526635c3f0a02c727b7254fa8a81f40c1a4f622fbbfd30c1b709828765eabce","device_label":"operator-phone","enrollment":"sbme1_token","expires_at":"2030-01-01T00:05:00Z","bus_ips":["192.0.2.10","2001:db8::10"]}

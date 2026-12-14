@@ -1,8 +1,10 @@
 package com.strugglebus.app.core.security
 
 import android.content.Context
+import android.content.SharedPreferences
 import com.strugglebus.app.core.ProfileStore
 import java.io.File
+import java.net.URI
 import java.util.UUID
 
 data class StoredMobileSession(
@@ -10,6 +12,8 @@ data class StoredMobileSession(
     val credential: String,
     val caDer: ByteArray,
     val lastAcceptedSequence: Long,
+    /** The bus's saved addresses, for its endpoint's host name only; empty when it sent none. */
+    val busIps: List<String> = emptyList(),
 )
 
 class AndroidProfileStore(
@@ -46,13 +50,14 @@ class AndroidProfileStore(
         return id
     }
 
-    override fun saveEnrollment(endpoint: String, credential: String, caDer: ByteArray) {
+    override fun saveEnrollment(endpoint: String, credential: String, caDer: ByteArray, busIps: List<String>) {
         credentialStore.save(credential)
         try {
             caFile.writeBytes(caDer)
             check(
                 preferences.edit()
                     .putString(ENDPOINT, endpoint)
+                    .putBusIps(endpoint, busIps)
                     .putLong(LAST_SEQUENCE, 0L)
                     .remove(ENROLLMENT_REQUEST_ID)
                     .commit(),
@@ -63,6 +68,29 @@ class AndroidProfileStore(
             throw failure
         }
     }
+
+    override fun updateBusIps(busIps: List<String>) {
+        val endpoint = preferences.getString(ENDPOINT, null) ?: return
+        check(preferences.edit().putBusIps(endpoint, busIps).commit()) { "Unable to persist the bus's addresses." }
+    }
+
+    /** The addresses are kept with the host name they belong to, and are only ever used for it. */
+    private fun SharedPreferences.Editor.putBusIps(endpoint: String, busIps: List<String>): SharedPreferences.Editor {
+        val host = hostOf(endpoint)
+        return if (busIps.isEmpty() || host == null) {
+            remove(BUS_IPS_HOST).remove(BUS_IPS)
+        } else {
+            putString(BUS_IPS_HOST, host).putString(BUS_IPS, busIps.joinToString(","))
+        }
+    }
+
+    private fun storedBusIps(endpoint: String): List<String> {
+        val host = preferences.getString(BUS_IPS_HOST, null)
+        if (host == null || host != hostOf(endpoint)) return emptyList()
+        return preferences.getString(BUS_IPS, null).orEmpty().split(',').filter(String::isNotEmpty)
+    }
+
+    private fun hostOf(endpoint: String): String? = runCatching { URI(endpoint).host?.lowercase() }.getOrNull()
 
     override fun loadSession(): StoredMobileSession {
         val endpoint = preferences.getString(ENDPOINT, null)
@@ -75,6 +103,7 @@ class AndroidProfileStore(
             credential = credential,
             caDer = caFile.readBytes(),
             lastAcceptedSequence = preferences.getLong(LAST_SEQUENCE, 0L),
+            busIps = storedBusIps(endpoint),
         )
     }
 
@@ -109,6 +138,8 @@ class AndroidProfileStore(
         const val DEVICE_INSTANCE_ID = "device_instance_id"
         const val ENROLLMENT_REQUEST_ID = "enrollment_request_id"
         const val LAST_SEQUENCE = "last_sequence"
+        const val BUS_IPS_HOST = "bus_ips_host"
+        const val BUS_IPS = "bus_ips"
         const val CA_FILE = "mobile-monitor-ca.der"
     }
 }

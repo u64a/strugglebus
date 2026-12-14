@@ -90,6 +90,36 @@ class MobileMonitorRepositoryTest {
     }
 
     @Test
+    fun enrollingSavesTheBusAddressesWithTheEndpoint() = runBlocking {
+        val repository = MobileMonitorRepository(
+            payloadParser = object : EnrollmentParser {
+                override fun parse(rawPayload: String) = payload.copy(busIps = listOf("192.0.2.10"))
+            },
+            profileStore = profileStore,
+            apiClient = service,
+        )
+
+        repository.enroll("{}")
+
+        assertEquals(listOf("192.0.2.10"), profileStore.savedBusIps)
+    }
+
+    @Test
+    fun statusReplacesTheSavedAddressesWholeWithTheUsableOnesWhenTheyDiffer() = runBlocking {
+        profileStore.session = testSession.copy(busIps = listOf("192.0.2.10"))
+
+        repository.status()
+        service.statusBusIps = listOf("192.0.2.10", "bus.example.test")
+        repository.status()
+        service.statusBusIps = listOf("192.0.2.11", "192.0.2.256", "2001:db8::11")
+        repository.status()
+        service.statusBusIps = listOf("192.0.2.256")
+        repository.status()
+
+        assertEquals(listOf(listOf("192.0.2.11", "2001:db8::11"), emptyList()), profileStore.updatedBusIps)
+    }
+
+    @Test
     fun readsPassTheirArgumentsAndHandBackTheAnswers() = runBlocking {
         // Which credential each read sends is CredentialEndingsTest's; this checks the rest.
         assertTrue(repository.isEnrolled())

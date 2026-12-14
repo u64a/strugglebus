@@ -5,7 +5,7 @@ sealed interface StreamEnd {
     data class RateLimited(val retryAfterMillis: Long) : StreamEnd
     data class Terminal(val event: String, val detail: String) : StreamEnd
     data class Unauthorized(val detail: String) : StreamEnd
-    data class RetryableFailure(val detail: String) : StreamEnd
+    data class RetryableFailure(val detail: String, val failure: ConnectionFailure? = null) : StreamEnd
     data class ProtocolFailure(val detail: String) : StreamEnd
 }
 
@@ -16,7 +16,11 @@ fun StreamEnd.endsCredential(): Boolean =
 internal const val CREDENTIAL_INACTIVE_EVENT = "credential_inactive"
 
 sealed interface ReconnectDecision {
-    data class Retry(val delayMillis: Long, val quiet: Boolean) : ReconnectDecision
+    data class Retry(
+        val delayMillis: Long,
+        val quiet: Boolean,
+        val failure: ConnectionFailure? = null,
+    ) : ReconnectDecision
     data class Stop(val state: TerminalState, val detail: String) : ReconnectDecision
 }
 
@@ -39,6 +43,7 @@ object ReconnectPolicy {
         is StreamEnd.RetryableFailure -> ReconnectDecision.Retry(
             delayMillis = exponentialDelay(consecutiveFailures),
             quiet = false,
+            failure = end.failure,
         )
         is StreamEnd.Unauthorized -> ReconnectDecision.Stop(TerminalState.REVOKED, end.detail)
         is StreamEnd.ProtocolFailure -> ReconnectDecision.Stop(TerminalState.STOPPED, end.detail)
