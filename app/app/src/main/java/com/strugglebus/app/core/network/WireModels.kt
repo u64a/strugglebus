@@ -33,6 +33,7 @@ data class StatusWire(
     @Json(name = "api_version") val apiVersion: Int,
     @Json(name = "server_time") val serverTime: String,
     val state: String,
+    @Json(name = "bus_ips") val busIps: List<String>? = null,
 )
 
 @JsonClass(generateAdapter = false)

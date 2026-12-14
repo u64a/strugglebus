@@ -171,6 +171,8 @@
         strugglebus_mobile_confirmation_seconds: 90
         strugglebus_mobile_grant_device_per_minute: 2
         strugglebus_mobile_grant_global_per_minute: 8
+        strugglebus_enrollment_include_ips: "true"
+        strugglebus_enrollment_ips: "192.0.2.10,2001:db8::10"
         strugglebus_spn_package_ttl_seconds: 240
         strugglebus_spn_max_outstanding_packages: 24
         strugglebus_spn_issues_per_minute: 9
@@ -289,6 +291,8 @@
             - STRUGGLEBUS_MOBILE_CONFIRMATION_SECONDS=90
             - STRUGGLEBUS_MOBILE_GRANT_DEVICE_PER_MINUTE=2
             - STRUGGLEBUS_MOBILE_GRANT_GLOBAL_PER_MINUTE=8
+            - STRUGGLEBUS_ENROLLMENT_INCLUDE_IPS=true
+            - STRUGGLEBUS_ENROLLMENT_IPS=192.0.2.10,2001:db8::10
             - STRUGGLEBUS_SPN_PACKAGE_TTL_SECONDS=240
             - STRUGGLEBUS_SPN_MAX_OUTSTANDING_PACKAGES=24
             - STRUGGLEBUS_SPN_ISSUES_PER_MINUTE=9

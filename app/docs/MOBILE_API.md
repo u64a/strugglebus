@@ -73,9 +73,27 @@ The QR code carries a versioned payload equivalent to:
   "ca_sha256": "<lowercase-hex-sha256>",
   "device_label": "Personal Android phone",
   "enrollment": "sbme1_<single-use-secret>",
-  "expires_at": "2030-01-01T00:05:00Z"
+```
+
+**Version 2** (B-130) is version 1 plus `bus_ips`: a list of 1 to 4 IP address strings (an IPv4 dotted quad or IPv6 text form; no ports, names, brackets or zones). Everything else is as in version 1, and version 1 stays valid forever:
+
+```json
+{
+  "version": 2,
+  "base_url": "https://bus.example.test",
+  "bus_ips": ["192.0.2.10", "2001:db8::10"],
+  "ca_der": "<base64-der-ca>",
+  "ca_sha256": "<lowercase-hex-sha256>",
+  "device_label": "owner-phone",
+  "enrollment": "sbme1_<single-use-secret>",
+  "expires_at": "2030-01-01T00:05:00+00:00"
 }
 ```
+
+- The bus emits version 2 only when its setting `enrollment_include_ips` is on **and** `enrollment_ips` lists at least one address; otherwise it emits exactly version 1. **The setting is off by default**, because an app that predates version 2 refuses an unknown version or field, so it is turned on only once every app accepts version 2. The addresses come only from `enrollment_ips`, set by hand: the bus never reads them from its interfaces, which could put Docker, VPN or WAN addresses into a code anyone enrolling can read. The bus refuses at start any entry that is not an IP literal. Settings: `bus/docs/DEPLOYMENT.md`.
+- The app stores `bus_ips` beside the endpoint. An entry that is not a valid IP literal refuses the whole payload.
+- The IPs are a fallback for a phone that cannot resolve the bus's name (Private DNS, a VPN): the app uses them only when name resolution fails, never on a TLS or certificate failure. The TLS server name, the `Host` header and the certificate's hostname check stay on the name in `base_url`, against the same pinned CA, so an address now held by something else is refused, never trusted.
+- The console's QR code and `POST /api/mobile/enrollments/devices` return the same payload. Fixtures for both versions: `contracts/device-enrol/`.
 
 Requirements:
 
@@ -160,6 +178,8 @@ This endpoint requires an active mobile credential and always returns the same m
 ```
 
 `state` is either `available` or `frozen`. `api_version` is the bus's coordination protocol version (1); the app refuses any other value. No counts, messages, channels, agents, reasons, or operator details may ever be added. Keeping status separate makes it structurally impossible for a frozen response to be mistaken for an empty successful snapshot. A revoked device learns nothing.
+
+When `enrollment_include_ips` is on (see the QR enrollment package), the response also carries `bus_ips`, the same list a version 2 payload carries, frozen or not; when it is off the field is absent. It is configuration, not board state. The app replaces its saved IPs when they differ.
 
 ## Get snapshot
 

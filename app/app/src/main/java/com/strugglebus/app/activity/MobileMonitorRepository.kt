@@ -11,6 +11,7 @@ import com.strugglebus.app.core.model.BusStatus
 import com.strugglebus.app.core.model.EnrollmentPayload
 import com.strugglebus.app.core.model.HostsStatus
 import com.strugglebus.app.core.model.SnapshotResult
+import com.strugglebus.app.core.network.BusIps
 import com.strugglebus.app.core.network.CredentialEndedException
 import com.strugglebus.app.core.network.StreamEnd
 import com.strugglebus.app.core.network.endsCredential
@@ -90,10 +91,21 @@ class MobileMonitorRepository(
             requestId = profileStore.enrollmentRequestId(),
         )
         operatorGrantStore?.clear()
-        profileStore.saveEnrollment(payload.endpoint, result.credential, caDer)
+        profileStore.saveEnrollment(payload.endpoint, result.credential, caDer, payload.busIps)
     }
 
-    override suspend fun status(): BusStatus = withSession { session -> apiClient.status(session) }
+    /**
+     * The bus's state. Its addresses, when it sends them in this authenticated, pinned response,
+     * replace the saved list whole (only the usable entries; none left clears it).
+     */
+    override suspend fun status(): BusStatus = withSession { session ->
+        val report = apiClient.statusReport(session)
+        val busIps = report.busIps?.let(BusIps::usable)
+        if (busIps != null && busIps != session.busIps) {
+            profileStore.updateBusIps(busIps)
+        }
+        report.status
+    }
 
     override suspend fun snapshot(): SnapshotResult {
         val result = withSession { session -> apiClient.snapshot(session) }

@@ -1182,7 +1182,8 @@ private class FakeProfileStore : ProfileStore {
     override fun isEnrolled() = true
     override fun deviceInstanceId() = "instance"
     override fun enrollmentRequestId() = "enrollment"
-    override fun saveEnrollment(endpoint: String, credential: String, caDer: ByteArray) = Unit
+    override fun updateBusIps(busIps: List<String>) = Unit
+    override fun saveEnrollment(endpoint: String, credential: String, caDer: ByteArray, busIps: List<String>) = Unit
     override fun loadSession() = session
     override fun updateLastAcceptedSequence(sequence: Long) = Unit
     override fun flushLastAcceptedSequence() = Unit

@@ -18,6 +18,7 @@ class EnrollmentPayloadParser(
     // Each refusal is checked in this order, so a payload with several faults is always refused for the first.
     override fun parse(rawPayload: String): EnrollmentPayload {
         val wire = decodeWire(rawPayload)
+        val busIps = busIpsOf(wire)
         requireWellFormedIdentity(wire)
         val caDer = verifiedCaDer(wire)
         val endpoint = BusEndpoint.of(wire.endpoint)
@@ -31,16 +32,30 @@ class EnrollmentPayloadParser(
             caSha256 = wire.caSha256,
             deviceLabel = wire.deviceLabel,
             expiresAt = expiresAt,
+            busIps = busIps,
         )
     }
 
-    /** The payload as JSON of the one version this app understands, with no field it does not know. */
+    /** The payload as JSON of a version this app understands, with no field it does not know. */
     private fun decodeWire(rawPayload: String): EnrollmentPayloadWire {
         require(rawPayload.isNotBlank()) { "Enrollment payload is required." }
         val wire = WireJson.decode(EnrollmentPayloadWire.serializer(), rawPayload, failOnUnknown = true)
             ?: throw IllegalArgumentException("Enrollment payload is empty.")
-        require(wire.version == SUPPORTED_VERSION) { "Unsupported enrollment payload version." }
+        require(wire.version in SUPPORTED_VERSIONS) { "Unsupported enrollment payload version." }
         return wire
+    }
+
+    /**
+     * Version 2's `bus_ips`: the field is required, but only its valid IP literals are kept (at most
+     * 4) and the rest dropped, so it may leave none. Version 1 has none and may not carry the field.
+     */
+    private fun busIpsOf(wire: EnrollmentPayloadWire): List<String> {
+        if (wire.version == 1) {
+            require(wire.busIps == null) { "bus_ips is not part of enrollment payload version 1." }
+            return emptyList()
+        }
+        require(wire.busIps != null) { "Enrollment payload version 2 requires bus_ips." }
+        return IpLiteral.validBusIps(wire.busIps)
     }
 
     /** The one-time token and the device label, exactly as the bus issued them. */
@@ -81,7 +96,7 @@ class EnrollmentPayloadParser(
     }
 
     private companion object {
-        const val SUPPORTED_VERSION = 1
+        val SUPPORTED_VERSIONS = setOf(1, 2)
         const val HEX = "0123456789abcdef"
         val MAX_TTL = 5.minutes
         val CA_FINGERPRINT = Regex("[0-9a-f]{64}")
@@ -97,6 +112,8 @@ private data class EnrollmentPayloadWire(
     @SerialName("device_label") val deviceLabel: String,
     val enrollment: String,
     @SerialName("expires_at") val expiresAt: String,
+    // Version 2 only (B-130).
+    @SerialName("bus_ips") val busIps: List<String?>? = null,
 ) {
     val enrollmentToken: String get() = enrollment
 }

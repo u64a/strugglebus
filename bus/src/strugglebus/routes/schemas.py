@@ -798,6 +798,8 @@ class MobileStatusResponse(StrictModel):
     api_version: int
     server_time: datetime
     state: Literal["available", "frozen"]
+    bus_ips: list[str] | None = None
+    """Only when ``enrollment_include_ips`` is on; the app refreshes its saved IPs."""
 
 
 class OrientationChannelResponse(StrictModel):

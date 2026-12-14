@@ -272,7 +272,8 @@ private class HeldProfile : ProfileStore {
     override fun isEnrolled() = credential != null
     override fun deviceInstanceId() = "instance"
     override fun enrollmentRequestId() = "enrollment"
-    override fun saveEnrollment(endpoint: String, credential: String, caDer: ByteArray) {
+    override fun updateBusIps(busIps: List<String>) = Unit
+    override fun saveEnrollment(endpoint: String, credential: String, caDer: ByteArray, busIps: List<String>) {
         this.credential = credential
     }
     override fun loadSession() =

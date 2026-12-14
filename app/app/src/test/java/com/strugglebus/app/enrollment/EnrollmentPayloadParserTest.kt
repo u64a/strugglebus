@@ -27,6 +27,27 @@ class EnrollmentPayloadParserTest {
     }
 
     @Test
+    fun parsesTheVersionOneFixtureWithNoBusAddresses() {
+        val payload = parser.parse(fixture("payload-v1.json"))
+
+        assertEquals("https://bus.example.test", payload.endpoint)
+        assertEquals(emptyList<String>(), payload.busIps)
+    }
+
+    @Test
+    fun parsesTheVersionTwoFixtureWithItsBusAddresses() {
+        val payload = parser.parse(fixture("payload-v2.json"))
+
+        assertEquals("https://bus.example.test", payload.endpoint)
+        assertEquals("sbme1_token", payload.enrollmentToken)
+        assertEquals(listOf("192.0.2.10", "2001:db8::10"), payload.busIps)
+    }
+
+    // Local copies until B-130a's contracts/ fixtures land; then these are copied from there unchanged.
+    private fun fixture(name: String): String =
+        requireNotNull(javaClass.getResource("/enrollment/$name")) { "missing $name" }.readText()
+
+    @Test
     fun rejectsUnknownFieldsAndNonHttpsEndpoints() {
         assertThrows(Exception::class.java) {
             parser.parse(validPayload().replace("\"version\":1", "\"version\":1,\"extra\":true"))

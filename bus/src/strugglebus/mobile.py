@@ -9,8 +9,10 @@ nothing here accepts an agent credential.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from typing import TYPE_CHECKING
 from uuid import uuid4
 
 from strugglebus.auth import (
@@ -26,9 +28,34 @@ from strugglebus.models import MobileIdentity
 from strugglebus.service import normalize_name
 from strugglebus.store import HUMAN_ONE_ID, SQLiteStore
 
+if TYPE_CHECKING:
+    from strugglebus.config import AppConfig
+
 
 def _utc_now() -> datetime:
     return datetime.now(UTC)
+
+
+def device_enrollment_payload(
+    config: AppConfig, *, label: str, token: str, expires_at: datetime, ca_der: str,
+) -> str:
+    """The QR payload: version 1, or version 2 with ``bus_ips`` when configured."""
+
+    bus_ips = config.enrollment_bus_ips
+    payload: dict[str, object] = {
+        "version": 2 if bus_ips else 1,
+        "base_url": config.public_base_url,
+    }
+    if bus_ips:
+        payload["bus_ips"] = list(bus_ips)
+    payload.update({
+        "ca_der": ca_der,
+        "ca_sha256": config.ca_root_sha256,
+        "device_label": label,
+        "enrollment": token,
+        "expires_at": expires_at.astimezone(UTC).isoformat(),
+    })
+    return json.dumps(payload, ensure_ascii=True, separators=(",", ":"))
 
 
 class MobileService:

@@ -9,6 +9,7 @@ import com.strugglebus.shared.model.EnrollmentPayload
 import com.strugglebus.shared.model.HostsStatus
 import com.strugglebus.shared.model.HumanMessageKind
 import com.strugglebus.shared.model.SnapshotResult
+import com.strugglebus.shared.model.StatusReport
 import com.strugglebus.shared.model.WriteGrantResult
 import com.strugglebus.shared.network.ApiException
 import com.strugglebus.shared.network.EnrollmentResult
@@ -26,6 +27,8 @@ interface MobileService {
 
     suspend fun status(session: StoredSession): BusStatus
 
+    /** The status answer with its optional `bus_ips` (B-130), for refreshing the saved IPs. */
+    suspend fun statusReport(session: StoredSession): StatusReport = StatusReport(status(session), null)
     suspend fun snapshot(session: StoredSession): SnapshotResult
 
     suspend fun channels(session: StoredSession): List<BusChannel>

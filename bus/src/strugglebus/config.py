@@ -265,6 +265,15 @@ def _parse_positive_integer(environment: Mapping[str, str], name: str, default: 
     return value
 
 
+def _parse_bool(environment: Mapping[str, str], name: str, default: bool) -> bool:
+    raw_value = environment.get(name)
+    if raw_value is None:
+        return default
+    if raw_value.strip().lower() not in {"true", "false"}:
+        raise ConfigurationError(f"{name} must be true or false")
+    return raw_value.strip().lower() == "true"
+
+
 def _parse_csv(
     environment: Mapping[str, str],
     name: str,
@@ -306,6 +315,11 @@ class AppConfig:
     reconnect_redeem_global_per_minute: int = 60
     mobile_enrollment_seconds: int = 180
     """Device enrollment lifetime. Deliberately minutes, not the agent default."""
+    enrollment_include_ips: bool = False
+    """Send ``enrollment_ips`` to devices as ``bus_ips`` (payload version 2).
+    Off by default: apps older than version 2 refuse the payload."""
+    enrollment_ips: tuple[str, ...] = ()
+    """Up to four IP literals, configured by hand and never detected."""
     mobile_enroll_session_per_minute: int = 5
     mobile_enroll_global_per_minute: int = 20
     mobile_confirmation_seconds: int = 120
@@ -418,10 +432,32 @@ class AppConfig:
         self._validate_proxy_sources()
         self._validate_updater_socket()
         self._validate_satellite()
+        self._validate_enrollment_ips()
 
     @property
     def satellite_enabled(self) -> bool:
         return bool(self.satellite_hostname)
+
+    @property
+    def enrollment_bus_ips(self) -> tuple[str, ...]:
+        """The IPs devices are told about; empty means payload version 1."""
+        return self.enrollment_ips if self.enrollment_include_ips else ()
+
+    def _validate_enrollment_ips(self) -> None:
+        if not isinstance(self.enrollment_include_ips, bool):
+            raise ConfigurationError("enrollment_include_ips must be true or false")
+        if not isinstance(self.enrollment_ips, tuple) or len(self.enrollment_ips) > 4:
+            raise ConfigurationError("enrollment_ips must list at most 4 IP addresses")
+        for value in self.enrollment_ips:
+            try:
+                # Refuses names, ports and brackets; a zone (%eth0) is refused too.
+                if not isinstance(value, str) or "%" in value:
+                    raise ValueError
+                ipaddress.ip_address(value)
+            except ValueError:
+                raise ConfigurationError(
+                    "enrollment_ips must contain only IP address literals"
+                ) from None
 
     def _validate_satellite(self) -> None:
         values = (
@@ -798,6 +834,10 @@ class AppConfig:
             satellite_gateway_wg_address=values.get(
                 "STRUGGLEBUS_SATELLITE_GATEWAY_WG_ADDRESS", ""
             ),
+            enrollment_include_ips=_parse_bool(
+                values, "STRUGGLEBUS_ENROLLMENT_INCLUDE_IPS", False
+            ),
+            enrollment_ips=_parse_csv(values, "STRUGGLEBUS_ENROLLMENT_IPS", ()),
             **{
                 name: _parse_positive_integer(
                     values, "STRUGGLEBUS_" + name.upper(),
