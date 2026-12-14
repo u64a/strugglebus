@@ -30,8 +30,8 @@ import kotlin.test.assertEquals
 
 /** How a Darwin NSURLSession error reaches the app, and that no request is sent with an infinite timeout. */
 class DarwinConnectionFailureTest {
-    private fun darwinFailure(code: Long, domain: String = NSURLErrorDomain) =
-        DarwinHttpRequestException(NSError.errorWithDomain(domain, code.convert(), null))
+    private fun darwinFailure(code: Long, domain: String? = NSURLErrorDomain) =
+        DarwinHttpRequestException(NSError.errorWithDomain(domain!!, code.convert(), null))
 
     @Test
     fun eachUrlErrorCodeMapsToItsKind() {
