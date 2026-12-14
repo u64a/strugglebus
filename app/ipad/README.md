@@ -112,7 +112,16 @@ every pull request and push to `main` that touches `app/ipad/**` or the workflow
    entitlements (`shared/src/iosTest/simulator-test.entitlements`) so the simulator's Keychain accepts it;
 2. `xcodebuild build-for-testing` and `test-without-building` for an iPad simulator, with `CODE_SIGNING_ALLOWED=NO`;
 3. an XCUITest that launches the app against a fake bus and photographs every screen, in light and dark,
-   portrait and landscape, to the `ipad-screenshots` artifact (see "The fake bus for the UI tests" below).
+   portrait and landscape, to the `ipad-screenshots` artifact (see "The fake bus for the UI tests" below), with
+   a photograph of the simulator's home screen showing the app's icon;
+4. a second job that archives the app for devices in Release, unsigned, as the release workflow does, and checks
+   what App Store Connect validates: `Assets.car` with the `AppIcon`, the 152x152 iPad icon file, `CFBundleIconName`
+   and `PrivacyInfo.xcprivacy`. It also looks for Apple's required-reason APIs in the binary (`nm` and `strings`)
+   and fails if one is used that the privacy manifest gives no reason for; its job summary lists what it found.
+
+The app icon is `iosApp/iosApp/Assets.xcassets/AppIcon.appiconset/AppIcon.png`, a single 1024x1024 image with no
+alpha channel, drawn by `iosApp/tools/make_icon.py` (Pillow, version in the script) in the default dark theme's
+colours. To change it, edit the script, run it and commit the PNG.
 
 It has no secrets and no environment, and never signs or uploads. Dependency verification covers the macOS-only
 artifacts too (Compose desktop and Skiko for macOS, which the Mac resolves and Windows doesn't): when a version
