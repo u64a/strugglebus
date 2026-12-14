@@ -181,11 +181,91 @@ public class EnrollmentPayloadTests
     [Fact]
     public void ReadEnrollment_RejectsOtherVersionsAndPlainHttp()
     {
-        const string expected = "Only version 1 HTTPS enrollment payloads are supported.";
-        Assert.Equal(expected, Failure(Payload(new() { ["version"] = 2 })));
+        const string expected = "Only version 1 or 2 HTTPS enrollment payloads are supported.";
+        Assert.Equal(expected, Failure(Payload(new() { ["version"] = 3 })));
+        Assert.Equal(expected, Failure(Payload(new() { ["version"] = 3, ["bus_ips"] = new[] { "192.0.2.10" } })));
         Assert.Equal(expected, Failure(Payload(new() { ["base_url"] = "http://bus.example:8443" })));
         Assert.Equal(expected, Failure(Payload(new() { ["base_url"] = "bus.example" })));
     }
+
+    private static string Contract(string name) =>
+        File.ReadAllText(Path.Combine(ContractRoot(), "contracts", "device-enrol", name));
+
+    private static string ContractRoot()
+    {
+        var folder = new DirectoryInfo(AppContext.BaseDirectory);
+        while (folder is not null && !Directory.Exists(Path.Combine(folder.FullName, "contracts"))) folder = folder.Parent;
+        return folder?.FullName ?? throw new InvalidOperationException("The contracts folder was not found above the tests.");
+    }
+
+    /// <summary>A contract payload with its fields changed; a null value removes the field.</summary>
+    private static string Contract(string name, Dictionary<string, object?> changes)
+    {
+        var fields = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(Contract(name))!
+            .ToDictionary(field => field.Key, field => (object?)field.Value);
+        foreach (var (key, value) in changes)
+        {
+            if (value is null) fields.Remove(key);
+            else fields[key] = value;
+        }
+        return JsonSerializer.Serialize(fields);
+    }
+
+    [Fact]
+    public void ReadEnrollment_AcceptsTheVersion1Contract()
+    {
+        var (payload, ca) = BusApi.ReadEnrollment(Contract("payload-v1.json"), Now);
+        Assert.Equal(1, payload.Version);
+        Assert.Equal("https://bus.example.test", payload.BaseUrl);
+        Assert.Null(payload.BusIps);
+        Assert.Equal(payload.CaSha256, Sha256(ca));
+    }
+
+    [Fact]
+    public void ReadEnrollment_AcceptsTheVersion2ContractWithItsAddresses()
+    {
+        var (payload, ca) = BusApi.ReadEnrollment(Contract("payload-v2.json"), Now);
+        Assert.Equal(2, payload.Version);
+        Assert.Equal("https://bus.example.test", payload.BaseUrl);
+        Assert.Equal(["192.0.2.10", "2001:db8::10"], payload.BusIps);
+        Assert.Equal(payload.CaSha256, Sha256(ca));
+    }
+
+    [Fact]
+    public void ReadEnrollment_Version2DropsBadAddressesAndKeepsAtMostFour()
+    {
+        object[] entries =
+        [
+            "192.0.2.1", "bus.example.test", "192.0.2.1:8443", "[2001:db8::1]", "fe80::1%eth0", "192.0.2", "192.0.2.256",
+            "0177.0.0.1", "", 7, "2001:db8::1", "192.0.2.1", "192.0.2.2", "192.0.2.3", "192.0.2.4"
+        ];
+        var (payload, _) = BusApi.ReadEnrollment(Contract("payload-v2.json", new() { ["bus_ips"] = entries }), Now);
+        Assert.Equal(["192.0.2.1", "2001:db8::1", "192.0.2.2", "192.0.2.3"], payload.BusIps);
+    }
+
+    [Fact]
+    public void ReadEnrollment_Version2WithNoUsableAddressIsAccepted()
+    {
+        var (payload, _) = BusApi.ReadEnrollment(Contract("payload-v2.json", new() { ["bus_ips"] = new object[] { "bus.example.test", 5 } }), Now);
+        Assert.Empty(payload.BusIps!);
+        (payload, _) = BusApi.ReadEnrollment(Contract("payload-v2.json", new() { ["bus_ips"] = Array.Empty<string>() }), Now);
+        Assert.Empty(payload.BusIps!);
+    }
+
+    [Fact]
+    public void ReadEnrollment_Version1WithAddressesIsRefused() =>
+        Assert.Equal(BusApi.BusIpsNeedVersion2, Failure(Contract("payload-v1.json", new() { ["bus_ips"] = new[] { "192.0.2.10" } })));
+
+    [Fact]
+    public void ReadEnrollment_Version2NeedsItsAddressList()
+    {
+        Assert.Equal(BusApi.IncompleteEnrollment, Failure(Contract("payload-v2.json", new() { ["bus_ips"] = null })));
+        Assert.Equal(BusApi.IncompleteEnrollment, Failure(Contract("payload-v2.json", new() { ["bus_ips"] = "192.0.2.10" })));
+    }
+
+    [Fact]
+    public void ReadEnrollment_Version3ContractIsRefused() =>
+        Assert.Equal(BusApi.UnsupportedEnrollment, Failure(Contract("payload-v2.json", new() { ["version"] = 3 })));
 
     [Fact]
     public void ReadEnrollment_ExpiredPayloadMentionsTheClock()
