@@ -15,7 +15,8 @@ Nothing yet.
   device's enrolment QR (payload version 2, `bus_ips`), and reports them in the mobile status for apps to refresh.
   **Off by default:** set `STRUGGLEBUS_ENROLLMENT_INCLUDE_IPS=true` and list the addresses yourself in
   `STRUGGLEBUS_ENROLLMENT_IPS` (IP literals only, at most 4; never detected). Turn it on only once your apps accept
-  version 2: Android 1.11, Windows App 1.7.33, and the iPad app from 1.0.2. Older apps refuse a version 2 QR.
+  version 2: Android 1.11 and Windows App 1.7.33 (the iPad app accepts it too, from the release that fixes its
+  enrolment). Older apps refuse a version 2 QR.
 
 ## Windows App 1.7.32 (9 Dec 2026)
 
