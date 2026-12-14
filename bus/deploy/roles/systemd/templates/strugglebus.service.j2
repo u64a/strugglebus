@@ -41,7 +41,7 @@ Environment=STRUGGLEBUS_SSE_HEARTBEAT_SECONDS={{ strugglebus_sse_heartbeat_secon
 Environment=STRUGGLEBUS_SSE_CONNECTION_SECONDS={{ strugglebus_sse_connection_seconds }}
 Environment=STRUGGLEBUS_SSE_MAX_CONNECTIONS_PER_AGENT={{ strugglebus_sse_max_connections_per_agent }}
 Environment=STRUGGLEBUS_HUMAN_ACTIVITY_LIMIT={{ strugglebus_human_activity_limit }}
-{% for setting in ['orientation_count_cap', 'orientation_channel_cap', 'orientation_candidate_limit', 'catch_up_candidate_limit', 'catch_up_drain_ttl_seconds', 'catch_up_max_drains', 'catch_up_max_drains_per_agent', 'liveness_refresh_seconds', 'shutdown_grace_seconds', 'mobile_confirmation_seconds', 'mobile_grant_device_per_minute', 'mobile_grant_global_per_minute'] %}
+{% for setting in ['orientation_count_cap', 'orientation_channel_cap', 'orientation_candidate_limit', 'catch_up_candidate_limit', 'catch_up_drain_ttl_seconds', 'catch_up_max_drains', 'catch_up_max_drains_per_agent', 'liveness_refresh_seconds', 'shutdown_grace_seconds', 'mobile_confirmation_seconds', 'mobile_grant_device_per_minute', 'mobile_grant_global_per_minute', 'enrollment_include_ips', 'enrollment_ips'] %}
 {% if ('strugglebus_' ~ setting) in vars %}
 Environment=STRUGGLEBUS_{{ setting | upper }}={{ vars['strugglebus_' ~ setting] }}
 {% endif %}

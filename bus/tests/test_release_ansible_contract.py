@@ -280,7 +280,8 @@ def test_environment_contract_accepts_baseline_and_candidate_only_fields(monkeyp
     contract = runpy.run_path(str(REPOSITORY / "deploy/tests/contract.py"))
     configured = contract["configured_environment_variables"]()
     optional = contract["optional_environment_variables"](SYSTEMD)
-    assert len(optional) == 41
+    assert len(optional) == 43
+    assert {"STRUGGLEBUS_ENROLLMENT_INCLUDE_IPS", "STRUGGLEBUS_ENROLLMENT_IPS"} <= optional
     assert "STRUGGLEBUS_UPDATER_SOCKET_PATH" in optional
     assert "STRUGGLEBUS_MAINTENANCE_SOCKET_PATH" in optional
     assert "STRUGGLEBUS_UPDATER_REVIEW_TICKETS" in optional

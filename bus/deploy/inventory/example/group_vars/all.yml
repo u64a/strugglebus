@@ -119,6 +119,12 @@ strugglebus_operator_password_source: ""
 # strugglebus_mobile_enrollment_seconds: 180
 # strugglebus_mobile_enroll_session_per_minute: 5
 # strugglebus_mobile_enroll_global_per_minute: 20
+# Put the bus's IPs in device enrolment codes (payload version 2) for phones
+# that cannot resolve its name. Off by default: turn it on only once every app
+# accepts version 2. Never detected: list the addresses by hand, comma
+# separated, IP literals only (up to 4, no names, ports or brackets).
+# strugglebus_enrollment_include_ips: "true"
+# strugglebus_enrollment_ips: "192.0.2.10,2001:db8::10"
 # Authentication refreshes last-used/last-seen timestamps inside the
 # authorising transaction, so every authenticated read is otherwise a write.
 # This is how stale such a timestamp may be before that write happens. Raising

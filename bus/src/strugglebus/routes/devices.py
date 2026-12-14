@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import json
 from datetime import UTC, datetime
 from uuid import UUID
 
@@ -36,6 +35,7 @@ from strugglebus.operator_web import (
     context_for,
     operator_form,
 )
+from strugglebus.mobile import device_enrollment_payload
 from strugglebus.service import normalize_name
 
 
@@ -111,19 +111,9 @@ def add_device_routes(router: APIRouter) -> None:
     def _device_payload(
         request: Request, *, label: str, token: str, expires_at: datetime, ca_der: str,
     ) -> str:
-        config = request.app.state.config
-        return json.dumps(
-            {
-                "version": 1,
-                "base_url": config.public_base_url,
-                "ca_der": ca_der,
-                "ca_sha256": config.ca_root_sha256,
-                "device_label": label,
-                "enrollment": token,
-                "expires_at": expires_at.astimezone(UTC).isoformat(),
-            },
-            ensure_ascii=True,
-            separators=(",", ":"),
+        return device_enrollment_payload(
+            request.app.state.config, label=label, token=token,
+            expires_at=expires_at, ca_der=ca_der,
         )
 
     def _enrollment_response(

@@ -463,3 +463,28 @@ def test_non_regular_credential_is_rejected() -> None:
 
     with pytest.raises(ConfigurationError, match="regular file"):
         _validate_credential_metadata(metadata, require_root_owner=True)
+
+
+def test_enrollment_ips_are_off_and_empty_by_default_and_parsed() -> None:
+    assert AppConfig().enrollment_bus_ips == ()
+    config = AppConfig.from_env({
+        "STRUGGLEBUS_ENROLLMENT_INCLUDE_IPS": "True",
+        "STRUGGLEBUS_ENROLLMENT_IPS": "192.0.2.10, 2001:db8::10",
+    })
+    assert config.enrollment_bus_ips == ("192.0.2.10", "2001:db8::10")
+    assert replace(config, enrollment_include_ips=False).enrollment_bus_ips == ()
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["bus.example.test", "192.0.2.10:443", "[2001:db8::10]", "fe80::1%eth0", "192.0.2.256",
+     "192.0.2.1,192.0.2.2,192.0.2.3,192.0.2.4,192.0.2.5"],
+)
+def test_enrollment_ips_refuse_anything_but_ip_literals(value: str) -> None:
+    with pytest.raises(ConfigurationError, match="enrollment_ips"):
+        AppConfig.from_env({"STRUGGLEBUS_ENROLLMENT_IPS": value})
+
+
+def test_enrollment_include_ips_must_be_a_boolean() -> None:
+    with pytest.raises(ConfigurationError, match="ENROLLMENT_INCLUDE_IPS"):
+        AppConfig.from_env({"STRUGGLEBUS_ENROLLMENT_INCLUDE_IPS": "yes"})

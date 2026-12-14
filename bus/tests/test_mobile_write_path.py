@@ -7,6 +7,7 @@ guarantees are invisible in a happy-path response.
 
 from __future__ import annotations
 
+import json
 import sqlite3
 import uuid
 from contextlib import contextmanager
@@ -755,6 +756,36 @@ def test_device_enrollment_of_a_device_needs_a_published_ca(surface) -> None:
         json={**body, "grant_secret": "wrong"}, headers=_auth(secret),
     )
     assert refused.status_code == 401
+
+
+@pytest.mark.parametrize(
+    ("include", "ips", "version"),
+    [(False, ("192.0.2.10",), 1), (True, (), 1), (True, ("192.0.2.10", "2001:db8::10"), 2)],
+)
+def test_device_enrollment_payload_carries_bus_ips_only_when_on(
+    surface, tmp_path, monkeypatch, include, ips, version,
+) -> None:
+    client, secret, _agents, _store = surface
+    monkeypatch.setattr(
+        "strugglebus.routes.mobile.load_trust_anchor",
+        lambda path, digest: b"-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n",
+    )
+    client.app.state.config = replace(
+        client.app.state.config, ca_bundle_path=str(tmp_path / "root.pem"),
+        ca_root_sha256="b" * 64, enrollment_include_ips=include, enrollment_ips=ips,
+    )
+    created = client.post(
+        "/api/mobile/enrollments/devices",
+        json={
+            "request_id": str(uuid.uuid4()), "label": "second-pc",
+            "reason": "new workstation", "grant_secret": _grant(client, secret),
+        },
+        headers=_auth(secret),
+    )
+    assert created.status_code == 201, created.text
+    payload = json.loads(created.json()["payload"])
+    assert payload["version"] == version
+    assert payload.get("bus_ips") == (list(ips) if version == 2 else None)
 
 
 # ---- Operator management from a device -----------------------------------
