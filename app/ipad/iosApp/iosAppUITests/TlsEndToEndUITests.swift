@@ -7,8 +7,9 @@ import XCTest
 /// The enrolment payload's CA is that root, so it is the client's only anchor, as on an enrolled iPad.
 ///
 /// The workflow passes the root (base64 DER) as TEST_RUNNER_STRUGGLEBUS_TLS_E2E_ROOT; without it the test is
-/// skipped. The payload reaches Enrol's field through `-StruggleBusEnrolmentPayload`, which only a build with
-/// the UI tests' fake bus compiled in (never Release) reads.
+/// skipped. TEST_RUNNER_STRUGGLEBUS_TLS_E2E_PORT picks another of the workflow's servers (default 8443). The
+/// payload reaches Enrol's field through `-StruggleBusEnrolmentPayload`, which only a build with the UI tests'
+/// fake bus compiled in (never Release) reads.
 final class TlsEndToEndUITests: XCTestCase {
     override func setUp() {
         continueAfterFailure = false
@@ -20,9 +21,10 @@ final class TlsEndToEndUITests: XCTestCase {
               let root = Data(base64Encoded: rootBase64) else {
             throw XCTSkip("No STRUGGLEBUS_TLS_E2E_ROOT: the workflow's TLS server is not running.")
         }
+        let port = ProcessInfo.processInfo.environment["STRUGGLEBUS_TLS_E2E_PORT"] ?? "8443"
         let payload: [String: Any] = [
             "version": 1,
-            "base_url": "https://bus.example.test:8443",
+            "base_url": "https://bus.example.test:\(port)",
             "ca_der": rootBase64,
             "ca_sha256": SHA256.hash(data: root).map { String(format: "%02x", $0) }.joined(),
             "device_label": "TLS e2e",
