@@ -226,6 +226,43 @@ jobs:
             exit 1
           fi
 
+      # B-144-7's cause, proved and never shipped: the same UI test on a copy of the built simulator app whose
+      # Info.plist gets a scoped ATS exception for bus.example.test only. The source Info.plist is untouched and
+      # the original app is put back afterwards. Each experiment reports its outcome; neither fails the job.
+      - name: "Experiment (CI only): the app's enrolment with scoped ATS exceptions for bus.example.test"
+        if: always()
+        continue-on-error: true
+        run: |
+          app=build/derived/Build/Products/Debug-iphonesimulator/iosApp.app
+          [ -d "$app" ] || exit 0
+          cp -R "$app" "$RUNNER_TEMP/iosApp-original.app"
+          pb=/usr/libexec/PlistBuddy
+          export TEST_RUNNER_STRUGGLEBUS_TLS_E2E_ROOT="$(base64 < "$TLS_E2E_DIR/root.der" | tr -d '\n')"
+          for exception in NSExceptionRequiresForwardSecrecy:false NSExceptionAllowsInsecureHTTPLoads:true; do
+            key="${exception%%:*}"; value="${exception##*:}"
+            rm -rf "$app"; cp -R "$RUNNER_TEMP/iosApp-original.app" "$app"
+            $pb -c "Add :NSAppTransportSecurity dict" "$app/Info.plist"
+            $pb -c "Add :NSAppTransportSecurity:NSExceptionDomains dict" "$app/Info.plist"
+            $pb -c "Add :NSAppTransportSecurity:NSExceptionDomains:bus.example.test dict" "$app/Info.plist"
+            $pb -c "Add :NSAppTransportSecurity:NSExceptionDomains:bus.example.test:$key bool $value" "$app/Info.plist"
+            $pb -c "Print :NSAppTransportSecurity" "$app/Info.plist"
+            if xcodebuild test-without-building \
+                 -project iosApp/iosApp.xcodeproj \
+                 -scheme iosApp \
+                 -destination "$SIMULATOR" \
+                 -derivedDataPath build/derived \
+                 -resultBundlePath "build/ats-$key.xcresult" \
+                 -only-testing:iosAppUITests/TlsEndToEndUITests \
+                 CODE_SIGNING_ALLOWED=NO > "$RUNNER_TEMP/ats-$key.log" 2>&1; then
+              echo "::notice::with only $key=$value for bus.example.test the real app ENROLS over TLS"
+            else
+              echo "::notice::with only $key=$value for bus.example.test the real app still FAILS"
+            fi
+            grep -E "TlsEndToEndUITests|The screen says" "$RUNNER_TEMP/ats-$key.log" || true
+          done
+          rm -rf "$app"; cp -R "$RUNNER_TEMP/iosApp-original.app" "$app"
+          tail -n 5 "$TLS_E2E_DIR/server.log"
+
       # For the pull request: the app's icon as the iPad shows it. The shared tests' simulator is still booted.
       - name: Photograph the home screen with the app installed
         continue-on-error: true
