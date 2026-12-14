@@ -9,6 +9,14 @@ before it's published.
 
 - The Windows App enrols with a bus that sends its IP addresses (enrolment version 2) (B-130d).
 
+## Android 1.11 (15 Dec 2026)
+
+- **Reach the bus by IP when its name won't resolve** (#306, B-130b, #349). The app accepts the bus's enrolment
+  version 2 and saves its IP addresses. If the bus's name won't resolve (Private DNS or a VPN), it connects to a saved
+  address **for that name**, while still checking the bus's certificate against its name. It never falls back on a
+  certificate error. It says plainly whether the name wasn't found, the bus wasn't reachable, or its certificate was
+  refused.
+
 ## Bus 0.2.91 (15 Dec 2026)
 
 - **Reach the bus by IP when its name won't resolve** (#306, B-130a, #350). The bus can put its own IP addresses in a

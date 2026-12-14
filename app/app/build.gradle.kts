@@ -27,8 +27,8 @@ android {
         applicationId = "com.u64c.strugglebusapp"
         minSdk = 26
         targetSdk = 36
-        versionCode = 12
-        versionName = "1.10"
+        versionCode = 13
+        versionName = "1.11"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
