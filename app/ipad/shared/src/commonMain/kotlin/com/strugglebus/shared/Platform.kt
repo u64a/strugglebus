@@ -1,6 +1,9 @@
 package com.strugglebus.shared
 
 import io.ktor.client.HttpClient
+import io.ktor.util.AttributeKey
+import kotlin.concurrent.atomics.AtomicBoolean
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
 
 /** The SHA-256 digest of [bytes]. The JVM uses MessageDigest; iOS uses CommonCrypto. */
 expect fun sha256(bytes: ByteArray): ByteArray
@@ -54,10 +57,20 @@ interface GrantStore {
 /**
  * The platform's HTTP client that trusts ONLY [caDer][create] as its anchor, for the bus at host.
  *
- * The same client carries the SSE stream, so it must not time out a read that is merely waiting
- * for the next event (Android's stream client has no read timeout), and it must not resend a POST
- * by itself (Android's write client has retry on connection failure turned off).
+ * Each request sets its own finite timeout ([MobileApi][com.strugglebus.shared.network.MobileApi]
+ * gives the SSE stream a long one), so the client must honour Ktor's `HttpTimeout` capability and
+ * must not override it. It must not resend a POST by itself (Android's write client has retry on
+ * connection failure turned off).
+ *
+ * The client may carry a [BusTrustAccepted] flag, set once it accepts the bus's certificate.
  */
 fun interface PinnedClientFactory {
     fun create(caDer: ByteArray, host: String): HttpClient
 }
+
+/**
+ * Set by the platform's client in its [HttpClient.attributes] once it has accepted the bus's
+ * certificate. While it is false no request can have reached the bus over that client.
+ */
+@OptIn(ExperimentalAtomicApi::class)
+val BusTrustAccepted: AttributeKey<AtomicBoolean> = AttributeKey("StruggleBusTrustAccepted")
