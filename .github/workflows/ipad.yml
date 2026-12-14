@@ -31,7 +31,8 @@ jobs:
   test:
     name: Test iPad app
     runs-on: macos-15
-    timeout-minutes: 60
+    # The end-to-end TLS tests and the CI-only ATS experiment add about 25 minutes.
+    timeout-minutes: 100
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -232,6 +233,7 @@ jobs:
       - name: "Experiment (CI only): the app's enrolment with scoped ATS exceptions for bus.example.test"
         if: always()
         continue-on-error: true
+        timeout-minutes: 25
         run: |
           app=build/derived/Build/Products/Debug-iphonesimulator/iosApp.app
           [ -d "$app" ] || exit 0
