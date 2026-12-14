@@ -49,4 +49,20 @@ class ConnectionTextTest {
         }
         assertNull(ConnectionFailure.of(IOException("stream reset")))
     }
+
+    @Test
+    fun aDropOnOneRouteStaysAPlainInterruptionWhateverTheLaterRoutesDid() {
+        // OkHttp's shape: the last route's failure, with the earlier ones suppressed.
+        fun lastOf(last: Throwable, vararg earlier: Throwable) = last.apply { earlier.forEach(::addSuppressed) }
+
+        assertNull(ConnectionFailure.of(lastOf(ConnectException("::1 refused"), IOException("unexpected end of stream"))))
+        assertEquals(
+            ConnectionFailure.UNREACHABLE,
+            ConnectionFailure.of(lastOf(ConnectException("::1 refused"), ConnectException("127.0.0.1 refused"))),
+        )
+        assertEquals(
+            ConnectionFailure.CERTIFICATE_REFUSED,
+            ConnectionFailure.of(lastOf(ConnectException("refused"), SSLPeerUnverifiedException("other name"))),
+        )
+    }
 }

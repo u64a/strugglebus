@@ -116,8 +116,23 @@ enum class ConnectionFailure {
     ;
 
     companion object {
-        /** Which of the three [failure] is, or null when it is none of them. */
+        /**
+         * Which of the three [failure] is, or null when it is none of them. OkHttp throws the
+         * last route's failure with the earlier routes' attached as suppressed; every attempt
+         * counts. A refused certificate on any of them wins; otherwise, if any attempt reached
+         * the bus and was then dropped, it is a plain interruption (null), as it always was.
+         */
         fun of(failure: Throwable): ConnectionFailure? {
+            val attempts = (listOf(failure) + failure.suppressed).map(::ofAttempt)
+            return when {
+                CERTIFICATE_REFUSED in attempts -> CERTIFICATE_REFUSED
+                null in attempts -> null
+                NAME_NOT_FOUND in attempts -> NAME_NOT_FOUND
+                else -> UNREACHABLE
+            }
+        }
+
+        private fun ofAttempt(failure: Throwable): ConnectionFailure? {
             val chain = generateSequence(failure) { it.cause }.take(MAX_CAUSES).toList()
             return when {
                 chain.any { it is SSLPeerUnverifiedException || it is CertificateException || it is CertPathValidatorException } ->

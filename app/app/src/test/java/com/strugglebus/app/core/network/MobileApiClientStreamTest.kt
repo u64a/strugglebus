@@ -145,11 +145,7 @@ class MobileApiClientStreamTest {
     fun aConnectionDroppedBeforeTheAnswerIsRetryable() {
         bus.dropConnection()
 
-        // Only the detail: which of the three failures this counts as depends on the OS (on Linux
-        // OkHttp retries localhost's other address, ::1, and is refused there).
-        val end = stream()
-        assertTrue(end is StreamEnd.RetryableFailure)
-        assertEquals("Connection interrupted.", (end as StreamEnd.RetryableFailure).detail)
+        assertEquals(StreamEnd.RetryableFailure("Connection interrupted."), stream())
     }
 
     @Test
