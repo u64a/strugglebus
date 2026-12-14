@@ -4,6 +4,7 @@ import com.strugglebus.app.core.model.BusAgent
 import com.strugglebus.app.core.model.BusChannel
 import com.strugglebus.app.core.model.BusMessage
 import com.strugglebus.app.core.model.BusStatus
+import com.strugglebus.app.core.model.BusStatusReport
 import com.strugglebus.app.core.model.EnrollmentPayload
 import com.strugglebus.app.core.model.HostsStatus
 import com.strugglebus.app.core.model.SnapshotResult
@@ -25,7 +26,9 @@ interface ProfileStore {
      * ever consults a request ID, and retains only a hash of the issued secret.
      */
     fun enrollmentRequestId(): String
-    fun saveEnrollment(endpoint: String, credential: String, caDer: ByteArray)
+    fun saveEnrollment(endpoint: String, credential: String, caDer: ByteArray, busIps: List<String> = emptyList())
+    /** Replaces the bus's saved addresses, kept for the enrolled endpoint's host name. */
+    fun updateBusIps(busIps: List<String>)
     fun loadSession(): StoredMobileSession
     fun updateLastAcceptedSequence(sequence: Long)
     fun flushLastAcceptedSequence()
@@ -40,6 +43,8 @@ interface MobileService {
 
     suspend fun status(session: StoredMobileSession): BusStatus
 
+    /** The bus's state and, when it sends them, its own addresses (`bus_ips`). */
+    suspend fun statusReport(session: StoredMobileSession): BusStatusReport = BusStatusReport(status(session), null)
     suspend fun snapshot(session: StoredMobileSession): SnapshotResult
 
     suspend fun channels(session: StoredMobileSession): List<BusChannel>

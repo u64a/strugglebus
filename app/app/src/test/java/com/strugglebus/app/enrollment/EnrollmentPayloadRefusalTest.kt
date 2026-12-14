@@ -31,7 +31,39 @@ class EnrollmentPayloadRefusalTest {
 
     @Test
     fun anotherPayloadVersionIsRefused() {
-        assertRefused("Unsupported enrollment payload version.", payload(version = 2))
+        assertRefused("Unsupported enrollment payload version.", payload(version = 3))
+    }
+
+    @Test
+    fun versionTwoWithoutBusAddressesIsRefused() {
+        assertRefused("Bus addresses are required.", payload(version = 2))
+    }
+
+    @Test
+    fun versionOneWithBusAddressesIsRefused() {
+        assertRefused("Bus addresses need enrollment payload version 2.", payload(busIps = """["192.0.2.10"]"""))
+    }
+
+    @Test
+    fun badBusAddressesAreDroppedAndAtMostFourKeptNeverRefused() {
+        listOf(
+            "bus.example.test", "192.0.2.256", "192.0.2", "192.0.2.10:443", "[2001:db8::1]", "2001:db8::1%1",
+            "2001:db8:::1", " 192.0.2.10", "", "01.0.2.10", "::g",
+        ).forEach { bad ->
+            val parsed = parser.parse(payload(version = 2, busIps = """["192.0.2.10","$bad"]"""))
+            assertEquals(bad, listOf("192.0.2.10"), parsed.busIps)
+        }
+        val six = (10..15).joinToString(",", "[", "]") { "\"192.0.2.$it\"" }
+        assertEquals(
+            listOf("192.0.2.10", "192.0.2.11", "192.0.2.12", "192.0.2.13"),
+            parser.parse(payload(version = 2, busIps = six)).busIps,
+        )
+    }
+
+    @Test
+    fun versionTwoLeftWithNoUsableAddressIsAcceptedWithoutFallback() {
+        assertEquals(emptyList<String>(), parser.parse(payload(version = 2, busIps = "[]")).busIps)
+        assertEquals(emptyList<String>(), parser.parse(payload(version = 2, busIps = """["bus.example.test"]""")).busIps)
     }
 
     @Test
@@ -153,8 +185,10 @@ class EnrollmentPayloadRefusalTest {
         label: String = "operator-phone",
         token: String = "sbme1_token",
         expiresAt: String = "2030-01-01T00:05:00Z",
+        busIps: String? = null,
     ) = """{"version":$version,"base_url":"$endpoint","ca_der":"$caDer","ca_sha256":"$caSha256",""" +
-        """"device_label":"$label","enrollment":"$token","expires_at":"$expiresAt"}"""
+        """"device_label":"$label","enrollment":"$token","expires_at":"$expiresAt"""" +
+        (busIps?.let { ""","bus_ips":$it""" } ?: "") + "}"
 
     private fun sha256(bytes: ByteArray): String = java.security.MessageDigest.getInstance("SHA-256")
         .digest(bytes)

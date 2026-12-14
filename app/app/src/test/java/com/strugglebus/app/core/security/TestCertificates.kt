@@ -4,6 +4,7 @@ import java.io.ByteArrayOutputStream
 import java.math.BigInteger
 import java.security.KeyPairGenerator
 import java.security.MessageDigest
+import java.security.PrivateKey
 import java.security.Signature
 import java.time.Duration
 import java.time.Instant
@@ -54,6 +55,33 @@ object TestCertificates {
         return sequence(tbs, algorithm, tlv(0x03, byteArrayOf(0) + signature))
     }
 
+    /** A server certificate for [dnsName] (as its only subject alternative name), issued by [der]'s CA. */
+    class Issued(val der: ByteArray, val privateKey: PrivateKey)
+
+    fun serverCertificate(dnsName: String): Issued {
+        val serverKey = KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair()
+        val algorithm = sequence(oid(SHA256_WITH_RSA), byteArrayOf(0x05, 0x00))
+        val issuer = sequence(set(sequence(oid(COMMON_NAME), tlv(0x0C, "StruggleBus test CA".toByteArray()))))
+        val subject = sequence(set(sequence(oid(COMMON_NAME), tlv(0x0C, dnsName.toByteArray()))))
+        val altNames = sequence(tlv(0x82, dnsName.toByteArray()))
+        val tbs = sequence(
+            explicit(0, integer(BigInteger.valueOf(2))),
+            integer(BigInteger.valueOf(System.nanoTime()).abs().add(BigInteger.ONE)),
+            algorithm,
+            issuer,
+            sequence(time(Instant.now().minus(Duration.ofDays(1))), time(Instant.now().plus(Duration.ofDays(30)))),
+            subject,
+            serverKey.public.encoded,
+            explicit(3, sequence(sequence(oid(SUBJECT_ALT_NAME), tlv(0x04, altNames)))),
+        )
+        val signature = Signature.getInstance("SHA256withRSA").run {
+            initSign(key.private)
+            update(tbs)
+            sign()
+        }
+        return Issued(sequence(tbs, algorithm, tlv(0x03, byteArrayOf(0) + signature)), serverKey.private)
+    }
+
     fun pem(der: ByteArray): String =
         "-----BEGIN CERTIFICATE-----\n" +
             Base64.getMimeEncoder(64, "\n".toByteArray()).encodeToString(der) +
@@ -66,6 +94,7 @@ object TestCertificates {
     private const val SHA256_WITH_RSA = "1.2.840.113549.1.1.11"
     private const val COMMON_NAME = "2.5.4.3"
     private const val BASIC_CONSTRAINTS = "2.5.29.19"
+    private const val SUBJECT_ALT_NAME = "2.5.29.17"
     private val UTC_TIME = DateTimeFormatter.ofPattern("yyMMddHHmmss'Z'").withZone(ZoneOffset.UTC)
 
     private fun sequence(vararg parts: ByteArray) = tlv(0x30, concat(parts))

@@ -9,6 +9,8 @@ data class EnrollmentPayload(
     val caSha256: String,
     val deviceLabel: String,
     val expiresAt: Instant,
+    /** The bus's own addresses (version 2), for when its name won't resolve; empty for version 1. */
+    val busIps: List<String> = emptyList(),
 )
 
 data class MobileDevice(
@@ -50,6 +52,12 @@ enum class BusStatus {
     READY,
     FROZEN,
 }
+
+/** A status answer: [busIps] is null when the bus sent none. */
+data class BusStatusReport(
+    val status: BusStatus,
+    val busIps: List<String>?,
+)
 
 data class SnapshotResult(
     val latestSequence: Long,

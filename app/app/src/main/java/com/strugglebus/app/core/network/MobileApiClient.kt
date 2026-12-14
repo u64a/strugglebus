@@ -8,6 +8,7 @@ import com.strugglebus.app.core.model.BusAgent
 import com.strugglebus.app.core.model.BusChannel
 import com.strugglebus.app.core.model.BusMessage
 import com.strugglebus.app.core.model.BusStatus
+import com.strugglebus.app.core.model.BusStatusReport
 import com.strugglebus.app.core.model.EnrollmentPayload
 import com.strugglebus.app.core.model.HostReports
 import com.strugglebus.app.core.model.HostsStatus
@@ -76,7 +77,10 @@ class MobileApiClient(
             .header("Accept", JSON_MEDIA_TYPE)
             .post(body.toRequestBody(JSON_MEDIA_TYPE.toMediaType()))
             .build()
-        val call = clientProvider.writeClient(payload.caDer).newCall(request)
+        val call = clientProvider.writeClient(
+            payload.caDer,
+            SavedBusIps.forEndpoint(payload.endpoint, payload.busIps),
+        ).newCall(request)
         val response = try {
             call.execute()
         } catch (failure: IOException) {
@@ -130,8 +134,11 @@ class MobileApiClient(
         }
     }
 
-    override suspend fun status(session: StoredMobileSession): BusStatus = withContext(Dispatchers.IO) {
-        busStatusOf(getJson(session, "api/mobile/status", statusAdapter))
+    override suspend fun status(session: StoredMobileSession): BusStatus = statusReport(session).status
+
+    override suspend fun statusReport(session: StoredMobileSession): BusStatusReport = withContext(Dispatchers.IO) {
+        val wire = getJson(session, "api/mobile/status", statusAdapter)
+        BusStatusReport(busStatusOf(wire), wire.busIps)
     }
 
     override suspend fun snapshot(
@@ -200,7 +207,7 @@ class MobileApiClient(
             .header("Authorization", "Bearer ${session.credential}")
             .header("Last-Event-ID", cursor.toString())
             .build()
-        val call = clientProvider.client(session.caDer, stream = true).newCall(request)
+        val call = clientProvider.client(session.caDer, stream = true, session.savedIps()).newCall(request)
         cancelOnCancellation(call) {
             try {
                 call.execute().use { response -> answerStream(response, channel, onOpen, onMessage) }
@@ -208,7 +215,7 @@ class MobileApiClient(
                 StreamEnd.ProtocolFailure(failure.message ?: "Malformed SSE stream.")
             } catch (failure: IOException) {
                 coroutineContext.ensureActive()
-                StreamEnd.RetryableFailure("Connection interrupted.")
+                StreamEnd.RetryableFailure("Connection interrupted.", ConnectionFailure.of(failure))
             }
         }
     }
@@ -272,7 +279,7 @@ class MobileApiClient(
             .header("Authorization", "Bearer ${session.credential}")
             .header("Accept", JSON_MEDIA_TYPE)
             .build()
-        return clientProvider.client(session.caDer, stream = false).newCall(request).execute().use { response ->
+        return clientProvider.client(session.caDer, stream = false, session.savedIps()).newCall(request).execute().use { response ->
             if (!response.isSuccessful) throw errorDetails.failure(response)
             parseBody(response, adapter::fromJson)
         }
