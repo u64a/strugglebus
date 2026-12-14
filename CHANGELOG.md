@@ -7,7 +7,13 @@ before it's published.
 
 ## Unreleased
 
-- The Windows App enrols with a bus that sends its IP addresses (enrolment version 2) (B-130d).
+Nothing yet.
+
+## Windows App 1.7.33 (15 Dec 2026)
+
+- **Enrols with a bus that sends its IP addresses** (enrolment version 2, #306, B-130d, #355). Needed before turning
+  on the bus's `STRUGGLEBUS_ENROLLMENT_INCLUDE_IPS` (bus 0.2.91). The Windows App doesn't use the addresses yet; it
+  reaches the bus by name on the LAN.
 
 ## Android 1.11 (15 Dec 2026)
 
