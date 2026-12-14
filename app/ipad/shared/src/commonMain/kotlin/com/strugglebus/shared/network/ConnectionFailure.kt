@@ -18,15 +18,31 @@ enum class ConnectionFailureKind(val text: String, val beforeSending: Boolean) {
  * A connection failure as the platform reported it: its [kind] and the underlying error's [domain]
  * and [code] (e.g. `NSURLErrorDomain -1001`). Never the error's description, which can carry the URL.
  * [refusal] is why our certificate check refused the bus, when it did.
+ *
+ * For diagnosing failed handshakes: [underlying] is the underlying error's domain and code, [stream]
+ * the CFStream error domain and code (the SecureTransport status, e.g. -9807), and [trust] what the
+ * client's certificate check last did ("not called", "accepted" or "refused: <reason>").
  */
 data class ConnectionFailure(
     val kind: ConnectionFailureKind,
     val domain: String? = null,
     val code: Long? = null,
     val refusal: String? = null,
+    val underlying: String? = null,
+    val stream: String? = null,
+    val trust: String? = null,
 ) {
-    /** `NSURLErrorDomain -1001`, or null when the platform gave no error code. */
-    val diagnostic: String? get() = if (domain != null && code != null) "$domain $code" else null
+    /**
+     * `NSURLErrorDomain -1200; underlying kCFErrorDomainCFNetwork -1200; stream 3 -9807; trust handler
+     * not called`, with only the parts known, or null when none is.
+     */
+    val diagnostic: String?
+        get() = listOfNotNull(
+            if (domain != null && code != null) "$domain $code" else null,
+            underlying?.let { "underlying $it" },
+            stream?.let { "stream $it" },
+            trust?.let { "trust handler $it" },
+        ).joinToString("; ").ifEmpty { null }
 
     /** The plain words for the failure, with the certificate check's reason when there is one. */
     val text: String get() = refusal?.let { "${kind.text.removeSuffix(".")}: $it." } ?: kind.text

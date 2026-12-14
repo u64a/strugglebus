@@ -8,8 +8,16 @@ Writes the DER files beside this script and TestCertificates.kt (the same bytes,
 src/iosTest/kotlin, because Kotlin/Native simulator tests can't read bundle resources.
 
 Run from app/ipad/shared:  python src/iosTest/resources/make_test_certs.py
+
+With --e2e DIR it instead writes, into DIR only, live-shaped chains valid from now for the ipad
+workflow's end-to-end TLS test (TlsEndToEndTest): the root (root.der) and, as PEM, three servers'
+presented chains (leaf + issuing CA) and their throwaway keys: bus (bus.example.test), wrong_name
+(a leaf for other.example.test from the same CA) and other_ca (bus.example.test from another root).
+
+Run:  python make_test_certs.py --e2e "$RUNNER_TEMP/tls-e2e"
 """
 
+import argparse
 import base64
 import datetime
 from pathlib import Path
@@ -91,54 +99,97 @@ def _key_usage(*, digital_signature=False, cert_sign=False):
     )
 
 
-def _ecdsa_chain():
-    """The live bus's chain shape: a P-384 root, a P-384 issuing CA (pathlen 0, no EKU), a P-256
-    24-hour leaf, all signed ecdsa-with-SHA384. The server presents the leaf and the issuing CA."""
+def _ecdsa_root(common_name="StruggleBus TEST Root CA", ca_from=CA_FROM):
     root_key = ec.generate_private_key(ec.SECP384R1())
     root = (
         x509.CertificateBuilder()
-        .subject_name(_name("StruggleBus TEST Root CA"))
-        .issuer_name(_name("StruggleBus TEST Root CA"))
+        .subject_name(_name(common_name))
+        .issuer_name(_name(common_name))
         .public_key(root_key.public_key())
         .serial_number(x509.random_serial_number())
-        .not_valid_before(CA_FROM)
-        .not_valid_after(CA_UNTIL)
+        .not_valid_before(ca_from)
+        .not_valid_after(ca_from + (CA_UNTIL - CA_FROM))
         .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
         .add_extension(_key_usage(cert_sign=True), critical=True)
         .add_extension(x509.SubjectKeyIdentifier.from_public_key(root_key.public_key()), critical=False)
         .sign(root_key, hashes.SHA384())
     )
+    return root_key, root
+
+
+def _ecdsa_issuing(root_key, root, common_name="StruggleBus TEST Issuing CA", ca_from=CA_FROM):
     issuing_key = ec.generate_private_key(ec.SECP384R1())
     issuing = (
         x509.CertificateBuilder()
-        .subject_name(_name("StruggleBus TEST Issuing CA"))
+        .subject_name(_name(common_name))
         .issuer_name(root.subject)
         .public_key(issuing_key.public_key())
         .serial_number(x509.random_serial_number())
-        .not_valid_before(CA_FROM)
-        .not_valid_after(CA_UNTIL)
+        .not_valid_before(ca_from)
+        .not_valid_after(ca_from + (CA_UNTIL - CA_FROM))
         .add_extension(x509.BasicConstraints(ca=True, path_length=0), critical=True)
         .add_extension(_key_usage(cert_sign=True), critical=True)
         .add_extension(x509.SubjectKeyIdentifier.from_public_key(issuing_key.public_key()), critical=False)
         .add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(root_key.public_key()), critical=False)
         .sign(root_key, hashes.SHA384())
     )
+    return issuing_key, issuing
+
+
+def _ecdsa_leaf(issuing_key, issuing, host=ECDSA_HOST, leaf_from=ECDSA_LEAF_FROM):
     leaf_key = ec.generate_private_key(ec.SECP256R1())
     leaf = (
         x509.CertificateBuilder()
-        .subject_name(_name(ECDSA_HOST))
+        .subject_name(_name(host))
         .issuer_name(issuing.subject)
         .public_key(leaf_key.public_key())
         .serial_number(x509.random_serial_number())
-        .not_valid_before(ECDSA_LEAF_FROM)
-        .not_valid_after(ECDSA_LEAF_FROM + datetime.timedelta(hours=24))
+        .not_valid_before(leaf_from)
+        .not_valid_after(leaf_from + datetime.timedelta(hours=24))
         .add_extension(_key_usage(digital_signature=True), critical=True)
         .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]), critical=False)
-        .add_extension(x509.SubjectAlternativeName([x509.DNSName(ECDSA_HOST)]), critical=False)
+        .add_extension(x509.SubjectAlternativeName([x509.DNSName(host)]), critical=False)
         .add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(issuing_key.public_key()), critical=False)
         .sign(issuing_key, hashes.SHA384())
     )
+    return leaf_key, leaf
+
+
+def _ecdsa_chain():
+    """The live bus's chain shape: a P-384 root, a P-384 issuing CA (pathlen 0, no EKU), a P-256
+    24-hour leaf, all signed ecdsa-with-SHA384. The server presents the leaf and the issuing CA."""
+    root_key, root = _ecdsa_root()
+    issuing_key, issuing = _ecdsa_issuing(root_key, root)
+    _, leaf = _ecdsa_leaf(issuing_key, issuing)
     return root, issuing, leaf
+
+
+def write_e2e(out):
+    """Live-shaped chains valid from an hour ago, for a TLS server on the CI runner. TEST-ONLY keys."""
+    now = datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0) - datetime.timedelta(hours=1)
+    out.mkdir(parents=True, exist_ok=True)
+    root_key, root = _ecdsa_root(ca_from=now)
+    issuing_key, issuing = _ecdsa_issuing(root_key, root, ca_from=now)
+    other_root_key, other_root = _ecdsa_root("StruggleBus TEST other Root CA", ca_from=now)
+    other_issuing_key, other_issuing = _ecdsa_issuing(
+        other_root_key, other_root, "StruggleBus TEST other Issuing CA", ca_from=now,
+    )
+    servers = {
+        "bus": (issuing_key, issuing, ECDSA_HOST),
+        "wrong_name": (issuing_key, issuing, "other.example.test"),
+        "other_ca": (other_issuing_key, other_issuing, ECDSA_HOST),
+    }
+    (out / "root.der").write_bytes(root.public_bytes(serialization.Encoding.DER))
+    for name, (ca_key, ca, host) in servers.items():
+        key, leaf = _ecdsa_leaf(ca_key, ca, host, leaf_from=now)
+        (out / f"{name}.pem").write_bytes(
+            leaf.public_bytes(serialization.Encoding.PEM) + ca.public_bytes(serialization.Encoding.PEM),
+        )
+        (out / f"{name}.key").write_bytes(
+            key.private_bytes(
+                serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption(),
+            ),
+        )
 
 
 def main():
@@ -172,4 +223,10 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--e2e", type=Path, help="write the end-to-end test's chains and keys here instead")
+    e2e = parser.parse_args().e2e
+    if e2e:
+        write_e2e(e2e)
+    else:
+        main()

@@ -357,18 +357,19 @@ class MobileApi(
     private suspend fun <T : Any> getList(session: StoredSession, path: String, serializer: KSerializer<T>): List<T> =
         getJson(session, endpointUrl(session.endpoint, session.host, path)) { WireJson.decodeList(serializer, it) }.map { it!! }
 
-    private suspend fun <T> getJson(session: StoredSession, target: BusUrl, parser: (String) -> T?): T =
-        clientFor(session.caDer, session.host).prepareRequest {
+    private suspend fun <T> getJson(session: StoredSession, target: BusUrl, parser: (String) -> T?): T = send(
+        client = clientFor(session.caDer, session.host),
+        configure = {
             method = HttpMethod.Get
             url(target.toString())
             header(HttpHeaders.Authorization, "Bearer ${session.credential}")
             header(HttpHeaders.Accept, JSON_MEDIA_TYPE)
-            timeout { socketTimeoutMillis = REQUEST_TIMEOUT_MILLIS }
-            expectSuccess = false
-        }.execute { response ->
-            if (response.status.value !in 200..299) throw ErrorDetails.failure(response)
-            parseBody(response, parser)
-        }
+        },
+        unanswered = { failure, what, _ -> BusConnectionException(what, failure) },
+    ) { response ->
+        if (response.status.value !in 200..299) throw ErrorDetails.failure(response)
+        parseBody(response, parser)
+    }
 
     private suspend fun <T> post(
         session: StoredSession,
@@ -427,11 +428,9 @@ class MobileApi(
             if (answered) throw failure
             val trust = client.attributes.getOrNull(BusTrust)
             val what = classify(failure).let { found ->
-                if (found.kind == ConnectionFailureKind.CERTIFICATE_REFUSED) {
-                    found.copy(refusal = trust?.takeRefusal())
-                } else {
-                    found
-                }
+                val refusal = if (found.kind == ConnectionFailureKind.CERTIFICATE_REFUSED) trust?.takeRefusal() else null
+                // A refusal is already in the words; otherwise say what the certificate check did.
+                found.copy(refusal = refusal, trust = if (refusal == null) trust?.state else null)
             }
             throw unanswered(failure, what, what.neverSent(trust?.everAccepted))
         }
@@ -582,6 +581,16 @@ class EnrollmentStrandedException(
  * certificate refused, ...): the token is unused and the same payload can be tried again.
  */
 class EnrollmentNotSentException(message: String, cause: IOException) : IOException(message, cause)
+
+/**
+ * A read whose connection failed before the bus answered, in plain words with the platform's
+ * [diagnostic][ConnectionFailure.diagnostic], never the platform error's own text (which can carry
+ * the URL and its query).
+ */
+class BusConnectionException(val failure: ConnectionFailure, cause: IOException) : IOException(
+    failure.text + failure.diagnostic?.let { " ($it)" }.orEmpty(),
+    cause,
+)
 
 /**
  * A write whose answer never arrived: the connection failed after the request may have reached

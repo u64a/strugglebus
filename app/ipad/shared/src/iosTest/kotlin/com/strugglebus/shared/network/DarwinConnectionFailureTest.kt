@@ -25,6 +25,7 @@ import platform.Foundation.NSError
 import platform.Foundation.NSMutableURLRequest
 import platform.Foundation.NSURL
 import platform.Foundation.NSURLErrorDomain
+import platform.Foundation.NSUnderlyingErrorKey
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -60,6 +61,28 @@ class DarwinConnectionFailureTest {
     @Test
     fun theDiagnosticIsTheDomainAndCodeOnly() {
         assertEquals("NSURLErrorDomain -1003", classifyConnectionFailure(darwinFailure(-1003)).diagnostic)
+    }
+
+    /** As NSURLSession reports a failed handshake: the SecureTransport status sits in the userInfo. */
+    @Test
+    fun aFailedHandshakeKeepsItsUnderlyingErrorAndStreamCodesButNotItsUrl() {
+        val stream = mapOf<Any?, Any?>("_kCFStreamErrorDomainKey" to 3, "_kCFStreamErrorCodeKey" to -9807)
+        val underlying = NSError.errorWithDomain("kCFErrorDomainCFNetwork", (-1200L).convert(), stream)
+        val error = NSError.errorWithDomain(
+            NSURLErrorDomain,
+            (-1200L).convert(),
+            stream + mapOf(NSUnderlyingErrorKey to underlying, "NSErrorFailingURLStringKey" to "https://bus.example.test/?q=1"),
+        )
+
+        val failure = classifyConnectionFailure(DarwinHttpRequestException(error))
+
+        assertEquals(SECURE_CONNECTION_FAILED, failure.kind)
+        assertEquals(
+            "NSURLErrorDomain -1200; underlying kCFErrorDomainCFNetwork -1200; stream 3 -9807",
+            failure.diagnostic,
+        )
+        val onlyUnderneath = NSError.errorWithDomain(NSURLErrorDomain, (-1200L).convert(), mapOf<Any?, Any?>(NSUnderlyingErrorKey to underlying))
+        assertEquals("3 -9807", classifyConnectionFailure(DarwinHttpRequestException(onlyUnderneath)).stream)
     }
 
     @Test

@@ -12,6 +12,13 @@ import platform.Foundation.NSProcessInfo
 /** The UI tests' `-StruggleBusTheme DARK|LIGHT`, so each run photographs the palette it names. */
 private const val THEME_ARGUMENT = "-StruggleBusTheme"
 
+/**
+ * The TLS end-to-end UI test's `-StruggleBusEnrolmentPayload <json>`: put in Enrol's payload field
+ * of the app on the REAL bus path (no -StruggleBusFakeBus), so the test can enrol against the
+ * workflow's TLS server without typing it.
+ */
+private const val ENROLMENT_PAYLOAD_ARGUMENT = "-StruggleBusEnrolmentPayload"
+
 internal fun fakeBus(appVersion: String): Pair<AppDependencies, QrScanner>? {
     val arguments = NSProcessInfo.processInfo.arguments.map { it.toString() }
     val at = arguments.indexOf(THEME_ARGUMENT)
@@ -19,4 +26,10 @@ internal fun fakeBus(appVersion: String): Pair<AppDependencies, QrScanner>? {
     val mode = ThemeMode.entries.firstOrNull { it.name == name } ?: ThemeMode.SYSTEM
     val bus = FakeBus()
     return bus.dependencies(appVersion, ThemeSettings(mode = mode)) to bus.scanner
+}
+
+internal fun testEnrolmentPayload(): String? {
+    val arguments = NSProcessInfo.processInfo.arguments.map { it.toString() }
+    val at = arguments.indexOf(ENROLMENT_PAYLOAD_ARGUMENT)
+    return if (at >= 0) arguments.getOrNull(at + 1) else null
 }
