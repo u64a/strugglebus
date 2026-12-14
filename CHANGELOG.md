@@ -7,7 +7,7 @@ before it's published.
 
 ## Unreleased
 
-Nothing yet.
+- The Windows App enrols with a bus that sends its IP addresses (enrolment version 2) (B-130d).
 
 ## Bus 0.2.91 (15 Dec 2026)
 

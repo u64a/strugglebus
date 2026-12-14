@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace StruggleBusMonitor;
@@ -9,7 +10,8 @@ public sealed record EnrollmentPayload(
     [property: JsonPropertyName("device_label")] string DeviceLabel,
     [property: JsonPropertyName("enrollment")] string Enrollment,
     [property: JsonPropertyName("expires_at")] DateTimeOffset ExpiresAt,
-    [property: JsonPropertyName("version")] int Version);
+    [property: JsonPropertyName("version")] int Version,
+    [property: JsonPropertyName("bus_ips"), JsonConverter(typeof(BusIpsConverter))] IReadOnlyList<string>? BusIps = null);
 
 public sealed record Session(string Endpoint, string Credential, byte[] CaDer, string DeviceId, string DeviceLabel);
 public sealed record BusMessage(long Seq, string Channel, string AgentName, string Body, string Kind, DateTimeOffset CreatedAt, long? ReplyTo = null, HostStatus? HostStatus = null);
@@ -28,6 +30,28 @@ public enum EnrollmentKind { Agent, ServicePrincipal, Device }
 
 /// <summary>A single-use code that lets one worker host join the bus. <see cref="Code"/> is shown once and never stored.</summary>
 public sealed record HostCode(string HostPrefix, DateTimeOffset ExpiresAt, string? Code);
+
+/// <summary>
+/// Reads an enrollment payload's <c>bus_ips</c> array, keeping its string entries. Any other entry is
+/// skipped rather than refused; which strings are usable addresses is decided after parsing.
+/// </summary>
+internal sealed class BusIpsConverter : JsonConverter<IReadOnlyList<string>>
+{
+    public override IReadOnlyList<string> Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+    {
+        if (reader.TokenType != JsonTokenType.StartArray) throw new JsonException("bus_ips must be an array.");
+        var entries = new List<string>();
+        while (reader.Read() && reader.TokenType != JsonTokenType.EndArray)
+        {
+            if (reader.TokenType == JsonTokenType.String) entries.Add(reader.GetString()!);
+            else reader.Skip();
+        }
+        return entries;
+    }
+
+    public override void Write(Utf8JsonWriter writer, IReadOnlyList<string> value, JsonSerializerOptions options) =>
+        JsonSerializer.Serialize(writer, value.ToArray(), options);
+}
 
 /// <summary>
 /// A site's signed document as the bus holds it. The bus does not verify it: <see cref="Body"/> is

@@ -2,12 +2,15 @@ using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.IO;
+using System.Net;
+using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 
 namespace StruggleBusMonitor;
 
@@ -68,18 +71,31 @@ public sealed class BusApi
 
     internal const string IncompleteEnrollment = "That is not a complete enrollment payload. Paste the whole JSON block from the device console.";
     internal const string UnreadableEnrollmentCertificate = "That is not a complete enrollment payload: its certificate could not be read. Paste the whole JSON block from the device console.";
+    internal const string UnsupportedEnrollment = "Only version 1 or 2 HTTPS enrollment payloads are supported.";
+    internal const string BusIpsNeedVersion2 = "That enrollment payload lists bus addresses but says it is version 1, so it was not made by a StruggleBus bus. Create a new one on the bus Devices page.";
+    private const int MaxBusIps = 4;
 
     /// <summary>
     /// Checks a pasted enrollment payload before anything is sent and returns it with its CA
     /// certificate. Every way it can be wrong is reported as a sentence, never as a .NET error.
+    /// A version 2 payload comes back with only its usable bus addresses; nothing uses or stores them yet.
     /// </summary>
     internal static (EnrollmentPayload Payload, byte[] Ca) ReadEnrollment(string rawPayload, DateTimeOffset now)
     {
         var payload = ParseEnrollment(rawPayload);
         if (!IsComplete(payload)) throw new InvalidOperationException(IncompleteEnrollment);
-        if (!IsSupported(payload)) throw new InvalidOperationException("Only version 1 HTTPS enrollment payloads are supported.");
+        if (!IsSupported(payload)) throw new InvalidOperationException(UnsupportedEnrollment);
+        payload = payload with { BusIps = ReadBusIps(payload) };
         RequireUnexpired(payload, now);
         return (payload, ReadEnrollmentCa(payload));
+    }
+
+    /// <summary>Version 1 has no bus addresses; version 2 must list them, and keeps only the usable ones.</summary>
+    private static IReadOnlyList<string>? ReadBusIps(EnrollmentPayload payload)
+    {
+        if (payload.Version == 1)
+            return payload.BusIps is null ? null : throw new InvalidOperationException(BusIpsNeedVersion2);
+        return UsableBusIps(payload.BusIps ?? throw new InvalidOperationException(IncompleteEnrollment));
     }
 
     private static EnrollmentPayload ParseEnrollment(string rawPayload)
@@ -100,7 +116,22 @@ public sealed class BusApi
         !new[] { payload.BaseUrl, payload.CaDer, payload.CaSha256, payload.Enrollment }.Any(string.IsNullOrWhiteSpace);
 
     private static bool IsSupported(EnrollmentPayload payload) =>
-        payload.Version == 1 && Uri.TryCreate(payload.BaseUrl, UriKind.Absolute, out var address) && address.Scheme == Uri.UriSchemeHttps;
+        payload.Version is 1 or 2 && Uri.TryCreate(payload.BaseUrl, UriKind.Absolute, out var address) && address.Scheme == Uri.UriSchemeHttps;
+
+    /// <summary>
+    /// The entries worth keeping from a version 2 payload's <c>bus_ips</c>: valid IP literals (IPv4
+    /// dotted quad or IPv6 text, no port, zone or brackets), first <see cref="MaxBusIps"/> of them.
+    /// Anything else is dropped, never refused; none left is fine.
+    /// </summary>
+    internal static IReadOnlyList<string> UsableBusIps(IEnumerable<string> entries) =>
+        entries.Where(IsIpLiteral).Distinct(StringComparer.OrdinalIgnoreCase).Take(MaxBusIps).ToList();
+
+    private static bool IsIpLiteral(string text) =>
+        Ipv4Literal.IsMatch(text) ||
+        (Ipv6Text.IsMatch(text) && IPAddress.TryParse(text, out var address) && address.AddressFamily == AddressFamily.InterNetworkV6);
+
+    private static readonly Regex Ipv4Literal = new(@"^(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$", RegexOptions.CultureInvariant);
+    private static readonly Regex Ipv6Text = new(@"^[0-9A-Fa-f.]*:[0-9A-Fa-f:.]*$", RegexOptions.CultureInvariant);
 
     private static void RequireUnexpired(EnrollmentPayload payload, DateTimeOffset now)
     {
