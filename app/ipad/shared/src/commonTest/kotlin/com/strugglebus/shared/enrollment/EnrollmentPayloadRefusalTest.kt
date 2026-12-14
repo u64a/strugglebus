@@ -26,7 +26,60 @@ class EnrollmentPayloadRefusalTest {
 
     @Test
     fun anotherPayloadVersionIsRefused() {
-        assertRefused("Unsupported enrollment payload version.", payload(version = 2))
+        for (version in listOf(0, 3)) {
+            assertRefused("Unsupported enrollment payload version.", payload(version = version))
+        }
+    }
+
+    @Test
+    fun versionTwoWithoutBusIpsIsRefused() {
+        assertRefused("Enrollment payload version 2 requires bus_ips.", payload(version = 2))
+        assertRefused("Enrollment payload version 2 requires bus_ips.", payload(version = 2, busIps = "null"))
+    }
+
+    @Test
+    fun versionTwoDropsNamesPortsAndBadAddressesAndKeepsTheRest() {
+        val bad = listOf(
+            "bus.example.test", "192.0.2.1:8443", "[2001:db8::1]", "192.0.2.256", "192.0.2", "2001:db8::1%en0",
+            " 192.0.2.1", "",
+        )
+        for (ip in bad) {
+            assertEquals(
+                listOf("192.0.2.1", "2001:db8::1"),
+                parser.parse(payload(version = 2, busIps = """["192.0.2.1","$ip",null,"2001:db8::1"]""")).busIps,
+                ip,
+            )
+        }
+    }
+
+    @Test
+    fun versionTwoLeftWithNoBusIpsIsAccepted() {
+        assertEquals(emptyList<String>(), parser.parse(payload(version = 2, busIps = "[]")).busIps)
+        assertEquals(emptyList<String>(), parser.parse(payload(version = 2, busIps = """["bus.example.test"]""")).busIps)
+    }
+
+    @Test
+    fun versionTwoKeepsAtMostFourBusIpsWithoutRepeats() {
+        val ips = (1..6).joinToString(",") { "\"192.0.2.$it\"" }
+        assertEquals(
+            listOf("192.0.2.1", "192.0.2.2", "192.0.2.3", "192.0.2.4"),
+            parser.parse(payload(version = 2, busIps = "[$ips]")).busIps,
+        )
+        assertEquals(
+            listOf("192.0.2.1", "192.0.2.2"),
+            parser.parse(payload(version = 2, busIps = """["192.0.2.1","192.0.2.1","192.0.2.2"]""")).busIps,
+        )
+    }
+
+    @Test
+    fun busIpsInVersionOneAreRefused() {
+        assertRefused("bus_ips is not part of enrollment payload version 1.", payload(busIps = """["192.0.2.1"]"""))
+    }
+
+    @Test
+    fun busIpsThatAreNotAListOfStringsAreRefused() {
+        assertFailsWith<Exception> { parser.parse(payload(version = 2, busIps = "\"192.0.2.1\"")) }
+        assertFailsWith<Exception> { parser.parse(payload(version = 2, busIps = "[{}]")) }
     }
 
     @Test
@@ -205,6 +258,8 @@ class EnrollmentPayloadRefusalTest {
         label: String = "operator-phone",
         token: String = "sbme1_token",
         expiresAt: String = "2030-01-01T00:05:00Z",
+        busIps: String? = null,
     ) = """{"version":$version,"base_url":"${endpoint.replace("\\", "\\\\")}","ca_der":"$caDer","ca_sha256":"$caSha256",""" +
-        """"device_label":"$label","enrollment":"$token","expires_at":"$expiresAt"}"""
+        """"device_label":"$label","enrollment":"$token","expires_at":"$expiresAt"""" +
+        (if (busIps == null) "" else ""","bus_ips":$busIps""") + "}"
 }

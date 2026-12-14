@@ -34,6 +34,19 @@ January. Until then, a fix to the protocol or the screens' logic is made in both
 
   The bearer header and the error mapping (401 with `WWW-Authenticate`, 429 with `Retry-After`) are Android's.
   Spec: `app/docs/MOBILE_API.md`.
+- **Enrolment payload versions 1 and 2 (B-130).** Version 2 adds `bus_ips`, a list of IP literals (IPv4 dotted
+  quad or IPv6 text form; no names, ports, brackets or zones), checked by this module's own strict parser
+  (`enrollment/IpLiteral`, no JDK code). The field is required in version 2, but only its valid literals are kept
+  (at most 4, no repeats) and the rest are dropped, so a version 2 payload may leave none; version 1 may not carry
+  `bus_ips`. The IPs are kept as `StoredSession.busIps` (empty for version 1); the Keychain store keeps them in a
+  `bus-ips` item, and a session saved before that item existed loads with none. `MobileApi.statusReport` reads
+  the authenticated status answer's optional `bus_ips` by the same rule (null when there is no list; the status
+  read itself never fails on it) so a later change can replace the saved IPs with it, whole.
+
+  **The iPad doesn't connect by those IPs yet.** Android (B-130b) falls back to them when the bus's name won't
+  resolve by giving OkHttp its own `Dns`. Ktor's Darwin engine has no such hook: the name is resolved inside
+  `NSURLSession`, so a fallback that keeps the TLS name, `Host` and certificate check on the bus's name needs its
+  own design. That is January's work; until then the iPad stores the IPs and connects by name only.
 - **Interfaces the platform implements:** `CredentialStore` (the device credential and the enrolled CA DER),
   `GrantStore` (the operator grant: device ID and secret, as Android keeps it) and `PinnedClientFactory`. The clock
   is `kotlin.time.Clock`.

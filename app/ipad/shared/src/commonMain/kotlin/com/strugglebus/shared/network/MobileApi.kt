@@ -4,6 +4,7 @@ import com.strugglebus.shared.HumanWriteService
 import com.strugglebus.shared.MobileService
 import com.strugglebus.shared.PinnedClientFactory
 import com.strugglebus.shared.StoredSession
+import com.strugglebus.shared.enrollment.IpLiteral
 import com.strugglebus.shared.json.WireJson
 import com.strugglebus.shared.model.BusAgent
 import com.strugglebus.shared.model.BusChannel
@@ -17,6 +18,7 @@ import com.strugglebus.shared.model.HumanChannel
 import com.strugglebus.shared.model.HumanMessageKind
 import com.strugglebus.shared.model.MobileDevice
 import com.strugglebus.shared.model.SnapshotResult
+import com.strugglebus.shared.model.StatusReport
 import com.strugglebus.shared.model.WriteGrantResult
 import com.strugglebus.shared.text.Utf8
 import io.ktor.client.HttpClient
@@ -129,8 +131,12 @@ class MobileApi(
         }
     }
 
-    override suspend fun status(session: StoredSession): BusStatus =
-        busStatusOf(getJson(session, endpointUrl(session.endpoint, session.host, "api/mobile/status")) { decode(StatusWire.serializer(), it) })
+    override suspend fun status(session: StoredSession): BusStatus = statusReport(session).status
+
+    override suspend fun statusReport(session: StoredSession): StatusReport =
+        getJson(session, endpointUrl(session.endpoint, session.host, "api/mobile/status")) { text ->
+            decode(StatusWire.serializer(), text)?.let { StatusReport(busStatusOf(it), busIpsOf(text)) }
+        }
 
     override suspend fun snapshot(session: StoredSession): SnapshotResult {
         val messages = getMessages(session, snapshotUrl(session.endpoint, session.host))
@@ -481,6 +487,16 @@ internal fun busStatusOf(wire: StatusWire): BusStatus {
         else -> error("Unsupported bus status.")
     }
 }
+
+/**
+ * The optional `bus_ips` of a status answer [text] (B-130): null when the bus sends none, or sends
+ * something that isn't a list of strings, so the saved IPs are left as they are and the status read
+ * itself never fails on it. A list keeps only its valid literals (at most 4), and may come out empty;
+ * whatever it is replaces the saved list whole.
+ */
+internal fun busIpsOf(text: String): List<String>? = runCatching {
+    WireJson.decode(StatusBusIpsWire.serializer(), text)?.busIps?.let(IpLiteral::validBusIps)
+}.getOrNull()
 
 internal fun requireNonNegativeSequences(messages: List<BusMessage>) {
     require(messages.all { it.sequence >= 0 }) { "Message sequence is negative." }

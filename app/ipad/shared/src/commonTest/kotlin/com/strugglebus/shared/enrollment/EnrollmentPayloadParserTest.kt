@@ -21,6 +21,20 @@ class EnrollmentPayloadParserTest {
         assertEquals("sbme1_token", payload.enrollmentToken)
         assertEquals("operator-phone", payload.deviceLabel)
         assertEquals(now + 300.seconds, payload.expiresAt)
+        assertEquals(emptyList<String>(), payload.busIps)
+    }
+
+    @Test
+    fun parsesVersionTwoWithItsBusIpsKeptInOrder() {
+        val ips = listOf("192.0.2.10", "2001:db8::10", "2001:DB8:0:0:0:0:0:1", "::ffff:192.0.2.11")
+        val raw = validPayload().replace("\"version\":1", "\"version\":2")
+            .replace("}", ",\"bus_ips\":[${ips.joinToString(",") { "\"$it\"" }}]}")
+
+        val payload = parser.parse(raw)
+
+        assertEquals(ips, payload.busIps)
+        assertEquals("https://10.0.2.2:8443", payload.endpoint)
+        assertEquals("sbme1_token", payload.enrollmentToken)
     }
 
     @Test

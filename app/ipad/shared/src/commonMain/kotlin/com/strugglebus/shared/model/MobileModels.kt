@@ -11,6 +11,8 @@ data class EnrollmentPayload(
     val caSha256: String,
     val deviceLabel: String,
     val expiresAt: Instant,
+    /** The bus's IP literals from an enrolment payload of version 2 (B-130); empty for version 1. */
+    val busIps: List<String> = emptyList(),
 )
 
 data class MobileDevice(
@@ -52,6 +54,18 @@ enum class BusStatus {
     READY,
     FROZEN,
 }
+
+/**
+ * A status answer in full: the bus's state and, from a bus with its IPs setting on, its IP literals
+ * (B-130). [busIps] is null when the answer carries no list; otherwise it holds the list's valid
+ * literals (at most 4, possibly none). It comes only from the authenticated status answer over the
+ * pinned client; a later change saves it in place of
+ * [StoredSession.busIps][com.strugglebus.shared.StoredSession.busIps], whole, when it differs.
+ */
+data class StatusReport(
+    val status: BusStatus,
+    val busIps: List<String>?,
+)
 
 data class SnapshotResult(
     val latestSequence: Long,

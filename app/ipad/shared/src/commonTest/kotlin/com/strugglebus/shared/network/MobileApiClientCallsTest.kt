@@ -4,6 +4,7 @@ import com.strugglebus.shared.json.JsonDataException
 import com.strugglebus.shared.json.JsonEncodingException
 import com.strugglebus.shared.model.BusStatus
 import com.strugglebus.shared.model.EnrollmentPayload
+import com.strugglebus.shared.model.StatusReport
 import com.strugglebus.shared.network.FakeBus.Companion.DEVICE_CREDENTIAL
 import com.strugglebus.shared.network.FakeBus.Companion.ENROLLMENT_TOKEN
 import com.strugglebus.shared.network.FakeBus.Companion.message
@@ -203,6 +204,54 @@ class MobileApiClientCallsTest {
         bus.answer(200, """{"api_version":1,"server_time":"2030-01-01T00:00:00Z","state":"frozen","new":1}""")
 
         assertEquals(BusStatus.FROZEN, client.status(bus.session()))
+    }
+
+    @Test
+    fun aStatusWithoutBusIpsReportsNone() = runTest {
+        bus.answer(200, """{"api_version":1,"server_time":"2030-01-01T00:00:00Z","state":"available"}""")
+
+        assertEquals(StatusReport(BusStatus.READY, null), client.statusReport(bus.session()))
+    }
+
+    @Test
+    fun aStatusWithBusIpsReportsThem() = runTest {
+        bus.answer(
+            200,
+            """{"api_version":1,"server_time":"2030-01-01T00:00:00Z","state":"frozen","bus_ips":["192.0.2.10","2001:db8::10"]}""",
+        )
+
+        assertEquals(StatusReport(BusStatus.FROZEN, listOf("192.0.2.10", "2001:db8::10")), client.statusReport(bus.session()))
+    }
+
+    @Test
+    fun aStatusKeepsOnlyItsValidBusIps() = runTest {
+        val cases = mapOf(
+            "[]" to emptyList<String>(),
+            """["bus.example.test"]""" to emptyList<String>(),
+            """["192.0.2.1:8443","192.0.2.1",null,"[2001:db8::1]","2001:db8::1"]""" to listOf("192.0.2.1", "2001:db8::1"),
+            (1..6).joinToString(",", "[", "]") { "\"192.0.2.$it\"" } to (1..4).map { "192.0.2.$it" },
+        )
+        for ((busIps, expected) in cases) {
+            bus.answer(200, """{"api_version":1,"server_time":"2030-01-01T00:00:00Z","state":"available","bus_ips":$busIps}""")
+
+            assertEquals(StatusReport(BusStatus.READY, expected), client.statusReport(bus.session()), busIps)
+        }
+    }
+
+    @Test
+    fun aStatusWhoseBusIpsAreNotAListStillReadsButReportsNone() = runTest {
+        for (busIps in listOf("null", "\"192.0.2.1\"", "[{}]", "{}")) {
+            bus.answer(200, """{"api_version":1,"server_time":"2030-01-01T00:00:00Z","state":"available","bus_ips":$busIps}""")
+
+            assertEquals(StatusReport(BusStatus.READY, null), client.statusReport(bus.session()), busIps)
+        }
+    }
+
+    @Test
+    fun statusIsTheReportsState() = runTest {
+        bus.answer(200, """{"api_version":1,"server_time":"2030-01-01T00:00:00Z","state":"available","bus_ips":["192.0.2.10"]}""")
+
+        assertEquals(BusStatus.READY, client.status(bus.session()))
     }
 
     @Test
