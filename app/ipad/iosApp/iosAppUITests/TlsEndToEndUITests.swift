@@ -16,12 +16,62 @@ final class TlsEndToEndUITests: XCTestCase {
     }
 
     @MainActor
+    func testRefusesALeafForAnotherName() throws {
+        try assertRefused(port: "8444")
+    }
+
+    @MainActor
+    func testRefusesAChainFromAnotherCa() throws {
+        try assertRefused(port: "8445")
+    }
+
+    @MainActor
+    func testRefusesATls12OnlyServer() throws {
+        try assertRefused(port: "8447")
+    }
+
+    /// The refusal tests run first (XCTest's alphabetical order): enrolment is saved in the Keychain, and an
+    /// enrolled app opens on its saved bus rather than Enrol.
+    @MainActor
+    private func assertRefused(port: String) throws {
+        let app = try launchWithPayload(port: port)
+        tap(app, "Check the payload", timeout: 60)
+        tap(app, "Enrol", timeout: 30)
+        let refusal = app.staticTexts.matching(
+            NSPredicate(format: "label CONTAINS %@ OR label CONTAINS %@", "wasn't accepted", "trust handler")
+        ).firstMatch
+        XCTAssertTrue(refusal.waitForExistence(timeout: 60), "no refusal shown for port \(port)")
+        XCTAssertFalse(element(app, "Status").exists, "the app enrolled against port \(port)")
+        app.terminate()
+    }
+
+    @MainActor
     func testTheRealAppEnrolsOverTlsWithTheRootAsItsOnlyAnchor() throws {
+        let port = ProcessInfo.processInfo.environment["STRUGGLEBUS_TLS_E2E_PORT"] ?? "8443"
+        let app = try launchWithPayload(port: port)
+
+        tap(app, "Check the payload", timeout: 60)
+        tap(app, "Enrol", timeout: 30)
+
+        // Enrolled: the app leaves Enrol for its sidebar. Otherwise the error Enrol shows is the result.
+        let enrolled = element(app, "Status").waitForExistence(timeout: 60)
+        let screen = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        screen.name = "tls-e2e-after-enrol"
+        screen.lifetime = .keepAlways
+        add(screen)
+        if !enrolled {
+            let texts = app.staticTexts.allElementsBoundByIndex.map(\.label).filter { !$0.isEmpty }
+            XCTFail("The app did not enrol over TLS. The screen says: \(texts.joined(separator: " | "))")
+        }
+        app.terminate()
+    }
+
+    @MainActor
+    private func launchWithPayload(port: String) throws -> XCUIApplication {
         guard let rootBase64 = ProcessInfo.processInfo.environment["STRUGGLEBUS_TLS_E2E_ROOT"],
               let root = Data(base64Encoded: rootBase64) else {
             throw XCTSkip("No STRUGGLEBUS_TLS_E2E_ROOT: the workflow's TLS server is not running.")
         }
-        let port = ProcessInfo.processInfo.environment["STRUGGLEBUS_TLS_E2E_PORT"] ?? "8443"
         let payload: [String: Any] = [
             "version": 1,
             "base_url": "https://bus.example.test:\(port)",
@@ -39,21 +89,7 @@ final class TlsEndToEndUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-StruggleBusEnrolmentPayload", json]
         app.launch()
-
-        tap(app, "Check the payload", timeout: 60)
-        tap(app, "Enrol", timeout: 30)
-
-        // Enrolled: the app leaves Enrol for its sidebar. Otherwise the error Enrol shows is the result.
-        let enrolled = element(app, "Status").waitForExistence(timeout: 60)
-        let screen = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-        screen.name = "tls-e2e-after-enrol"
-        screen.lifetime = .keepAlways
-        add(screen)
-        if !enrolled {
-            let texts = app.staticTexts.allElementsBoundByIndex.map(\.label).filter { !$0.isEmpty }
-            XCTFail("The app did not enrol over TLS. The screen says: \(texts.joined(separator: " | "))")
-        }
-        app.terminate()
+        return app
     }
 
     @MainActor

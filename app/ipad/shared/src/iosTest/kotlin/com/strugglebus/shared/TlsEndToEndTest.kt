@@ -29,7 +29,8 @@ import kotlin.time.Duration.Companion.minutes
  * and the client's only anchor is the root, as an enrolled iPad's is:
  * - 8443: the bus's chain, which must be accepted;
  * - 8444: a leaf for other.example.test from the same CA, which must be refused;
- * - 8445: a bus.example.test leaf from another root, which must be refused.
+ * - 8445: a bus.example.test leaf from another root, which must be refused;
+ * - 8447: the bus's chain over TLS 1.2 only, which must be refused (the client is TLS 1.3 only).
  *
  * Skipped (passes without running) unless the workflow names the certificates' folder.
  */
@@ -56,6 +57,19 @@ class TlsEndToEndTest {
     @Test
     fun aChainFromAnotherCaIsRefused() = endToEnd { root ->
         assertRefused(OTHER_CA, root)
+    }
+
+    @Test
+    fun aTls12OnlyServerIsRefused() = endToEnd { root ->
+        val api = MobileApi(DarwinPinnedClientFactory())
+        try {
+            val failure = assertFailsWith<EnrollmentNotSentException> { api.redeem(payload(TLS12_ONLY, root), "tls-e2e-request") }
+            println("TLS e2e, port $TLS12_ONLY: ${failure.message}")
+            // Refused in the handshake, before any certificate reached the handler.
+            assertTrue(failure.message!!.contains("trust handler not called"), failure.message)
+        } finally {
+            api.close()
+        }
     }
 
     private suspend fun assertRefused(port: Int, root: ByteArray) {
@@ -111,5 +125,6 @@ class TlsEndToEndTest {
         const val GOOD = 8443
         const val WRONG_NAME = 8444
         const val OTHER_CA = 8445
+        const val TLS12_ONLY = 8447
     }
 }

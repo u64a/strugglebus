@@ -31,8 +31,8 @@ jobs:
   test:
     name: Test iPad app
     runs-on: macos-15
-    # The end-to-end TLS tests and the CI-only ATS experiment add about 45 minutes.
-    timeout-minutes: 125
+    # The end-to-end TLS tests and the CI-only ATS experiment add about 35 minutes.
+    timeout-minutes: 110
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -133,19 +133,24 @@ jobs:
                   log(f"{port}: handshake ok: {tls.version()} {tls.cipher()[0]} {group}")
                   return tls, address
 
-          def serve(port, name, groups=None):
+          def serve(port, name, groups=None, tls12_only=False):
               context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-              context.minimum_version = ssl.TLSVersion.TLSv1_3
+              if tls12_only:
+                  context.minimum_version = context.maximum_version = ssl.TLSVersion.TLSv1_2
+              else:
+                  context.minimum_version = ssl.TLSVersion.TLSv1_3
               context.load_cert_chain(os.path.join(DIR, f"{name}.pem"), os.path.join(DIR, f"{name}.key"))
               if groups:
                   context.set_groups(groups)
               server = Server(("127.0.0.1", port), Handler)
               server.context = context
-              log(f"{port}: serving {name} groups {groups or 'default'} ({ssl.OPENSSL_VERSION})")
+              log(f"{port}: serving {name} groups {groups or 'default'}{' TLS 1.2 only' if tls12_only else ''} ({ssl.OPENSSL_VERSION})")
               server.serve_forever()
 
-          # 8446: the bus chain again, with the pre-quantum key exchanges only, for the CI-only ATS experiment.
-          servers = ((8443, "bus"), (8444, "wrong_name"), (8445, "other_ca"), (8446, "bus", "X25519:secp256r1"))
+          # 8446: the bus chain with the pre-quantum key exchanges only, for the CI-only ATS control.
+          # 8447: the bus chain over TLS 1.2 only, which the TLS 1.3-only client must refuse.
+          servers = ((8443, "bus"), (8444, "wrong_name"), (8445, "other_ca"), (8446, "bus", "X25519:secp256r1"),
+                     (8447, "bus", None, True))
           threads = [threading.Thread(target=serve, args=a) for a in servers]
           for thread in threads:
               thread.start()
@@ -186,7 +191,7 @@ jobs:
           cat "$log"
           grep -q '^8443: request "POST /api/mobile/enrollments/redeem HTTP/1.1" 201' "$log"
           grep -q '^8443: request "GET /api/mobile/status HTTP/1.1" 200' "$log"
-          for port in 8444 8445; do
+          for port in 8444 8445 8447; do
             if grep -q "^$port: request" "$log"; then
               echo "::error::a request reached the server on $port"
               exit 1
@@ -231,62 +236,47 @@ jobs:
             echo "::error::the app's enrolment never reached the TLS server"
             exit 1
           fi
+          for port in 8444 8445 8447; do
+            if grep -q "^$port: request" "$log"; then
+              echo "::error::a request from the app reached the server on $port"
+              exit 1
+            fi
+          done
 
-      # B-144-7's cause, proved and never shipped: the same UI test on a copy of the built simulator app whose
-      # Info.plist gets a scoped ATS exception for bus.example.test only. The source Info.plist is untouched and
-      # the original app is put back afterwards. Each experiment reports its outcome; neither fails the job.
-      - name: "Experiment (CI only): the app's enrolment with scoped ATS exceptions for bus.example.test"
+      # B-144-7's evidence, kept for the PR: the app WITHOUT its ATS entry (deleted from a copy of the built simulator
+      # app) still fails against 8446, a server with no post-quantum group, so the ATS entry works around Apple's check,
+      # not our server's key exchange. Reports its outcome; never fails the job. The original app is put back.
+      - name: "Control (CI only): the app without its ATS entry against a pre-quantum server"
         if: always()
         continue-on-error: true
-        timeout-minutes: 45
+        timeout-minutes: 20
         run: |
           app=build/derived/Build/Products/Debug-iphonesimulator/iosApp.app
           [ -d "$app" ] || exit 0
-          cp -R "$app" "$RUNNER_TEMP/iosApp-original.app"
           pb=/usr/libexec/PlistBuddy
-          export TEST_RUNNER_STRUGGLEBUS_TLS_E2E_ROOT="$(base64 < "$TLS_E2E_DIR/root.der" | tr -d '\n')"
-          # port:ATS key:value, or port:none for the app's own Info.plist. NSIncludesSubdomains=false is a no-op key.
-          # 8446 offers no post-quantum group, so a pass there without an exception points at X25519MLKEM768.
-          # 8443:systemroot trusts the root in the simulator's system store instead of any exception.
-          # Each run starts from a fresh install: an enrolled app would go to its saved bus, not the run's port.
+          cp -R "$app" "$RUNNER_TEMP/iosApp-original.app"
           bundle=$($pb -c "Print :CFBundleIdentifier" "$app/Info.plist")
-          for experiment in 8446:none 8443:NSIncludesSubdomains:false 8443:NSExceptionRequiresForwardSecrecy:false 8443:systemroot; do
-            port="${experiment%%:*}"; exception="${experiment#*:}"
-            key="${exception%%:*}"; value="${exception##*:}"
-            for device in $(xcrun simctl list devices booted | grep -Eo '[0-9A-F]{8}(-[0-9A-F]{4}){3}-[0-9A-F]{12}'); do
-              xcrun simctl uninstall "$device" "$bundle" || true
-            done
-            rm -rf "$app"; cp -R "$RUNNER_TEMP/iosApp-original.app" "$app"
-            if [ "$key" = systemroot ]; then
-              # Last, as it changes the simulator: the root trusted by the system store, the app's own Info.plist.
-              for device in $(xcrun simctl list devices booted | grep -Eo '[0-9A-F]{8}(-[0-9A-F]{4}){3}-[0-9A-F]{12}'); do
-                xcrun simctl keychain "$device" add-root-cert "$TLS_E2E_DIR/root.pem"
-              done
-            elif [ "$key" != none ]; then
-              $pb -c "Add :NSAppTransportSecurity dict" "$app/Info.plist"
-              $pb -c "Add :NSAppTransportSecurity:NSExceptionDomains dict" "$app/Info.plist"
-              $pb -c "Add :NSAppTransportSecurity:NSExceptionDomains:bus.example.test dict" "$app/Info.plist"
-              $pb -c "Add :NSAppTransportSecurity:NSExceptionDomains:bus.example.test:$key bool $value" "$app/Info.plist"
-              $pb -c "Print :NSAppTransportSecurity" "$app/Info.plist"
-            fi
-            if TEST_RUNNER_STRUGGLEBUS_TLS_E2E_PORT="$port" xcodebuild test-without-building \
-                 -project iosApp/iosApp.xcodeproj \
-                 -scheme iosApp \
-                 -destination "$SIMULATOR" \
-                 -derivedDataPath build/derived \
-                 -resultBundlePath "build/ats-$port-$key.xcresult" \
-                 -only-testing:iosAppUITests/TlsEndToEndUITests \
-                 CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- CODE_SIGNING_ALLOWED=YES > "$RUNNER_TEMP/ats-$port-$key.log" 2>&1; then
-              echo "::notice::port $port, ATS $key=$value for bus.example.test: the real app ENROLS"
-            else
-              echo "::notice::port $port, ATS $key=$value for bus.example.test: the real app FAILS"
-            fi
-            grep -E "TlsEndToEndUITests|The screen says" "$RUNNER_TEMP/ats-$port-$key.log" || true
+          for device in $(xcrun simctl list devices booted | grep -Eo '[0-9A-F]{8}(-[0-9A-F]{4}){3}-[0-9A-F]{12}'); do
+            xcrun simctl uninstall "$device" "$bundle" || true
           done
+          $pb -c "Delete :NSAppTransportSecurity" "$app/Info.plist"
+          export TEST_RUNNER_STRUGGLEBUS_TLS_E2E_ROOT="$(base64 < "$TLS_E2E_DIR/root.der" | tr -d '\n')"
+          if TEST_RUNNER_STRUGGLEBUS_TLS_E2E_PORT=8446 xcodebuild test-without-building \
+               -project iosApp/iosApp.xcodeproj \
+               -scheme iosApp \
+               -destination "$SIMULATOR" \
+               -derivedDataPath build/derived \
+               -resultBundlePath build/ats-control.xcresult \
+               -only-testing:iosAppUITests/TlsEndToEndUITests/testTheRealAppEnrolsOverTlsWithTheRootAsItsOnlyAnchor \
+               CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- CODE_SIGNING_ALLOWED=YES > "$RUNNER_TEMP/ats-control.log" 2>&1; then
+            echo "::notice::control: without its ATS entry the app ENROLS on the X25519/P-256-only server"
+          else
+            echo "::notice::control: without its ATS entry the app FAILS on the X25519/P-256-only server"
+          fi
+          grep -E "TlsEndToEndUITests|The screen says" "$RUNNER_TEMP/ats-control.log" || true
           rm -rf "$app"; cp -R "$RUNNER_TEMP/iosApp-original.app" "$app"
-          tail -n 12 "$TLS_E2E_DIR/server.log"
+          tail -n 8 "$TLS_E2E_DIR/server.log"
 
-      # For the pull request: the app's icon as the iPad shows it. The shared tests' simulator is still booted.
       - name: Photograph the home screen with the app installed
         continue-on-error: true
         run: |

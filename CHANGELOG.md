@@ -7,7 +7,11 @@ before it's published.
 
 ## Unreleased
 
-Nothing yet.
+- **iPad app: enrolment works again (B-144-7, #354).** iOS's App Transport Security refused the bus's connection
+  (-1200) after the app had accepted the bus's own CA. The app now turns ATS off and keeps its own rules: only the
+  enrolled CA, only the bus's exact name, https only, and **TLS 1.3 only, so the iPad app needs a bus that offers TLS
+  1.3** (every self-hosted bus behind Caddy does by default). Connection errors now say what lies under them
+  (underlying and TLS stream codes) and what the certificate check did.
 
 ## Windows App 1.7.32 (9 Dec 2026)
 
