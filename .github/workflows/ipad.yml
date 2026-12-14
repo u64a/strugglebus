@@ -31,8 +31,8 @@ jobs:
   test:
     name: Test iPad app
     runs-on: macos-15
-    # The end-to-end TLS tests and the CI-only ATS experiment add about 35 minutes.
-    timeout-minutes: 110
+    # The end-to-end TLS tests and the CI-only ATS experiment add about 45 minutes.
+    timeout-minutes: 125
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -238,7 +238,7 @@ jobs:
       - name: "Experiment (CI only): the app's enrolment with scoped ATS exceptions for bus.example.test"
         if: always()
         continue-on-error: true
-        timeout-minutes: 35
+        timeout-minutes: 45
         run: |
           app=build/derived/Build/Products/Debug-iphonesimulator/iosApp.app
           [ -d "$app" ] || exit 0
@@ -247,16 +247,22 @@ jobs:
           export TEST_RUNNER_STRUGGLEBUS_TLS_E2E_ROOT="$(base64 < "$TLS_E2E_DIR/root.der" | tr -d '\n')"
           # port:ATS key:value, or port:none for the app's own Info.plist. NSIncludesSubdomains=false is a no-op key.
           # 8446 offers no post-quantum group, so a pass there without an exception points at X25519MLKEM768.
+          # 8443:systemroot trusts the root in the simulator's system store instead of any exception.
           # Each run starts from a fresh install: an enrolled app would go to its saved bus, not the run's port.
           bundle=$($pb -c "Print :CFBundleIdentifier" "$app/Info.plist")
-          for experiment in 8446:none 8443:NSIncludesSubdomains:false 8443:NSExceptionRequiresForwardSecrecy:false; do
+          for experiment in 8446:none 8443:NSIncludesSubdomains:false 8443:NSExceptionRequiresForwardSecrecy:false 8443:systemroot; do
             port="${experiment%%:*}"; exception="${experiment#*:}"
             key="${exception%%:*}"; value="${exception##*:}"
             for device in $(xcrun simctl list devices booted | grep -Eo '[0-9A-F]{8}(-[0-9A-F]{4}){3}-[0-9A-F]{12}'); do
               xcrun simctl uninstall "$device" "$bundle" || true
             done
             rm -rf "$app"; cp -R "$RUNNER_TEMP/iosApp-original.app" "$app"
-            if [ "$key" != none ]; then
+            if [ "$key" = systemroot ]; then
+              # Last, as it changes the simulator: the root trusted by the system store, the app's own Info.plist.
+              for device in $(xcrun simctl list devices booted | grep -Eo '[0-9A-F]{8}(-[0-9A-F]{4}){3}-[0-9A-F]{12}'); do
+                xcrun simctl keychain "$device" add-root-cert "$TLS_E2E_DIR/root.pem"
+              done
+            elif [ "$key" != none ]; then
               $pb -c "Add :NSAppTransportSecurity dict" "$app/Info.plist"
               $pb -c "Add :NSAppTransportSecurity:NSExceptionDomains dict" "$app/Info.plist"
               $pb -c "Add :NSAppTransportSecurity:NSExceptionDomains:bus.example.test dict" "$app/Info.plist"
