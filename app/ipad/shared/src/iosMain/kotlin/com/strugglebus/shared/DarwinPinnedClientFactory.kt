@@ -7,8 +7,6 @@ import io.ktor.client.HttpClient
 import io.ktor.client.plugins.HttpTimeout
 import kotlinx.cinterop.ExperimentalForeignApi
 import io.ktor.client.engine.darwin.Darwin
-import kotlin.concurrent.atomics.AtomicBoolean
-import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import platform.Foundation.NSURLAuthenticationMethodServerTrust
 import platform.Foundation.NSURLCredential
 import platform.Foundation.NSURLSessionAuthChallengeCancelAuthenticationChallenge
@@ -24,11 +22,10 @@ import platform.Foundation.serverTrust
  * Every authentication challenge that is not the server trust for [host], or whose chain does not
  * lead to the CA, is cancelled, so the request fails rather than falling back to the system roots.
  */
-@OptIn(ExperimentalAtomicApi::class)
 class DarwinPinnedClientFactory : PinnedClientFactory {
     override fun create(caDer: ByteArray, host: String): HttpClient {
         val anchor = caDer.copyOf()
-        val trustAccepted = AtomicBoolean(false)
+        val record = BusTrustRecord()
         return HttpClient(Darwin) {
             // Ktor's Darwin engine turns a request's socket timeout into NSURLRequest.timeoutInterval
             // (the longest idle wait for data), and Ktor's "infinite" into Double.MAX_VALUE, which
@@ -40,21 +37,26 @@ class DarwinPinnedClientFactory : PinnedClientFactory {
                 handleChallenge { _, _, challenge, completionHandler ->
                     val space = challenge.protectionSpace
                     val trust = space.serverTrust
-                    val trusted = space.authenticationMethod == NSURLAuthenticationMethodServerTrust &&
-                        trust != null &&
-                        space.host.equals(host, ignoreCase = true) &&
-                        trustsOnlyAnchor(trust, anchor, host)
-                    if (trusted) {
-                        trustAccepted.store(true)
+                    val refusal = when {
+                        space.authenticationMethod != NSURLAuthenticationMethodServerTrust ->
+                            "the bus asked for ${space.authenticationMethod}, not server trust"
+                        trust == null -> "the bus presented no certificate chain"
+                        !space.host.equals(host, ignoreCase = true) ->
+                            "host check failed: connected to ${space.host}, enrolled for $host"
+                        else -> refusalOf(trust, anchor, host)?.let { "anchor check failed: $it" }
+                    }
+                    if (refusal == null && trust != null) {
+                        record.accept()
                         completionHandler(
                             NSURLSessionAuthChallengeUseCredential,
                             NSURLCredential.credentialForTrust(trust),
                         )
                     } else {
+                        record.refuse(refusal ?: "the bus presented no certificate chain")
                         completionHandler(NSURLSessionAuthChallengeCancelAuthenticationChallenge, null)
                     }
                 }
             }
-        }.also { it.attributes.put(BusTrustAccepted, trustAccepted) }
+        }.also { it.attributes.put(BusTrust, record) }
     }
 }

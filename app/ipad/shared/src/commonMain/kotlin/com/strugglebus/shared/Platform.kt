@@ -3,6 +3,7 @@ package com.strugglebus.shared
 import io.ktor.client.HttpClient
 import io.ktor.util.AttributeKey
 import kotlin.concurrent.atomics.AtomicBoolean
+import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 
 /** The SHA-256 digest of [bytes]. The JVM uses MessageDigest; iOS uses CommonCrypto. */
@@ -66,15 +67,35 @@ interface GrantStore {
  * must not override it. It must not resend a POST by itself (Android's write client has retry on
  * connection failure turned off).
  *
- * The client may carry a [BusTrustAccepted] flag, set once it accepts the bus's certificate.
+ * The client may carry a [BusTrust] record of what its certificate checks decided.
  */
 fun interface PinnedClientFactory {
     fun create(caDer: ByteArray, host: String): HttpClient
 }
 
 /**
- * Set by the platform's client in its [HttpClient.attributes] once it has accepted the bus's
- * certificate. While it is false no request can have reached the bus over that client.
+ * What a pinned client's certificate checks decided, kept in its [HttpClient.attributes] under
+ * [BusTrust]. The checks run on NSURLSession's delegate queue, so both fields are atomic.
+ *
+ * A check decides a connection, not a request, and Ktor's Darwin engine doesn't say which request
+ * opened which connection, so a refusal is held for the client and taken by the next request that
+ * fails with a refused certificate. The enrolment client makes one request at a time.
  */
 @OptIn(ExperimentalAtomicApi::class)
-val BusTrustAccepted: AttributeKey<AtomicBoolean> = AttributeKey("StruggleBusTrustAccepted")
+class BusTrustRecord {
+    private val accepted = AtomicBoolean(false)
+    private val refusal = AtomicReference<String?>(null)
+
+    /** Whether this client has ever accepted the bus's certificate: until then nothing reached the bus. */
+    val everAccepted: Boolean get() = accepted.load()
+
+    fun accept() = accepted.store(true)
+
+    /** Why a check refused the bus: host names and the Security framework's words, never a URL or secret. */
+    fun refuse(reason: String) = refusal.store(reason)
+
+    /** The latest refusal's reason, once. */
+    fun takeRefusal(): String? = refusal.exchange(null)
+}
+
+val BusTrust: AttributeKey<BusTrustRecord> = AttributeKey("StruggleBusTrust")

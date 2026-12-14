@@ -1,17 +1,17 @@
 package com.strugglebus.shared.network
 
-import com.strugglebus.shared.BusTrustAccepted
+import com.strugglebus.shared.BusTrust
+import com.strugglebus.shared.BusTrustRecord
 import com.strugglebus.shared.PinnedClientFactory
 import com.strugglebus.shared.model.EnrollmentPayload
 import com.strugglebus.shared.model.HumanMessageKind
+import com.strugglebus.shared.network.ConnectionFailureKind.CERTIFICATE_REFUSED
 import com.strugglebus.shared.network.ConnectionFailureKind.CONNECTION_LOST
 import com.strugglebus.shared.network.ConnectionFailureKind.HOST_NOT_FOUND
 import com.strugglebus.shared.network.ConnectionFailureKind.TIMED_OUT
 import com.strugglebus.shared.network.FakeBus.Companion.ENROLLMENT_TOKEN
 import io.ktor.client.plugins.HttpTimeoutConfig
 import kotlinx.coroutines.test.runTest
-import kotlin.concurrent.atomics.AtomicBoolean
-import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -23,7 +23,6 @@ import kotlin.test.assertTrue
 import kotlin.time.Instant
 
 /** Every request's timeout, and what a connection failure while enrolling is called. */
-@OptIn(ExperimentalAtomicApi::class)
 class ConnectionFailureTest {
     private val bus = FakeBus()
     private val apis = mutableListOf<MobileApi>()
@@ -35,12 +34,12 @@ class ConnectionFailureTest {
     }
 
     private fun api(
-        trustAccepted: Boolean? = null,
+        trust: BusTrustRecord? = null,
         classify: (Throwable) -> ConnectionFailure = ::classifyConnectionFailure,
     ): MobileApi {
         val clients = PinnedClientFactory { caDer, host ->
             bus.clients.create(caDer, host).also { client ->
-                trustAccepted?.let { client.attributes.put(BusTrustAccepted, AtomicBoolean(it)) }
+                trust?.let { client.attributes.put(BusTrust, it) }
             }
         }
         return MobileApi(clients, classify = classify).also { apis += it }
@@ -104,7 +103,7 @@ class ConnectionFailureTest {
 
     @Test
     fun aDropAfterSendingStrandsTheEnrolmentWithTheErrorCode() = runTest {
-        val api = api(trustAccepted = false, classify = { ConnectionFailure(CONNECTION_LOST, "NSURLErrorDomain", -1005) })
+        val api = api(trust = BusTrustRecord(), classify = { ConnectionFailure(CONNECTION_LOST, "NSURLErrorDomain", -1005) })
         bus.dropConnection()
 
         val failure = assertFailsWith<EnrollmentStrandedException> { api.redeem(enrollment, "r") }
@@ -115,7 +114,7 @@ class ConnectionFailureTest {
 
     @Test
     fun aTimeoutBeforeTheBusCertificateWasAcceptedIsATimeoutConnecting() = runTest {
-        val api = api(trustAccepted = false, classify = { ConnectionFailure(TIMED_OUT, "NSURLErrorDomain", -1001) })
+        val api = api(trust = BusTrustRecord(), classify = { ConnectionFailure(TIMED_OUT, "NSURLErrorDomain", -1001) })
         bus.dropConnection()
 
         val failure = assertFailsWith<EnrollmentNotSentException> { api.redeem(enrollment, "r") }
@@ -125,12 +124,29 @@ class ConnectionFailureTest {
 
     @Test
     fun aTimeoutOnceConnectedOrWithoutEvidenceStrandsTheEnrolment() = runTest {
-        for (trust in listOf(true, null)) {
-            val api = api(trustAccepted = trust, classify = { ConnectionFailure(TIMED_OUT, "NSURLErrorDomain", -1001) })
+        for (trust in listOf(BusTrustRecord().apply { accept() }, null)) {
+            val api = api(trust = trust, classify = { ConnectionFailure(TIMED_OUT, "NSURLErrorDomain", -1001) })
             bus.dropConnection()
 
-            assertFailsWith<EnrollmentStrandedException>("trust accepted: $trust") { api.redeem(enrollment, "r") }
+            assertFailsWith<EnrollmentStrandedException>("trust record: $trust") { api.redeem(enrollment, "r") }
         }
+    }
+
+    @Test
+    fun aRefusedCertificateSaysWhyOnce() = runTest {
+        val trust = BusTrustRecord().apply { refuse("anchor check failed: “bus.example.test” certificate is not trusted") }
+        val api = api(trust = trust, classify = { ConnectionFailure(CERTIFICATE_REFUSED, "NSURLErrorDomain", -999) })
+        bus.dropConnection()
+
+        val failure = assertFailsWith<EnrollmentNotSentException> { api.redeem(enrollment, "r") }
+
+        assertEquals(
+            "The bus's certificate wasn't accepted: anchor check failed: “bus.example.test” certificate is not " +
+                "trusted. Nothing reached the bus, so the enrollment is still unused: you can try again. " +
+                "(NSURLErrorDomain -999)",
+            failure.message,
+        )
+        assertNull(trust.takeRefusal())
     }
 
     @Test

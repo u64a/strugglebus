@@ -17,10 +17,19 @@ enum class ConnectionFailureKind(val text: String, val beforeSending: Boolean) {
 /**
  * A connection failure as the platform reported it: its [kind] and the underlying error's [domain]
  * and [code] (e.g. `NSURLErrorDomain -1001`). Never the error's description, which can carry the URL.
+ * [refusal] is why our certificate check refused the bus, when it did.
  */
-data class ConnectionFailure(val kind: ConnectionFailureKind, val domain: String? = null, val code: Long? = null) {
+data class ConnectionFailure(
+    val kind: ConnectionFailureKind,
+    val domain: String? = null,
+    val code: Long? = null,
+    val refusal: String? = null,
+) {
     /** `NSURLErrorDomain -1001`, or null when the platform gave no error code. */
     val diagnostic: String? get() = if (domain != null && code != null) "$domain $code" else null
+
+    /** The plain words for the failure, with the certificate check's reason when there is one. */
+    val text: String get() = refusal?.let { "${kind.text.removeSuffix(".")}: $it." } ?: kind.text
 
     /**
      * Whether the request certainly never reached the bus. A timeout counts only when the client

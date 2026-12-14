@@ -73,13 +73,42 @@ class ServerTrustTest {
         }
     }
 
-    private fun withServerTrust(leafBase64: String, block: (SecTrustRef) -> Unit) {
-        val leaf = assertNotNull(certificateFromDer(Base64.decode(leafBase64)))
+    // The bus's real shape: a 24-hour ECDSA leaf presented with its issuing CA, the root not sent.
+    @Test
+    fun acceptsTheLiveShapedEcdsaChainWithTheRootAsAnchor() {
+        withServerTrust(TestCertificates.ecdsaServer, TestCertificates.ecdsaIssuingCa) { trust ->
+            assertNull(refusalOf(trust, ecdsaRoot, TestCertificates.ECDSA_HOST, AT_2027_06_01_NOON))
+        }
+    }
+
+    @Test
+    fun acceptsTheLiveShapedEcdsaChainWithTheIssuingCaAsAnchor() {
+        withServerTrust(TestCertificates.ecdsaServer, TestCertificates.ecdsaIssuingCa) { trust ->
+            assertNull(refusalOf(trust, ecdsaIssuing, TestCertificates.ECDSA_HOST, AT_2027_06_01_NOON))
+        }
+    }
+
+    @Test
+    fun refusesTheLiveShapedEcdsaChainOnceItsLeafHasExpiredAndSaysWhy() {
+        withServerTrust(TestCertificates.ecdsaServer, TestCertificates.ecdsaIssuingCa) { trust ->
+            val reason = refusalOf(trust, ecdsaRoot, TestCertificates.ECDSA_HOST, AT_2027_06_03)
+            assertNotNull(reason)
+            assertTrue(reason.isNotBlank())
+        }
+    }
+
+    private fun withServerTrust(vararg presentedBase64: String, block: (SecTrustRef) -> Unit) {
+        val presented = presentedBase64.map { assertNotNull(certificateFromDer(Base64.decode(it))) }
         // A basic X.509 policy to start, as the server hands over a trust object; the check sets its own.
         val policy = SecPolicyCreateBasicX509()
         try {
             memScoped {
-                val certificates = CFArrayCreate(null, allocArrayOf(leaf).reinterpret<COpaquePointerVar>(), 1, kCFTypeArrayCallBacks.ptr)
+                val certificates = CFArrayCreate(
+                    null,
+                    allocArrayOf(presented).reinterpret<COpaquePointerVar>(),
+                    presented.size.convert(),
+                    kCFTypeArrayCallBacks.ptr,
+                )
                 val trustVar = alloc<SecTrustRefVar>()
                 val status = SecTrustCreateWithCertificates(certificates, policy, trustVar.ptr)
                 CFRelease(certificates)
@@ -93,10 +122,9 @@ class ServerTrustTest {
             }
         } finally {
             CFRelease(policy)
-            CFRelease(leaf)
+            presented.forEach { CFRelease(it) }
         }
     }
-
     private companion object {
         // Seconds since 2001-01-01T00:00:00Z, the reference date Core Foundation counts from.
         const val AT_2027_06_01 = 833_500_800.0

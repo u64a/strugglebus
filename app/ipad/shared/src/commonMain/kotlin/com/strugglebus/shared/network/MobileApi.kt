@@ -1,6 +1,6 @@
 package com.strugglebus.shared.network
 
-import com.strugglebus.shared.BusTrustAccepted
+import com.strugglebus.shared.BusTrust
 import com.strugglebus.shared.HumanWriteService
 import com.strugglebus.shared.MobileService
 import com.strugglebus.shared.PinnedClientFactory
@@ -91,7 +91,7 @@ class MobileApi(
                 val detail = what.diagnostic?.let { " ($it)" }.orEmpty()
                 if (neverSent) {
                     EnrollmentNotSentException(
-                        "${what.kind.text} Nothing reached the bus, so the enrollment is still unused: " +
+                        "${what.text} Nothing reached the bus, so the enrollment is still unused: " +
                             "you can try again.$detail",
                         failure,
                     )
@@ -405,7 +405,6 @@ class MobileApi(
      * the failure was and whether that shows the request never reached the bus; a failure while
      * reading the answer is thrown as it is.
      */
-    @OptIn(ExperimentalAtomicApi::class)
     private suspend fun <T> send(
         client: HttpClient,
         configure: HttpRequestBuilder.() -> Unit,
@@ -426,8 +425,15 @@ class MobileApi(
             }
         } catch (failure: IOException) {
             if (answered) throw failure
-            val what = classify(failure)
-            throw unanswered(failure, what, what.neverSent(client.attributes.getOrNull(BusTrustAccepted)?.load()))
+            val trust = client.attributes.getOrNull(BusTrust)
+            val what = classify(failure).let { found ->
+                if (found.kind == ConnectionFailureKind.CERTIFICATE_REFUSED) {
+                    found.copy(refusal = trust?.takeRefusal())
+                } else {
+                    found
+                }
+            }
+            throw unanswered(failure, what, what.neverSent(trust?.everAccepted))
         }
     }
 
