@@ -7,10 +7,13 @@ cover the authorisation failure paths as carefully as the happy path.
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import sqlite3
 import uuid
 from dataclasses import replace
+from datetime import UTC, datetime
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -20,6 +23,7 @@ from strugglebus.store._humans import HUMAN_ONE_ID
 from strugglebus.app import create_app
 from strugglebus.auth import AgentService
 from strugglebus.config import AppConfig, OPERATOR_SETTING_BOUNDS
+from strugglebus.mobile import device_enrollment_payload
 from strugglebus.store import SQLiteStore
 
 # A synthetic anchor: the console only needs a validated PEM to carry, and
@@ -485,3 +489,50 @@ def test_device_pages_require_an_operator_session(app_config: AppConfig) -> None
             "/devices", data={"label": "owner-phone"},
         ).status_code in {401, 403, 415, 503}
         assert client.get(f"/devices/{uuid.uuid4()}/replace").status_code in {303, 503}
+
+
+_ENROL_CONTRACTS = Path(__file__).resolve().parents[2] / "contracts" / "device-enrol"
+_ENROL_SHA256 = {
+    "payload-v1.json": "53c8d7555f65c93ec02a3e3bc09b817dda9fca1ce9a93608e1f56dec459a9c63",
+    "payload-v2.json": "bf159646a30ff131f128755e295b0bed9f6ced28b0f8eacb15654cb06fce0449",
+}
+
+
+@pytest.mark.parametrize("name", sorted(_ENROL_SHA256))
+def test_enrollment_payload_contracts_are_what_the_bus_writes(name: str, tmp_path) -> None:
+    data = (_ENROL_CONTRACTS / name).read_bytes()
+    assert hashlib.sha256(data).hexdigest() == _ENROL_SHA256[name]
+    fixture = json.loads(data)
+    config = AppConfig(
+        public_base_url="https://bus.example.test", ca_bundle_path=str(tmp_path / "root.pem"),
+        ca_root_sha256=fixture["ca_sha256"], enrollment_include_ips=True,
+        enrollment_ips=tuple(fixture.get("bus_ips", ())),
+    )
+    arguments = dict(
+        label=fixture["device_label"], token=fixture["enrollment"],
+        expires_at=datetime.fromisoformat(fixture["expires_at"]), ca_der=fixture["ca_der"],
+    )
+    assert device_enrollment_payload(config, **arguments).encode("ascii") == data
+    if name == "payload-v1.json":
+        # Off, the payload is byte for byte the version 1 the bus always wrote.
+        legacy = json.dumps(
+            {
+                "version": 1, "base_url": config.public_base_url, "ca_der": fixture["ca_der"],
+                "ca_sha256": config.ca_root_sha256, "device_label": fixture["device_label"],
+                "enrollment": fixture["enrollment"],
+                "expires_at": arguments["expires_at"].astimezone(UTC).isoformat(),
+            },
+            ensure_ascii=True, separators=(",", ":"),
+        )
+        assert legacy.encode("ascii") == data
+        off = replace(config, enrollment_include_ips=False, enrollment_ips=("192.0.2.10",))
+        assert device_enrollment_payload(off, **arguments).encode("ascii") == data
+
+
+def test_console_code_follows_the_version_2_payload(console: TestClient) -> None:
+    console.app.state.config = replace(
+        console.app.state.config, enrollment_include_ips=True, enrollment_ips=("192.0.2.10",),
+    )
+    payload = _payload(_enroll(console).text)
+    assert payload["version"] == 2
+    assert payload["bus_ips"] == ["192.0.2.10"]

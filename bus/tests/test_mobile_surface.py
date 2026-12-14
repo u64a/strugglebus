@@ -120,6 +120,20 @@ def test_mobile_status_shape_is_identical_and_minimal(mobile) -> None:
     assert body["state"] == "available"
 
 
+@pytest.mark.parametrize(
+    ("include", "ips", "expected"),
+    [(False, ("192.0.2.10",), None), (True, (), None), (True, ("192.0.2.10",), ["192.0.2.10"])],
+)
+def test_mobile_status_carries_bus_ips_only_when_on(mobile, include, ips, expected) -> None:
+    client, secret, _, _ = mobile
+    client.app.state.config = replace(
+        client.app.state.config, enrollment_include_ips=include, enrollment_ips=ips,
+    )
+    body = client.get("/api/mobile/status", headers=_auth(secret)).json()
+    assert body.get("bus_ips") == expected
+    assert ("bus_ips" in body) is (expected is not None)
+
+
 def test_freeze_denies_content_but_status_still_reports_frozen(mobile) -> None:
     client, secret, agents, _ = mobile
     from datetime import UTC, datetime

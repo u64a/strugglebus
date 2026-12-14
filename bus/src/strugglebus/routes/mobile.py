@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import functools
-import json
 from datetime import UTC, datetime
 from typing import Annotated
 
@@ -40,6 +39,7 @@ from strugglebus.operator_auth import (
     OperatorAuthError, OperatorCapacityError,
 )
 from strugglebus.integration import COORDINATION_PROTOCOL_VERSION
+from strugglebus.mobile import device_enrollment_payload
 from strugglebus.service import (
     MAX_CHANNEL_NAME_LENGTH,
     MAX_MESSAGE_LIMIT,
@@ -849,18 +849,9 @@ def add_mobile_routes(router: APIRouter) -> None:
         return MobileDeviceEnrollmentResponse(
             device_label=canonical,
             expires_at=expires_at,
-            payload=json.dumps(
-                {
-                    "version": 1,
-                    "base_url": config.public_base_url,
-                    "ca_der": der_base64(anchor),
-                    "ca_sha256": config.ca_root_sha256,
-                    "device_label": canonical,
-                    "enrollment": token,
-                    "expires_at": expires_at.astimezone(UTC).isoformat(),
-                },
-                ensure_ascii=True,
-                separators=(",", ":"),
+            payload=device_enrollment_payload(
+                config, label=canonical, token=token, expires_at=expires_at,
+                ca_der=der_base64(anchor),
             ),
         )
 
@@ -926,7 +917,11 @@ def add_mobile_routes(router: APIRouter) -> None:
             code=issued.code,
         )
 
-    @router.get("/api/mobile/status", response_model=MobileStatusResponse)
+    @router.get(
+        "/api/mobile/status",
+        response_model=MobileStatusResponse,
+        response_model_exclude_none=True,
+    )
     async def mobile_status(request: Request) -> MobileStatusResponse:
         """Report liveness and freeze state, and nothing else.
 
@@ -934,14 +929,18 @@ def add_mobile_routes(router: APIRouter) -> None:
         response shape itself carries no information and only ``state`` does.
         Keeping it minimal is the point: every convenient extra field would
         erode the reason this is the one route that answers while frozen.
+        ``bus_ips`` is configuration, not board state: present exactly when
+        ``enrollment_include_ips`` is on, frozen or not.
         """
 
         _mobile_identity(request)
         frozen = bool(getattr(request.state, "mobile_frozen", False))
+        bus_ips = request.app.state.config.enrollment_bus_ips
         return MobileStatusResponse(
             api_version=COORDINATION_PROTOCOL_VERSION,
             server_time=datetime.now(UTC),
             state="frozen" if frozen else "available",
+            bus_ips=list(bus_ips) if bus_ips else None,
         )
 
     @router.get(
