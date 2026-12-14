@@ -1,5 +1,6 @@
 package com.strugglebus.shared.network
 
+import com.strugglebus.shared.BusTrust
 import com.strugglebus.shared.HumanWriteService
 import com.strugglebus.shared.MobileService
 import com.strugglebus.shared.PinnedClientFactory
@@ -23,6 +24,7 @@ import com.strugglebus.shared.model.WriteGrantResult
 import com.strugglebus.shared.text.Utf8
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.expectSuccess
+import io.ktor.client.plugins.timeout
 import io.ktor.client.request.HttpRequestBuilder
 import io.ktor.client.request.header
 import io.ktor.client.request.prepareRequest
@@ -61,6 +63,7 @@ data class EnrollmentResult(
 class MobileApi(
     private val clientFactory: PinnedClientFactory,
     private val clock: Clock = Clock.System,
+    private val classify: (Throwable) -> ConnectionFailure = ::classifyConnectionFailure,
 ) : MobileService, HumanWriteService {
     private class CachedClient(val caDer: ByteArray, val host: String, val client: HttpClient)
 
@@ -82,14 +85,24 @@ class MobileApi(
             },
             // The request may have been received and the credential issued before the
             // connection dropped. Enrollment redemption is single-use and the server
-            // retains only a one-way hash, so this can never be safely retried.
-            unanswered = { failure ->
-                EnrollmentStrandedException(
-                    "The connection dropped while enrolling. Enrollment may have succeeded, " +
-                        "but the credential was lost. Ask the operator to recover this device; " +
-                        "re-enrolling the same name will be refused.",
-                    failure,
-                )
+            // retains only a one-way hash, so this can never be safely retried, unless the
+            // failure shows the request never left the device.
+            unanswered = { failure, what, neverSent ->
+                val detail = what.diagnostic?.let { " ($it)" }.orEmpty()
+                if (neverSent) {
+                    EnrollmentNotSentException(
+                        "${what.text} Nothing reached the bus, so the enrollment is still unused: " +
+                            "you can try again.$detail",
+                        failure,
+                    )
+                } else {
+                    EnrollmentStrandedException(
+                        "The connection dropped while enrolling. Enrollment may have succeeded, " +
+                            "but the credential was lost. Ask the operator to recover this device; " +
+                            "re-enrolling the same name will be refused.$detail",
+                        failure,
+                    )
+                }
             },
         ) { response ->
             requireRedeemCreated(response)
@@ -224,6 +237,9 @@ class MobileApi(
             header(HttpHeaders.Accept, "text/event-stream")
             header(HttpHeaders.Authorization, "Bearer ${session.credential}")
             header(HttpHeaders.LastEventID, cursor.toString())
+            // Darwin's timeout is an idle timeout: the longest wait for the next event before
+            // ReconnectPolicy opens the stream again.
+            timeout { socketTimeoutMillis = STREAM_TIMEOUT_MILLIS }
             expectSuccess = false
         }.execute { response -> answerStream(response, channel, onOpen, onMessage) }
     } catch (failure: ProtocolException) {
@@ -347,6 +363,7 @@ class MobileApi(
             url(target.toString())
             header(HttpHeaders.Authorization, "Bearer ${session.credential}")
             header(HttpHeaders.Accept, JSON_MEDIA_TYPE)
+            timeout { socketTimeoutMillis = REQUEST_TIMEOUT_MILLIS }
             expectSuccess = false
         }.execute { response ->
             if (response.status.value !in 200..299) throw ErrorDetails.failure(response)
@@ -376,7 +393,7 @@ class MobileApi(
             header(HttpHeaders.Accept, JSON_MEDIA_TYPE)
             setBody(ByteArrayContent(body, JSON_CONTENT_TYPE))
         },
-        unanswered = ::WriteOutcomeUnknownException,
+        unanswered = { failure, _, _ -> WriteOutcomeUnknownException(failure) },
     ) { response ->
         if (response.status.value != expectedStatus) throw ErrorDetails.failure(response)
         parseBody(response, parser)
@@ -384,13 +401,14 @@ class MobileApi(
 
     /**
      * Sends a POST once. A connection failure before the bus's answer arrives becomes [unanswered]'s
-     * exception, as a failure of OkHttp's `execute()` does on Android; a failure while reading the
-     * answer is thrown as it is.
+     * exception, as a failure of OkHttp's `execute()` does on Android, given what the platform says
+     * the failure was and whether that shows the request never reached the bus; a failure while
+     * reading the answer is thrown as it is.
      */
     private suspend fun <T> send(
         client: HttpClient,
         configure: HttpRequestBuilder.() -> Unit,
-        unanswered: (IOException) -> Throwable,
+        unanswered: (IOException, ConnectionFailure, Boolean) -> Throwable,
         handle: suspend (HttpResponse) -> T,
     ): T {
         var answered = false
@@ -399,6 +417,7 @@ class MobileApi(
                 // Not `build()`: inside this block that is HttpRequestBuilder's own build(), which
                 // would leave the request an empty GET.
                 configure()
+                timeout { socketTimeoutMillis = REQUEST_TIMEOUT_MILLIS }
                 expectSuccess = false
             }.execute { response ->
                 answered = true
@@ -406,7 +425,15 @@ class MobileApi(
             }
         } catch (failure: IOException) {
             if (answered) throw failure
-            throw unanswered(failure)
+            val trust = client.attributes.getOrNull(BusTrust)
+            val what = classify(failure).let { found ->
+                if (found.kind == ConnectionFailureKind.CERTIFICATE_REFUSED) {
+                    found.copy(refusal = trust?.takeRefusal())
+                } else {
+                    found
+                }
+            }
+            throw unanswered(failure, what, what.neverSent(trust?.everAccepted))
         }
     }
 
@@ -427,6 +454,12 @@ class MobileApi(
         const val SNAPSHOT_LIMIT = 100
         const val JSON_MEDIA_TYPE = "application/json"
         const val STREAM_BUFFER_BYTES = 4_096
+
+        /** The longest wait for data on an ordinary request (enrolment, reads, posts). */
+        const val REQUEST_TIMEOUT_MILLIS = 30_000L
+
+        /** The longest wait for the stream's next event; finite, never Ktor's "infinite". */
+        const val STREAM_TIMEOUT_MILLIS = 3_600_000L
         private const val HUMAN_POST_PATH = "api/mobile/humans/messages"
         private const val GRANT_PATH = "api/mobile/grants"
         private const val BUS_STATUS_PATH = "api/mobile/admin/bus-status"
@@ -543,6 +576,12 @@ class EnrollmentStrandedException(
     message: String,
     cause: Throwable?,
 ) : IllegalStateException(message, cause)
+
+/**
+ * Enrollment failed before the request could reach the bus (the bus not found, no connection, its
+ * certificate refused, ...): the token is unused and the same payload can be tried again.
+ */
+class EnrollmentNotSentException(message: String, cause: IOException) : IOException(message, cause)
 
 /**
  * A write whose answer never arrived: the connection failed after the request may have reached

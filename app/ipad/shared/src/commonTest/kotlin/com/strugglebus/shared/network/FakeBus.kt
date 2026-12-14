@@ -10,6 +10,8 @@ import io.ktor.client.engine.mock.MockRequestHandleScope
 import io.ktor.client.request.HttpResponseData
 import io.ktor.client.engine.mock.respond
 import io.ktor.client.engine.mock.toByteArray
+import io.ktor.client.plugins.HttpTimeoutCapability
+import io.ktor.client.plugins.HttpTimeoutConfig
 import io.ktor.client.request.HttpRequestData
 import io.ktor.http.Headers
 import io.ktor.http.HttpHeaders
@@ -125,6 +127,8 @@ internal class RecordedRequest(
     val body: ByteArray,
     /** The client's own body array when it sent one (not a copy), to see what became of it afterwards. */
     val sentBodyArray: ByteArray?,
+    /** The timeouts the request asked its engine for, if any. */
+    val timeout: HttpTimeoutConfig? = null,
 ) {
     val bodyText: String get() = Utf8.decode(body)
 
@@ -144,6 +148,7 @@ internal class RecordedRequest(
                 // A copy: for a ByteArrayContent toByteArray() is the sender's own array, which the grant zeroes.
                 body = request.body.toByteArray().copyOf(),
                 sentBodyArray = (request.body as? ByteArrayContent)?.bytes(),
+                timeout = request.getCapabilityOrNull(HttpTimeoutCapability),
             )
         }
     }

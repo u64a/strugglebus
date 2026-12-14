@@ -1,6 +1,10 @@
 package com.strugglebus.shared
 
 import io.ktor.client.HttpClient
+import io.ktor.util.AttributeKey
+import kotlin.concurrent.atomics.AtomicBoolean
+import kotlin.concurrent.atomics.AtomicReference
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
 
 /** The SHA-256 digest of [bytes]. The JVM uses MessageDigest; iOS uses CommonCrypto. */
 expect fun sha256(bytes: ByteArray): ByteArray
@@ -58,10 +62,40 @@ interface GrantStore {
 /**
  * The platform's HTTP client that trusts ONLY [caDer][create] as its anchor, for the bus at host.
  *
- * The same client carries the SSE stream, so it must not time out a read that is merely waiting
- * for the next event (Android's stream client has no read timeout), and it must not resend a POST
- * by itself (Android's write client has retry on connection failure turned off).
+ * Each request sets its own finite timeout ([MobileApi][com.strugglebus.shared.network.MobileApi]
+ * gives the SSE stream a long one), so the client must honour Ktor's `HttpTimeout` capability and
+ * must not override it. It must not resend a POST by itself (Android's write client has retry on
+ * connection failure turned off).
+ *
+ * The client may carry a [BusTrust] record of what its certificate checks decided.
  */
 fun interface PinnedClientFactory {
     fun create(caDer: ByteArray, host: String): HttpClient
 }
+
+/**
+ * What a pinned client's certificate checks decided, kept in its [HttpClient.attributes] under
+ * [BusTrust]. The checks run on NSURLSession's delegate queue, so both fields are atomic.
+ *
+ * A check decides a connection, not a request, and Ktor's Darwin engine doesn't say which request
+ * opened which connection, so a refusal is held for the client and taken by the next request that
+ * fails with a refused certificate. The enrolment client makes one request at a time.
+ */
+@OptIn(ExperimentalAtomicApi::class)
+class BusTrustRecord {
+    private val accepted = AtomicBoolean(false)
+    private val refusal = AtomicReference<String?>(null)
+
+    /** Whether this client has ever accepted the bus's certificate: until then nothing reached the bus. */
+    val everAccepted: Boolean get() = accepted.load()
+
+    fun accept() = accepted.store(true)
+
+    /** Why a check refused the bus: host names and the Security framework's words, never a URL or secret. */
+    fun refuse(reason: String) = refusal.store(reason)
+
+    /** The latest refusal's reason, once. */
+    fun takeRefusal(): String? = refusal.exchange(null)
+}
+
+val BusTrust: AttributeKey<BusTrustRecord> = AttributeKey("StruggleBusTrust")
