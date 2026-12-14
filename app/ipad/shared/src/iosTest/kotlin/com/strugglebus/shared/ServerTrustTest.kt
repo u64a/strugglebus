@@ -6,6 +6,7 @@ import kotlinx.cinterop.COpaquePointerVar
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.alloc
 import kotlinx.cinterop.allocArrayOf
+import kotlinx.cinterop.convert
 import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.ptr
 import kotlinx.cinterop.reinterpret
@@ -29,6 +30,8 @@ import kotlin.test.assertTrue
 class ServerTrustTest {
     private val enrolledCa = Base64.decode(TestCertificates.enrolledCa)
     private val otherCa = Base64.decode(TestCertificates.otherCa)
+    private val ecdsaRoot = Base64.decode(TestCertificates.ecdsaRootCa)
+    private val ecdsaIssuing = Base64.decode(TestCertificates.ecdsaIssuingCa)
 
     @Test
     fun acceptsAChainToTheEnrolledCa() {
@@ -128,6 +131,8 @@ class ServerTrustTest {
     private companion object {
         // Seconds since 2001-01-01T00:00:00Z, the reference date Core Foundation counts from.
         const val AT_2027_06_01 = 833_500_800.0
+        const val AT_2027_06_01_NOON = 833_544_000.0
+        const val AT_2027_06_03 = 833_673_600.0
         const val AT_2029_06_01 = 896_659_200.0
     }
 }
