@@ -32,7 +32,7 @@ class FakeBusTest {
             app.enrol.scanned(bus.payload())
             assertEquals(FakeBus.DEVICE_LABEL, app.enrol.state.value.preview?.deviceLabel)
             app.enrol.enrol()
-            runCatching { app.state.await { it.screen == AppScreen.Main(Destination.STATUS) } }
+            runCatching { app.state.await { it.screen == AppScreen.Main(Destination.MONITOR) } }
                 .onFailure { throw AssertionError("Enrol did not finish: ${app.enrol.state.value}", it) }
             val session = app.session.await { it != null }!!
 
@@ -46,8 +46,9 @@ class FakeBusTest {
             val hosts = session.hosts.state.await { it.cards.isNotEmpty() }
             assertEquals(setOf("id-host-devbox2", "id-host-buildbox"), hosts.cards.map { it.agentId }.toSet())
 
-            val activity = session.activity.state.await { it.messages.size == 8 }
-            assertTrue(activity.roster.isNotEmpty())
+            val monitor = session.monitor.state.await { it.messages.size == 8 }
+            assertTrue(monitor.roster.isNotEmpty())
+            assertEquals(monitor.roster.size, monitor.agents.matches.size)
 
             session.humans.updateDraft("Looks good")
             session.humans.send()

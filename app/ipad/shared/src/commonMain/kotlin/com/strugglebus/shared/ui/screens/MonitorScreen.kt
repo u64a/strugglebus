@@ -22,7 +22,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.strugglebus.shared.model.BusMessage
-import com.strugglebus.shared.ui.ActivityModel
+import com.strugglebus.shared.ui.MonitorModel
 import com.strugglebus.shared.ui.LiveFeed
 import com.strugglebus.shared.ui.AgentPresence
 import com.strugglebus.shared.ui.FeedLogic
@@ -31,9 +31,9 @@ import com.strugglebus.shared.ui.theme.LocalAppColors
 import com.strugglebus.shared.ui.theme.toColor
 import kotlinx.datetime.TimeZone
 
-/** Activity: the feed across every channel, with the agents beside it to narrow it to one. */
+/** Monitor: the feed across every channel, with every agent beside it to narrow it to one. */
 @Composable
-fun ActivityScreen(model: ActivityModel, feed: LiveFeed, zone: TimeZone) {
+fun MonitorScreen(model: MonitorModel, feed: LiveFeed, zone: TimeZone) {
     val state by model.state.collectAsState()
     val live by feed.state.collectAsState()
     var showingFeed by remember { mutableStateOf(true) }
@@ -54,7 +54,6 @@ fun ActivityScreen(model: ActivityModel, feed: LiveFeed, zone: TimeZone) {
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                     )
-                    if (state.agents.text.isNotEmpty()) Note(state.agents.text)
                 }
                 items(state.agents.matches, key = { it.id }) { agent ->
                     val lastSeen = FeedLogic.lastSeen(agent)
@@ -84,11 +83,12 @@ fun ActivityScreen(model: ActivityModel, feed: LiveFeed, zone: TimeZone) {
                         if (agent.host.isNotEmpty()) Text(agent.host, style = MaterialTheme.typography.bodySmall, color = colors.muted.toColor())
                     }
                 }
+                if (state.agents.text.isNotEmpty()) item { Note(state.agents.text) }
             }
         },
         detail = {
             Column(Modifier.fillMaxSize()) {
-                ScreenTitle("Activity") { StatusPill(connectionDescription(live.connection), connectionTone(live.connection)) }
+                ScreenTitle("Monitor") { StatusPill(connectionDescription(live.connection), connectionTone(live.connection)) }
                 Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                     OutlinedTextField(
                         value = state.queryText,
