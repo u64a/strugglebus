@@ -23,6 +23,27 @@ final class LaunchScreenshotTests: XCTestCase {
         photographEveryScreen(appearance: .dark, prefix: "dark")
     }
 
+    /// An iPad enrolled before, with #humans cached two hours ago, that can't reach the bus (`-StruggleBusOffline`):
+    /// Humans shows the cached messages and how old they are.
+    @MainActor
+    func testHumansOffline() {
+        for (appearance, prefix) in [(XCUIDevice.Appearance.light, "light"), (.dark, "dark")] {
+            XCUIDevice.shared.appearance = appearance
+            XCUIDevice.shared.orientation = .landscapeLeft
+            let app = XCUIApplication()
+            app.launchArguments = [fakeBusArgument, "-StruggleBusOffline", "-StruggleBusTheme", appearance == .dark ? "DARK" : "LIGHT"]
+            app.launch()
+            sleep(2) // let the rotation finish before the screenshot
+            tap(app, "Humans")
+            tap(app, "All of #humans")
+            waitFor(app, "Windows 1.7.33 shipped", contains: true)
+            waitFor(app, "As of", contains: true)
+            waitFor(app, "not connected", contains: true)
+            keep(app, "\(prefix)-09-humans-offline-landscape")
+            app.terminate()
+        }
+    }
+
     @MainActor
     private func photographEveryScreen(appearance: XCUIDevice.Appearance, prefix: String) {
         XCUIDevice.shared.appearance = appearance

@@ -13,7 +13,12 @@ import com.strugglebus.shared.CredentialStore
 import com.strugglebus.shared.PinnedClientFactory
 import com.strugglebus.shared.StoredSession
 import com.strugglebus.shared.sha256
+import com.strugglebus.shared.model.BusMessage
 import com.strugglebus.shared.ui.AppDependencies
+import com.strugglebus.shared.ui.HumansCache
+import com.strugglebus.shared.ui.HumansHistoryLogic
+import com.strugglebus.shared.ui.HumansKeep
+import com.strugglebus.shared.ui.MemoryHumansCacheStore
 import com.strugglebus.shared.ui.MemorySettingsStore
 import com.strugglebus.shared.ui.ThemeSettings
 import com.strugglebus.shared.ui.QrScanner
@@ -34,6 +39,7 @@ import io.ktor.http.content.ByteArrayContent
 import io.ktor.http.content.TextContent
 import io.ktor.http.headersOf
 import io.ktor.utils.io.ByteChannel
+import kotlinx.io.IOException
 import kotlin.io.encoding.Base64
 import kotlin.time.Clock
 import kotlin.time.Duration
@@ -45,10 +51,13 @@ import kotlin.time.Instant
  * A bus that answers from fixtures, through the app's real [MobileBusGateway] and [MobileApi] on a Ktor [MockEngine],
  * so the screenshots show what the real calls parse. It holds nothing secret: every token, credential
  * and grant in it is a made-up placeholder, and it never touches the network or the Keychain.
+ *
+ * [offline] is an iPad enrolled before, with #humans cached two hours ago, that cannot reach the bus now:
+ * every request fails as an unreachable network would.
  */
-class FakeBus(private val clock: Clock = Clock.System) {
+class FakeBus(private val clock: Clock = Clock.System, private val offline: Boolean = false) {
     private var sequence = 0L
-    private val posted = mutableListOf<String>()
+    private val posted = mutableListOf<Fixture>()
 
     val scanner: QrScanner = object : QrScanner {
         override val isAvailable = true
@@ -61,13 +70,34 @@ class FakeBus(private val clock: Clock = Clock.System) {
     }
 
     fun dependencies(appVersion: String, theme: ThemeSettings = ThemeSettings()): AppDependencies = AppDependencies(
-        gateway = MobileBusGateway(MobileApi(PinnedClientFactory { _, _ -> HttpClient(MockEngine { answer(it) }) }, clock)),
-        credentials = MemoryCredentials(),
+        gateway = MobileBusGateway(
+            MobileApi(
+                PinnedClientFactory { _, _ ->
+                    HttpClient(MockEngine { if (offline) throw IOException("The fake bus is offline.") else answer(it) })
+                },
+                clock,
+            ),
+        ),
+        credentials = MemoryCredentials(if (offline) enrolled() else null),
         grants = MemoryGrants(),
         settings = MemorySettingsStore(theme),
         appVersion = "$appVersion (fake bus)",
         clock = clock,
+        humansCache = MemoryHumansCacheStore(if (offline) cachedHumans() else null),
     )
+
+    private fun enrolled() = StoredSession(ENDPOINT, "bus.example.test", "fake-credential", CA_DER, DEVICE_LABEL, deviceId = DEVICE_ID)
+
+    /** The #humans the offline iPad kept, as the app writes its cache. */
+    private fun cachedHumans(): String {
+        val humans = fixtures().filter { it.channel == "humans" }.map {
+            BusMessage(it.seq, "m-${it.seq}", it.channel, "id-${it.agent}", it.agent, it.body.replace("\\n", "\n"), it.kind, it.replyTo, it.createdAt.toString())
+        }
+        val enrolment = HumansHistoryLogic.key(enrolled())
+        return HumansHistoryLogic.encode(
+            HumansCache(enrolment, at(2.hours), HumansKeep.DEFAULT.days, humans.maxOf(BusMessage::sequence), humans),
+        )
+    }
 
     /** The QR code's text, as the bus's enrolment page would show it. */
     fun payload(): String =
@@ -86,7 +116,15 @@ class FakeBus(private val clock: Clock = Clock.System) {
             )
             path == "api/mobile/status" -> json("""{"api_version":1,"server_time":"${clock.now()}","state":"available"}""")
             path == "api/mobile/admin/bus-status" -> json(busStatus())
-            path == "api/mobile/snapshot" -> json("[" + messages().joinToString(",") + "]")
+            path == "api/mobile/snapshot" -> {
+                val channel = request.url.parameters["channel"]
+                val before = request.url.parameters["before"]?.toLongOrNull()
+                val limit = request.url.parameters["limit"]?.toIntOrNull() ?: Int.MAX_VALUE
+                val page = messages()
+                    .filter { (channel == null || it.channel == channel) && (before == null || it.seq < before) }
+                    .takeLast(limit)
+                json("[" + page.joinToString(",") { it.json } + "]")
+            }
             path == "api/mobile/channels" -> json(
                 """[{"id":"ch-1","name":"humans","purpose":"Talk to the operator","created_at":"${at(720.hours)}","created_by":null},""" +
                     """{"id":"ch-2","name":"general","purpose":"Everything else","created_at":"${at(720.hours)}","created_by":null}]""",
@@ -116,9 +154,9 @@ class FakeBus(private val clock: Clock = Clock.System) {
                 }
                 val text = Regex("\"body\":\"((?:[^\"\\\\]|\\\\.)*)\"").find(body)?.groupValues?.get(1).orEmpty()
                 val reply = Regex("\"reply_to\":(\\d+)").find(body)?.groupValues?.get(1)
-                val message = message(100 + ++sequence, "humans", "human:operator", text, "chat", reply?.toLong(), Duration.ZERO)
+                val message = Fixture(100 + ++sequence, "humans", "human:operator", text, "chat", reply?.toLong(), Duration.ZERO)
                 posted += message
-                json(message, HttpStatusCode.Created)
+                json(message.json, HttpStatusCode.Created)
             }
             else -> json("""{"detail":"The fake bus has no ${request.method.value} ${request.url}."}""", HttpStatusCode.NotFound)
         }
@@ -131,7 +169,9 @@ class FakeBus(private val clock: Clock = Clock.System) {
 
     // Bodies are JSON string contents: "\\n" is a line break on the wire. The chat screenshots need a day
     // separator, a reply, a run from one sender, a code block, lists and a bold line, the last few near the bottom.
-    private fun messages(): List<String> = listOf(
+    private fun messages(): List<Fixture> = fixtures() + posted
+
+    private fun fixtures(): List<Fixture> = listOf(
         message(1, "humans", "bus-dev", "Nightly: every check green, nothing waiting on you.", "status", null, 26.hours),
         message(2, "general", "busdev-app1", "Shared module: MobileApi and the SSE parser are in; tests green on jvm.", "chat", null, 3.hours),
         message(3, "humans", "bus-dev", "@chris B-144 is moving: the iPad shell is up and the screens are in review. Anything you want first?", "question", null, 2.hours),
@@ -156,11 +196,26 @@ class FakeBus(private val clock: Clock = Clock.System) {
             "status", null, 12.minutes,
         ),
         message(11, "general", "host-devbox2", "Weekly engine window at 02:00 went fine; no engines updated.", "chat", null, 10.minutes),
-    ) + posted
+    )
 
     private fun message(seq: Long, channel: String, agent: String, body: String, kind: String, replyTo: Long?, ago: Duration) =
-        """{"seq":$seq,"id":"m-$seq","channel":"$channel","agent_id":"id-$agent","agent_name":"$agent",""" +
-            """"body":"$body","kind":"$kind","reply_to":${replyTo ?: "null"},"metadata":{},"created_at":"${at(ago)}"}"""
+        Fixture(seq, channel, agent, body, kind, replyTo, ago)
+
+    /** A message on the bus; [body] is JSON string contents. */
+    private inner class Fixture(
+        val seq: Long,
+        val channel: String,
+        val agent: String,
+        val body: String,
+        val kind: String,
+        val replyTo: Long?,
+        ago: Duration,
+    ) {
+        val createdAt: Instant = at(ago)
+        val json: String
+            get() = """{"seq":$seq,"id":"m-$seq","channel":"$channel","agent_id":"id-$agent","agent_name":"$agent",""" +
+                """"body":"$body","kind":"$kind","reply_to":${replyTo ?: "null"},"metadata":{},"created_at":"$createdAt"}"""
+    }
 
     private fun agent(name: String, seen: Duration?) =
         """{"id":"id-$name","name":"$name","description":"","host":"devbox2","created_at":"${at(720.hours)}",""" +
@@ -265,8 +320,7 @@ class FakeBus(private val clock: Clock = Clock.System) {
             """"bus":{"state":"ok"},"release":{"source":"fleet"},""" +
             """"machine":{"cpu_pct":$cpu,"ram_free_gb":$ramFree,"disk_free_gb":$diskFree,"commit_pct":$commit}}}"""
 
-    private class MemoryCredentials : CredentialStore {
-        private var session: StoredSession? = null
+    private class MemoryCredentials(private var session: StoredSession?) : CredentialStore {
         override fun save(session: StoredSession) { this.session = session }
         override fun load(): StoredSession? = session
         override fun clear() { session = null }
@@ -282,6 +336,7 @@ class FakeBus(private val clock: Clock = Clock.System) {
     companion object {
         const val ENDPOINT = "https://bus.example.test"
         const val DEVICE_LABEL = "chris-ipad"
+        const val DEVICE_ID = "device-fake"
         private val HISTORY_PATH = Regex("api/mobile/hosts/([A-Za-z0-9_-]+)/status/history")
 
         /** Placeholder bytes, not a certificate: the mock engine pins nothing. */

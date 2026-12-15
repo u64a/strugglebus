@@ -5,6 +5,7 @@ import com.strugglebus.shared.ui.App
 import com.strugglebus.shared.ui.AppDependencies
 import com.strugglebus.shared.ui.AppModel
 import com.strugglebus.shared.ui.UserDefaultsSettingsStore
+import com.strugglebus.shared.ui.platformHumansCacheStore
 import com.strugglebus.shared.ui.platformQrScanner
 import com.strugglebus.shared.network.MobileApi
 import com.strugglebus.shared.ui.MobileBusGateway
@@ -28,6 +29,7 @@ fun MainViewController(): UIViewController {
         grants = KeychainGrantStore(),
         settings = UserDefaultsSettingsStore(),
         appVersion = version,
+        humansCache = platformHumansCacheStore(),
     )
     val scanner = fake?.second ?: platformQrScanner()
     val model = AppModel(dependencies, MainScope())

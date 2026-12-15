@@ -9,6 +9,7 @@ import com.strugglebus.shared.enrollment.IpLiteral
  *
  * The bus's IPs (B-130) are one more item, `bus-ips`: the literals in UTF-8, one per line, empty
  * when there are none. A session saved before that item existed has none, and loads with no IPs.
+ * The device ID (B-153b) is `device-id`, UTF-8; a session saved before it loads with an empty one.
  *
  * Never logs or formats a session: the credential and the CA are the device's secrets.
  */
@@ -25,6 +26,7 @@ class KeychainCredentialStore(service: String = KeychainItems.SERVICE) : Credent
                 CA_DER to session.caDer,
                 DEVICE_LABEL to session.deviceLabel.encodeToByteArray(),
                 BUS_IPS to encodeBusIps(session.busIps),
+                DEVICE_ID to session.deviceId.encodeToByteArray(),
             ),
             WHAT,
         )
@@ -43,6 +45,7 @@ class KeychainCredentialStore(service: String = KeychainItems.SERVICE) : Credent
             caDer = caDer,
             deviceLabel = deviceLabel.decodeToString(),
             busIps = items.read(BUS_IPS)?.let { decodeBusIps(it) }.orEmpty(),
+            deviceId = items.read(DEVICE_ID)?.decodeToString().orEmpty(),
         )
     }
 
@@ -59,7 +62,8 @@ class KeychainCredentialStore(service: String = KeychainItems.SERVICE) : Credent
         const val CA_DER = "ca-der"
         const val DEVICE_LABEL = "device-label"
         const val BUS_IPS = "bus-ips"
-        val ACCOUNTS = listOf(ENDPOINT, HOST, CREDENTIAL, CA_DER, DEVICE_LABEL, BUS_IPS)
+        const val DEVICE_ID = "device-id"
+        val ACCOUNTS = listOf(ENDPOINT, HOST, CREDENTIAL, CA_DER, DEVICE_LABEL, BUS_IPS, DEVICE_ID)
 
         fun encodeBusIps(busIps: List<String>): ByteArray = busIps.joinToString("\n").encodeToByteArray()
 

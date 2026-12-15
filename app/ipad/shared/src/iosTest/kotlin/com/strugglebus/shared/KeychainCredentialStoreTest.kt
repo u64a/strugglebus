@@ -20,6 +20,7 @@ class KeychainCredentialStoreTest {
         caDer = byteArrayOf(0x30, 0x03, 0x02, 0x01, 0x00),
         deviceLabel = "Test iPad",
         busIps = listOf("192.0.2.10", "2001:db8::10"),
+        deviceId = "test-device",
     )
 
     @BeforeTest
@@ -37,6 +38,7 @@ class KeychainCredentialStoreTest {
         assertContentEquals(session.caDer, loaded.caDer)
         assertEquals(session.deviceLabel, loaded.deviceLabel)
         assertEquals(session.busIps, loaded.busIps)
+        assertEquals(session.deviceId, loaded.deviceId)
     }
 
     @Test
@@ -65,6 +67,7 @@ class KeychainCredentialStoreTest {
         assertEquals(session.credential, loaded.credential)
         assertEquals(session.deviceLabel, loaded.deviceLabel)
         assertEquals(emptyList<String>(), loaded.busIps)
+        assertEquals("", loaded.deviceId)
     }
 
     @Test

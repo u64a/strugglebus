@@ -85,7 +85,7 @@ kotlin {
         }
         commonMain.dependencies {
             implementation(libs.kotlinx.serialization.core)
-            // Only for the bus-status answer, which is read as the Windows App reads it.
+            // For the bus-status answer, which is read as the Windows App reads it, and the #humans cache file.
             implementation(libs.kotlinx.serialization.json)
             implementation(libs.kotlinx.coroutines.core)
             implementation(libs.kotlinx.datetime)

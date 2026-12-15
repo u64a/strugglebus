@@ -15,7 +15,7 @@ January. Until then, a fix to the protocol or the screens' logic is made in both
 |---|---|
 | `commonMain` | wire models and contracts, the enrolment parser, the SSE stream and reconnect policy, the screens' logic, the palettes, and `MobileApi` |
 | `jvmMain` | `actual fun sha256` (`java.security.MessageDigest`) |
-| `iosMain` | `actual fun sha256` (CommonCrypto), `KeychainCredentialStore`, `KeychainGrantStore`, `DarwinPinnedClientFactory` and `MainViewController` (below); the QR scanner (B-144-3) |
+| `iosMain` | `actual fun sha256` (CommonCrypto), `KeychainCredentialStore`, `KeychainGrantStore`, `FileHumansCacheStore` (B-153b), `DarwinPinnedClientFactory` and `MainViewController` (below); the QR scanner (B-144-3) |
 
 - **`MobileApi`** is built on a Ktor `HttpClient` that the platform makes, through `PinnedClientFactory`: it trusts
   only the CA the device enrolled with. The bus's host is worked out once, at enrolment (`enrollment/BusEndpoint`), from Ktor's
@@ -149,6 +149,10 @@ changes, the Mac's entries have to be collected on the runner.
 - `KeychainCredentialStore` and `KeychainGrantStore`: the enrolled session and the operator grant as
   generic-password items under the service `com.strugglebus.ipad` (separate accounts),
   `kSecAttrAccessibleWhenUnlockedThisDeviceOnly` (no iCloud sync, not in backups). Signing out clears them.
+- `FileHumansCacheStore`: the #humans cache (B-153b), one JSON file, `Application Support/StruggleBus/humans-history.json`,
+  written atomically with `NSFileProtectionCompleteUntilFirstUserAuthentication`, the file and its folder marked
+  `NSURLIsExcludedFromBackupKey`. It holds only #humans messages (sequence, author, kind, body, reply, time), keyed to
+  the bus's endpoint and this device's ID; never a credential or grant.
 - The trust tests' certificates are test-only and no key for them exists:
   `shared/src/iosTest/resources/make_test_certs.py` makes them.
 
@@ -181,6 +185,13 @@ through `BusGateway`, which `MobileBusGateway` implements on `MobileApi`.
   offer Quote instead, which puts a quote in the draft. Replying is v1's only write. The first reply asks for the
   owner's password once for the operator grant,
   which `KeychainGrantStore` keeps (`WhenUnlockedThisDeviceOnly`); the password is never stored or logged.
+  #humans is read on its own for the last 3, 7, 14 or 30 days (Settings; 30 by default), not only from the live feed
+  (`HumansHistory`, B-153b): `GET /api/mobile/snapshot?channel=humans` paged back with `before`, 200 a page, at most
+  2,000 messages, merged with the live feed by sequence. It is kept in `FileHumansCacheStore` and shown at once on
+  opening, offline too, with "As of 14:05 · not connected" (or "· not updated") over the chat while it is not live.
+  Later reads stop where the cache begins; a longer period reads further back, a shorter one trims the cache at
+  once. A cache for another bus or enrolment, or one that doesn't read, is deleted. Signing out, an ended
+  credential and enrolling again delete it.
 - **Hosts:** read-only, like the Windows App's Hosts page: the list (state pill, workers bar, memory, release; hosts
   not reporting or with a problem first, or sorted by state, workers or name) and the detail: WORKERS first (the
   worker's name or slot, engine · model, how long, and how tasks ended), then the last 12 hours drawn as Windows does (busy workers, CPU
@@ -191,7 +202,8 @@ through `BusGateway`, which `MobileBusGateway` implements on `MobileApi`.
 - **Markdown** (Humans bubbles and expanded Monitor rows): `MarkdownLogic`, a port of the Windows app's subset
   (bold, italics, code, fences, headings 1 to 3, lists, quotes, tables, `@mentions`). No HTML or images and nothing
   is fetched; only `https:` links are tappable (`openLink`, plain `UIApplication.openURL`). Unparsed text stays as written.
-- **Settings:** theme (light, dark, the App's palettes; text colours are raised to 4.5:1), sign out, app version.
+- **Settings:** theme (light, dark, the App's palettes; text colours are raised to 4.5:1), how many days of #humans
+  to keep (`NSUserDefaults` `humans.keepDays`), sign out, app version.
 
 Screenshots of every screen, light and dark, landscape and portrait, are in `docs/screenshots/`
 (`<light|dark>-<NN>-<screen>[-<orientation>].png`), from the UI tests' `ipad-screenshots` artifact.
@@ -203,4 +215,6 @@ The XCUITest photographs every screen against a fake bus: `shared/src/fakeBus/`,
 which CI sets for its Debug `build-for-testing` step alone, and the build refuses that property for any Release
 configuration. Without it, `iosRealBus/` supplies a switch that always answers "no fake bus". With it, the app uses
 the fake only when launched with `-StruggleBusFakeBus`, which only `iosAppUITests` passes. The tests also pass
-`-StruggleBusTheme DARK` or `LIGHT`, which the fake build alone reads, to set the theme mode for each run.
+`-StruggleBusTheme DARK` or `LIGHT`, which the fake build alone reads, to set the theme mode for each run, and
+`-StruggleBusOffline` for an iPad already enrolled with #humans cached two hours ago and no bus to reach
+(`<light|dark>-09-humans-offline-landscape`).

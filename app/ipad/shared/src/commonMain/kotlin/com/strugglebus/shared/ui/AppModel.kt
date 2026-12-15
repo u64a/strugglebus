@@ -51,16 +51,26 @@ data class ThemeSettings(
     }
 }
 
-/** Where the theme choice is kept (NSUserDefaults on iOS). It holds nothing secret. */
+/** Where the theme and #humans period are kept (NSUserDefaults on iOS). It holds nothing secret. */
 interface SettingsStore {
     fun loadTheme(): ThemeSettings
     fun saveTheme(settings: ThemeSettings)
+    fun loadHumansKeep(): HumansKeep
+    fun saveHumansKeep(keep: HumansKeep)
 }
 
-class MemorySettingsStore(private var theme: ThemeSettings = ThemeSettings()) : SettingsStore {
+class MemorySettingsStore(
+    private var theme: ThemeSettings = ThemeSettings(),
+    private var humansKeep: HumansKeep = HumansKeep.DEFAULT,
+) : SettingsStore {
     override fun loadTheme(): ThemeSettings = theme
     override fun saveTheme(settings: ThemeSettings) {
         theme = settings
+    }
+
+    override fun loadHumansKeep(): HumansKeep = humansKeep
+    override fun saveHumansKeep(keep: HumansKeep) {
+        humansKeep = keep
     }
 }
 
@@ -71,6 +81,8 @@ class AppDependencies(
     val grants: GrantStore,
     val settings: SettingsStore,
     val appVersion: String,
+    /** The #humans cache: a file on iOS ([platformHumansCacheStore]), memory in tests. */
+    val humansCache: HumansCacheStore = MemoryHumansCacheStore(),
     val clock: Clock = Clock.System,
     val zone: () -> TimeZone = { TimeZone.currentSystemDefault() },
     val newRequestId: () -> String = { kotlin.uuid.Uuid.random().toString() },
@@ -87,6 +99,7 @@ data class AppState(
     val deviceLabel: String? = null,
     val endpoint: String? = null,
     val theme: ThemeSettings = ThemeSettings(),
+    val humansKeep: HumansKeep = HumansKeep.DEFAULT,
     /** Why the app came back to Enrol by itself, when it did. */
     val notice: String? = null,
 )
@@ -96,12 +109,14 @@ class SessionModels(
     val feed: LiveFeed,
     val status: StatusModel,
     val humans: HumansModel,
+    val history: HumansHistory,
     val hosts: HostsModel,
     val monitor: MonitorModel,
     private val session: BusSession,
     private val job: Job,
 ) {
     fun close() {
+        history.close()
         feed.stop()
         hosts.stop()
         job.cancel()
@@ -118,7 +133,7 @@ class AppModel(private val deps: AppDependencies, private val scope: CoroutineSc
     val clock: Clock get() = deps.clock
     fun zone(): TimeZone = deps.zone()
 
-    private val _state = MutableStateFlow(AppState(theme = deps.settings.loadTheme()))
+    private val _state = MutableStateFlow(AppState(theme = deps.settings.loadTheme(), humansKeep = deps.settings.loadHumansKeep()))
     val state: StateFlow<AppState> = _state.asStateFlow()
     private val _session = MutableStateFlow<SessionModels?>(null)
     val session: StateFlow<SessionModels?> = _session.asStateFlow()
@@ -129,7 +144,12 @@ class AppModel(private val deps: AppDependencies, private val scope: CoroutineSc
         grants = deps.grants,
         scope = scope,
         parser = EnrollmentPayloadParser(deps.clock),
-        onEnrolled = ::open,
+        onEnrolled = { stored ->
+            // A new enrolment starts with no #humans cache, even on the same bus.
+            closeSession()
+            clearHumansCache()
+            open(stored)
+        },
     )
 
     init {
@@ -154,9 +174,10 @@ class AppModel(private val deps: AppDependencies, private val scope: CoroutineSc
         _state.update { it.copy(screen = AppScreen.Main(Destination.SETTINGS)) }
     }
 
-    /** Forgets this iPad's enrolment and write grant (the Keychain) and returns to Enrol. */
+    /** Forgets this iPad's enrolment and write grant (the Keychain) and its #humans cache, and returns to Enrol. */
     fun signOut() {
         closeSession()
+        clearHumansCache()
         deps.credentials.clear()
         deps.grants.clear()
         enrol.reset()
@@ -168,6 +189,13 @@ class AppModel(private val deps: AppDependencies, private val scope: CoroutineSc
     fun selectTheme(palette: ThemePalette) = saveTheme(_state.value.theme.select(palette))
 
     fun selectMode(mode: ThemeMode) = saveTheme(_state.value.theme.copy(mode = mode))
+
+    /** How many days of #humans to keep; a shorter period trims the cache at once. */
+    fun selectHumansKeep(keep: HumansKeep) {
+        deps.settings.saveHumansKeep(keep)
+        _state.update { it.copy(humansKeep = keep) }
+        _session.value?.history?.setKeep(keep)
+    }
 
     private fun saveTheme(theme: ThemeSettings) {
         deps.settings.saveTheme(theme)
@@ -181,10 +209,14 @@ class AppModel(private val deps: AppDependencies, private val scope: CoroutineSc
         val session = deps.gateway.open(stored)
         val ended: (String) -> Unit = { detail -> scope.launch { credentialEnded(detail) } }
         val feed = LiveFeed(session, sessionScope, ended)
+        val history = HumansHistory(
+            session, deps.humansCache, HumansHistoryLogic.key(stored), deps.clock, sessionScope, _state.value.humansKeep,
+        )
         val models = SessionModels(
             feed = feed,
             status = StatusModel(session, feed, sessionScope, deps.clock, deps.zone, ended),
-            humans = HumansModel(session, feed, deps.grants, sessionScope, deps.clock, deps.newRequestId),
+            humans = HumansModel(session, feed, history, deps.grants, sessionScope, deps.clock, deps.newRequestId),
+            history = history,
             hosts = HostsModel(session, sessionScope, deps.zone, ended),
             monitor = MonitorModel(feed, sessionScope, deps.clock),
             session = session,
@@ -200,6 +232,8 @@ class AppModel(private val deps: AppDependencies, private val scope: CoroutineSc
             )
         }
         feed.start()
+        history.follow(feed.state)
+        history.refresh()
         models.status.refresh()
         models.hosts.start()
     }
@@ -207,12 +241,17 @@ class AppModel(private val deps: AppDependencies, private val scope: CoroutineSc
     private fun credentialEnded(detail: String) {
         if (_session.value == null) return
         closeSession()
+        clearHumansCache()
         deps.credentials.clear()
         deps.grants.clear()
         enrol.reset()
         _state.update {
             it.copy(screen = AppScreen.Enrol(canCancel = false), deviceLabel = null, endpoint = null, notice = detail)
         }
+    }
+
+    private fun clearHumansCache() {
+        runCatching { deps.humansCache.clear() }
     }
 
     private fun closeSession() {

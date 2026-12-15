@@ -5,6 +5,7 @@ import com.strugglebus.shared.ui.AppScreen
 import com.strugglebus.shared.ui.Destination
 import com.strugglebus.shared.ui.StatusUiState
 import com.strugglebus.shared.ui.ConnectionState
+import com.strugglebus.shared.ui.HumansHistoryLogic
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -13,9 +14,11 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.datetime.TimeZone
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import kotlin.time.Clock
 
 /** The UI tests' fake bus, through the real gateway: every screen they photograph has its data. */
 class FakeBusTest {
@@ -65,6 +68,25 @@ class FakeBusTest {
 
             app.signOut()
             assertEquals(AppScreen.Enrol(canCancel = false), app.state.value.screen)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun offlineHumansShowsTheCacheAndHowOldItIs() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val bus = FakeBus(offline = true)
+            val app = AppModel(bus.dependencies("1.0 (1)"), scope)
+            assertEquals(AppScreen.Main(Destination.MONITOR), app.state.value.screen)
+            val session = app.session.value!!
+
+            val humans = session.humans.state.await { it.history.failed }
+            assertEquals(listOf(10L, 8L, 7L, 6L, 3L, 1L), humans.threads.map { it.key })
+            assertTrue(humans.shown.any { "Windows 1.7.33 shipped" in it.body })
+            val line = HumansHistoryLogic.statusLine(humans.history, session.feed.state.value.connection, Clock.System.now(), TimeZone.UTC)
+            assertTrue(line!!.startsWith("As of ") && line.endsWith(" · not connected"), line)
         } finally {
             scope.cancel()
         }

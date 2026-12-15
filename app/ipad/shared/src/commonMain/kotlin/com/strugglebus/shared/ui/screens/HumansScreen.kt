@@ -65,6 +65,7 @@ import com.strugglebus.shared.ui.ChatDay
 import com.strugglebus.shared.ui.ChatItem
 import com.strugglebus.shared.ui.ChatLogic
 import com.strugglebus.shared.ui.HumanThread
+import com.strugglebus.shared.ui.HumansHistoryLogic
 import com.strugglebus.shared.ui.HumansModel
 import com.strugglebus.shared.ui.HumansUiState
 import com.strugglebus.shared.ui.LiveFeed
@@ -87,13 +88,15 @@ fun HumansScreen(model: HumansModel, feed: LiveFeed, clock: Clock, zone: TimeZon
     val state by model.state.collectAsState()
     val live by feed.state.collectAsState()
     var showingDetail by remember { mutableStateOf(false) }
-    val bySequence = remember(live.messages) { live.messages.associateBy(BusMessage::sequence) }
+    val bySequence = remember(live.messages, state.humans) { (live.messages + state.humans).associateBy(BusMessage::sequence) }
     val now = clock.now()
+    val asOf = HumansHistoryLogic.statusLine(state.history, live.connection, now, zone)
+    val empty = HumansHistoryLogic.emptyText(state.history, live.connection)
     ListDetail(
         showingDetail = showingDetail,
         onBack = { showingDetail = false },
         list = {
-            ThreadList(state, now = now, zone = zone) { key ->
+            ThreadList(state, asOf, empty, now = now, zone = zone) { key ->
                 model.select(key)
                 showingDetail = true
             }
@@ -104,7 +107,8 @@ fun HumansScreen(model: HumansModel, feed: LiveFeed, clock: Clock, zone: TimeZon
                 ScreenTitle(title) {
                     StatusPill(com.strugglebus.shared.ui.connectionDescription(live.connection), connectionTone(live.connection))
                 }
-                Thread(state, bySequence, model, now, zone, Modifier.weight(1f))
+                asOf?.let { HistoryLine(it) }
+                Thread(state, bySequence, model, empty, now, zone, Modifier.weight(1f))
                 Composer(state, model)
             }
         },
@@ -113,11 +117,19 @@ fun HumansScreen(model: HumansModel, feed: LiveFeed, clock: Clock, zone: TimeZon
 }
 
 @Composable
-private fun ThreadList(state: HumansUiState, now: kotlin.time.Instant, zone: TimeZone, onSelect: (Long?) -> Unit) {
+private fun ThreadList(
+    state: HumansUiState,
+    asOf: String?,
+    empty: String,
+    now: kotlin.time.Instant,
+    zone: TimeZone,
+    onSelect: (Long?) -> Unit,
+) {
     val colors = LocalAppColors.current
     LazyColumn(Modifier.fillMaxSize()) {
         item {
             ScreenTitle("Humans")
+            asOf?.let { HistoryLine(it) }
             if (state.waiting.isNotEmpty()) {
                 Row(Modifier.padding(horizontal = Metrics.screenEdge, vertical = 4.dp)) {
                     StatusPill("Waiting on you: ${state.waiting.size}", Tone.WARN)
@@ -130,9 +142,20 @@ private fun ThreadList(state: HumansUiState, now: kotlin.time.Instant, zone: Tim
                 Text("Every conversation, oldest first", style = MaterialTheme.typography.bodySmall, color = colors.muted.toColor())
             }
         }
-        if (state.threads.isEmpty()) item { Note("Nothing in #humans yet.") }
+        if (state.threads.isEmpty()) item { Note(empty) }
         items(state.threads, key = { it.key }) { thread -> ThreadRow(thread, state.selected == thread.key, now, zone) { onSelect(thread.key) } }
     }
+}
+
+/** How fresh the kept #humans is, when it is not live: "As of 14:05 · not connected". */
+@Composable
+private fun HistoryLine(text: String) {
+    Text(
+        text,
+        style = MaterialTheme.typography.bodySmall,
+        color = LocalAppColors.current.muted.toColor(),
+        modifier = Modifier.padding(horizontal = Metrics.screenEdge, vertical = 2.dp),
+    )
 }
 
 @Composable
@@ -174,6 +197,7 @@ private fun Thread(
     state: HumansUiState,
     bySequence: Map<Long, BusMessage>,
     model: HumansModel,
+    empty: String,
     now: kotlin.time.Instant,
     zone: TimeZone,
     modifier: Modifier,
@@ -205,7 +229,7 @@ private fun Thread(
     }
     Box(modifier.fillMaxWidth()) {
         LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(top = 8.dp)) {
-            if (items.isEmpty()) item(key = "empty") { Note("No messages here yet.") }
+            if (items.isEmpty()) item(key = "empty") { Note(if (state.selected == null) empty else "No messages here yet.") }
             items(items, key = ChatItem::key) { item ->
                 when (item) {
                     is ChatDay -> DaySeparator(item.label)
