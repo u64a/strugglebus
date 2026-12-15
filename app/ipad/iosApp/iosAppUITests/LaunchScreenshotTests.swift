@@ -59,7 +59,12 @@ final class LaunchScreenshotTests: XCTestCase {
                     tap(app, "Reply")
                     waitFor(app, "Replying to busdev-app4")
                     keep(app, "\(prefix)-05-humans-reply-\(name)")
-                    if openMenu(app, on: bubble) { tap(app, "Quote") } else { typeSlowly(app, "Thanks") }
+                    if openMenu(app, on: bubble) {
+                        tap(app, "Quote")
+                    } else {
+                        tap(app, "Message #humans")
+                        typeSlowly(app, "Thanks")
+                    }
                 } else {
                     // The long-press never reached the bubble: write the reply by hand instead.
                     tap(app, "Message #humans")
@@ -99,7 +104,7 @@ final class LaunchScreenshotTests: XCTestCase {
 
     @MainActor
     private func openMenu(_ app: XCUIApplication, on text: String) -> Bool {
-        let bubble = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
+        let bubble = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
         guard bubble.waitForExistence(timeout: 10) else { return false }
         bubble.press(forDuration: 1.2)
         return element(app, "Reply").waitForExistence(timeout: 5)
