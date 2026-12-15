@@ -174,8 +174,16 @@ through `BusGateway`, which `MobileBusGateway` implements on `MobileApi`.
 - **Enrol:** scan the QR (`QrScanner`: AVFoundation on iOS, `iosMain/.../ui/QrScanner.ios.kt`) or paste the payload.
 - **Monitor:** the feed across every channel, beside every agent (active, then idle, then offline; the box narrows
   the list, which shows at most 50).
-- **Humans:** replying is v1's only write. The first reply asks for the owner's password once for the operator grant,
+- **Humans:** a chat: oldest at the top, pinned to the newest unless scrolled up ("New messages ↓"), the operator's
+  bubbles on the right, agents' on the left grouped by run (`ChatLogic`), day separators, a quote above replies.
+  Long-press a bubble to Copy (the raw body) or Reply: Reply links the message and leaves the composer empty, with
+  the message above it as plain text (`ChatLogic.plainPreview`, as in the list of conversations). Your own bubbles
+  offer Quote instead, which puts a quote in the draft. Replying is v1's only write. The first reply asks for the
+  owner's password once for the operator grant,
   which `KeychainGrantStore` keeps (`WhenUnlockedThisDeviceOnly`); the password is never stored or logged.
+- **Markdown** (Humans bubbles and expanded Monitor rows): `MarkdownLogic`, a port of the Windows app's subset
+  (bold, italics, code, fences, headings 1 to 3, lists, quotes, tables, `@mentions`). No HTML or images and nothing
+  is fetched; only `https:` links are tappable (`openLink`, plain `UIApplication.openURL`). Unparsed text stays as written.
 - **Settings:** theme (light, dark, the App's palettes; text colours are raised to 4.5:1), sign out, app version.
 
 Screenshots of every screen, light and dark, landscape and portrait, are in `docs/screenshots/`

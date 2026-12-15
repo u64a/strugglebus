@@ -51,15 +51,28 @@ final class LaunchScreenshotTests: XCTestCase {
             keep(app, "\(prefix)-03-monitor-\(name)")
 
             tap(app, "Humans")
-            waitFor(app, "All of #humans")
+            tap(app, "All of #humans")
+            waitFor(app, "Windows 1.7.33 shipped", contains: true)
             keep(app, "\(prefix)-04-humans-\(name)")
             if orientation == .landscapeLeft {
+                // Long-press a bubble for Copy and Reply; Reply puts "Replying to …" above the composer. The
+                // message is a reply, so it has no row in the list of conversations to be confused with.
+                let bubble = "Only the grant is kept"
+                if openMenu(app, on: bubble) {
+                    keep(app, "\(prefix)-05-humans-menu-\(name)")
+                    tap(app, "Reply")
+                    waitFor(app, "Replying to busdev-app4")
+                    keep(app, "\(prefix)-05-humans-reply-\(name)")
+                }
+                // The composer starts empty after Reply (the banner carries the link): write the reply by hand.
+                tap(app, "Message #humans")
+                typeSlowly(app, "Thanks")
                 // The first reply asks for the device owner's password. Nothing is typed: the dialog is cancelled.
-                tap(app, "Quote")
                 tap(app, "Send")
                 waitFor(app, "Allow replies from this iPad")
                 keep(app, "\(prefix)-05-humans-password-\(name)")
                 tap(app, "Cancel")
+                if element(app, "Cancel reply").exists { tap(app, "Cancel reply") }
             }
 
             tap(app, "Hosts")
@@ -84,6 +97,23 @@ final class LaunchScreenshotTests: XCTestCase {
             : NSPredicate(format: "label == %@ OR identifier == %@", label, label)
         let button = app.buttons.matching(predicate).firstMatch
         return button.exists ? button : app.descendants(matching: .any).matching(predicate).firstMatch
+    }
+
+    @MainActor
+    private func openMenu(_ app: XCUIApplication, on text: String) -> Bool {
+        let bubble = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
+        guard bubble.waitForExistence(timeout: 10) else { return false }
+        bubble.press(forDuration: 1.2)
+        return element(app, "Reply").waitForExistence(timeout: 5)
+    }
+
+    /// Compose's text field drops keys that arrive in one burst, so one at a time.
+    @MainActor
+    private func typeSlowly(_ app: XCUIApplication, _ text: String) {
+        for character in text {
+            app.typeText(String(character))
+            usleep(250_000)
+        }
     }
 
     @MainActor

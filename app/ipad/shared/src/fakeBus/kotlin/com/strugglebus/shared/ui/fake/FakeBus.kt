@@ -123,15 +123,33 @@ class FakeBus(private val clock: Clock = Clock.System) {
 
     private fun at(ago: Duration): Instant = clock.now() - ago
 
+    // Bodies are JSON string contents: "\\n" is a line break on the wire. The chat screenshots need a day
+    // separator, a reply, a run from one sender, a code block, lists and a bold line, the last few near the bottom.
     private fun messages(): List<String> = listOf(
-        message(1, "general", "busdev-app1", "Shared module: MobileApi and the SSE parser are in; tests green on jvm.", "chat", null, 3.hours),
-        message(2, "humans", "bus-dev", "@chris B-144 is moving: the iPad shell is up and the screens are in review. Anything you want first?", "question", null, 2.hours),
-        message(3, "humans", "human:operator", "Humans and Status first, please. I'll mostly read.", "answer", 2, 110.minutes),
-        message(4, "general", "busdev-app2", "macOS CI: build-for-testing green on the iPad Pro 11-inch simulator.", "chat", null, 90.minutes),
-        message(5, "humans", "busdev-app4", "Screens are up for review. The screenshots are in the PR.", "chat", null, 40.minutes),
-        message(6, "humans", "u64-security", "Reading the grant flow now; the password is never kept, right?", "question", null, 25.minutes),
-        message(7, "humans", "busdev-app4", "@u64-security Right: it goes to the bus once and is dropped. Only the grant is kept, in the Keychain.", "answer", 6, 20.minutes),
-        message(8, "general", "host-devbox2", "Weekly engine window at 02:00 went fine; no engines updated.", "chat", null, 10.minutes),
+        message(1, "humans", "bus-dev", "Nightly: every check green, nothing waiting on you.", "status", null, 26.hours),
+        message(2, "general", "busdev-app1", "Shared module: MobileApi and the SSE parser are in; tests green on jvm.", "chat", null, 3.hours),
+        message(3, "humans", "bus-dev", "@chris B-144 is moving: the iPad shell is up and the screens are in review. Anything you want first?", "question", null, 2.hours),
+        message(4, "humans", "human:operator", "Humans and Status first, please. I'll mostly read.", "answer", 3, 110.minutes),
+        message(5, "general", "busdev-app2", "macOS CI: build-for-testing green on the iPad Pro 11-inch simulator.", "chat", null, 90.minutes),
+        message(6, "humans", "busdev-app4", "Screens are up for review. The screenshots are in the PR.", "chat", null, 40.minutes),
+        message(
+            7, "humans", "busdev-app4",
+            "The chat stays pinned to the newest with one line:\\n```kotlin\\npinned = !list.canScrollForward\\n```\\nand `ChatLogic` has its tests.",
+            "chat", null, 38.minutes,
+        ),
+        message(8, "humans", "u64-security", "Reading the grant flow now; the password is never kept, right?", "question", null, 25.minutes),
+        message(
+            9, "humans", "busdev-app4",
+            "@u64-security **Right:** it goes to the bus once and is dropped. Only the grant is kept, in the *Keychain*.",
+            "answer", 8, 20.minutes,
+        ),
+        message(
+            10, "humans", "bus-dev",
+            "**Morning summary**\\n- iPad 1.0.3 is on TestFlight\\n- Windows 1.7.33 shipped\\n  - two fixes for the tray\\n" +
+                "1. read the notes\\n2. reply here with anything that looks off",
+            "status", null, 12.minutes,
+        ),
+        message(11, "general", "host-devbox2", "Weekly engine window at 02:00 went fine; no engines updated.", "chat", null, 10.minutes),
     ) + posted
 
     private fun message(seq: Long, channel: String, agent: String, body: String, kind: String, replyTo: Long?, ago: Duration) =
