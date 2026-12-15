@@ -346,16 +346,26 @@ def for_device(snapshot: dict[str, Any]) -> dict[str, Any]:
             holder = holder.get(name) or {}
         holder.pop(last, None)
     for parents, last in ADMIN_ONLY_IN_EACH_ROW:
-        rows = shown
-        for name in parents:
-            rows = rows.get(name) or {}
-        for row in rows if isinstance(rows, list) else ():
+        for row in _rows(shown, parents):
             row.pop(last, None)
-    for row in (shown.get("workers") or {}).get("running") or ():
-        worker = row.get("worker")
-        if "worker" in row and not (isinstance(worker, str) and WORKER_NAME.fullmatch(worker)):
-            del row["worker"]
+    for row in _rows(shown, ("workers", "running")):
+        _drop_malformed_worker(row)
     return shown
+
+
+def _rows(snapshot: dict[str, Any], parents: tuple[str, ...]) -> list[Any]:
+    """The list at this path in a snapshot, or none."""
+    rows: Any = snapshot
+    for name in parents:
+        rows = rows.get(name) or {}
+    return rows if isinstance(rows, list) else []
+
+
+def _drop_malformed_worker(row: dict[str, Any]) -> None:
+    """Leave a row's worker name only when it is exactly a worker name."""
+    worker = row.get("worker")
+    if "worker" in row and not (isinstance(worker, str) and WORKER_NAME.fullmatch(worker)):
+        del row["worker"]
 
 
 def sample(snapshot: dict[str, Any], received_at: str) -> dict[str, Any]:
