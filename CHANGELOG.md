@@ -12,8 +12,12 @@ before it's published.
   enrolled CA, only the bus's exact name, https only, and **TLS 1.3 only, so the iPad app needs a bus that offers TLS
   1.3** (every self-hosted bus behind Caddy does by default). Connection errors now say what lies under them
   (underlying and TLS stream codes) and what the certificate check did.
-- **Bus: the Hosts screen names each running worker (B-149a).** Phones and iPads see the name of each running worker
-  on the Hosts screen. Which task it runs and when it started stay for the operator.
+
+## Bus 0.2.92 (16 Dec 2026)
+
+- **The Hosts screen names each running worker** (B-149a, #360). Phones and iPads now see the name of each running
+  worker on the Hosts screen; a name that isn't a plain worker name is left out. Which task it runs and when it
+  started stay for the operator, so a device never holds what a stop-worker command needs.
 
 ## Windows App 1.7.33 (15 Dec 2026)
 
