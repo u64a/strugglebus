@@ -22,6 +22,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.strugglebus.shared.model.BusMessage
@@ -112,7 +113,7 @@ fun MonitorScreen(model: MonitorModel, feed: LiveFeed, zone: TimeZone) {
                         onValueChange = model::updateQuery,
                         label = { Text("Search: words, from:agent, in:channel") },
                         singleLine = true,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1f).testTag("monitor-search"),
                     )
                     if (state.queryText.isNotEmpty()) TextButton(onClick = model::clearQuery) { Text("Clear") }
                 }
