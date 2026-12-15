@@ -4,9 +4,11 @@ import com.strugglebus.app.core.EnrollmentParser
 import com.strugglebus.app.core.MobileService
 import com.strugglebus.app.core.model.BusStatus
 import com.strugglebus.app.core.model.EnrollmentPayload
+import com.strugglebus.app.core.model.HumansCache
 import com.strugglebus.app.core.network.StreamEnd
 import com.strugglebus.app.core.security.StoredMobileSession
 import com.strugglebus.app.core.security.TestCertificates
+import com.strugglebus.app.core.settings.MemoryHumansCacheStore
 import java.time.Instant
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertArrayEquals
@@ -87,6 +89,28 @@ class MobileMonitorRepositoryTest {
         repository.clearEnrollment()
 
         assertEquals(listOf("saveEnrollment", "clear"), profileStore.calls.filter { it != "loadSession" })
+    }
+
+    @Test
+    fun reEnrollingAndUnlinkingBothDropTheHumansCache() = runBlocking {
+        val cache = MemoryHumansCacheStore()
+        val held = HumansCache("key", Instant.EPOCH, 0L, Instant.EPOCH, emptyList())
+        val repository = MobileMonitorRepository(
+            payloadParser = object : EnrollmentParser {
+                override fun parse(rawPayload: String) = payload
+            },
+            profileStore = profileStore,
+            apiClient = service,
+            humansCache = cache,
+        )
+
+        cache.save(held) { "key" }
+        repository.enroll("{}")
+        assertNull(cache.load())
+
+        cache.save(held) { "key" }
+        repository.clearEnrollment()
+        assertNull(cache.load())
     }
 
     @Test

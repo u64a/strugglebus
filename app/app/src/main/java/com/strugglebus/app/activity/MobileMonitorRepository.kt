@@ -17,6 +17,7 @@ import com.strugglebus.app.core.network.StreamEnd
 import com.strugglebus.app.core.network.endsCredential
 import com.strugglebus.app.core.security.CaCertificate
 import com.strugglebus.app.core.security.StoredMobileSession
+import com.strugglebus.app.core.settings.HumansCacheStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 
@@ -53,6 +54,8 @@ class MobileMonitorRepository(
     private val apiClient: MobileService,
     private val operatorGrantStore: OperatorGrantStore? = null,
     private val endings: CredentialEndings = CredentialEndings(),
+    /** The #humans kept on the phone; it belongs to one enrolment and goes with it. */
+    private val humansCache: HumansCacheStore? = null,
 ) : MonitorRepository {
     override val credentialEndings: Flow<Unit> = endings.events
 
@@ -91,7 +94,10 @@ class MobileMonitorRepository(
             requestId = profileStore.enrollmentRequestId(),
         )
         operatorGrantStore?.clear()
+        humansCache?.clear()
         profileStore.saveEnrollment(payload.endpoint, result.credential, caDer, payload.busIps)
+        // Again, in case a load from the old enrolment finished in between.
+        humansCache?.clear()
     }
 
     /**
@@ -152,5 +158,7 @@ class MobileMonitorRepository(
     override fun clearEnrollment() {
         operatorGrantStore?.clear()
         profileStore.clear()
+        // After the profile, so a load that ends in between finds no enrolment to save under.
+        humansCache?.clear()
     }
 }

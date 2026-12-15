@@ -53,6 +53,7 @@ import com.strugglebus.app.core.model.BusAgent
 import com.strugglebus.app.core.model.BusMessage
 import com.strugglebus.app.core.model.HumanChannel
 import com.strugglebus.app.core.model.HumanMessageKind
+import com.strugglebus.app.core.model.HumansHistory
 import com.strugglebus.app.ui.theme.RetroAmber
 import com.strugglebus.app.ui.theme.RetroCream
 import com.strugglebus.app.ui.theme.RetroRed
@@ -65,11 +66,15 @@ fun HumansScreen(
     viewModel: HumansViewModel,
     messages: List<BusMessage>,
     agents: List<BusAgent> = emptyList(),
+    /** The live feed is connected, so what's shown is current. */
+    connected: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
-    val conversation = remember(messages) { HumanChannel.conversation(messages).asReversed() }
-    val unanswered = remember(messages) { FeedLogic.waitingOnOperator(messages) }
+    // #humans read by itself, merged with the live feed's, so a busy board can't push it out.
+    val humans = remember(state.history, messages) { HumansHistory.merge(state.history, messages) }
+    val conversation = remember(humans) { HumanChannel.conversation(humans).asReversed() }
+    val unanswered = remember(humans) { FeedLogic.waitingOnOperator(humans) }
     val waiting = remember(unanswered, state.dismissed) { WaitingDismissals.visible(unanswered, state.dismissed) }
     val snackbar = remember { SnackbarHostState() }
 
@@ -97,6 +102,22 @@ fun HumansScreen(
             )
         }
         state.error?.let { HumansNotice(it, error = true) }
+        HumansHistoryText.statusLine(
+            syncedAt = state.historySyncedAt,
+            updating = state.historyUpdating,
+            connected = connected,
+            failed = state.historyFailed,
+        )?.let { line ->
+            Text(
+                line,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp)
+                    .semantics { liveRegion = LiveRegionMode.Polite },
+                style = MaterialTheme.typography.bodySmall,
+                color = RetroTealMuted,
+            )
+        }
         if (waiting.isNotEmpty()) {
             WaitingStrip(waiting = waiting, onReply = viewModel::replyTo, onDismiss = viewModel::dismiss)
         }
@@ -123,7 +144,13 @@ fun HumansScreen(
             if (conversation.isEmpty() && state.outbox.isEmpty()) {
                 item {
                     Text(
-                        "NO #HUMANS CONVERSATION YET",
+                        HumansHistoryText.emptyText(
+                            syncedAt = state.historySyncedAt,
+                            updating = state.historyUpdating,
+                            connected = connected,
+                            failed = state.historyFailed,
+                            days = state.retentionDays,
+                        ),
                         modifier = Modifier.padding(16.dp),
                         style = MaterialTheme.typography.labelMedium,
                         color = RetroTealMuted,
