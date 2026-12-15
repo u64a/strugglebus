@@ -5,11 +5,33 @@ import kotlin.time.Instant
 /** One agent program (engine) a worker host can run, as the host reported it. */
 data class HostEngine(val name: String, val version: String, val signedIn: Boolean?)
 
-/** One worker running on a host, as the host reported it. */
-data class HostWorker(val slot: String, val engine: String, val model: String, val minutes: Int)
+/**
+ * One worker running on a host, as the host reported it. [worker] is its name (e.g. busdev-app1), empty unless the
+ * row carries one wholly in its form, as the Windows App reads it. The task it runs and when it started are the
+ * operator's: the app never reads them, even if a bus sent them.
+ */
+data class HostWorker(val slot: String, val engine: String, val model: String, val minutes: Int, val worker: String = "")
 
 /** A host's machine figures. A figure the host has not measured yet is null. */
-data class HostMachine(val ramFreeGb: Double?, val diskFreeGb: Double?)
+data class HostMachine(
+    val ramFreeGb: Double?,
+    val diskFreeGb: Double?,
+    val cpuPct: Double? = null,
+    /** How much of the memory the machine can commit is in use, in per cent. */
+    val commitPct: Double? = null,
+)
+
+/** One point of a host's twelve hours of history: only the figures its chart draws. A figure not sent is null. */
+data class HostSample(
+    val at: Instant,
+    val busy: Int,
+    val max: Int,
+    val cpuPct: Double?,
+    val commitPct: Double?,
+)
+
+/** A host's samples, oldest first, with the bus's clock. */
+data class HostHistory(val now: Instant, val agentId: String, val samples: List<HostSample>)
 
 /**
  * What a worker host last said about itself (the v2 snapshot, as a device without the operator
@@ -34,6 +56,8 @@ data class HostSnapshot(
     val updateWhen: String,
     val releaseSource: String,
     val machine: HostMachine,
+    /** How the host's tasks have ended since it started, in [HostReports.TASK_OUTCOMES] order. */
+    val tasks: List<Pair<String, Int>> = emptyList(),
 )
 
 /**
@@ -66,6 +90,11 @@ object HostReports {
     const val MAX_HOSTS = 100
     const val MAX_ENGINES = 8
     const val MAX_RUNNING = 64
+    const val MAX_SAMPLES = 5000
+    val TASK_OUTCOMES = listOf("finished", "failed", "timed-out", "interrupted", "refused", "yielded", "cancelled")
+
+    /** A worker's name as Windows' StopWorkerLogic accepts it. */
+    private val WORKER_NAME = Regex("[A-Za-z0-9_-]{1,64}")
 
     fun read(answer: Any?): HostsStatus {
         val now = time(answer, "now") ?: error("The bus's answer about hosts has no time.")
@@ -74,6 +103,29 @@ object HostReports {
             .filter { it.agentId.isNotEmpty() }
             .distinctBy { it.agentId }
         return HostsStatus(now, hosts)
+    }
+
+    /**
+     * Reads `GET /api/mobile/hosts/{agent_id}/status/history`. A sample without a time is left out;
+     * a figure that is missing or not a number is null, so a chart leaves a gap rather than a zero.
+     */
+    fun history(answer: Any?): HostHistory {
+        val now = time(answer, "now") ?: error("The bus's answer about a host's history has no time.")
+        val samples = items(answer, "samples", MAX_SAMPLES).mapNotNull(::sample).sortedBy { it.at }
+        return HostHistory(now, text(answer, "agent_id"), samples)
+    }
+
+    private fun sample(sample: Any?): HostSample? {
+        val at = time(sample, "received_at") ?: return null
+        val workers = property(sample, "workers")
+        val machine = property(sample, "machine")
+        return HostSample(
+            at = at,
+            busy = count(workers, "busy", 999),
+            max = count(workers, "max", 999),
+            cpuPct = figure(machine, "cpu_pct"),
+            commitPct = figure(machine, "commit_pct"),
+        )
     }
 
     private fun report(host: Any?): HostReport = HostReport(
@@ -106,7 +158,10 @@ object HostReports {
             machine = HostMachine(
                 ramFreeGb = figure(machine, "ram_free_gb"),
                 diskFreeGb = figure(machine, "disk_free_gb"),
+                cpuPct = figure(machine, "cpu_pct"),
+                commitPct = figure(machine, "commit_pct"),
             ),
+            tasks = TASK_OUTCOMES.map { it to count(property(snapshot, "tasks"), it, 10_000_000) },
         )
     }
 
@@ -121,6 +176,8 @@ object HostReports {
         engine = text(worker, "engine"),
         model = text(worker, "model"),
         minutes = count(worker, "minutes", 100_000),
+        // As received when it is wholly in its form, else empty: never cut short or cleaned into shape.
+        worker = (property(worker, "worker") as? String)?.takeIf { WORKER_NAME.matches(it) }.orEmpty(),
     )
 
     private fun property(parent: Any?, name: String): Any? = (parent as? Map<*, *>)?.get(name)

@@ -6,6 +6,7 @@ import com.strugglebus.shared.model.BusDetails
 import com.strugglebus.shared.model.BusMessage
 import com.strugglebus.shared.model.BusStatus
 import com.strugglebus.shared.model.EnrollmentPayload
+import com.strugglebus.shared.model.HostHistory
 import com.strugglebus.shared.model.HostsStatus
 import com.strugglebus.shared.model.HumanMessageKind
 import com.strugglebus.shared.model.SnapshotResult
@@ -14,6 +15,7 @@ import com.strugglebus.shared.model.WriteGrantResult
 import com.strugglebus.shared.network.ApiException
 import com.strugglebus.shared.network.EnrollmentResult
 import com.strugglebus.shared.network.StreamEnd
+import kotlin.time.Instant
 
 interface EnrollmentParser {
     fun parse(rawPayload: String): EnrollmentPayload
@@ -60,6 +62,14 @@ interface MobileService {
      */
     suspend fun hostsStatus(session: StoredSession): HostsStatus =
         throw UnsupportedOperationException("Worker host status is not available.")
+
+    /**
+     * Up to twelve hours of one host's samples from [since], oldest first
+     * (`GET /api/mobile/hosts/{agent_id}/status/history`, a read any enrolled device may make).
+     * A host that is not marked, or a bus without the route, answers 404.
+     */
+    suspend fun hostHistory(session: StoredSession, agentId: String, since: Instant?): HostHistory =
+        throw UnsupportedOperationException("Worker host history is not available.")
 
     /**
      * The bus's version, start, schema, freeze and update state (`GET /api/mobile/admin/bus-status`,

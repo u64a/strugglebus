@@ -13,6 +13,7 @@ import com.strugglebus.shared.model.SnapshotResult
 import com.strugglebus.shared.model.WriteGrantResult
 import com.strugglebus.shared.network.StreamEnd
 import com.strugglebus.shared.GrantStore
+import com.strugglebus.shared.model.HostHistory
 import com.strugglebus.shared.model.HostsStatus
 import com.strugglebus.shared.StoredGrant
 import kotlinx.coroutines.awaitCancellation
@@ -68,6 +69,9 @@ class FakeSession : BusSession {
     var report: () -> BusDetails = { error("no report") }
     var snapshot = SnapshotResult(0, listOf(BusChannel("c1", "humans", "")), emptyList(), emptyList())
     var hosts: () -> HostsStatus = { HostsStatus(NOW, emptyList()) }
+    /** Each history asked for: the host and the `since` sent. */
+    val historyAsks = mutableListOf<Pair<String, Instant?>>()
+    var history: (String, Instant?) -> HostHistory = { id, _ -> HostHistory(NOW, id, emptyList()) }
     /** Null keeps the stream open until it is cancelled. */
     var streamEnd: StreamEnd? = null
     var grantAnswer: () -> WriteGrantResult = { WriteGrantResult("device-1", "grant-secret-1") }
@@ -80,6 +84,10 @@ class FakeSession : BusSession {
     override suspend fun busStatus(): BusDetails = report()
     override suspend fun snapshot(): SnapshotResult = snapshot
     override suspend fun hostsStatus(): HostsStatus = hosts()
+    override suspend fun hostHistory(agentId: String, since: Instant?): HostHistory {
+        historyAsks += agentId to since
+        return history(agentId, since)
+    }
 
     override suspend fun stream(cursor: Long, onOpen: () -> Unit, onMessage: (BusMessage) -> Unit): StreamEnd {
         onOpen()

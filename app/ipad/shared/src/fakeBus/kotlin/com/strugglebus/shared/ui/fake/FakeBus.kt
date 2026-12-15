@@ -93,6 +93,12 @@ class FakeBus(private val clock: Clock = Clock.System) {
             )
             path == "api/mobile/agents" -> json("[" + AGENTS.joinToString(",") { agent(it.first, it.second) } + "]")
             path == "api/mobile/hosts/status" -> json(hosts())
+            HISTORY_PATH.matches(path) -> {
+                val agentId = HISTORY_PATH.find(path)!!.groupValues[1]
+                val since = request.url.parameters["since"]?.let(Instant::parse)
+                history(agentId, since)?.let { json(it) }
+                    ?: json("""{"detail":"not a worker host"}""", HttpStatusCode.NotFound)
+            }
             path == "api/mobile/stream" -> respond(
                 ByteChannel(),
                 HttpStatusCode.OK,
@@ -166,22 +172,98 @@ class FakeBus(private val clock: Clock = Clock.System) {
             """"available_version":null,"operation":null,"window":{"days":["daily"],"start":"02:00","timezone":"Australia/Brisbane"}},""" +
             """"updates_unavailable":null}"""
 
+    /** Three hosts for the Hosts screenshots: one running three workers, one paused with an update ready, one silent with a problem. */
     private fun hosts() =
         """{"now":"${clock.now()}","hosts":[""" +
-            host("id-host-devbox2", "host-devbox2", "devbox2", "online", 3, 4, "2026.12.11") + "," +
-            host("id-host-buildbox", "host-buildbox", "buildbox", "paused", 0, 2, "2026.12.04") +
+            host(
+                "devbox2", "online", max = 4, version = "2026.12.11", seen = 1.minutes,
+                running = listOf(
+                    worker("w01", "busdev-app1", "copilot", "claude-opus", 23),
+                    worker("w02", "busdev-app2", "copilot", "gpt-6-sol", 41),
+                    worker("w03", "busdev-app3", "claude", "claude-sonnet", 7),
+                ),
+                engines = listOf(engine("copilot", "1.0.124", true), engine("claude", "2.1.3", true)),
+                ramFree = 88.0, diskFree = 1712.0, cpu = 64.0, commit = 35.0,
+                tasks = """{"finished":12,"failed":1}""",
+            ) + "," +
+            host(
+                "buildbox", "paused", max = 2, version = "2026.12.04", seen = 1.minutes,
+                engines = listOf(engine("copilot", "1.0.122", true), engine("codex", "0.80.0", true)),
+                heldClones = 1, update = """{"version":"2026.12.11","when":"03:00"}""",
+                ramFree = 21.0, diskFree = 340.8, cpu = 3.0, commit = 22.0,
+            ) + "," +
+            host(
+                "labbox", "online", max = 2, version = "2026.12.04", seen = 3.hours,
+                running = listOf(worker("w01", "lab-worker", "claude", "claude-opus", 95)),
+                engines = listOf(engine("claude", "2.1.1", false)),
+                outbox = 2, problem = "Disk nearly full: 2.1 GB free on C:",
+                ramFree = 4.2, diskFree = 2.1, cpu = 91.0, commit = 87.0,
+            ) +
             "]}"
 
-    private fun host(id: String, agent: String, name: String, state: String, busy: Int, max: Int, version: String): String {
-        val running = (1..busy).joinToString(",") {
-            """{"slot":"busdev-app$it","engine":"copilot","model":"claude-opus","minutes":${it * 12}}"""
+    /**
+     * Twelve hours of five-minute samples for each fake host, made up but steady from run to run: devbox2 busy through
+     * the day with a gap in its machine figures, buildbox idle since it was paused, and labbox silent for three hours.
+     */
+    private fun history(agentId: String, since: Instant?): String? {
+        val (max, silentFor) = when (agentId) {
+            "id-host-devbox2" -> 4 to Duration.ZERO
+            "id-host-buildbox" -> 2 to Duration.ZERO
+            "id-host-labbox" -> 2 to 3.hours
+            else -> return null
         }
-        return """{"agent_id":"$id","agent":"$agent","received_at":"${at(1.minutes)}","snapshot":{""" +
-            """"host":"$name","version":"$version","state":"$state","model":"claude-opus",""" +
-            """"engines":[{"name":"copilot","version":"1.0.124","signed_in":true},{"name":"codex","version":"0.80.0","signed_in":true}],""" +
-            """"workers":{"busy":$busy,"max":$max,"running":[$running]},"held_clones":${busy + 1},"outbox":0,""" +
-            """"bus":{"state":"up"},"release":{"source":"fleet"},"machine":{"ram_free_gb":${if (busy > 0) 9.5 else 21.0},"disk_free_gb":112.4}}}"""
+        val shape = listOf(1, 2, 2, 3, 4, 3, 3, 2, 1, 1, 2, 3)
+        val samples = (0 until 144).mapNotNull { step ->
+            val ago = 5.minutes * (143 - step)
+            val at = at(ago)
+            if (ago < silentFor || (since != null && at <= since)) return@mapNotNull null
+            val busy = when (agentId) {
+                "id-host-buildbox" -> if (step > 100) 0 else shape[(step / 12) % 12] % 3
+                else -> shape[(step / 12) % 12].coerceAtMost(max)
+            }
+            val gap = agentId == "id-host-devbox2" && step in 60..65
+            val cpu = if (gap) "null" else "${20 + (step * 7) % 30 + busy * 10}"
+            val commit = if (gap) "null" else "${25 + busy * 6 + step % 8}"
+            """{"received_at":"$at","state":"online","workers":{"busy":$busy,"max":$max},""" +
+                """"machine":{"cpu_pct":$cpu,"commit_pct":$commit,"ram_free_gb":20.0,"disk_free_gb":100.0},""" +
+                """"outbox":0,"held_clones":0,"tasks":{}}"""
+        }
+        return """{"now":"${clock.now()}","agent_id":"$agentId","samples":[${samples.joinToString(",")}]}"""
     }
+
+    /** A running row as the bus gives a device from 0.2.92 (B-149a): the worker's name, but never its task or start. */
+    private fun worker(slot: String, name: String, engine: String, model: String, minutes: Int) =
+        """{"slot":"$slot","worker":"$name","engine":"$engine","model":"$model","minutes":$minutes}"""
+
+    private fun engine(name: String, version: String, signedIn: Boolean) =
+        """{"name":"$name","version":"$version","signed_in":$signedIn}"""
+
+    private fun host(
+        name: String,
+        state: String,
+        max: Int,
+        version: String,
+        seen: Duration,
+        running: List<String> = emptyList(),
+        engines: List<String>,
+        heldClones: Int = 0,
+        outbox: Int = 0,
+        update: String = "null",
+        problem: String? = null,
+        ramFree: Double,
+        diskFree: Double,
+        cpu: Double,
+        commit: Double,
+        tasks: String = """{}""",
+    ): String =
+        """{"agent_id":"id-host-$name","agent":"host-$name","received_at":"${at(seen)}","snapshot":{""" +
+            """"host":"$name","version":"$version","state":"$state","model":"claude-opus",""" +
+            """"engines":[${engines.joinToString(",")}],""" +
+            """"workers":{"busy":${running.size},"max":$max,"running":[${running.joinToString(",")}]},""" +
+            """"held_clones":$heldClones,"outbox":$outbox,"update":$update,"tasks":$tasks,""" +
+            (problem?.let { """"problem":{"code":"disk-low","text":"$it"},""" } ?: "") +
+            """"bus":{"state":"ok"},"release":{"source":"fleet"},""" +
+            """"machine":{"cpu_pct":$cpu,"ram_free_gb":$ramFree,"disk_free_gb":$diskFree,"commit_pct":$commit}}}"""
 
     private class MemoryCredentials : CredentialStore {
         private var session: StoredSession? = null
@@ -200,6 +282,7 @@ class FakeBus(private val clock: Clock = Clock.System) {
     companion object {
         const val ENDPOINT = "https://bus.example.test"
         const val DEVICE_LABEL = "chris-ipad"
+        private val HISTORY_PATH = Regex("api/mobile/hosts/([A-Za-z0-9_-]+)/status/history")
 
         /** Placeholder bytes, not a certificate: the mock engine pins nothing. */
         private val CA_DER = "strugglebus fake bus, not a certificate".encodeToByteArray()

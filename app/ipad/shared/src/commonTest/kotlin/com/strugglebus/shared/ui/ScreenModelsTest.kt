@@ -8,7 +8,9 @@ import com.strugglebus.shared.network.ApiException
 import com.strugglebus.shared.network.CredentialEndedException
 import com.strugglebus.shared.enrollment.EnrollmentPayloadParser
 import com.strugglebus.shared.network.EnrollmentStrandedException
+import com.strugglebus.shared.model.HostHistory
 import com.strugglebus.shared.model.HostReport
+import com.strugglebus.shared.model.HostSample
 import com.strugglebus.shared.model.HostsStatus
 import com.strugglebus.shared.StoredGrant
 import com.strugglebus.shared.ui.theme.Themes
@@ -27,6 +29,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Instant
 
 private val UTC = { TimeZone.UTC }
 
@@ -187,6 +190,79 @@ class HostsModelTest {
         model.select("id-2")
         assertEquals("id-2", model.state.value.selectedCard?.agentId)
         assertNull(model.state.value.message)
+    }
+
+    @Test
+    fun aPickedSortHoldsAcrossRefreshes() = runTest {
+        val session = FakeSession().apply {
+            hosts = { HostsStatus(NOW, listOf(HostReport("id-2", "host-b", NOW, null), HostReport("id-1", "host-a", NOW, null))) }
+        }
+        val model = HostsModel(session, backgroundScope, UTC) {}
+        model.refresh()
+        runCurrent()
+        model.sortBy(HostSort.NAME)
+        assertEquals(listOf("host-a", "host-b"), model.state.value.cards.map { it.name })
+        model.refresh()
+        runCurrent()
+        assertEquals(HostSort.NAME, model.state.value.sort)
+        assertEquals(listOf("host-a", "host-b"), model.state.value.cards.map { it.name })
+    }
+
+    @Test
+    fun readsTheShownHostsHistoryThenOnlyWhatCameSince() = runTest {
+        val first = HostSample(NOW - 10.minutes, 1, 4, 10.0, 20.0)
+        val second = HostSample(NOW - 5.minutes, 2, 4, 30.0, null)
+        var answer = listOf(first)
+        val session = FakeSession().apply {
+            hosts = { HostsStatus(NOW, listOf(HostReport("id-1", "host-a", NOW, null), HostReport("id-2", "host-b", NOW, null))) }
+            history = { id, _ -> HostHistory(NOW, id, answer) }
+        }
+        val model = HostsModel(session, backgroundScope, UTC) {}
+        model.start()
+        runCurrent()
+        assertEquals(listOf<Pair<String, Instant?>>("id-1" to null), session.historyAsks)
+        assertEquals(listOf(first), model.state.value.selectedHistory?.samples)
+
+        answer = listOf(second)
+        advanceTimeBy(HostsLogic.REFRESH_EVERY_MILLIS)
+        runCurrent()
+        assertEquals("id-1" to first.at, session.historyAsks.last())
+        assertEquals(listOf(first, second), model.state.value.selectedHistory?.samples)
+        assertEquals(2, model.state.value.selectedHistory?.chart?.workers?.single()?.size)
+
+        // Another host: all twelve hours afresh, and only that host's.
+        model.select("id-2")
+        runCurrent()
+        assertEquals("id-2" to null, session.historyAsks.last())
+        assertEquals("id-2", model.state.value.selectedHistory?.agentId)
+        assertEquals(listOf(second), model.state.value.selectedHistory?.samples)
+        // Picking the shown host again reads nothing more.
+        val asks = session.historyAsks.size
+        model.select("id-2")
+        runCurrent()
+        assertEquals(asks, session.historyAsks.size)
+        model.stop()
+    }
+
+    @Test
+    fun saysWhenTheBusKeepsNoHistoryAndKeepsTheHosts() = runTest {
+        var failure: Throwable = ApiException("Not found.", 404)
+        val session = FakeSession().apply {
+            hosts = { HostsStatus(NOW, listOf(HostReport("id-1", "host-a", NOW, null))) }
+            history = { _, _ -> throw failure }
+        }
+        val model = HostsModel(session, backgroundScope, UTC) {}
+        model.refresh()
+        runCurrent()
+        assertEquals(HostsModel.HISTORY_UNSUPPORTED, model.state.value.selectedHistory?.message)
+        assertNull(model.state.value.selectedHistory?.chart)
+        assertEquals(listOf("id-1"), model.state.value.cards.map { it.agentId })
+        assertNull(model.state.value.message)
+
+        failure = ApiException("Busy.", 503)
+        model.refresh()
+        runCurrent()
+        assertEquals(HostsModel.HISTORY_FAILED, model.state.value.selectedHistory?.message)
     }
 
     @Test

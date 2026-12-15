@@ -47,7 +47,10 @@ class FakeBusTest {
             assertTrue(humans.shown.any { it.replyTo != null })
 
             val hosts = session.hosts.state.await { it.cards.isNotEmpty() }
-            assertEquals(setOf("id-host-devbox2", "id-host-buildbox"), hosts.cards.map { it.agentId }.toSet())
+            // Not reporting first, then by name; the paused host does not need a look.
+            assertEquals(listOf("labbox", "buildbox", "devbox2"), hosts.cards.map { it.name })
+            assertEquals(listOf("Not reporting", "Paused", "Running"), hosts.cards.map { it.badge })
+            assertEquals(3, hosts.cards.last().workerRows.size)
 
             val monitor = session.monitor.state.await { it.messages.size == 11 }
             assertTrue(monitor.roster.isNotEmpty())

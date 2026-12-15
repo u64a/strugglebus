@@ -13,6 +13,7 @@ import com.strugglebus.shared.model.BusDetails
 import com.strugglebus.shared.model.BusMessage
 import com.strugglebus.shared.model.BusStatus
 import com.strugglebus.shared.model.EnrollmentPayload
+import com.strugglebus.shared.model.HostHistory
 import com.strugglebus.shared.model.HostReports
 import com.strugglebus.shared.model.HostsStatus
 import com.strugglebus.shared.model.HumanChannel
@@ -45,6 +46,7 @@ import kotlinx.serialization.KSerializer
 import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.time.Clock
+import kotlin.time.Instant
 
 data class EnrollmentResult(
     val device: MobileDevice,
@@ -190,6 +192,9 @@ class MobileApi(
 
     override suspend fun hostsStatus(session: StoredSession): HostsStatus =
         HostReports.read(getJson(session, endpointUrl(session.endpoint, session.host, "api/mobile/hosts/status"), WireJson::decodeTree))
+
+    override suspend fun hostHistory(session: StoredSession, agentId: String, since: Instant?): HostHistory =
+        HostReports.history(getJson(session, hostHistoryUrl(session.endpoint, session.host, agentId, since), WireJson::decodeTree))
 
     override suspend fun busDetails(session: StoredSession): BusDetails =
         getJson(session, endpointUrl(session.endpoint, session.host, BUS_STATUS_PATH)) { BusDetailsReader.read(it) }
@@ -501,6 +506,18 @@ internal fun searchUrl(endpoint: String, host: String, query: String, limit: Int
     endpointUrl(endpoint, host, "api/mobile/search")
         .addQueryParameter("query", query)
         .addQueryParameter("limit", limit.toString())
+
+private val AGENT_ID_FORM = Regex("[A-Za-z0-9_-]{1,64}")
+
+/**
+ * One host's history from [since] (the bus's own time, sent with its zone, "Z"). The agent ID goes
+ * into the path, so one that is not plain letters, digits, "-" and "_" is refused rather than escaped.
+ */
+internal fun hostHistoryUrl(endpoint: String, host: String, agentId: String, since: Instant?): BusUrl {
+    require(AGENT_ID_FORM.matches(agentId)) { "That host's ID cannot be asked for." }
+    return endpointUrl(endpoint, host, "api/mobile/hosts/$agentId/status/history")
+        .addQueryParameterIfNotBlank("since", since?.toString())
+}
 
 /** The live stream from [cursor]; a channel is sent whenever one is given, even a blank one. */
 internal fun streamUrl(endpoint: String, host: String, cursor: Long, channel: String?): BusUrl {

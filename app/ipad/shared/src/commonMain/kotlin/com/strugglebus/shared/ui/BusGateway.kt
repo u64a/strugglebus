@@ -7,12 +7,14 @@ import com.strugglebus.shared.model.BusDetails
 import com.strugglebus.shared.model.BusMessage
 import com.strugglebus.shared.model.BusStatus
 import com.strugglebus.shared.model.EnrollmentPayload
+import com.strugglebus.shared.model.HostHistory
 import com.strugglebus.shared.model.HostsStatus
 import com.strugglebus.shared.model.HumanMessageKind
 import com.strugglebus.shared.model.SnapshotResult
 import com.strugglebus.shared.model.WriteGrantResult
 import com.strugglebus.shared.network.MobileApi
 import com.strugglebus.shared.network.StreamEnd
+import kotlin.time.Instant
 
 /**
  * Everything the screens ask of the bus, with the session bound in. [MobileBusGateway] is the real
@@ -39,6 +41,9 @@ interface BusSession {
 
     /** `GET /api/mobile/hosts/status`. */
     suspend fun hostsStatus(): HostsStatus
+
+    /** `GET /api/mobile/hosts/{agent_id}/status/history`: one host's last twelve hours, from [since]. */
+    suspend fun hostHistory(agentId: String, since: Instant?): HostHistory
 
     /** The live stream from [cursor] (`Last-Event-ID`), until the bus or the connection ends it. */
     suspend fun stream(cursor: Long, onOpen: () -> Unit, onMessage: (BusMessage) -> Unit): StreamEnd
@@ -94,6 +99,8 @@ class MobileBusSession(
     override suspend fun snapshot(): SnapshotResult = reads.snapshot(session)
 
     override suspend fun hostsStatus(): HostsStatus = reads.hostsStatus(session)
+
+    override suspend fun hostHistory(agentId: String, since: Instant?): HostHistory = reads.hostHistory(session, agentId, since)
 
     override suspend fun stream(cursor: Long, onOpen: () -> Unit, onMessage: (BusMessage) -> Unit): StreamEnd =
         reads.stream(session, cursor, null, onOpen, onMessage)
