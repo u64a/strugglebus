@@ -3,6 +3,7 @@ package com.strugglebus.app.core.settings
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.SharedPreferences
+import com.strugglebus.app.core.model.HumansRetention
 import com.strugglebus.app.ui.theme.Themes
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -107,6 +108,25 @@ class AppSettingsTest {
         assertFalse(mixed.copy(mode = ThemeMode.DARK).resolve(systemPrefersLight = true).isLight)
     }
 
+    @Test
+    fun humansKeepsThirtyDaysUntilAnotherPeriodIsChosen() {
+        val context = FakeContext()
+        val settings = AppSettings(context)
+        assertEquals(HumansRetention.DAYS_30, settings.humansRetention.value)
+
+        settings.setHumansRetention(HumansRetention.DAYS_7)
+
+        assertEquals(HumansRetention.DAYS_7, settings.humansRetention.value)
+        assertEquals(HumansRetention.DAYS_7, AppSettings(context).humansRetention.value)
+    }
+
+    @Test
+    fun aStoredPeriodTheAppDoesNotOfferFallsBackToThirtyDays() {
+        val settings = AppSettings(FakeContext(mapOf("humans_days" to "5")))
+
+        assertEquals(HumansRetention.DAYS_30, settings.humansRetention.value)
+    }
+
     /** Only what AppSettings uses; anything else would throw from the Android stub. */
     private class FakeContext(stored: Map<String, String> = emptyMap()) : ContextWrapper(null) {
         val preferences = FakePreferences(stored.toMutableMap())
@@ -125,7 +145,7 @@ class AppSettingsTest {
         override fun edit(): SharedPreferences.Editor = Editor()
         override fun getAll(): Map<String, *> = values
         override fun getStringSet(key: String, defValues: Set<String>?): Set<String>? = defValues
-        override fun getInt(key: String, defValue: Int): Int = defValue
+        override fun getInt(key: String, defValue: Int): Int = values[key]?.toInt() ?: defValue
         override fun getLong(key: String, defValue: Long): Long = defValue
         override fun getFloat(key: String, defValue: Float): Float = defValue
         override fun getBoolean(key: String, defValue: Boolean): Boolean = defValue
@@ -143,7 +163,9 @@ class AppSettingsTest {
             }
             override fun commit(): Boolean = true.also { apply() }
             override fun putStringSet(key: String, values: Set<String>?): SharedPreferences.Editor = this
-            override fun putInt(key: String, value: Int): SharedPreferences.Editor = this
+            override fun putInt(key: String, value: Int): SharedPreferences.Editor = apply {
+                pending[key] = value.toString()
+            }
             override fun putLong(key: String, value: Long): SharedPreferences.Editor = this
             override fun putFloat(key: String, value: Float): SharedPreferences.Editor = this
             override fun putBoolean(key: String, value: Boolean): SharedPreferences.Editor = this

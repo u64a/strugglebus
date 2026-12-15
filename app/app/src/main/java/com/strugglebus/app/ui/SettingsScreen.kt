@@ -6,6 +6,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -33,6 +35,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.strugglebus.app.BuildConfig
+import com.strugglebus.app.core.model.HumansRetention
 import com.strugglebus.app.core.settings.AppSettings
 import com.strugglebus.app.core.settings.ThemeMode
 import com.strugglebus.app.ui.theme.RetroAmber
@@ -41,6 +44,7 @@ import com.strugglebus.app.ui.theme.RetroTealMuted
 import com.strugglebus.app.ui.theme.ThemePalette
 import com.strugglebus.app.ui.theme.Themes
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     settings: AppSettings,
@@ -49,6 +53,7 @@ fun SettingsScreen(
     modifier: Modifier = Modifier,
 ) {
     val theme by settings.theme.collectAsStateWithLifecycle()
+    val humansRetention by settings.humansRetention.collectAsStateWithLifecycle()
     var confirmUnlink by remember { mutableStateOf(false) }
 
     Column(
@@ -87,6 +92,32 @@ fun SettingsScreen(
 
         Text(
             "Colours are the Omarchy palettes, the same set as the Windows app.",
+            style = MaterialTheme.typography.bodySmall,
+            color = RetroTealMuted,
+        )
+
+        Text(
+            "KEEP #HUMANS FOR",
+            modifier = Modifier.padding(top = 8.dp),
+            style = MaterialTheme.typography.labelLarge,
+            color = RetroAmber,
+        )
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            HumansRetention.entries.forEach { retention ->
+                FilterChip(
+                    selected = humansRetention == retention,
+                    onClick = { settings.setHumansRetention(retention) },
+                    label = { Text("${retention.days} DAYS", style = MaterialTheme.typography.labelMedium) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.primary,
+                        selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                    ),
+                )
+            }
+        }
+        Text(
+            "Humans keeps this many days of #humans on this phone (up to 2,000 messages), " +
+                "so they still show when you're offline. A shorter period removes older ones.",
             style = MaterialTheme.typography.bodySmall,
             color = RetroTealMuted,
         )
