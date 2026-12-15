@@ -135,8 +135,8 @@ def test_another_bus_error_with_metadata_is_not_mistaken_for_a_refusal():
 V2 = replace(
     BASE, reported_state="running", busy=2, claiming=1, isolation_weak=True,
     update={"version": "2026.11.28", "when": "03:00"}, release_source="https://github.com/acme/mono#worker-host",
-    running=[{"slot": "w01", "engine": "ghcp", "model": "claude-opus-5.5", "minutes": 42},
-             {"slot": "w02", "engine": "claude", "model": "claude-sonnet-5.5", "minutes": 7}],
+    running=[{"slot": "w01", "engine": "ghcp", "model": "claude-opus-5.5", "minutes": 42, "worker": "acme-dev1"},
+             {"slot": "w02", "engine": "claude", "model": "claude-sonnet-5.5", "minutes": 7, "worker": "acme-dev2"}],
     machine={"cpu_pct": 37.25, "ram_free_gb": 21.04, "disk_free_gb": 812.6, "commit_pct": 48.0},
     bus_state="ok", channel="worker-hosts", channel_state="ok", model="claude-opus-5.5", ghcp_ok=True,
     tasks={"finished": 17, "failed": 2, "timed-out": 1, "refused": 3}, pwsh="7.6.10")
@@ -178,7 +178,8 @@ def test_a_device_without_the_operator_grant_never_sees_the_admin_fields():
     dev = hoststatus.for_device(hoststatus.build_v2(V2))
     assert not {"account", "dedicated", "warnings"} & set(dev)
     assert dev["bus"] == {"state": "ok"}  # channel and channel_state are admin only (bus-dev, 28832)
-    assert dev["workers"]["running"][0] == {"slot": "w01", "engine": "ghcp", "model": "claude-opus-5.5", "minutes": 42}
+    assert dev["workers"]["running"][0] == {"slot": "w01", "engine": "ghcp", "model": "claude-opus-5.5", "minutes": 42,
+                                            "worker": "acme-dev1"}
     assert hoststatus.build_v2(V2)["account"] == "sbworker"  # the host sends it; the bus filters on read
 
 
