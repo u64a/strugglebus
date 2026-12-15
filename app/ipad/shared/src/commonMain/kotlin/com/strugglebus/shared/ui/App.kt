@@ -1,23 +1,35 @@
 package com.strugglebus.shared.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationRail
-import androidx.compose.material3.NavigationRailItem
-import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import com.strugglebus.shared.ui.screens.EnrolScreen
 import com.strugglebus.shared.ui.screens.HostsScreen
@@ -26,6 +38,7 @@ import com.strugglebus.shared.ui.screens.MonitorScreen
 import com.strugglebus.shared.ui.screens.SettingsScreen
 import com.strugglebus.shared.ui.screens.StatusScreen
 import com.strugglebus.shared.ui.theme.LocalAppColors
+import com.strugglebus.shared.ui.theme.Metrics
 import com.strugglebus.shared.ui.theme.StruggleBusTheme
 import com.strugglebus.shared.ui.theme.toColor
 
@@ -59,23 +72,19 @@ fun App(model: AppModel, scanner: QrScanner) {
 @Composable
 private fun Main(model: AppModel, state: AppState, destination: Destination, session: SessionModels) {
     val colors = LocalAppColors.current
-    // The icons take their labels' tint: the text colour when selected, muted when not.
-    val railColors = NavigationRailItemDefaults.colors(
-        selectedIconColor = colors.text.toColor(),
-        selectedTextColor = colors.text.toColor(),
-        unselectedIconColor = colors.muted.toColor(),
-        unselectedTextColor = colors.muted.toColor(),
-    )
     Row(Modifier.fillMaxSize()) {
-        NavigationRail(containerColor = colors.surface.toColor(), modifier = Modifier.fillMaxHeight()) {
+        // The Windows App's rail: places from the top, Settings docked at the bottom.
+        Column(
+            Modifier
+                .width(Metrics.railWidth)
+                .fillMaxHeight()
+                .background(colors.surface.toColor())
+                .padding(vertical = Metrics.railPaddingV)
+                .selectableGroup(),
+        ) {
             Destination.entries.forEach { place ->
-                NavigationRailItem(
-                    selected = place == destination,
-                    onClick = { model.navigate(place) },
-                    icon = { Icon(SidebarIcons.of(place), contentDescription = null, modifier = Modifier.clearAndSetSemantics {}) },
-                    label = { Text(place.label) },
-                    colors = railColors,
-                )
+                if (place == Destination.SETTINGS) Spacer(Modifier.weight(1f))
+                RailItem(place, selected = place == destination, onClick = { model.navigate(place) })
             }
         }
         VerticalDivider(color = colors.line.toColor())
@@ -95,5 +104,32 @@ private fun Main(model: AppModel, state: AppState, destination: Destination, ses
                 )
             }
         }
+    }
+}
+
+/** A place in the rail (the Windows App's NavItem): its icon over its name, on AccentSoft when chosen. */
+@Composable
+private fun RailItem(place: Destination, selected: Boolean, onClick: () -> Unit) {
+    val colors = LocalAppColors.current
+    val tint = (if (selected) colors.accentText else colors.muted).toColor()
+    val shape = RoundedCornerShape(Metrics.railItemRadius)
+    Column(
+        Modifier
+            .padding(horizontal = Metrics.railItemMarginH, vertical = Metrics.railItemMarginV)
+            .fillMaxWidth()
+            .clip(shape)
+            .background(if (selected) colors.selected.toColor() else Color.Transparent, shape)
+            .selectable(selected = selected, onClick = onClick, role = Role.Tab)
+            .padding(vertical = Metrics.railItemPaddingV),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Icon(
+            SidebarIcons.of(place),
+            contentDescription = null,
+            tint = tint,
+            modifier = Modifier.size(Metrics.railIconSize).clearAndSetSemantics {},
+        )
+        Spacer(Modifier.height(Metrics.railLabelGap))
+        Text(place.label, color = tint, fontSize = Metrics.railLabelSize, maxLines = 1)
     }
 }

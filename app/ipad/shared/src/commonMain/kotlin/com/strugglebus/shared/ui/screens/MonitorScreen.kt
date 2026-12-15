@@ -1,10 +1,13 @@
 package com.strugglebus.shared.ui.screens
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.MaterialTheme
@@ -24,10 +27,10 @@ import androidx.compose.ui.unit.dp
 import com.strugglebus.shared.model.BusMessage
 import com.strugglebus.shared.ui.MonitorModel
 import com.strugglebus.shared.ui.LiveFeed
-import com.strugglebus.shared.ui.AgentPresence
 import com.strugglebus.shared.ui.FeedLogic
 import com.strugglebus.shared.ui.connectionDescription
 import com.strugglebus.shared.ui.theme.LocalAppColors
+import com.strugglebus.shared.ui.theme.Metrics
 import com.strugglebus.shared.ui.theme.toColor
 import kotlinx.datetime.TimeZone
 
@@ -58,29 +61,43 @@ fun MonitorScreen(model: MonitorModel, feed: LiveFeed, zone: TimeZone) {
                 items(state.agents.matches, key = { it.id }) { agent ->
                     val lastSeen = FeedLogic.lastSeen(agent)
                     val presence = FeedLogic.presence(lastSeen, now)
-                    ListRow(selected = state.query.agent.equals(agent.name, ignoreCase = true), onClick = {
-                        model.toggleAgent(agent.name)
-                        showingFeed = true
-                    }) {
+                    val seen = FeedLogic.presenceLabel(lastSeen, now)
+                    ListRow(
+                        selected = state.query.agent.equals(agent.name, ignoreCase = true),
+                        onClick = {
+                            model.toggleAgent(agent.name)
+                            showingFeed = true
+                        },
+                        accentBar = true,
+                        padding = PaddingValues(
+                            start = Metrics.agentRowPaddingStart,
+                            end = Metrics.agentRowPaddingEnd,
+                            top = Metrics.agentRowPaddingV,
+                            bottom = Metrics.agentRowPaddingV,
+                        ),
+                    ) {
+                        // The Windows App's agent row: presence dot, name, then host and when it was last seen.
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                agent.name,
-                                style = MaterialTheme.typography.titleSmall,
-                                color = colors.text.toColor(),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
-                            StatusPill(
-                                FeedLogic.presenceLabel(lastSeen, now),
-                                when (presence) {
-                                    AgentPresence.ACTIVE -> Tone.OK
-                                    AgentPresence.IDLE -> Tone.WARN
-                                    AgentPresence.OFFLINE -> Tone.QUIET
-                                },
-                            )
+                            PresenceDot(presence)
+                            Spacer(Modifier.width(Metrics.presenceDotGap))
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    agent.name,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = colors.text.toColor(),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    if (agent.host.isEmpty()) seen else "${agent.host}  ·  $seen",
+                                    style = MaterialTheme.typography.bodySmall.copy(fontSize = Metrics.mutedTextSize),
+                                    color = colors.muted.toColor(),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(top = Metrics.agentMetaGap),
+                                )
+                            }
                         }
-                        if (agent.host.isNotEmpty()) Text(agent.host, style = MaterialTheme.typography.bodySmall, color = colors.muted.toColor())
                     }
                 }
                 if (state.agents.text.isNotEmpty()) item { Note(state.agents.text) }

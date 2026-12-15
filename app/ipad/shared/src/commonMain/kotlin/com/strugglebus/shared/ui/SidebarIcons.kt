@@ -8,6 +8,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.PathBuilder
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.unit.dp
+import com.strugglebus.shared.ui.theme.Metrics
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -25,53 +26,41 @@ object SidebarIcons {
         Destination.SETTINGS -> Settings
     }
 
-    /** A pulse line. */
+    /** A pulse line: the Windows App's IconMonitor. */
     val Monitor: ImageVector by lazy {
         icon("Monitor") {
-            moveTo(2f, 12f)
-            horizontalLineTo(6f)
-            lineTo(9f, 5f)
-            lineTo(15f, 19f)
-            lineTo(18f, 12f)
-            horizontalLineTo(22f)
+            moveTo(3f, 12f)
+            horizontalLineToRelative(4f)
+            lineToRelative(3f, -8f)
+            lineToRelative(4f, 16f)
+            lineToRelative(3f, -8f)
+            horizontalLineToRelative(4f)
         }
     }
 
-    /** A chat bubble. */
+    /** A chat bubble: the Windows App's IconHumans. */
     val Humans: ImageVector by lazy {
         icon("Humans") {
-            moveTo(6f, 4f)
-            horizontalLineTo(18f)
-            quadTo(20f, 4f, 20f, 6f)
-            verticalLineTo(14f)
-            quadTo(20f, 16f, 18f, 16f)
-            horizontalLineTo(10f)
-            lineTo(6f, 20f)
-            verticalLineTo(16f)
-            quadTo(4f, 16f, 4f, 14f)
-            verticalLineTo(6f)
-            quadTo(4f, 4f, 6f, 4f)
+            moveTo(4f, 5f)
+            horizontalLineToRelative(16f)
+            verticalLineToRelative(11f)
+            horizontalLineToRelative(-11f)
+            lineToRelative(-5f, 4f)
             close()
         }
     }
 
-    /** Two stacked servers, each with a light. */
+    /** Two stacked servers, each with a light: the Windows App's IconHosts. */
     val Hosts: ImageVector by lazy {
         icon("Hosts") {
-            for (top in listOf(4f, 14f)) {
-                moveTo(5f, top)
-                horizontalLineTo(19f)
-                quadTo(20f, top, 20f, top + 1f)
-                verticalLineTo(top + 5f)
-                quadTo(20f, top + 6f, 19f, top + 6f)
-                horizontalLineTo(5f)
-                quadTo(4f, top + 6f, 4f, top + 5f)
-                verticalLineTo(top + 1f)
-                quadTo(4f, top, 5f, top)
+            for (top in listOf(5f, 13f)) {
+                moveTo(4f, top)
+                horizontalLineToRelative(16f)
+                verticalLineToRelative(6f)
+                horizontalLineToRelative(-16f)
                 close()
-                // A dot: a zero-length line drawn with a round cap.
-                moveTo(8f, top + 3f)
-                lineTo(8.01f, top + 3f)
+                moveTo(7f, top + 3f)
+                horizontalLineToRelative(2f)
             }
         }
     }
@@ -124,7 +113,7 @@ object SidebarIcons {
         ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f)
             .path(
                 stroke = SolidColor(Color.Black),
-                strokeLineWidth = 2f,
+                strokeLineWidth = Metrics.RAIL_ICON_STROKE,
                 strokeLineCap = StrokeCap.Round,
                 strokeLineJoin = StrokeJoin.Round,
                 pathBuilder = draw,
