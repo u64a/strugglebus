@@ -2,7 +2,7 @@ package com.strugglebus.shared.ui
 
 import platform.Foundation.NSUserDefaults
 
-/** The theme choice in NSUserDefaults. It holds nothing secret. */
+/** The theme choice and the #humans period in NSUserDefaults. They hold nothing secret. */
 class UserDefaultsSettingsStore(private val defaults: NSUserDefaults = NSUserDefaults.standardUserDefaults) : SettingsStore {
     override fun loadTheme(): ThemeSettings {
         val fallback = ThemeSettings()
@@ -19,9 +19,16 @@ class UserDefaultsSettingsStore(private val defaults: NSUserDefaults = NSUserDef
         defaults.setObject(settings.lightThemeId, LIGHT)
     }
 
+    override fun loadHumansKeep(): HumansKeep = HumansKeep.of(defaults.stringForKey(HUMANS_KEEP)?.toIntOrNull())
+
+    override fun saveHumansKeep(keep: HumansKeep) {
+        defaults.setObject(keep.days.toString(), HUMANS_KEEP)
+    }
+
     private companion object {
         const val MODE = "theme.mode"
         const val DARK = "theme.dark"
         const val LIGHT = "theme.light"
+        const val HUMANS_KEEP = "humans.keepDays"
     }
 }

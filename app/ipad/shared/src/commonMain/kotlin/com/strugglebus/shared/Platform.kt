@@ -20,6 +20,9 @@ expect fun sha256(bytes: ByteArray): ByteArray
  *
  * [busIps] are the IP literals an enrolment payload of version 2 gave for [host] (B-130), empty for
  * version 1. They are kept for a later fallback when [host] won't resolve; nothing connects to them yet.
+ *
+ * [deviceId] is the device ID the bus gave at enrolment; the #humans cache is keyed to it (B-153b). It is
+ * empty for a session saved before it was kept.
  */
 data class StoredSession(
     val endpoint: String,
@@ -28,11 +31,12 @@ data class StoredSession(
     val caDer: ByteArray,
     val deviceLabel: String,
     val busIps: List<String> = emptyList(),
+    val deviceId: String = "",
 ) {
     /** Names the session without its secrets: no credential, no CA bytes. */
     override fun toString(): String =
         "StoredSession(endpoint=$endpoint, host=$host, credential=<redacted>, caDer=<${caDer.size} bytes>, " +
-            "deviceLabel=$deviceLabel, busIps=$busIps)"
+            "deviceLabel=$deviceLabel, busIps=$busIps, deviceId=$deviceId)"
 }
 
 /** The platform's secure store for the one enrolled session (the iOS Keychain). */

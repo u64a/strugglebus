@@ -12,6 +12,9 @@ import platform.Foundation.NSProcessInfo
 /** The UI tests' `-StruggleBusTheme DARK|LIGHT`, so each run photographs the palette it names. */
 private const val THEME_ARGUMENT = "-StruggleBusTheme"
 
+/** The UI tests' `-StruggleBusOffline`: an iPad already enrolled, with #humans cached, that can't reach the bus. */
+private const val OFFLINE_ARGUMENT = "-StruggleBusOffline"
+
 /**
  * The TLS end-to-end UI test's `-StruggleBusEnrolmentPayload <json>`: put in Enrol's payload field
  * of the app on the REAL bus path (no -StruggleBusFakeBus), so the test can enrol against the
@@ -24,7 +27,7 @@ internal fun fakeBus(appVersion: String): Pair<AppDependencies, QrScanner>? {
     val at = arguments.indexOf(THEME_ARGUMENT)
     val name = if (at >= 0) arguments.getOrNull(at + 1) else null
     val mode = ThemeMode.entries.firstOrNull { it.name == name } ?: ThemeMode.SYSTEM
-    val bus = FakeBus()
+    val bus = FakeBus(offline = OFFLINE_ARGUMENT in arguments)
     return bus.dependencies(appVersion, ThemeSettings(mode = mode)) to bus.scanner
 }
 

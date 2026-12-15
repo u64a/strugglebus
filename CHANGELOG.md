@@ -8,6 +8,7 @@ before it's published.
 ## Unreleased
 
 - Android: Humans keeps the last 3–30 days of #humans (default 30) and shows them offline.
+- iPad: Humans keeps the last 3–30 days of #humans (default 30) and shows them offline.
 
 - **iPad app: enrolment works again (B-144-7, #354).** iOS's App Transport Security refused the bus's connection
   (-1200) after the app had accepted the bus's own CA. The app now turns ATS off and keeps its own rules: only the

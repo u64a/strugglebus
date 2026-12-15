@@ -99,6 +99,7 @@ private fun Main(model: AppModel, state: AppState, destination: Destination, ses
                     appVersion = model.appVersion,
                     onMode = model::selectMode,
                     onPalette = model::selectTheme,
+                    onHumansKeep = model::selectHumansKeep,
                     onEnrolAgain = model::enrolAgain,
                     onSignOut = model::signOut,
                 )

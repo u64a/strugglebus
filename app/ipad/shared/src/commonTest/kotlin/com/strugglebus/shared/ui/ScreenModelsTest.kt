@@ -358,8 +358,12 @@ class AppModelTest {
         grants: MemoryGrantStore = MemoryGrantStore(),
         gateway: FakeGateway = FakeGateway(),
         settings: MemorySettingsStore = MemorySettingsStore(),
+        humansCache: MemoryHumansCacheStore = MemoryHumansCacheStore(),
     ) = AppModel(
-        AppDependencies(gateway, credentials, grants, settings, appVersion = "1.0 (7)", clock = FixedClock(), zone = UTC, newRequestId = requestIds()),
+        AppDependencies(
+            gateway, credentials, grants, settings, appVersion = "1.0 (7)", clock = FixedClock(), zone = UTC,
+            newRequestId = requestIds(), humansCache = humansCache,
+        ),
         backgroundScope,
     )
 
@@ -398,15 +402,41 @@ class AppModelTest {
     }
 
     @Test
+    fun aNewEnrolmentStartsWithNoHumansCache() = runTest {
+        val kept = HumansCache(HumansHistoryLogic.key(SESSION), NOW, 30, 1, listOf(message(1, "from the last enrolment")))
+        val cache = MemoryHumansCacheStore(HumansHistoryLogic.encode(kept))
+        val app = app(humansCache = cache)
+        app.enrol.updatePasted(payload())
+        app.enrol.reviewPasted()
+        app.enrol.enrol()
+        runCurrent()
+        assertTrue(app.session.value!!.humans.state.value.humans.isEmpty())
+        assertFalse("from the last enrolment" in cache.text.orEmpty())
+    }
+
+    @Test
+    fun theSessionKeepsHumansHistoryInTheCache() = runTest {
+        val cache = MemoryHumansCacheStore()
+        val gateway = FakeGateway().apply { session.humansHistory = listOf(message(1, "kept question", kind = "question")) }
+        val app = app(credentials = MemoryCredentialStore(SESSION), gateway = gateway, humansCache = cache)
+        runCurrent()
+        assertTrue("kept question" in cache.text.orEmpty())
+        assertEquals(listOf(1L), app.session.value!!.humans.state.value.humans.map { it.sequence })
+    }
+
+    @Test
     fun signingOutClearsTheKeychainAndReturnsToEnrol() = runTest {
         val credentials = MemoryCredentialStore(SESSION)
         val grants = MemoryGrantStore(StoredGrant("device-1", "secret"))
-        val gateway = FakeGateway()
-        val app = app(credentials, grants, gateway)
+        val gateway = FakeGateway().apply { session.humansHistory = listOf(message(1)) }
+        val humansCache = MemoryHumansCacheStore()
+        val app = app(credentials, grants, gateway, humansCache = humansCache)
         runCurrent()
+        assertNotNull(humansCache.text)
         app.signOut()
         assertNull(credentials.session)
         assertNull(grants.grant)
+        assertNull(humansCache.text)
         assertTrue(gateway.session.closed)
         assertNull(app.session.value)
         assertEquals(AppScreen.Enrol(canCancel = false), app.state.value.screen)
@@ -427,11 +457,13 @@ class AppModelTest {
     fun anEndedCredentialReturnsToEnrolAndSaysWhy() = runTest {
         val credentials = MemoryCredentialStore(SESSION)
         val gateway = FakeGateway().apply { session.streamEnd = StreamEnd.Unauthorized("Credential revoked.") }
-        val app = app(credentials = credentials, gateway = gateway)
+        val humansCache = MemoryHumansCacheStore("cached")
+        val app = app(credentials = credentials, gateway = gateway, humansCache = humansCache)
         runCurrent()
         assertEquals(AppScreen.Enrol(canCancel = false), app.state.value.screen)
         assertEquals(LiveFeed.CREDENTIAL_ENDED, app.state.value.notice)
         assertNull(credentials.session)
+        assertNull(humansCache.text)
     }
 
     @Test
@@ -443,6 +475,18 @@ class AppModelTest {
         app.selectTheme(light)
         assertEquals(ThemeSettings(ThemeMode.LIGHT, Themes.DEFAULT_DARK, light.id), settings.loadTheme())
         assertEquals(light, app.state.value.theme.resolve(systemPrefersLight = false))
+    }
+
+    @Test
+    fun theHumansPeriodIsKeptAndAppliesToTheSession() = runTest {
+        val settings = MemorySettingsStore()
+        val app = app(credentials = MemoryCredentialStore(SESSION), settings = settings)
+        runCurrent()
+        app.selectHumansKeep(HumansKeep.DAYS_7)
+        assertEquals(HumansKeep.DAYS_7, settings.loadHumansKeep())
+        assertEquals(HumansKeep.DAYS_7, app.state.value.humansKeep)
+        assertEquals(HumansKeep.DAYS_7, app.session.value!!.history.state.value.keep)
+        assertEquals(HumansKeep.DAYS_7, app(settings = settings).state.value.humansKeep)
     }
 }
 

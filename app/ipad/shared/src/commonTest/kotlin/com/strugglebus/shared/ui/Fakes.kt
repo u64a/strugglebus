@@ -84,6 +84,18 @@ class FakeSession : BusSession {
     override suspend fun busStatus(): BusDetails = report()
     override suspend fun snapshot(): SnapshotResult = snapshot
     override suspend fun hostsStatus(): HostsStatus = hosts()
+
+    /** The bus's #humans history, oldest first; [channelHistory] pages it as the bus does. */
+    var humansHistory: List<BusMessage> = emptyList()
+    var historyFailure: Throwable? = null
+    /** Each history page asked for: the channel, `before` and `limit`. */
+    val historyPages = mutableListOf<Triple<String, Long?, Int>>()
+
+    override suspend fun channelHistory(channel: String, before: Long?, limit: Int): List<BusMessage> {
+        historyPages += Triple(channel, before, limit)
+        historyFailure?.let { throw it }
+        return humansHistory.filter { it.channel == channel && (before == null || it.sequence < before) }.takeLast(limit)
+    }
     override suspend fun hostHistory(agentId: String, since: Instant?): HostHistory {
         historyAsks += agentId to since
         return history(agentId, since)

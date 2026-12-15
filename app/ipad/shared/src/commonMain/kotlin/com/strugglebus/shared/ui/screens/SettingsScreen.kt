@@ -40,6 +40,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.strugglebus.shared.ui.AppState
+import com.strugglebus.shared.ui.HumansKeep
 import com.strugglebus.shared.ui.ThemeMode
 import com.strugglebus.shared.ui.theme.AppColors
 import com.strugglebus.shared.ui.theme.Metrics
@@ -48,13 +49,14 @@ import com.strugglebus.shared.ui.theme.Themes
 import com.strugglebus.shared.ui.theme.LocalAppColors
 import com.strugglebus.shared.ui.theme.toColor
 
-/** Settings: the theme, this iPad's enrolment (enrol again, sign out) and the app's version. */
+/** Settings: the theme, how long Humans keeps #humans, this iPad's enrolment (enrol again, sign out) and the app's version. */
 @Composable
 fun SettingsScreen(
     state: AppState,
     appVersion: String,
     onMode: (ThemeMode) -> Unit,
     onPalette: (ThemePalette) -> Unit,
+    onHumansKeep: (HumansKeep) -> Unit,
     onEnrolAgain: () -> Unit,
     onSignOut: () -> Unit,
 ) {
@@ -72,6 +74,14 @@ fun SettingsScreen(
         SectionLabel("Light themes")
         PaletteGrid(Themes.all.filter(ThemePalette::isLight), state.theme.lightThemeId, onPalette)
 
+        SectionLabel("Keep #humans for")
+        Row(Modifier.padding(horizontal = Metrics.screenEdge), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            HumansKeep.entries.forEach { keep ->
+                FilterChip(selected = state.humansKeep == keep, onClick = { onHumansKeep(keep) }, label = { Text(keep.label) })
+            }
+        }
+        Note("Humans reads this many days of #humans from the bus and keeps them on this iPad, so they show offline.")
+
         SectionLabel("This iPad")
         InfoRow("Device label", state.deviceLabel ?: "Not enrolled")
         InfoRow("Bus", state.endpoint ?: "Not enrolled")
@@ -79,7 +89,7 @@ fun SettingsScreen(
             OutlinedButton(onClick = onEnrolAgain) { Text("Enrol again") }
             Button(onClick = { confirmSignOut = true }) { Text("Sign out") }
         }
-        Note("Sign out removes this iPad's credential and reply grant from the Keychain.")
+        Note("Sign out removes this iPad's credential and reply grant from the Keychain, and the #humans it keeps.")
 
         SectionLabel("About")
         InfoRow("App version", appVersion)

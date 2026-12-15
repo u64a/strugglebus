@@ -58,6 +58,10 @@ data class HumansUiState(
     val shown: List<BusMessage> = emptyList(),
     val waiting: List<BusMessage> = emptyList(),
     val agents: List<BusAgent> = emptyList(),
+    /** Every #humans message known, live and kept, oldest first. */
+    val humans: List<BusMessage> = emptyList(),
+    /** The kept #humans history: its period, when it is as of, and whether it is updating. */
+    val history: HumansHistoryState = HumansHistoryState(),
 )
 
 object HumansLogic {
@@ -82,13 +86,15 @@ object HumansLogic {
 }
 
 /**
- * Humans: #humans live, and replying in it (v1's only write). A port of the Android app's
+ * Humans: #humans live, with the last few days kept on the iPad ([HumansHistory]), and replying in
+ * it (v1's only write). A port of the Android app's
  * HumansViewModel. Where Android sends the operator to its ADMIN page for a grant, the iPad asks
  * for the device owner's password once, exchanges it for a grant and keeps only the grant.
  */
 class HumansModel(
     private val session: BusSession,
     private val feed: LiveFeed,
+    private val history: HumansHistory,
     private val grants: GrantStore,
     private val scope: CoroutineScope,
     private val clock: Clock,
@@ -99,15 +105,18 @@ class HumansModel(
     /** What to do once a grant is made: send the draft, or retry this post. */
     private var afterGrant: (() -> Unit)? = null
 
-    val state: StateFlow<HumansUiState> = combine(form, feed.state) { form, live ->
-        val threads = HumansLogic.threads(live.messages)
+    val state: StateFlow<HumansUiState> = combine(form, feed.state, history.state) { form, live, kept ->
+        val messages = HumansHistoryLogic.merge(kept.messages, HumanChannel.conversation(live.messages))
+        val threads = HumansLogic.threads(messages)
         val selected = threads.firstOrNull { it.key == form.selected }
         form.copy(
             selected = selected?.key,
             threads = threads,
-            shown = selected?.messages ?: HumanChannel.conversation(live.messages),
-            waiting = FeedLogic.waitingOnOperator(live.messages),
+            shown = selected?.messages ?: messages,
+            waiting = FeedLogic.waitingOnOperator(messages),
             agents = live.agents,
+            humans = messages,
+            history = kept,
         )
     }.stateIn(scope, SharingStarted.Eagerly, form.value)
 

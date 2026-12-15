@@ -20,7 +20,13 @@ import kotlin.time.Duration.Companion.seconds
 class HumansModelTest {
     private val password = "correct horse battery staple"
 
-    private class Setup(val session: FakeSession, val grants: MemoryGrantStore, val feed: LiveFeed, val model: HumansModel)
+    private class Setup(
+        val session: FakeSession,
+        val grants: MemoryGrantStore,
+        val feed: LiveFeed,
+        val model: HumansModel,
+        val history: HumansHistory,
+    )
 
     private fun TestScope.setup(grant: StoredGrant? = null, configure: FakeSession.() -> Unit = {}): Setup {
         val session = FakeSession().apply(configure)
@@ -28,9 +34,27 @@ class HumansModelTest {
         val feed = LiveFeed(session, backgroundScope) {}
         feed.start()
         runCurrent()
-        val model = HumansModel(session, feed, grants, backgroundScope, FixedClock(), requestIds())
+        val history = HumansHistory(session, MemoryHumansCacheStore(), "key", FixedClock(), backgroundScope, HumansKeep.DEFAULT)
+        val model = HumansModel(session, feed, history, grants, backgroundScope, FixedClock(), requestIds())
         runCurrent()
-        return Setup(session, grants, feed, model)
+        return Setup(session, grants, feed, model, history)
+    }
+
+    @Test
+    fun humansShowsTheKeptHistoryWithTheLiveFeed() = runTest {
+        val s = setup {
+            humansHistory = listOf(message(1, "older question", kind = "question"), message(2, "older chat"))
+            snapshot = snapshot.copy(latestSequence = 3, messages = listOf(message(3, "live reply", replyTo = 1)))
+        }
+        s.history.refresh()
+        runCurrent()
+
+        val state = s.model.state.value
+        assertEquals(listOf(1L, 2L, 3L), state.shown.map { it.sequence })
+        assertEquals(listOf(1L, 2L, 3L), state.humans.map { it.sequence })
+        assertEquals(listOf(1L, 2L), state.threads.map { it.key })
+        assertEquals(listOf(1L, 3L), state.threads.first().messages.map { it.sequence })
+        assertTrue(state.history.synced)
     }
 
     @Test

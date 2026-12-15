@@ -39,6 +39,12 @@ interface BusSession {
     /** The newest messages, with the channels and agents. */
     suspend fun snapshot(): SnapshotResult
 
+    /**
+     * One channel's messages older than [before] (the newest when null), at most [limit], oldest first
+     * (`GET /api/mobile/snapshot?channel=…&before=…&limit=…`).
+     */
+    suspend fun channelHistory(channel: String, before: Long?, limit: Int): List<BusMessage>
+
     /** `GET /api/mobile/hosts/status`. */
     suspend fun hostsStatus(): HostsStatus
 
@@ -74,7 +80,10 @@ class MobileBusGateway(
 ) : BusGateway {
     override suspend fun enrol(payload: EnrollmentPayload): StoredSession {
         val result = api.redeem(payload, newRequestId())
-        return StoredSession(payload.endpoint, payload.host, result.credential, payload.caDer, result.device.label, payload.busIps)
+        return StoredSession(
+            payload.endpoint, payload.host, result.credential, payload.caDer, result.device.label, payload.busIps,
+            deviceId = result.device.id,
+        )
     }
 
     override fun open(session: StoredSession): BusSession = MobileBusSession(api, api, session) { api.close() }
@@ -97,6 +106,9 @@ class MobileBusSession(
     override suspend fun busStatus(): BusDetails = reads.busDetails(session)
 
     override suspend fun snapshot(): SnapshotResult = reads.snapshot(session)
+
+    override suspend fun channelHistory(channel: String, before: Long?, limit: Int): List<BusMessage> =
+        reads.history(session, channel, null, before, limit)
 
     override suspend fun hostsStatus(): HostsStatus = reads.hostsStatus(session)
 
