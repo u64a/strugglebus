@@ -32,6 +32,11 @@ data class AppColors(
     /** Every text colour drawn on [backgrounds]. */
     val texts: List<Int> get() = listOf(text, muted, accentText, okText, warnText, badText)
 
+    /** The Hosts chart's lines, as the Windows App's: busy workers bright, CPU faint, and memory in use. */
+    val chartWorkers: Int get() = accent
+    val chartCpu: Int get() = muted
+    val chartMemory: Int get() = okText
+
     companion object {
         const val MINIMUM_CONTRAST = 4.5
 

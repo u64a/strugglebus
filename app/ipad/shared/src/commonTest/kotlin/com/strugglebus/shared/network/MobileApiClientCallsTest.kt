@@ -527,6 +527,35 @@ class MobileApiClientCallsTest {
         assertFailsWith<IOException> { client.hostsStatus(bus.session()) }
     }
 
+    @Test
+    fun aHostsHistoryIsReadFromItsRouteSinceTheLastSample() = runTest {
+        bus.answer(
+            200,
+            """{"now":"2026-11-27T04:00:30Z","agent_id":"h1","samples":[""" +
+                """{"received_at":"2026-11-27T04:00:00Z","workers":{"busy":2,"max":4},"machine":{"cpu_pct":12.5}}]}""",
+        )
+
+        val history = client.hostHistory(bus.session(), "h1", Instant.parse("2026-11-27T03:55:00Z"))
+
+        val request = bus.request()
+        assertEquals("GET", request.method)
+        assertEquals("/api/mobile/hosts/h1/status/history?since=2026-11-27T03%3A55%3A00Z", request.path)
+        request.assertCredentialOnlyInAuthorization(DEVICE_CREDENTIAL)
+        assertEquals(12.5, history.samples.single().cpuPct)
+
+        bus.answer(200, """{"now":"2026-11-27T04:00:30Z","agent_id":"h1","samples":[]}""")
+        client.hostHistory(bus.session(), "h1", null)
+        assertEquals("/api/mobile/hosts/h1/status/history", bus.request().path)
+    }
+
+    @Test
+    fun aHostIdThatIsNotOneIsNeverPutInThePath() = runTest {
+        for (bad in listOf("", "../admin", "h1/status", "h 1", "h1?x=1", "x".repeat(65))) {
+            assertFailsWith<IllegalArgumentException> { client.hostHistory(bus.session(), bad, null) }
+        }
+        assertRefused(404) { client.hostHistory(bus.session(), "h1", null) }
+    }
+
     private suspend fun assertRefused(code: Int, call: suspend () -> Unit) {
         bus.answer(code, """{"detail":"refused with $code"}""")
         val failure = assertFailsWith<ApiException> { call() }

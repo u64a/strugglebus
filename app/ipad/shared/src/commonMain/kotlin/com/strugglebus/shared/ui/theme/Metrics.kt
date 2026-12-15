@@ -50,4 +50,47 @@ object Metrics {
 
     // Every screen's left and right edge on the iPad.
     val screenEdge = 20.dp
+
+    // The Hosts screen (MainWindow's Hosts page; Styles.xaml's Label, KindBadge, HostNameCell, HostFigureCell,
+    // HostStateText, BarTrack, BarFill, Card and HostFactTemplate; HostsListLogic's bar sizes).
+    val hairline = 1.dp
+    val hostRowPaddingV = 7.dp
+    val hostLineGap = 4.dp
+    val hostCellGap = 16.dp
+    val hostNameSize = 13.sp
+    val hostFigureSize = 12.sp
+    val hostStateSize = 11.sp
+    val hostHeadingSize = 15.sp
+    val labelSize = 12.sp
+    val badgeRadius = 3.dp
+    val badgePaddingH = 6.dp
+    val badgePaddingV = 1.dp
+    val badgeGap = 10.dp
+    val barLength = 56.dp
+    val barHeight = 8.dp
+    val barRadius = 2.dp
+    val barFillRadius = 1.dp
+    val barGap = 8.dp
+    val cardRadius = 6.dp
+    val cardPaddingH = 12.dp
+    val cardPaddingV = 10.dp
+    val detailPadding = 18.dp
+    val sectionGap = 14.dp
+    val workerPaddingV = 6.dp
+    val factLabelWidth = 104.dp
+    val factGap = 8.dp
+    val factPaddingV = 2.dp
+
+    /** The Hosts chart, as the Windows App's twelve-hour chart: its height, line weights and the legend's swatches. */
+    val chartHeight = 120.dp
+    val chartLine = 2.dp
+    val chartFaintLine = 1.5.dp
+    val chartDot = 2.dp
+    val chartAxisSize = 11.sp
+    val legendSwatch = 10.dp
+    val legendSwatchHeight = 3.dp
+    val workerNameSize = 14.sp
+
+    /** The Hosts details split into two columns from this width: an iPad in landscape, not in portrait. */
+    val hostDetailTwoColumnsFrom = 640.dp
 }

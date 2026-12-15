@@ -39,8 +39,10 @@ class HostStatusContractsTest {
     )
 
     private fun texts(card: HostCard): List<String> =
-        listOf(card.name, card.badge, card.seen, card.state, card.workers, card.release, card.engines, card.machine, card.details) +
-            card.alerts + card.running
+        listOf(card.name, card.badge, card.seen, card.since, card.marker, card.state, card.workers, card.memory, card.version) +
+            card.alerts + card.workerRows.flatMap { listOf(it.name, it.engine, it.running) } + card.tasks + card.machineNow +
+            card.engineRows.flatMap { listOf(it.name, it.version, it.signIn) } +
+            (card.machine + card.release + card.facts).flatMap { listOf(it.label, it.value) }
 
     @Test
     fun everyExampleInTheFolderIsCovered() {
@@ -62,7 +64,7 @@ class HostStatusContractsTest {
             assertEquals(listOf(HostEngine("ghcp", "1.0.114", null), HostEngine("claude", "", true)), snapshot.engines, name)
             assertEquals(12, snapshot.max, name)
             assertEquals(HostWorker("w01", "ghcp", "claude-opus-5.5", 42), snapshot.running.first(), name)
-            assertEquals(HostMachine(ramFreeGb = 21.0, diskFreeGb = 812.6), snapshot.machine, name)
+            assertEquals(HostMachine(ramFreeGb = 21.0, diskFreeGb = 812.6, cpuPct = 37.2, commitPct = 48.0), snapshot.machine, name)
             assertEquals("ok", snapshot.busState, name)
             assertEquals("claude-opus-5.5", snapshot.model, name)
             assertEquals(1 to 0, snapshot.heldClones to snapshot.outbox, name)
@@ -94,7 +96,7 @@ class HostStatusContractsTest {
         for (name in snapshots) {
             val card = HostsLogic.cards(read(name), TimeZone.UTC).single()
             assertEquals("box1", card.name, name)
-            assertEquals("ONLINE" to HostTone.OK, card.badge to card.tone, name)
+            assertEquals("Running" to HostTone.OK, card.badge to card.tone, name)
             assertEquals("Running", card.state, name)
             assertTrue(card.alerts.isEmpty(), name)
             val all = texts(card).joinToString("\n")
@@ -109,12 +111,12 @@ class HostStatusContractsTest {
         assertEquals("", snapshot.host)
         assertEquals("online", snapshot.state)
         assertEquals(2 to 12, snapshot.busy to snapshot.max)
-        assertEquals(HostMachine(ramFreeGb = 21.0, diskFreeGb = 812.6), snapshot.machine)
+        assertEquals(HostMachine(ramFreeGb = 21.0, diskFreeGb = 812.6, cpuPct = 37.2, commitPct = 48.0), snapshot.machine)
         assertEquals(1 to 0, snapshot.heldClones to snapshot.outbox)
         assertTrue(snapshot.engines.isEmpty() && snapshot.running.isEmpty())
 
         val card = HostsLogic.cards(read("sample-v2.json"), TimeZone.UTC).single()
         assertEquals("host-box1-host", card.name)
-        assertEquals("2 of 12 workers in use", card.workers)
+        assertEquals("2 of 12 workers busy", card.workers)
     }
 }

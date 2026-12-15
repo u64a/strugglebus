@@ -176,6 +176,13 @@ through `BusGateway`, which `MobileBusGateway` implements on `MobileApi`.
   the list, which shows at most 50).
 - **Humans:** replying is v1's only write. The first reply asks for the owner's password once for the operator grant,
   which `KeychainGrantStore` keeps (`WhenUnlockedThisDeviceOnly`); the password is never stored or logged.
+- **Hosts:** read-only, like the Windows App's Hosts page: the list (state pill, workers bar, memory, release; hosts
+  not reporting or with a problem first, or sorted by state, workers or name) and the detail: WORKERS first (slot,
+  engine · model, how long, and how tasks ended), then the last 12 hours drawn as Windows does (busy workers, CPU
+  and memory in use, from `GET /api/mobile/hosts/{agent_id}/status/history`, read for the shown host only, since its
+  last sample), then ENGINES, MACHINE, RELEASE and FACTS (two columns in landscape). All read again every half
+  minute. Pause, resume, drain, update, tokens and sign-ins stay on Windows, behind the owner's hardware key; a
+  worker's name and task are the operator's, which the bus does not give a device.
 - **Settings:** theme (light, dark, the App's palettes; text colours are raised to 4.5:1), sign out, app version.
 
 Screenshots of every screen, light and dark, landscape and portrait, are in `docs/screenshots/`
