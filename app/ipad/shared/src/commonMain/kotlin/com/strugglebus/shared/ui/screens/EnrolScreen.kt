@@ -24,6 +24,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -78,7 +79,7 @@ fun EnrolScreen(model: EnrolModel, scanner: QrScanner, canCancel: Boolean, notic
                         minLines = 4,
                         maxLines = 8,
                         textStyle = MaterialTheme.typography.labelSmall,
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).testTag("enrol-payload"),
                     )
                     OutlinedButton(
                         onClick = model::reviewPasted,

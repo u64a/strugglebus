@@ -56,7 +56,7 @@ fun MonitorScreen(model: MonitorModel, feed: LiveFeed, zone: TimeZone) {
                         onValueChange = model::updateAgentSearch,
                         label = { Text("Find an agent") },
                         singleLine = true,
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).testTag("agent-search"),
                     )
                 }
                 items(state.agents.matches, key = { it.id }) { agent ->
