@@ -1,5 +1,6 @@
 package com.strugglebus.shared.ui
 
+import com.strugglebus.shared.model.HumanChannel
 import com.strugglebus.shared.model.HumanMessageKind
 import com.strugglebus.shared.network.ApiException
 import com.strugglebus.shared.StoredGrant
@@ -13,6 +14,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 
@@ -221,6 +223,46 @@ class HumansModelTest {
         runCurrent()
         assertEquals("Write a message first.", s.model.state.value.error)
         assertNull(s.model.state.value.prompt)
+    }
+
+    @Test
+    fun typingNeverSetsTheComposerButAQuoteAndASendDo() = runTest {
+        val s = setup(StoredGrant("device-1", "secret"))
+        val threads = s.model.state.value.threads
+        s.model.updateDraft("Thanks")
+        runCurrent()
+        assertEquals("Thanks", s.model.state.value.draft)
+        assertEquals(0, s.model.state.value.draftVersion)
+        // A keystroke doesn't work #humans out again.
+        assertSame(threads, s.model.state.value.threads)
+
+        s.model.quote(message(4, "Ship it"))
+        runCurrent()
+        val quoted = s.model.state.value
+        assertTrue(quoted.draft.startsWith("Thanks"))
+        assertTrue("Ship it" in quoted.draft)
+        assertEquals(1, quoted.draftVersion)
+
+        s.model.send()
+        runCurrent()
+        assertEquals("", s.model.state.value.draft)
+        assertEquals(2, s.model.state.value.draftVersion)
+    }
+
+    @Test
+    fun aDraftPastTheLimitIsRefusedAndLeavesTheComposerAlone() = runTest {
+        val s = setup()
+        val full = "x".repeat(HumanChannel.MAX_BODY_CHARS)
+        s.model.updateDraft(full)
+        s.model.updateDraft(full + "y")
+        runCurrent()
+        assertEquals(full, s.model.state.value.draft)
+
+        s.model.quote(message(4, "Ship it"))
+        runCurrent()
+        assertEquals(full, s.model.state.value.draft)
+        assertEquals(0, s.model.state.value.draftVersion)
+        assertEquals("The draft is too long to add that message. Shorten it first.", s.model.state.value.error)
     }
 
     @Test

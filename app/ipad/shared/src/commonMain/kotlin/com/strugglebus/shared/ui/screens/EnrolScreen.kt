@@ -16,7 +16,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -72,10 +71,11 @@ fun EnrolScreen(model: EnrolModel, scanner: QrScanner, canCancel: Boolean, notic
                     } else {
                         SectionLabel("Paste the payload")
                     }
-                    OutlinedTextField(
-                        value = state.pasted,
-                        onValueChange = model::updatePasted,
-                        label = { Text("Enrolment payload") },
+                    ModelTextField(
+                        text = state.pasted,
+                        version = state.pastedVersion,
+                        onChange = model::updatePasted,
+                        label = "Enrolment payload",
                         minLines = 4,
                         maxLines = 8,
                         textStyle = MaterialTheme.typography.labelSmall,
