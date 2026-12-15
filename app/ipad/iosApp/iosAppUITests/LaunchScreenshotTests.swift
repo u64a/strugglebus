@@ -47,22 +47,23 @@ final class LaunchScreenshotTests: XCTestCase {
             keep(app, "\(prefix)-03-status-\(name)")
 
             tap(app, "Humans")
-            waitFor(app, "All of #humans")
+            tap(app, "All of #humans")
             waitFor(app, "Windows 1.7.33 shipped", contains: true)
             keep(app, "\(prefix)-04-humans-\(name)")
             if orientation == .landscapeLeft {
-                // Long-press a bubble for Copy and Reply; Reply puts "Replying to …" above the composer.
-                if openMenu(app, on: "Windows 1.7.33 shipped") {
+                // Long-press a bubble for Copy and Reply; Reply puts "Replying to …" above the composer. The
+                // message is a reply, so it has no row in the list of conversations to be confused with.
+                let bubble = "Only the grant is kept"
+                if openMenu(app, on: bubble) {
                     keep(app, "\(prefix)-05-humans-menu-\(name)")
                     tap(app, "Reply")
-                    waitFor(app, "Replying to bus-dev")
+                    waitFor(app, "Replying to busdev-app4")
                     keep(app, "\(prefix)-05-humans-reply-\(name)")
-                    _ = openMenu(app, on: "Windows 1.7.33 shipped")
-                    tap(app, "Quote")
+                    if openMenu(app, on: bubble) { tap(app, "Quote") } else { typeSlowly(app, "Thanks") }
                 } else {
                     // The long-press never reached the bubble: write the reply by hand instead.
                     tap(app, "Message #humans")
-                    app.typeText("Looks good")
+                    typeSlowly(app, "Thanks")
                 }
                 // The first reply asks for the device owner's password. Nothing is typed: the dialog is cancelled.
                 tap(app, "Send")
@@ -98,10 +99,19 @@ final class LaunchScreenshotTests: XCTestCase {
 
     @MainActor
     private func openMenu(_ app: XCUIApplication, on text: String) -> Bool {
-        let bubble = element(app, text, contains: true)
+        let bubble = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
         guard bubble.waitForExistence(timeout: 10) else { return false }
         bubble.press(forDuration: 1.2)
         return element(app, "Reply").waitForExistence(timeout: 5)
+    }
+
+    /// Compose's text field drops keys that arrive in one burst, so one at a time.
+    @MainActor
+    private func typeSlowly(_ app: XCUIApplication, _ text: String) {
+        for character in text {
+            app.typeText(String(character))
+            usleep(250_000)
+        }
     }
 
     @MainActor
