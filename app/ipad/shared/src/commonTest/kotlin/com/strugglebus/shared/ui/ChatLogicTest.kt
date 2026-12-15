@@ -5,6 +5,8 @@ import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.hours
@@ -75,8 +77,34 @@ class ChatLogicTest {
     }
 
     @Test
-    fun aReplyQuotesTheFirstNonBlankLine() {
+    fun aReplyQuotesTheFirstBlockWithoutItsMarks() {
         assertEquals("Morning summary", ChatLogic.firstLine("\n  \n**Morning** summary\n- one\n- two"))
-        assertEquals("```kotlin", ChatLogic.firstLine("```kotlin\nval x = 1\n```"))
+        assertEquals("val x = 1", ChatLogic.firstLine("```kotlin\nval x = 1\n```"))
+    }
+
+    @Test
+    fun aPreviewIsPlainText() {
+        assertEquals(
+            "Morning summary iPad 1.0.3 is on TestFlight two fixes read the notes",
+            ChatLogic.plainPreview("**Morning summary**\n- iPad 1.0.3 is on *TestFlight*\n  - two fixes\n1. read the `notes`"),
+        )
+        assertEquals(
+            "The chat stays pinned: pinned = !list.canScrollForward and ChatLogic has its tests.",
+            ChatLogic.plainPreview("The chat stays pinned:\n```kotlin\npinned = !list.canScrollForward\nval more = 1\n```\nand `ChatLogic` has its tests."),
+        )
+        assertEquals("@u64-security Right: see the notes.", ChatLogic.plainPreview("@u64-security **Right:** see [the notes](https://example.test/notes)."))
+    }
+
+    @Test
+    fun anEmptyCodeBlockReadsAsCode() {
+        assertEquals("Code", ChatLogic.plainPreview("```\n```"))
+        assertEquals("Code", ChatLogic.firstLine("```\n\n```"))
+    }
+
+    @Test
+    fun aLongPreviewIsCut() {
+        val preview = ChatLogic.plainPreview("**" + "word ".repeat(40) + "end**", limit = 30)
+        assertTrue(preview.endsWith("…"))
+        assertFalse(preview.contains("*"))
     }
 }

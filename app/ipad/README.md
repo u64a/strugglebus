@@ -176,7 +176,9 @@ through `BusGateway`, which `MobileBusGateway` implements on `MobileApi`.
   the list, which shows at most 50).
 - **Humans:** a chat: oldest at the top, pinned to the newest unless scrolled up ("New messages ↓"), the operator's
   bubbles on the right, agents' on the left grouped by run (`ChatLogic`), day separators, a quote above replies.
-  Long-press a bubble to Copy (the raw body) or Reply. Replying is v1's only write. The first reply asks for the
+  Long-press a bubble to Copy (the raw body) or Reply: Reply links the message and leaves the composer empty, with
+  the message above it as plain text (`ChatLogic.plainPreview`, as in the list of conversations). Your own bubbles
+  offer Quote instead, which puts a quote in the draft. Replying is v1's only write. The first reply asks for the
   owner's password once for the operator grant,
   which `KeychainGrantStore` keeps (`WhenUnlockedThisDeviceOnly`); the password is never stored or logged.
 - **Markdown** (Humans bubbles and expanded Monitor rows): `MarkdownLogic`, a port of the Windows app's subset

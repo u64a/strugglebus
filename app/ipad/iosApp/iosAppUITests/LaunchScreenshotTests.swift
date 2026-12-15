@@ -63,17 +63,10 @@ final class LaunchScreenshotTests: XCTestCase {
                     tap(app, "Reply")
                     waitFor(app, "Replying to busdev-app4")
                     keep(app, "\(prefix)-05-humans-reply-\(name)")
-                    if openMenu(app, on: bubble) {
-                        tap(app, "Quote")
-                    } else {
-                        tap(app, "Message #humans")
-                        typeSlowly(app, "Thanks")
-                    }
-                } else {
-                    // The long-press never reached the bubble: write the reply by hand instead.
-                    tap(app, "Message #humans")
-                    typeSlowly(app, "Thanks")
                 }
+                // The composer starts empty after Reply (the banner carries the link): write the reply by hand.
+                tap(app, "Message #humans")
+                typeSlowly(app, "Thanks")
                 // The first reply asks for the device owner's password. Nothing is typed: the dialog is cancelled.
                 tap(app, "Send")
                 waitFor(app, "Allow replies from this iPad")

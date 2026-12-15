@@ -94,11 +94,49 @@ object ChatLogic {
         return !gap.isNegative() && gap <= GROUP_WINDOW && a.toLocalDateTime(zone).date == b.toLocalDateTime(zone).date
     }
 
-    /** The first line of [body] as it reads with its Markdown marks taken off, for a reply's one-line quote. */
+    /** The first block of [body] as it reads with its Markdown marks taken off, for a reply's one-line quote. */
     fun firstLine(body: String, limit: Int = 80): String {
-        val line = body.lineSequence().firstOrNull { it.isNotBlank() }.orEmpty()
-        val shown = MarkdownLogic.parse(line, null).firstOrNull()?.spans?.joinToString("") { it.text }?.takeIf(String::isNotBlank) ?: line.trim()
-        return MessagePreview.summarise(shown, limit).preview
+        val first = MarkdownLogic.parse(body, null).map(::plainBlock).firstOrNull(String::isNotEmpty)
+        return MessagePreview.summarise(first ?: body.trim(), limit).preview
+    }
+
+    /**
+     * All of [body] on one line with its Markdown marks taken off, for a conversation's row and the
+     * "Replying to" banner: blocks run together, a link keeps its words, a code block reads as its first line.
+     */
+    fun plainPreview(body: String, limit: Int = MessagePreview.PREVIEW_LIMIT): String {
+        val text = MarkdownLogic.parse(body, null).map(::plainBlock).filter(String::isNotEmpty).joinToString(" ")
+        return MessagePreview.summarise(text.ifEmpty { body.trim() }, limit).preview
+    }
+
+    private val WHITESPACE = Regex("\\s+")
+
+    private fun plainBlock(block: MdBlock): String {
+        val text = withoutAddresses(block.spans).joinToString("") { it.text }
+        return if (block.kind == MdBlockKind.CODE) {
+            text.lineSequence().firstOrNull(String::isNotBlank)?.trim() ?: "Code"
+        } else {
+            text.replace(WHITESPACE, " ").trim()
+        }
+    }
+
+    /** A link's words without the " (address)" MarkdownLogic puts after them, which a one-line preview has no room for. */
+    private fun withoutAddresses(spans: List<MdSpan>): List<MdSpan> {
+        val out = spans.toMutableList()
+        var i = 1
+        while (i < out.size - 1) {
+            val address = out[i]
+            val before = out[i - 1]
+            val after = out[i + 1]
+            if (address.link != null && address.text == address.link && before.text.endsWith(" (") && after.text.startsWith(")")) {
+                out[i - 1] = before.copy(text = before.text.dropLast(2))
+                out[i + 1] = after.copy(text = after.text.drop(1))
+                out.removeAt(i)
+            } else {
+                i++
+            }
+        }
+        return out
     }
 
     private fun instant(message: BusMessage): Instant? = runCatching { Instant.parse(message.createdAt) }.getOrNull()

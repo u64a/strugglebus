@@ -71,7 +71,6 @@ import com.strugglebus.shared.ui.LiveFeed
 import com.strugglebus.shared.ui.OutgoingPost
 import com.strugglebus.shared.ui.OutgoingStatus
 import com.strugglebus.shared.ui.PasswordPrompt
-import com.strugglebus.shared.ui.MessagePreview
 import com.strugglebus.shared.ui.formatActivityTime
 import com.strugglebus.shared.ui.theme.LocalAppColors
 import com.strugglebus.shared.ui.theme.Metrics
@@ -152,7 +151,7 @@ private fun ThreadRow(thread: HumanThread, selected: Boolean, now: kotlin.time.I
             Text(formatActivityTime(thread.latest.createdAt, now, zone), style = MaterialTheme.typography.labelSmall, color = colors.muted.toColor())
         }
         Text(
-            MessagePreview.summarise(thread.root.body, 90).preview,
+            ChatLogic.plainPreview(thread.root.body, 90),
             style = MaterialTheme.typography.bodySmall,
             color = colors.text.toColor(),
             maxLines = 2,
@@ -325,16 +324,19 @@ private fun Bubble(item: ChatBubble, parent: BusMessage?, marked: Boolean, model
                         menu = false
                         clipboard.setText(AnnotatedString(message.body))
                     })
+                    // Reply links the message (every #humans message can be linked) and leaves the composer
+                    // empty. The operator's own posts have no Reply, so there Quote is the way to refer to one.
                     if (!item.mine) {
                         DropdownMenuItem(text = { Text("Reply") }, onClick = {
                             menu = false
                             model.replyTo(message)
                         })
+                    } else {
+                        DropdownMenuItem(text = { Text("Quote") }, onClick = {
+                            menu = false
+                            model.quote(message)
+                        })
                     }
-                    DropdownMenuItem(text = { Text("Quote") }, onClick = {
-                        menu = false
-                        model.quote(message)
-                    })
                 }
             }
             item.time?.let {
