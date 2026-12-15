@@ -877,9 +877,13 @@ TASK = {"task_id": "00000000-0000-4000-8000-00000000a001", "worker": "w01", "lau
 
 
 def running_refusal(**row) -> str | None:
+    return host_status.refusal(running_snapshot(**row), HOST)
+
+
+def running_snapshot(**row) -> dict:
     whole = contract("snapshot-v2.json")
     rows = [{"slot": "w01", "engine": "ghcp", "model": "claude-opus-5.5", "minutes": 42, **row}]
-    return host_status.refusal({**whole, "workers": {**whole["workers"], "running": rows}}, HOST)
+    return {**whole, "workers": {**whole["workers"], "running": rows}}
 
 
 def device_rows(snapshot: dict) -> list[dict]:
@@ -958,6 +962,7 @@ def test_a_status_whose_rows_have_no_tasks_is_served_to_both_readers_as_before(h
 
     assert client.get(HOSTS, headers=_auth(secret)).json()["hosts"][0]["snapshot"] == contract("snapshot-v2-device.json")
     assert [row["worker"] for row in device_rows(contract("snapshot-v2-device.json"))] == ["acme-dev1", "acme-dev2"]
+    assert_no_stop_target(contract("snapshot-v2-device.json"))
     admin = client.post(ADMIN_HOSTS, json={"grant_secret": grant}, headers=_auth(secret)).json()["hosts"][0]["snapshot"]
     assert admin == contract("snapshot-v2.json")
 
@@ -1032,6 +1037,24 @@ def test_the_task_id_and_start_time_are_kept_from_devices_in_rows_only() -> None
     empty = {**whole, "workers": {**whole["workers"], "running": []}}
     assert host_status.for_device(empty)["workers"] == empty["workers"]
 
+
+@pytest.mark.parametrize("worker", ["w01", "Worker_7-b", "acme-dev1", "w" * 64])
+def test_a_device_is_given_a_well_formed_worker_name(worker) -> None:
+    shown = host_status.for_device(running_snapshot(worker=worker, **{k: TASK[k] for k in ADMIN_TASK_KEYS}))
+    assert device_rows(shown) == [{"slot": "w01", "engine": "ghcp", "model": "claude-opus-5.5", "minutes": 42, "worker": worker}]
+    assert_no_stop_target(shown)
+
+
+@pytest.mark.parametrize("worker", [
+    "w 01", "w" * 65, "", "w01\n", "w\x0001", "w\x1b[31m", "https://example.test/w01", "w01/../x", "wörker",
+    None, 1, True, ["w01"], {"name": "w01"},
+])
+def test_a_malformed_worker_name_is_left_out_of_a_devices_row_never_passed_on(worker) -> None:
+    """The bus refuses these on the way in; a device still never gets one that got stored somehow."""
+    whole = running_snapshot(worker=worker, **{k: TASK[k] for k in ADMIN_TASK_KEYS})
+    shown = host_status.for_device(whole)
+    assert device_rows(shown) == [{"slot": "w01", "engine": "ghcp", "model": "claude-opus-5.5", "minutes": 42}]
+    assert device_rows(whole)[0]["worker"] == worker
 
 def test_a_history_from_before_and_after_the_task_keys_is_read_safely_by_a_device_and_whole_by_an_operator(hosts) -> None:
     """One report as a host sent it before these keys existed, then one with them."""

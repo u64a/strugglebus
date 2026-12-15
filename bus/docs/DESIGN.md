@@ -3262,7 +3262,8 @@ and what the hosts are doing is something an operator wants to see then.
   and its channel are left out, and so are the keys it trusts, anything
   about signing it in (`copilot_auth` included), its `limits`, its
   `problem_detail`, its `tools`, and `task_id` and `launched_at` from every row
-  of `workers.running` (`ADMIN_ONLY_IN_EACH_ROW`). A row's `worker` is shown:
+  of `workers.running` (`ADMIN_ONLY_IN_EACH_ROW`). A row's `worker` is shown,
+  and only as a well-formed name (`WORKER_NAME`; anything else is dropped):
   the name is public on the bus already, but with the task id and start time
   it is a stop command's target. The history is samples, which never hold
   any of these, nor the running rows.

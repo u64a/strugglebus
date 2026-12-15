@@ -56,6 +56,9 @@ ADMIN_ONLY = (
 ADMIN_ONLY_IN_EACH_ROW = (
     (("workers", "running"), "task_id"), (("workers", "running"), "launched_at"),
 )
+#: A worker's name, as hosts and the bus's event log both write it. A device is given only a name of
+#: exactly this form: anything else is left out of its row, never passed on.
+WORKER_NAME = re.compile(r"[A-Za-z0-9_-]{1,64}")
 
 _COUNT = ("int", 0, 2_000_000_000)
 #: The highest bus message number a host may repeat back: 2^53 - 1, the largest whole number
@@ -142,7 +145,7 @@ SNAPSHOT: dict[str, object] = {
             # Which task the worker runs, its name and when it started (seconds since 1970), so
             # the owner's signed stop-worker command can name exactly one. For operators only.
             "task_id": _later(_match(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")),
-            "worker": _later(_match(r"[A-Za-z0-9_-]{1,64}")),
+            "worker": _later(_match(WORKER_NAME.pattern)),
             "launched_at": _later(("int", 1, 9_999_999_999)),
         }, 64),
     },
@@ -348,6 +351,10 @@ def for_device(snapshot: dict[str, Any]) -> dict[str, Any]:
             rows = rows.get(name) or {}
         for row in rows if isinstance(rows, list) else ():
             row.pop(last, None)
+    for row in (shown.get("workers") or {}).get("running") or ():
+        worker = row.get("worker")
+        if "worker" in row and not (isinstance(worker, str) and WORKER_NAME.fullmatch(worker)):
+            del row["worker"]
     return shown
 
 
