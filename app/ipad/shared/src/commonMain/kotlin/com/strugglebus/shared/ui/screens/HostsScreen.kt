@@ -84,13 +84,17 @@ fun HostsScreen(model: HostsModel) {
             LazyColumn(Modifier.fillMaxSize()) {
                 item {
                     ScreenTitle("Hosts") {
-                        SortMenu(state.sort, model::sortBy)
                         TextButton(onClick = model::refresh, enabled = !state.loading) { Text(if (state.loading) "Reading…" else "Refresh") }
                     }
                     if (state.summary.isNotEmpty()) Note(state.summary)
                     state.message?.let { Note(it) }
                     Muted(ABOUT, Modifier.padding(horizontal = Metrics.screenEdge).padding(bottom = Metrics.sectionGap))
-                    if (state.cards.isNotEmpty()) Label("All hosts", Modifier.padding(horizontal = Metrics.screenEdge, vertical = Metrics.hostLineGap))
+                    if (state.cards.isNotEmpty()) {
+                        Row(Modifier.fillMaxWidth().padding(horizontal = Metrics.screenEdge), verticalAlignment = Alignment.CenterVertically) {
+                            Label("All hosts", Modifier.weight(1f))
+                            SortMenu(state.sort, model::sortBy)
+                        }
+                    }
                 }
                 items(state.cards, key = { it.agentId }) { card ->
                     ListRow(
