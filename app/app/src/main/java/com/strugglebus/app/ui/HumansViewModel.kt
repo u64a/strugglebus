@@ -2,16 +2,20 @@ package com.strugglebus.app.ui
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.strugglebus.app.activity.HumansHistorySource
 import com.strugglebus.app.activity.HumansPoster
 import com.strugglebus.app.core.model.BusAgent
 import com.strugglebus.app.core.model.BusMessage
 import com.strugglebus.app.core.model.HumanChannel
 import com.strugglebus.app.core.model.HumanMessageKind
+import com.strugglebus.app.core.model.HumansHistory
+import com.strugglebus.app.core.model.HumansRetention
 import com.strugglebus.app.core.network.ApiException
 import com.strugglebus.app.core.network.WriteOutcomeUnknownException
 import com.strugglebus.app.core.settings.DismissedQuestionStore
 import com.strugglebus.app.core.settings.MemoryDismissedQuestionStore
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -49,20 +53,111 @@ data class HumansUiState(
     val dismissed: Set<Long> = emptySet(),
     /** The last dismissal, while its UNDO is still offered. */
     val undo: DismissChange? = null,
+    /** #humans for the chosen period, from the cache and the bus, oldest first. */
+    val history: List<BusMessage> = emptyList(),
+    /** When [history] was last read from the bus; null when it never has been for this enrolment. */
+    val historySyncedAt: Instant? = null,
+    val historyUpdating: Boolean = false,
+    /** The last attempt to read #humans from the bus failed. */
+    val historyFailed: Boolean = false,
+    val retentionDays: Int = HumansRetention.DEFAULT.days,
 )
 
 class HumansViewModel(
     private val poster: HumansPoster,
     private val dismissedStore: DismissedQuestionStore = MemoryDismissedQuestionStore(),
+    private val historySource: HumansHistorySource? = null,
 ) : ViewModel() {
     private val _uiState = MutableStateFlow(
-        HumansUiState(grantConfigured = poster.canPost(), dismissed = dismissedStore.load()),
+        HumansUiState(
+            grantConfigured = poster.canPost(),
+            dismissed = dismissedStore.load(),
+            retentionDays = historySource?.retention()?.days ?: HumansRetention.DEFAULT.days,
+        ),
     )
     val uiState: StateFlow<HumansUiState> = _uiState.asStateFlow()
     private val postedMessages = Channel<BusMessage>(Channel.UNLIMITED)
+    private var refreshJob: Job? = null
 
     /** Accepted posts, so the feed can show them before the live stream delivers them. */
     val posted: Flow<BusMessage> = postedMessages.receiveAsFlow()
+
+    init {
+        reloadHistory()
+    }
+
+    /** Shows what this enrolment has cached, at once; nothing when the phone isn't enrolled. */
+    fun reloadHistory() {
+        val source = historySource ?: return
+        refreshJob?.cancel()
+        refreshJob = null
+        viewModelScope.launch {
+            val cache = runCatching { source.cached() }.getOrNull()
+            _uiState.update {
+                it.copy(
+                    history = cache?.messages.orEmpty(),
+                    historySyncedAt = cache?.syncedAt,
+                    historyUpdating = false,
+                    historyFailed = false,
+                    retentionDays = source.retention().days,
+                )
+            }
+        }
+    }
+
+    /** Reads #humans newer than the cache from the bus, and older when the period grew. */
+    fun refreshHistory() {
+        val source = historySource ?: return
+        if (refreshJob?.isActive == true) return
+        _uiState.update { it.copy(historyUpdating = true, retentionDays = source.retention().days) }
+        refreshJob = viewModelScope.launch {
+            try {
+                val cache = source.refresh()
+                _uiState.update {
+                    it.copy(
+                        // Live messages that arrived during the load are kept.
+                        history = HumansHistory.merge(cache.messages, it.history.filter { m ->
+                            m.sequence > cache.syncedThrough
+                        }),
+                        historySyncedAt = cache.syncedAt,
+                        historyUpdating = false,
+                        historyFailed = false,
+                    )
+                }
+            } catch (failure: CancellationException) {
+                _uiState.update { it.copy(historyUpdating = false) }
+                throw failure
+            } catch (_: Throwable) {
+                _uiState.update { it.copy(historyUpdating = false, historyFailed = true) }
+            }
+        }
+    }
+
+    /** Keeps the live feed's #humans messages, so they stay when the feed's window moves on. */
+    fun rememberLive(messages: List<BusMessage>) {
+        val known = _uiState.value.history.mapTo(HashSet(), BusMessage::sequence)
+        val fresh = messages.filter { it.channel == HumanChannel.NAME && it.sequence !in known }
+        if (fresh.isEmpty()) return
+        _uiState.update { it.copy(history = HumansHistory.merge(it.history, fresh)) }
+        val source = historySource ?: return
+        viewModelScope.launch { runCatching { source.remember(fresh) } }
+    }
+
+    /** The period changed: a shorter one trims at once; a longer one is filled at the next load. */
+    fun applyRetention() {
+        val source = historySource ?: return
+        viewModelScope.launch {
+            val retention = source.retention()
+            val cutoff = HumansHistory.cutoff(Instant.now(), retention)
+            runCatching { source.trim() }
+            _uiState.update {
+                it.copy(
+                    history = it.history.filter { m -> HumansHistory.isWithin(m, cutoff) },
+                    retentionDays = retention.days,
+                )
+            }
+        }
+    }
 
     fun refreshGrant() {
         _uiState.update { it.copy(grantConfigured = poster.canPost()) }

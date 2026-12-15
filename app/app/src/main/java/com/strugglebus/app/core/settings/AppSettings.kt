@@ -1,6 +1,7 @@
 package com.strugglebus.app.core.settings
 
 import android.content.Context
+import com.strugglebus.app.core.model.HumansRetention
 import com.strugglebus.app.ui.theme.ThemePalette
 import com.strugglebus.app.ui.theme.Themes
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -38,6 +39,18 @@ class AppSettings(context: Context) {
     )
     val theme: StateFlow<ThemeSettings> = state.asStateFlow()
 
+    private val retentionState = MutableStateFlow(
+        HumansRetention.ofDays(preferences.getInt(KEY_HUMANS_DAYS, HumansRetention.DEFAULT.days)),
+    )
+
+    /** How long Humans keeps #humans on this phone. Read at each load; nothing secret. */
+    val humansRetention: StateFlow<HumansRetention> = retentionState.asStateFlow()
+
+    fun setHumansRetention(retention: HumansRetention) {
+        retentionState.value = retention
+        preferences.edit().putInt(KEY_HUMANS_DAYS, retention.days).apply()
+    }
+
     fun setMode(mode: ThemeMode) = change { it.copy(mode = mode) }
 
     /** Picking a theme also switches to the matching mode, unless the app follows the system. */
@@ -61,5 +74,6 @@ class AppSettings(context: Context) {
         const val KEY_MODE = "mode"
         const val KEY_DARK = "dark_theme"
         const val KEY_LIGHT = "light_theme"
+        const val KEY_HUMANS_DAYS = "humans_days"
     }
 }

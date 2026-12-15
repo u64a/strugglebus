@@ -98,6 +98,15 @@ fun BusMonitorScreen(
     LaunchedEffect(humansViewModel) {
         humansViewModel.posted.collect(viewModel::acceptPostedMessage)
     }
+    val connected = uiState.connectionState == ConnectionState.CONNECTED
+    // A new enrolment, or none, has its own #humans cache.
+    LaunchedEffect(enrolled) { humansViewModel.reloadHistory() }
+    // Each time the feed (re)connects, #humans is read up to date, filling any gap while it was down.
+    LaunchedEffect(connected) { if (connected) humansViewModel.refreshHistory() }
+    val liveHumans = remember(uiState.messages) { uiState.messages.filter { it.channel == HumanChannel.NAME } }
+    LaunchedEffect(liveHumans) { humansViewModel.rememberLive(liveHumans) }
+    val humansRetention by settings.humansRetention.collectAsStateWithLifecycle()
+    LaunchedEffect(humansRetention) { humansViewModel.applyRetention() }
     LaunchedEffect(selectedPage, uiState.messages) {
         if (selectedPage == AppPage.HUMANS) {
             lastSeenHumansSequence = maxOf(
@@ -153,6 +162,7 @@ fun BusMonitorScreen(
                 viewModel = humansViewModel,
                 messages = uiState.messages,
                 agents = uiState.agents,
+                connected = connected,
                 modifier = Modifier.padding(padding),
             )
         } else {

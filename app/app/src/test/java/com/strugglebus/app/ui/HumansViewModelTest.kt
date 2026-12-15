@@ -1,12 +1,17 @@
 package com.strugglebus.app.ui
 
+import com.strugglebus.app.activity.HumansHistorySource
 import com.strugglebus.app.activity.HumansPoster
 import com.strugglebus.app.core.model.BusMessage
 import com.strugglebus.app.core.model.HumanChannel
 import com.strugglebus.app.core.model.HumanMessageKind
+import com.strugglebus.app.core.model.HumansCache
+import com.strugglebus.app.core.model.HumansRetention
 import com.strugglebus.app.core.network.ApiException
 import com.strugglebus.app.core.network.WriteOutcomeUnknownException
 import com.strugglebus.app.core.settings.MemoryDismissedQuestionStore
+import java.time.Duration
+import java.time.Instant
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
@@ -271,6 +276,99 @@ class HumansViewModelTest {
         viewModel.reloadDismissed()
         assertEquals(setOf(9L), viewModel.uiState.value.dismissed)
         assertEquals(null, viewModel.uiState.value.undo)
+    }
+
+    @Test
+    fun theCacheShowsAtOnceAndALoadAddsToItKeepingLiveMessages() = runTest(dispatcher) {
+        val source = FakeHistory(cache = cache(syncedThrough = 10, 4L, 10L))
+        val viewModel = HumansViewModel(FakePoster(), historySource = source)
+        runCurrent()
+        assertEquals(listOf(4L, 10L), viewModel.uiState.value.history.map(BusMessage::sequence))
+        assertEquals(source.cache!!.syncedAt, viewModel.uiState.value.historySyncedAt)
+        assertEquals(7, viewModel.uiState.value.retentionDays)
+
+        source.next = cache(syncedThrough = 12, 4L, 10L, 12L)
+        viewModel.refreshHistory()
+        assertTrue(viewModel.uiState.value.historyUpdating)
+        viewModel.rememberLive(listOf(recent(14), recent(15, channel = "worker-hosts")))
+        runCurrent()
+
+        assertEquals(listOf(4L, 10L, 12L, 14L), viewModel.uiState.value.history.map(BusMessage::sequence))
+        assertFalse(viewModel.uiState.value.historyUpdating)
+        assertEquals(listOf(14L), source.remembered.map(BusMessage::sequence))
+    }
+
+    @Test
+    fun aFailedLoadKeepsTheCacheAndSaysSo() = runTest(dispatcher) {
+        val source = FakeHistory(cache = cache(syncedThrough = 10, 10L))
+        val viewModel = HumansViewModel(FakePoster(), historySource = source)
+        runCurrent()
+
+        viewModel.refreshHistory()
+        runCurrent()
+
+        assertTrue(viewModel.uiState.value.historyFailed)
+        assertEquals(listOf(10L), viewModel.uiState.value.history.map(BusMessage::sequence))
+        assertEquals(1, source.refreshes)
+    }
+
+    @Test
+    fun aShorterPeriodDropsOlderMessagesAtOnce() = runTest(dispatcher) {
+        val old = recent(3).copy(createdAt = Instant.now().minus(Duration.ofDays(5)).toString())
+        val source = FakeHistory(cache = HumansCache("k", Instant.now(), 4, Instant.EPOCH, listOf(old, recent(4))))
+        val viewModel = HumansViewModel(FakePoster(), historySource = source)
+        runCurrent()
+
+        source.retention = HumansRetention.DAYS_3
+        viewModel.applyRetention()
+        runCurrent()
+
+        assertEquals(listOf(4L), viewModel.uiState.value.history.map(BusMessage::sequence))
+        assertEquals(3, viewModel.uiState.value.retentionDays)
+        assertEquals(1, source.trims)
+    }
+
+    @Test
+    fun reloadingAfterSignOutShowsNothingCached() = runTest(dispatcher) {
+        val source = FakeHistory(cache = cache(syncedThrough = 10, 10L))
+        val viewModel = HumansViewModel(FakePoster(), historySource = source)
+        runCurrent()
+
+        source.cache = null
+        viewModel.reloadHistory()
+        runCurrent()
+
+        assertTrue(viewModel.uiState.value.history.isEmpty())
+        assertEquals(null, viewModel.uiState.value.historySyncedAt)
+    }
+
+    private fun recent(sequence: Long, channel: String = HumanChannel.NAME) =
+        BusMessage(sequence, "m$sequence", channel, "a", "agent-a", "b", "chat", null, Instant.now().toString())
+
+    private fun cache(syncedThrough: Long, vararg sequences: Long) =
+        HumansCache("k", Instant.parse("2026-12-15T09:00:00Z"), syncedThrough, Instant.EPOCH, sequences.map { recent(it) })
+
+    private class FakeHistory(var cache: HumansCache?) : HumansHistorySource {
+        var retention = HumansRetention.DAYS_7
+        var next: HumansCache? = null
+        var refreshes = 0
+        var trims = 0
+        val remembered = mutableListOf<BusMessage>()
+
+        override fun retention() = retention
+        override suspend fun cached() = cache
+        override suspend fun refresh(): HumansCache {
+            refreshes++
+            return next ?: error("bus unreachable")
+        }
+        override suspend fun remember(live: List<BusMessage>): HumansCache? {
+            remembered += live
+            return cache
+        }
+        override suspend fun trim(): HumansCache? {
+            trims++
+            return cache
+        }
     }
 
     private fun message(sequence: Long, channel: String, body: String) =
