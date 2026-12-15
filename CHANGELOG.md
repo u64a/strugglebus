@@ -7,10 +7,37 @@ before it's published.
 
 ## Unreleased
 
-- Android: Humans keeps the last 3–30 days of #humans (default 30) and shows them offline.
-- iPad: Humans keeps the last 3–30 days of #humans (default 30) and shows them offline.
+Nothing yet.
 
-- **iPad app: enrolment works again (B-144-7, #354).** iOS's App Transport Security refused the bus's connection
+## Android 1.12 (17 Dec 2026)
+
+- **#humans stays readable for days, even offline** (B-153a, #362). Humans loads #humans by itself instead of
+  filtering the newest messages on the board, so a busy board no longer makes it look empty. Settings → "Keep
+  #humans for" 3, 7, 14 or 30 days (default 30). Those messages are kept in the app's private storage and shown
+  when the bus can't be reached, with when they were last updated. Nothing else is kept. The file is never backed
+  up or moved to a new phone, and sign-out clears it. **Use a screen lock on the phone.**
+- **Nothing of the app's goes into a phone-to-phone transfer** on Android 12 and later: the credential, the bus's
+  CA and the cache stay on this phone. A new phone enrols fresh.
+
+## iPad 1.0.5 (17 Dec 2026)
+
+- **#humans stays readable for days, even offline** (B-153b, #363). It's the same as Android 1.12: 3 to 30 days
+  (default 30), kept in Application Support with iOS file protection, excluded from backups, and cleared on
+  sign-out. **Use a passcode on the iPad.**
+
+## iPad 1.0.4 (16 Dec 2026)
+
+- **Opens on Monitor** (renamed from Activity), with every agent listed without searching, drawn menu icons, the
+  Windows App's look, and aligned theme choices in Settings (B-144-8a, #357).
+- **Humans is a chat:** bubbles (yours on the right), Markdown as on Windows with only https links tappable, reply
+  quotes, plain-text previews, and an empty box when replying (B-144-8b, #358).
+- **Hosts like the Windows App:** state pills, a problem box, each running worker's name and how long it has run
+  (names need bus 0.2.92), engines, and a 12-hour chart of busy workers, CPU and memory. It's read-only; host
+  commands stay on Windows (B-144-8c, #359).
+
+## iPad 1.0.3 (15 Dec 2026)
+
+- **Enrolment works again (B-144-7, #354).** iOS's App Transport Security refused the bus's connection
   (-1200) after the app had accepted the bus's own CA. The app now turns ATS off and keeps its own rules: only the
   enrolled CA, only the bus's exact name, https only, and **TLS 1.3 only, so the iPad app needs a bus that offers TLS
   1.3** (every self-hosted bus behind Caddy does by default). Connection errors now say what lies under them
