@@ -1,5 +1,6 @@
 package com.strugglebus.shared.ui
 
+import kotlinx.cinterop.ExperimentalForeignApi
 import platform.Foundation.NSFileManager
 import platform.Foundation.NSNumber
 import platform.Foundation.NSTemporaryDirectory
@@ -12,6 +13,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
+@OptIn(ExperimentalForeignApi::class)
 class FileHumansCacheStoreTest {
     // Its own folder, so the test never touches the app's cache.
     private val directory = NSURL.fileURLWithPath(NSTemporaryDirectory())
