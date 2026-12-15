@@ -19,8 +19,8 @@ import kotlinx.datetime.toLocalDateTime
 enum class HostTone { OK, QUIET, WARN, OFF }
 
 /**
- * One running worker in the details (the Windows App's HostWorkerBlock): its slot, engine and model, and how long.
- * Windows also shows the worker's name and task; the bus keeps those for the operator, so the app does not.
+ * One running worker in the details (the Windows App's HostWorkerBlock): its name (the slot when the host does not
+ * say), engine and model, and how long. Windows also shows the task; the bus keeps that for the operator.
  */
 data class HostWorkerRow(val name: String, val engine: String, val running: String)
 
@@ -100,6 +100,7 @@ object HostsLogic {
     const val UNSUPPORTED = "Worker host status needs StruggleBus 0.2.74 or later."
     const val NONE = "No worker hosts are marked on this bus yet."
     const val NO_WORKERS = "No workers running."
+    const val TASKS_ON_WINDOWS = "The task each worker runs is shown in the Windows App."
     const val NOT_KNOWN = "n/a"
 
     private val NINETY_SECONDS = 90.seconds
@@ -239,9 +240,9 @@ object HostsLogic {
         else -> "State not known"
     }
 
-    /** As the Windows App's worker block: the slot, the engine and model, and how long it has run, as the host reported. */
+    /** As the Windows App's worker block: the worker's name, else its slot; the engine and model; how long it has run. */
     internal fun workerRow(worker: HostWorker): HostWorkerRow = HostWorkerRow(
-        name = worker.slot.ifEmpty { "worker" },
+        name = worker.worker.ifEmpty { worker.slot }.ifEmpty { "worker" },
         engine = listOf(worker.engine, worker.model).filter { it.isNotEmpty() }.joinToString(" · "),
         running = "running ${durationWords(worker.minutes)}",
     )

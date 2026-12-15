@@ -264,13 +264,14 @@ private fun WorkersSection(card: HostCard) = Section("Workers") {
         Column(Modifier.fillMaxWidth().padding(vertical = Metrics.workerPaddingV)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Mono(worker.name, Metrics.workerNameSize, bold = true, modifier = Modifier.weight(1f).padding(end = Metrics.hostCellGap))
-                Mono(worker.running, Metrics.hostFigureSize, color = colors.text)
+                Mono(worker.running, Metrics.workerNameSize, bold = true, color = colors.text)
             }
             Muted(worker.engine, Modifier.padding(top = Metrics.factPaddingV))
         }
         HorizontalDivider(color = colors.line.toColor())
     }
     if (card.tasks.isNotEmpty()) Muted(card.tasks, Modifier.padding(top = Metrics.hostLineGap))
+    if (card.workerRows.isNotEmpty()) Muted(HostsLogic.TASKS_ON_WINDOWS, Modifier.padding(top = Metrics.factPaddingV))
 }
 
 /** Windows' twelve-hour chart: busy workers bright, scaled to the most seen; CPU faint and memory in use, 0–100 %. */

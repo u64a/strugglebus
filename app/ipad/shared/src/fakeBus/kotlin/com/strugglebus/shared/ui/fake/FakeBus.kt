@@ -160,9 +160,9 @@ class FakeBus(private val clock: Clock = Clock.System) {
             host(
                 "devbox2", "online", max = 4, version = "2026.12.11", seen = 1.minutes,
                 running = listOf(
-                    worker("busdev-app1", "copilot", "claude-opus", 23),
-                    worker("busdev-app2", "copilot", "gpt-6-sol", 41),
-                    worker("busdev-app3", "claude", "claude-sonnet", 7),
+                    worker("w01", "busdev-app1", "copilot", "claude-opus", 23),
+                    worker("w02", "busdev-app2", "copilot", "gpt-6-sol", 41),
+                    worker("w03", "busdev-app3", "claude", "claude-sonnet", 7),
                 ),
                 engines = listOf(engine("copilot", "1.0.124", true), engine("claude", "2.1.3", true)),
                 ramFree = 88.0, diskFree = 1712.0, cpu = 64.0, commit = 35.0,
@@ -176,7 +176,7 @@ class FakeBus(private val clock: Clock = Clock.System) {
             ) + "," +
             host(
                 "labbox", "online", max = 2, version = "2026.12.04", seen = 3.hours,
-                running = listOf(worker("lab-worker", "claude", "claude-opus", 95)),
+                running = listOf(worker("w01", "lab-worker", "claude", "claude-opus", 95)),
                 engines = listOf(engine("claude", "2.1.1", false)),
                 outbox = 2, problem = "Disk nearly full: 2.1 GB free on C:",
                 ramFree = 4.2, diskFree = 2.1, cpu = 91.0, commit = 87.0,
@@ -213,8 +213,9 @@ class FakeBus(private val clock: Clock = Clock.System) {
         return """{"now":"${clock.now()}","agent_id":"$agentId","samples":[${samples.joinToString(",")}]}"""
     }
 
-    private fun worker(slot: String, engine: String, model: String, minutes: Int) =
-        """{"slot":"$slot","engine":"$engine","model":"$model","minutes":$minutes}"""
+    /** A running row as the bus gives a device from 0.2.92 (B-149a): the worker's name, but never its task or start. */
+    private fun worker(slot: String, name: String, engine: String, model: String, minutes: Int) =
+        """{"slot":"$slot","worker":"$name","engine":"$engine","model":"$model","minutes":$minutes}"""
 
     private fun engine(name: String, version: String, signedIn: Boolean) =
         """{"name":"$name","version":"$version","signed_in":$signedIn}"""

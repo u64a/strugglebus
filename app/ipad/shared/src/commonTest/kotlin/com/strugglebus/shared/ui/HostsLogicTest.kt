@@ -226,6 +226,11 @@ class HostsLogicTest {
         assertTrue(idle.workerRows.isEmpty())
         assertEquals("No workers running.", HostsLogic.NO_WORKERS)
         assertEquals("59 min", HostsLogic.durationWords(59))
+        // The worker's name, when the host says it, is the row's title.
+        assertEquals(
+            HostWorkerRow("busdev-app1", "copilot · claude-opus", "running 1 h 23 min"),
+            HostsLogic.workerRow(HostWorker("w03", "copilot", "claude-opus", 83, worker = "busdev-app1")),
+        )
     }
 
     @Test

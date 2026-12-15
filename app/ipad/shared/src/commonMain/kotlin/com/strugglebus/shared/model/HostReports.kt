@@ -6,10 +6,11 @@ import kotlin.time.Instant
 data class HostEngine(val name: String, val version: String, val signedIn: Boolean?)
 
 /**
- * One worker running on a host, as the host reported it. The task it runs, its name and when it started are the
- * operator's: the bus gives them only with the operator grant, and the app never reads them even if a bus sent them.
+ * One worker running on a host, as the host reported it. [worker] is its name (e.g. busdev-app1), empty unless the
+ * row carries one wholly in its form, as the Windows App reads it. The task it runs and when it started are the
+ * operator's: the app never reads them, even if a bus sent them.
  */
-data class HostWorker(val slot: String, val engine: String, val model: String, val minutes: Int)
+data class HostWorker(val slot: String, val engine: String, val model: String, val minutes: Int, val worker: String = "")
 
 /** A host's machine figures. A figure the host has not measured yet is null. */
 data class HostMachine(
@@ -92,6 +93,9 @@ object HostReports {
     const val MAX_SAMPLES = 5000
     val TASK_OUTCOMES = listOf("finished", "failed", "timed-out", "interrupted", "refused", "yielded", "cancelled")
 
+    /** A worker's name as Windows' StopWorkerLogic accepts it. */
+    private val WORKER_NAME = Regex("[A-Za-z0-9_-]{1,64}")
+
     fun read(answer: Any?): HostsStatus {
         val now = time(answer, "now") ?: error("The bus's answer about hosts has no time.")
         val hosts = items(answer, "hosts", MAX_HOSTS)
@@ -172,6 +176,8 @@ object HostReports {
         engine = text(worker, "engine"),
         model = text(worker, "model"),
         minutes = count(worker, "minutes", 100_000),
+        // As received when it is wholly in its form, else empty: never cut short or cleaned into shape.
+        worker = (property(worker, "worker") as? String)?.takeIf { WORKER_NAME.matches(it) }.orEmpty(),
     )
 
     private fun property(parent: Any?, name: String): Any? = (parent as? Map<*, *>)?.get(name)

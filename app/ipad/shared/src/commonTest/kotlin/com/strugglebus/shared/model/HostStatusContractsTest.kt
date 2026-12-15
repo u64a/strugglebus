@@ -63,7 +63,7 @@ class HostStatusContractsTest {
             assertEquals("online", snapshot.state, name)
             assertEquals(listOf(HostEngine("ghcp", "1.0.114", null), HostEngine("claude", "", true)), snapshot.engines, name)
             assertEquals(12, snapshot.max, name)
-            assertEquals(HostWorker("w01", "ghcp", "claude-opus-5.5", 42), snapshot.running.first(), name)
+            assertEquals(HostWorker("w01", "ghcp", "claude-opus-5.5", 42), snapshot.running.first().copy(worker = ""), name)
             assertEquals(HostMachine(ramFreeGb = 21.0, diskFreeGb = 812.6, cpuPct = 37.2, commitPct = 48.0), snapshot.machine, name)
             assertEquals("ok", snapshot.busState, name)
             assertEquals("claude-opus-5.5", snapshot.model, name)
@@ -74,24 +74,39 @@ class HostStatusContractsTest {
     }
 
     @Test
-    fun theRunningTasksExampleKeepsEveryWorkerButNoneOfTheOperatorsTaskFields() {
+    fun theRunningTasksExampleShowsEachWorkersNameButNoneOfTheOperatorsTaskFields() {
         val snapshot = read("snapshot-v2-running-tasks.json").hosts.single().snapshot!!
         assertEquals(3, snapshot.busy)
         assertEquals(
             listOf(
-                HostWorker("w01", "ghcp", "claude-opus-5.5", 42),
-                HostWorker("w02", "claude", "claude-sonnet-5.5", 7),
+                HostWorker("w01", "ghcp", "claude-opus-5.5", 42, worker = "w01"),
+                HostWorker("w02", "claude", "claude-sonnet-5.5", 7, worker = "Worker_7"),
                 HostWorker("w03", "claude", "claude-sonnet-5.5", 1),
             ),
             snapshot.running,
         )
+        val card = HostsLogic.cards(read("snapshot-v2-running-tasks.json"), TimeZone.UTC).single()
+        assertEquals(listOf("w01", "Worker_7", "w03"), card.workerRows.map { it.name })
+    }
+
+    @Test
+    fun aWorkersNameIsShownOnlyWhollyInItsForm() {
+        val odd = listOf("bad name", "x".repeat(65), "", "w1/../x", "w\u00e9")
+        for (name in odd) {
+            val running = HostReports.snapshot(mapOf("workers" to mapOf("running" to listOf(mapOf("slot" to "w09", "worker" to name)))))
+                .running.single()
+            assertEquals("", running.worker, name)
+        }
+        val number = HostReports.snapshot(mapOf("workers" to mapOf("running" to listOf(mapOf("slot" to "w09", "worker" to 7.0)))))
+        assertEquals("", number.running.single().worker)
     }
 
     @Test
     fun everySnapshotMakesAPlainCardWithoutTheOperatorsFields() {
+        // A worker's name may show (B-149a); its task and when it started never do.
         val operatorOnly = listOf(
             "sbworker", "worker-hosts", "isolation", "dedicated", "coord-main", "00000000-0000-4000",
-            "Worker_7", "1795749480", "copilot_auth", "limits", "tools", "command_seq",
+            "a001", "a002", "1795749480", "1795751580", "copilot_auth", "limits", "tools", "command_seq",
         )
         for (name in snapshots) {
             val card = HostsLogic.cards(read(name), TimeZone.UTC).single()
