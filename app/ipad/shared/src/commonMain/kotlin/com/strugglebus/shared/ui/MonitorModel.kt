@@ -11,7 +11,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlin.time.Clock
 
-data class ActivityUiState(
+data class MonitorUiState(
     /** The feed's search box: words, `from:agent`, `in:channel`. */
     val queryText: String = "",
     val query: FeedQuery = FeedQuery(),
@@ -24,24 +24,24 @@ data class ActivityUiState(
     val roster: List<BusAgent> = emptyList(),
 )
 
-/** Activity: the live feed across channels, with search and the agent picker (FeedLogic, AgentSearch). */
-class ActivityModel(feed: LiveFeed, scope: CoroutineScope, private val clock: Clock) {
+/** Monitor: the live feed across channels, with search and every agent beside it (FeedLogic, AgentSearch). */
+class MonitorModel(feed: LiveFeed, scope: CoroutineScope, private val clock: Clock) {
     private val queryText = MutableStateFlow("")
     private val agentText = MutableStateFlow("")
 
-    val state: StateFlow<ActivityUiState> = combine(feed.state, queryText, agentText) { live, text, typed ->
+    val state: StateFlow<MonitorUiState> = combine(feed.state, queryText, agentText) { live, text, typed ->
         val query = FeedLogic.parseQuery(text)
         val roster = FeedLogic.sortAgents(live.agents)
-        ActivityUiState(
+        MonitorUiState(
             queryText = text,
             query = query,
             messages = live.messages.filter { FeedLogic.matches(it, query) },
             totalMessages = live.messages.size,
             agentText = typed,
-            agents = AgentSearch.search(roster, typed),
+            agents = AgentSearch.monitorList(roster, typed, clock.now()),
             roster = roster,
         )
-    }.stateIn(scope, SharingStarted.Eagerly, ActivityUiState())
+    }.stateIn(scope, SharingStarted.Eagerly, MonitorUiState())
 
     fun updateQuery(text: String) {
         queryText.value = text

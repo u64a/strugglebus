@@ -18,12 +18,12 @@ import kotlinx.coroutines.launch
 import kotlinx.datetime.TimeZone
 import kotlin.time.Clock
 
-/** The sidebar's places, in order. */
+/** The sidebar's places, in order; the app opens on the first. */
 enum class Destination(val label: String) {
-    STATUS("Status"),
+    MONITOR("Monitor"),
     HUMANS("Humans"),
     HOSTS("Hosts"),
-    ACTIVITY("Activity"),
+    STATUS("Status"),
     SETTINGS("Settings"),
 }
 
@@ -97,7 +97,7 @@ class SessionModels(
     val status: StatusModel,
     val humans: HumansModel,
     val hosts: HostsModel,
-    val activity: ActivityModel,
+    val monitor: MonitorModel,
     private val session: BusSession,
     private val job: Job,
 ) {
@@ -186,14 +186,14 @@ class AppModel(private val deps: AppDependencies, private val scope: CoroutineSc
             status = StatusModel(session, feed, sessionScope, deps.clock, deps.zone, ended),
             humans = HumansModel(session, feed, deps.grants, sessionScope, deps.clock, deps.newRequestId),
             hosts = HostsModel(session, sessionScope, deps.zone, ended),
-            activity = ActivityModel(feed, sessionScope, deps.clock),
+            monitor = MonitorModel(feed, sessionScope, deps.clock),
             session = session,
             job = job,
         )
         _session.value = models
         _state.update {
             it.copy(
-                screen = AppScreen.Main(Destination.STATUS),
+                screen = AppScreen.Main(Destination.MONITOR),
                 deviceLabel = stored.deviceLabel,
                 endpoint = stored.endpoint,
                 notice = null,

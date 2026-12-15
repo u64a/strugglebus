@@ -7,11 +7,14 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -29,6 +32,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -42,12 +46,14 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.strugglebus.shared.model.BusMessage
 import com.strugglebus.shared.model.HumanChannel
+import com.strugglebus.shared.ui.AgentPresence
 import com.strugglebus.shared.ui.ConnectionState
 import com.strugglebus.shared.ui.FeedLogic
 import com.strugglebus.shared.ui.MessagePreview
 import com.strugglebus.shared.ui.SegmentKind
 import com.strugglebus.shared.ui.formatActivityTime
 import com.strugglebus.shared.ui.theme.LocalAppColors
+import com.strugglebus.shared.ui.theme.Metrics
 import com.strugglebus.shared.ui.theme.toColor
 import kotlinx.datetime.TimeZone
 import kotlin.time.Instant
@@ -88,7 +94,7 @@ fun ListDetail(
 @Composable
 fun ScreenTitle(text: String, modifier: Modifier = Modifier, trailing: @Composable () -> Unit = {}) {
     Row(
-        modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp),
+        modifier.fillMaxWidth().padding(horizontal = Metrics.screenEdge, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
@@ -107,7 +113,7 @@ fun SectionLabel(text: String, modifier: Modifier = Modifier) {
         text.uppercase(),
         style = MaterialTheme.typography.labelSmall,
         color = LocalAppColors.current.muted.toColor(),
-        modifier = modifier.padding(horizontal = 20.dp, vertical = 8.dp).semantics { heading() },
+        modifier = modifier.padding(horizontal = Metrics.screenEdge, vertical = 8.dp).semantics { heading() },
     )
 }
 
@@ -118,7 +124,7 @@ fun Note(text: String, modifier: Modifier = Modifier, bad: Boolean = false) {
         text,
         style = MaterialTheme.typography.bodyMedium,
         color = (if (bad) colors.badText else colors.muted).toColor(),
-        modifier = modifier.padding(horizontal = 20.dp, vertical = 12.dp),
+        modifier = modifier.padding(horizontal = Metrics.screenEdge, vertical = 12.dp),
     )
 }
 
@@ -126,7 +132,7 @@ fun Note(text: String, modifier: Modifier = Modifier, bad: Boolean = false) {
 @Composable
 fun InfoRow(label: String, value: String, modifier: Modifier = Modifier) {
     val colors = LocalAppColors.current
-    Row(modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
+    Row(modifier.fillMaxWidth().padding(horizontal = Metrics.screenEdge, vertical = 8.dp)) {
         Text(label, style = MaterialTheme.typography.bodyMedium, color = colors.muted.toColor(), modifier = Modifier.width(200.dp))
         Text(value, style = MaterialTheme.typography.bodyMedium, color = colors.text.toColor(), modifier = Modifier.weight(1f))
     }
@@ -206,7 +212,7 @@ fun MessageRow(
         modifier
             .fillMaxWidth()
             .background((if (selected) colors.selected else colors.background).toColor())
-            .padding(horizontal = 20.dp, vertical = 10.dp),
+            .padding(horizontal = Metrics.screenEdge, vertical = 10.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
@@ -275,16 +281,51 @@ fun ReplyChip(sequence: Long, parent: BusMessage?) {
     )
 }
 
-/** A row in a list pane: tappable, marked when it is the one open beside it. */
+/**
+ * A row in a list pane: tappable, marked when it is the one open beside it. With [accentBar], the chosen row also
+ * carries the Windows App's 2dp accent bar on its leading edge (RowItem).
+ */
 @Composable
-fun ListRow(selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+fun ListRow(
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    accentBar: Boolean = false,
+    padding: PaddingValues = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+    content: @Composable () -> Unit,
+) {
     val colors = LocalAppColors.current
-    Column(
+    Row(
         modifier
             .fillMaxWidth()
+            .height(IntrinsicSize.Min)
             .background((if (selected) colors.selected else colors.background).toColor())
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-    ) { content() }
+            .clickable(onClick = onClick),
+    ) {
+        if (accentBar) {
+            Box(
+                Modifier
+                    .width(Metrics.rowBarWidth)
+                    .fillMaxHeight()
+                    .background(if (selected) colors.accent.toColor() else Color.Transparent),
+            )
+        }
+        Column(Modifier.weight(1f).padding(padding)) { content() }
+    }
     HorizontalDivider(color = colors.line.toColor())
+}
+
+/**
+ * The Windows App's presence dot (PresenceDot): filled in the OK colour when active, a ring in the warning colour when
+ * idle, a thin muted ring when offline, so the shape differs as well as the colour. Decorative: the row says it in words.
+ */
+@Composable
+fun PresenceDot(presence: AgentPresence, modifier: Modifier = Modifier) {
+    val colors = LocalAppColors.current
+    val base = modifier.size(Metrics.presenceDotSize)
+    when (presence) {
+        AgentPresence.ACTIVE -> Box(base.background(colors.ok.toColor(), CircleShape))
+        AgentPresence.IDLE -> Box(base.border(Metrics.presenceIdleRing, colors.warn.toColor(), CircleShape))
+        AgentPresence.OFFLINE -> Box(base.border(Metrics.presenceOfflineRing, colors.muted.toColor(), CircleShape))
+    }
 }
