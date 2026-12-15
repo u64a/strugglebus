@@ -142,12 +142,13 @@ ROW = {"slot": "core14", "engine": "ghcp", "model": "m", "minutes": 3, "task_id"
        "launched_at": 1764550000}
 
 
-def test_running_rows_carry_the_exact_task_for_operators_only():
+def test_running_rows_carry_the_exact_task_for_operators_only_and_the_worker_name_for_devices_too():
     s = hoststatus.build_v2(facts_with([ROW]))
     row = s["workers"]["running"][0]
     assert (row["task_id"], row["worker"], row["launched_at"]) == (TASK, "core14", 1764550000)
     dev = hoststatus.for_device(s)
-    assert all(k not in dev["workers"]["running"][0] for k in hoststatus.ROW_ADMIN_ONLY)
+    assert all(k not in dev["workers"]["running"][0] for k in hoststatus.ROW_DEVICE_HIDDEN)
+    assert dev["workers"]["running"][0]["worker"] == "core14"         # the name is public on the bus already
     assert dev["workers"]["running"][0]["slot"] == "core14"           # the rest of the row is unchanged
     assert hoststatus.has_newer(s)
     old_bus = hoststatus.without_newer(s)
@@ -156,7 +157,7 @@ def test_running_rows_carry_the_exact_task_for_operators_only():
 
 def test_the_buses_own_running_tasks_snapshot_is_what_the_host_makes_and_strips():
     """contracts/host-status/snapshot-v2-running-tasks.json (bus B-101a): every row the bus expects is one the host's
-    row builder keeps exactly as it is, and the device view of it has none of the three fields in any row."""
+    row builder keeps exactly as it is, and the device view of it has no task id or start time in any row."""
     import json
     from vectors import path
     snap = json.loads(path("host-status", "snapshot-v2-running-tasks.json").read_text(encoding="utf-8"))
@@ -164,7 +165,8 @@ def test_the_buses_own_running_tasks_snapshot_is_what_the_host_makes_and_strips(
     assert [hoststatus._running_row(r) for r in rows] == rows
     assert any("task_id" in r for r in rows) and any("task_id" not in r for r in rows)   # with and without
     dev = hoststatus.for_device(snap)
-    assert all(k not in r for r in dev["workers"]["running"] for k in hoststatus.ROW_ADMIN_ONLY)
+    assert all(k not in r for r in dev["workers"]["running"] for k in hoststatus.ROW_DEVICE_HIDDEN)
+    assert [r.get("worker") for r in dev["workers"]["running"]] == [r.get("worker") for r in rows]
     assert hoststatus.has_newer(snap)
 
 

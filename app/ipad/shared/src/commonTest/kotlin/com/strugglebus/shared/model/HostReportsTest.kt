@@ -57,7 +57,7 @@ class HostReportsTest {
         assertEquals(listOf(HostEngine("ghcp", "1.0.114", null), HostEngine("claude", "", true)), snapshot.engines)
         assertEquals(2 to 12, snapshot.busy to snapshot.max)
         assertEquals(
-            listOf(HostWorker("w01", "ghcp", "claude-opus-5.5", 42), HostWorker("w02", "claude", "claude-sonnet-5.5", 7)),
+            listOf(HostWorker("w01", "ghcp", "claude-opus-5.5", 42, "acme-dev1"), HostWorker("w02", "claude", "claude-sonnet-5.5", 7, "acme-dev2")),
             snapshot.running,
         )
         assertEquals(HostMachine(ramFreeGb = 21.0, diskFreeGb = 812.6, cpuPct = 37.2, commitPct = 48.0), snapshot.machine)
@@ -84,8 +84,8 @@ class HostReportsTest {
         assertEquals("2 / 12", card.busyText)
         assertEquals(
             listOf(
-                HostWorkerRow("w01", "ghcp · claude-opus-5.5", "running 42 min"),
-                HostWorkerRow("w02", "claude · claude-sonnet-5.5", "running 7 min"),
+                HostWorkerRow("acme-dev1", "ghcp · claude-opus-5.5", "running 42 min"),
+                HostWorkerRow("acme-dev2", "claude · claude-sonnet-5.5", "running 7 min"),
             ),
             card.workerRows,
         )

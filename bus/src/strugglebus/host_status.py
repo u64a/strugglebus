@@ -50,11 +50,15 @@ ADMIN_ONLY = (
     ("update", "ring"), ("update", "due_at"), ("update", "held_by"), ("update", "held_version"),
 )
 #: Like ``ADMIN_ONLY``, for a key inside every row of a list: the path to the list, then the key.
-#: Which task a worker runs, and the worker's name, are a coordinator's business.
+#: A worker's name is shown to devices: it is already public on the bus, where the worker posts as it.
+#: Which task it runs and when it started stay with the operator: with the name, they are the
+#: target of a stop-worker command.
 ADMIN_ONLY_IN_EACH_ROW = (
-    (("workers", "running"), "task_id"), (("workers", "running"), "worker"),
-    (("workers", "running"), "launched_at"),
+    (("workers", "running"), "task_id"), (("workers", "running"), "launched_at"),
 )
+#: A worker's name, as hosts and the bus's event log both write it. A device is given only a name of
+#: exactly this form: anything else is left out of its row, never passed on.
+WORKER_NAME = re.compile(r"[A-Za-z0-9_-]{1,64}")
 
 _COUNT = ("int", 0, 2_000_000_000)
 #: The highest bus message number a host may repeat back: 2^53 - 1, the largest whole number
@@ -141,7 +145,7 @@ SNAPSHOT: dict[str, object] = {
             # Which task the worker runs, its name and when it started (seconds since 1970), so
             # the owner's signed stop-worker command can name exactly one. For operators only.
             "task_id": _later(_match(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")),
-            "worker": _later(_match(r"[A-Za-z0-9_-]{1,64}")),
+            "worker": _later(_match(WORKER_NAME.pattern)),
             "launched_at": _later(("int", 1, 9_999_999_999)),
         }, 64),
     },
@@ -342,12 +346,26 @@ def for_device(snapshot: dict[str, Any]) -> dict[str, Any]:
             holder = holder.get(name) or {}
         holder.pop(last, None)
     for parents, last in ADMIN_ONLY_IN_EACH_ROW:
-        rows = shown
-        for name in parents:
-            rows = rows.get(name) or {}
-        for row in rows if isinstance(rows, list) else ():
+        for row in _rows(shown, parents):
             row.pop(last, None)
+    for row in _rows(shown, ("workers", "running")):
+        _drop_malformed_worker(row)
     return shown
+
+
+def _rows(snapshot: dict[str, Any], parents: tuple[str, ...]) -> list[Any]:
+    """The list at this path in a snapshot, or none."""
+    rows: Any = snapshot
+    for name in parents:
+        rows = rows.get(name) or {}
+    return rows if isinstance(rows, list) else []
+
+
+def _drop_malformed_worker(row: dict[str, Any]) -> None:
+    """Leave a row's worker name only when it is exactly a worker name."""
+    worker = row.get("worker")
+    if "worker" in row and not (isinstance(worker, str) and WORKER_NAME.fullmatch(worker)):
+        del row["worker"]
 
 
 def sample(snapshot: dict[str, Any], received_at: str) -> dict[str, Any]:

@@ -128,7 +128,7 @@ class HumansModel(
         if (message.channel != HumanChannel.NAME) return
         form.update {
             it.copy(
-                replyTo = ReplyTarget(message.sequence, message.agentName, MessagePreview.summarise(message.body).preview),
+                replyTo = ReplyTarget(message.sequence, message.agentName, ChatLogic.plainPreview(message.body)),
                 kind = if (message.kind == HumanMessageKind.QUESTION.wireName) HumanMessageKind.ANSWER else it.kind,
             )
         }

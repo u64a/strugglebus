@@ -41,7 +41,10 @@ class FakeBusTest {
             assertTrue(status.read.view!!.about.any { "0.2.95" in it.value })
 
             val humans = session.humans.state.await { it.threads.isNotEmpty() }
-            assertEquals(listOf(6L, 5L, 2L), humans.threads.map { it.key })
+            assertEquals(listOf(10L, 8L, 7L, 6L, 3L, 1L), humans.threads.map { it.key })
+            val chat = humans.shown.joinToString("\n") { it.body }
+            assertTrue("```kotlin\n" in chat && "**Morning summary**\n- iPad" in chat, chat)
+            assertTrue(humans.shown.any { it.replyTo != null })
 
             val hosts = session.hosts.state.await { it.cards.isNotEmpty() }
             // Not reporting first, then by name; the paused host does not need a look.
@@ -49,7 +52,7 @@ class FakeBusTest {
             assertEquals(listOf("Not reporting", "Paused", "Running"), hosts.cards.map { it.badge })
             assertEquals(3, hosts.cards.last().workerRows.size)
 
-            val monitor = session.monitor.state.await { it.messages.size == 8 }
+            val monitor = session.monitor.state.await { it.messages.size == 11 }
             assertTrue(monitor.roster.isNotEmpty())
             assertEquals(monitor.roster.size, monitor.agents.matches.size)
 

@@ -90,6 +90,16 @@ class HostStatusContractsTest {
     }
 
     @Test
+    fun theDevicesSnapshotGivesEachWorkersNameAsItsTitle() {
+        val raw = contract("host-status/snapshot-v2-device.json")
+        assertFalse("task_id" in raw || "launched_at" in raw, "the device's snapshot must carry no operator task fields")
+        val snapshot = read("snapshot-v2-device.json").hosts.single().snapshot!!
+        assertEquals(listOf("acme-dev1", "acme-dev2"), snapshot.running.map { it.worker })
+        val card = HostsLogic.cards(read("snapshot-v2-device.json"), TimeZone.UTC).single()
+        assertEquals(listOf("acme-dev1", "acme-dev2"), card.workerRows.map { it.name })
+    }
+
+    @Test
     fun aWorkersNameIsShownOnlyWhollyInItsForm() {
         val odd = listOf("bad name", "x".repeat(65), "", "w1/../x", "w\u00e9")
         for (name in odd) {

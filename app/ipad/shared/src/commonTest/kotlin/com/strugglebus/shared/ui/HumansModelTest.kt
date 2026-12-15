@@ -178,6 +178,18 @@ class HumansModelTest {
     }
 
     @Test
+    fun replyingLeavesTheComposerEmptyAndShowsThePlainMessage() = runTest {
+        val answer = message(9, "@u64-security **Right:** it goes to the bus once.\n- see [the notes](https://example.test/n)")
+        val s = setup(StoredGrant("device-1", "secret")) {
+            snapshot = snapshot.copy(latestSequence = 9, messages = listOf(answer))
+        }
+        s.model.replyTo(answer)
+        runCurrent()
+        assertEquals("", s.model.state.value.draft)
+        assertEquals("@u64-security Right: it goes to the bus once. see the notes", s.model.state.value.replyTo?.preview)
+    }
+
+    @Test
     fun aBlankDraftIsNotSent() = runTest {
         val s = setup(StoredGrant("device-1", "secret"))
         s.model.updateDraft("   ")

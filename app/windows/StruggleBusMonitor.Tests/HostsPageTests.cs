@@ -33,7 +33,7 @@ public sealed class HostsPageLogicTests
         Assert.Equal(Now, status.Now);
         Assert.Equal(("a-1", "host-box1-host", DateTimeOffset.Parse("2026-11-27T04:00:00Z")), (report.AgentId, report.Agent, report.ReceivedAt));
         Assert.Equal(("box1", "online", "2026.11.24.2", "sbworker", 2, 12), (snapshot.Basic.Host, snapshot.Basic.State, snapshot.Basic.Version, snapshot.Basic.Account, snapshot.Basic.Busy, snapshot.Basic.Max));
-        Assert.Equal([new HostWorker("w01", "ghcp", "claude-opus-5.5", 42), new HostWorker("w02", "claude", "claude-sonnet-5.5", 7)], snapshot.Running);
+        Assert.Equal([new HostWorker("w01", "ghcp", "claude-opus-5.5", 42, Worker: "acme-dev1"), new HostWorker("w02", "claude", "claude-sonnet-5.5", 7, Worker: "acme-dev2")], snapshot.Running);
         Assert.Equal(new HostMachine(37.2, 21.0, 812.6, 48.0), snapshot.Machine);
         Assert.Equal(("ok", "worker-hosts", "claude-opus-5.5", "2026.11.28", "03:00"), (snapshot.BusState, snapshot.Channel, snapshot.Model, snapshot.UpdateVersion, snapshot.UpdateWhen));
         Assert.Equal(17, snapshot.Tasks.Single(task => task.Key == "finished").Value);
