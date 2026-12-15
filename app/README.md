@@ -97,6 +97,14 @@ resume, and two-process cursor recovery. The real 300-second closure probe is is
 process-death probe similarly uses `resumePhase=seed` followed by `resumePhase=resume` in separate
 raw instrumentation invocations so Gradle does not clear app data between phases.
 
+### #humans kept on the phone (from 1.12)
+
+Humans keeps the last 3 to 30 days of #humans (Settings; default 30) in the app's private storage, so it can be read
+offline. Nothing else is kept, and the file is never backed up or transferred to a new phone. It's cleared on sign-out
+and re-enrolment. Its protection is Android's file encryption, which rests on the **screen lock**, so **a phone used
+for StruggleBus should have a PIN, password or biometric lock**.
+
+
 ## Build requirements
 
 - Android Studio or equivalent Android SDK tooling

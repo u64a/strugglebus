@@ -94,6 +94,14 @@ January. Until then, a fix to the protocol or the screens' logic is made in both
 - **The owner's password for the operator grant** is taken as a `CharArray`. It is written straight into the
   request body, and both are filled with zeros once the request is done.
 
+## #humans kept on the iPad (from 1.0.5)
+
+Humans keeps the last 3 to 30 days of #humans (Settings; default 30) in Application Support, so it can be read
+offline. Nothing else is kept, and the file is excluded from backups. It's cleared on sign-out and re-enrolment. iOS
+Data Protection rests on the device **passcode**, so **an iPad used for StruggleBus should have a passcode** (with
+Face ID or Touch ID as you like).
+
+
 ## Running the tests
 
 On Windows, from `app/ipad`:
