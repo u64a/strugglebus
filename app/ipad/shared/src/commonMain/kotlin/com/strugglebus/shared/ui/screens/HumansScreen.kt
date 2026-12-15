@@ -74,6 +74,7 @@ import com.strugglebus.shared.ui.PasswordPrompt
 import com.strugglebus.shared.ui.MessagePreview
 import com.strugglebus.shared.ui.formatActivityTime
 import com.strugglebus.shared.ui.theme.LocalAppColors
+import com.strugglebus.shared.ui.theme.Metrics
 import com.strugglebus.shared.ui.theme.toColor
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -119,7 +120,7 @@ private fun ThreadList(state: HumansUiState, now: kotlin.time.Instant, zone: Tim
         item {
             ScreenTitle("Humans")
             if (state.waiting.isNotEmpty()) {
-                Row(Modifier.padding(horizontal = 20.dp, vertical = 4.dp)) {
+                Row(Modifier.padding(horizontal = Metrics.screenEdge, vertical = 4.dp)) {
                     StatusPill("Waiting on you: ${state.waiting.size}", Tone.WARN)
                 }
             }

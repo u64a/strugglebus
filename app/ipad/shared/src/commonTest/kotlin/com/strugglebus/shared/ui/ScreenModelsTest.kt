@@ -220,7 +220,7 @@ class HostsModelTest {
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
-class ActivityModelTest {
+class MonitorModelTest {
     @Test
     fun filtersTheFeedByAgentAndWords() = runTest {
         val session = FakeSession().apply {
@@ -236,7 +236,7 @@ class ActivityModelTest {
         }
         val feed = LiveFeed(session, backgroundScope) {}
         feed.start()
-        val model = ActivityModel(feed, backgroundScope, FixedClock())
+        val model = MonitorModel(feed, backgroundScope, FixedClock())
         runCurrent()
         assertEquals(listOf(3L, 2L, 1L), model.state.value.messages.map { it.sequence })
 
@@ -258,11 +258,17 @@ class ActivityModelTest {
     }
 
     @Test
-    fun findsAgentsByName() = runTest {
-        val session = FakeSession().apply { snapshot = snapshot.copy(agents = listOf(agent("alpha"), agent("beta"))) }
+    fun listsEveryAgentUntilTheSearchNarrowsIt() = runTest {
+        val session = FakeSession().apply {
+            snapshot = snapshot.copy(
+                agents = listOf(agent("beta", lastSeen = "2025-12-20T09:00:00Z"), agent("alpha"), agent("gamma", lastSeen = "")),
+            )
+        }
         val feed = LiveFeed(session, backgroundScope) {}
         feed.start()
-        val model = ActivityModel(feed, backgroundScope, FixedClock())
+        val model = MonitorModel(feed, backgroundScope, FixedClock())
+        runCurrent()
+        assertEquals(listOf("alpha", "beta", "gamma"), model.state.value.agents.matches.map { it.name })
         model.updateAgentSearch("bet")
         runCurrent()
         assertEquals(listOf("beta"), model.state.value.agents.matches.map { it.name })
@@ -291,11 +297,12 @@ class AppModelTest {
     }
 
     @Test
-    fun withACredentialItOpensOnStatusAndNavigates() = runTest {
+    fun withACredentialItOpensOnMonitorAndNavigates() = runTest {
         val gateway = FakeGateway()
         val app = app(credentials = MemoryCredentialStore(SESSION), gateway = gateway)
         runCurrent()
-        assertEquals(AppScreen.Main(Destination.STATUS), app.state.value.screen)
+        assertEquals(AppScreen.Main(Destination.MONITOR), app.state.value.screen)
+        assertEquals(Destination.MONITOR, Destination.entries.first())
         assertEquals("chris-ipad", app.state.value.deviceLabel)
         assertEquals(listOf(SESSION), gateway.opened)
         app.navigate(Destination.HOSTS)
@@ -310,7 +317,7 @@ class AppModelTest {
         app.enrol.reviewPasted()
         app.enrol.enrol()
         runCurrent()
-        assertEquals(AppScreen.Main(Destination.STATUS), app.state.value.screen)
+        assertEquals(AppScreen.Main(Destination.MONITOR), app.state.value.screen)
         assertNotNull(credentials.session)
     }
 

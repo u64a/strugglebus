@@ -39,12 +39,16 @@ final class LaunchScreenshotTests: XCTestCase {
         keep(app, "\(prefix)-02-enrol-preview")
         tap(app, "Enrol")
 
+        // Enrolling opens on Monitor, its agent list already filled in without typing: only Monitor lists
+        // agents, and "old-worker" is never seen, so it is listed last and appears in no message.
+        waitFor(app, "old-worker")
+
         for (orientation, name) in [(UIDeviceOrientation.landscapeLeft, "landscape"), (.portrait, "portrait")] {
             XCUIDevice.shared.orientation = orientation
             sleep(2) // let the rotation finish before the first screenshot
-            tap(app, "Status")
-            waitFor(app, "0.2.95", contains: true)
-            keep(app, "\(prefix)-03-status-\(name)")
+            tap(app, "Monitor")
+            waitFor(app, "old-worker")
+            keep(app, "\(prefix)-03-monitor-\(name)")
 
             tap(app, "Humans")
             tap(app, "All of #humans")
@@ -82,9 +86,9 @@ final class LaunchScreenshotTests: XCTestCase {
             waitFor(app, "devbox2", contains: true)
             keep(app, "\(prefix)-06-hosts-\(name)")
 
-            tap(app, "Activity")
-            waitFor(app, "busdev-app1")
-            keep(app, "\(prefix)-07-activity-\(name)")
+            tap(app, "Status")
+            waitFor(app, "0.2.95", contains: true)
+            keep(app, "\(prefix)-07-status-\(name)")
 
             tap(app, "Settings")
             waitFor(app, "Sign out")

@@ -164,12 +164,16 @@ review its diff:
 
 ## The screens (`shared/src/commonMain/.../ui/`, B-144-3)
 
-Compose Multiplatform, with a navigation rail (Status, Humans, Hosts, Activity, Settings) and a list beside its
-detail wherever there is a list. Each screen's state lives in a view model (`AppModel`, `EnrolModel`, `StatusModel`,
-`HumansModel`, `HostsModel`, `ActivityModel`) tested in `commonTest`; the screens only draw it. They reach the bus
+Compose Multiplatform, with a navigation rail (Monitor, Humans, Hosts, Status, Settings; the app opens on Monitor)
+and a list beside its detail wherever there is a list. The rail's icons are line drawings in `SidebarIcons.kt`, with
+no icon font. The rail, the Monitor's agent rows and the Settings theme cards follow the Windows App's styles; the
+sizes taken from it are named in `theme/Metrics.kt`. Each screen's state lives in a view model (`AppModel`, `EnrolModel`, `StatusModel`,
+`HumansModel`, `HostsModel`, `MonitorModel`) tested in `commonTest`; the screens only draw it. They reach the bus
 through `BusGateway`, which `MobileBusGateway` implements on `MobileApi`.
 
 - **Enrol:** scan the QR (`QrScanner`: AVFoundation on iOS, `iosMain/.../ui/QrScanner.ios.kt`) or paste the payload.
+- **Monitor:** the feed across every channel, beside every agent (active, then idle, then offline; the box narrows
+  the list, which shows at most 50).
 - **Humans:** a chat: oldest at the top, pinned to the newest unless scrolled up ("New messages ↓"), the operator's
   bubbles on the right, agents' on the left grouped by run (`ChatLogic`), day separators, a quote above replies.
   Long-press a bubble to Copy (the raw body) or Reply. Replying is v1's only write. The first reply asks for the
