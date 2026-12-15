@@ -134,7 +134,10 @@ they are: coordinators read them to decide whether to send work. This API is an 
   signer set and a host's differ. A backup key registered after a host was installed reaches it only by a re-pin on
   that host. Together the first three map the weakest machine. A host's channel may be private, and a
   device has no per-channel visibility yet.
-- **Every enrolled device:** everything else, coordinator names included.
+- **Every enrolled device:** everything else, coordinator names included, and the `worker` name in each
+  `workers.running` row (bus B-149a): it is public on the bus already, where the worker posts as it. A running row's
+  `task_id` and `launched_at` stay admin only: with the name, they are a stop-worker command's target, so a device
+  never holds all three.
 - **Never in it at all:** task ids (they can reveal tasks on channels the reader can't see), file paths, repository
   or clone names, task or message text, tokens.
 
@@ -144,7 +147,7 @@ v2 is the whole v1 object (section 1), with `v: 2` and these additions:
 
 | Field | Type | Meaning |
 |---|---|---|
-| `workers.running` | list | One entry per running worker: `slot` (the worker's name on the host), `engine` (`ghcp`/`claude`), `model`, `minutes` running. `workers.busy`, `max` and `claiming` are as in v1 |
+| `workers.running` | list | One entry per running worker: `slot` (the worker's name on the host), `engine` (`ghcp`/`claude`), `model`, `minutes` running; and, **may be absent**, `task_id`, `worker` (its bus name) and `launched_at` (B-101). Every device gets `worker`; `task_id` and `launched_at` are admin only. `workers.busy`, `max` and `claiming` are as in v1 |
 | `machine` | obj | `cpu_pct`, `ram_free_gb`, `disk_free_gb`, `commit_pct`: one decimal, `null` while not yet measured |
 | `bus` | obj | `state` (`ok`, `down`, `unknown`), `channel`, `channel_state` (`ok`, `missing`, `unknown`) |
 | `model` | str | The default model |
@@ -176,7 +179,8 @@ v2 is the whole v1 object (section 1), with `v: 2` and these additions:
 
 One busy host with two workers, a warning and an announced update:
 - `snapshot-v2.json`: what the host POSTs;
-- `snapshot-v2-device.json`: what a device without the operator grant gets for it;
+- `snapshot-v2-device.json`: what a device without the operator grant gets for it (each running row keeps its
+  `worker`);
 - `sample-v2.json`: its history sample, with `received_at` `2026-11-27T04:00:00Z`.
 
 The host's tests check that its code makes exactly these. The bus builds against the same files.

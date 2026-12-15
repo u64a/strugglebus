@@ -123,7 +123,7 @@ PINNED = {
     "host-events/batch-browser-started.json": "054806b367ab0118995a6a0f766c145fdac832e2eee6d0b8c54072232e641f70",  # bus PR 325
     "host-events/batch-signers.json": "a1548f4ef8c384fbd586b58b025232563650e1fd02ec5edae046c709cab50f50",  # bus PR 332 (B-121 3b)
     "host-status/snapshot-v2-running-tasks.json": "e78d77dbfeced3ab2a374b4c3c468ccff7e0aa72ef2d56f5c0996474cdcb6ff7",
-    "host-status/snapshot-v2-tools.json": "6db9e27b63a056cbe88b9ec815427df24b71b560420485283179562bbf3ee833",
+    "host-status/snapshot-v2-tools.json": "91717a91598105a716ec8045315c0d876a5b008443613f7db957575093e8801c",
     "host-events/expected.json": "a5c9b063253c8bc1d88041caea1816993143fb99e955a5d4f368b815bd07f801",
     "host-events/batch-clone-unsafe-config.json": "0f4071ff35df47c70a8ffea09caffd0f9e8ee9785f73d141751835e9b660b64b",
     "host-events/batch-copilot-signin.json": "7449977f5e5d85005849b23b174f8d72839b86cc4ea7906d2fb168ec53c3b3df",
@@ -133,9 +133,9 @@ PINNED = {
     "sealed-signin/vector.json": "9933734beb37fbd9d90dab20e30e86684cd5310f274f1e878a5b502130aad8df",
     "sealed-signin/vector-github.json": "5c38af37e75cf70a8f78868cf315b576d675d55126355b461336feeb060369d2",
     "host-status/sample-v2.json": "f0377cc9142d2c9a2382d18ae9d9c5eaeb2d89a5815077964f45b238fa1e3ca3",
-    "host-status/snapshot-v2-device.json": "4ede2b330023e0179b2a62ebbf577d8dcacd8ef025f19ea354a7755faaee0e3a",
+    "host-status/snapshot-v2-device.json": "e9ee32d76babf60045491e8ea5a4e2b8cd937a251b00cdaba56823271ebad30f",
     "repo-urls/repo-url-cases.json": "7b2d19571dffbe1a2dad265f9c526794914e78d972f246a3c21943bedf5359f0",  # gitleaks:allow
-    "host-status/snapshot-v2.json": "dfdd19e0aa5ae9e4a02ce41eb192067c1df17030894f7beca9388eb352d55555",
+    "host-status/snapshot-v2.json": "4e6d449980447d716b369ad195ea950a6f406f8e46f145e484469e6c660dffbf",
     # B-121 phase 3: signers documents, written by tests/make_signers_vectors.py (contracts/signers/README.md)
     "signers/32-signers.state.json": "b0b576520fc612f54bd2f8b96997a588d81392ce7bab93dc23c7fc3141b35030",  # gitleaks:allow
     "signers/32-signers.toml": "0e527cf18e885a1867107f7d3f8b311e87e636a57fdbf9d9e1d313ac46be705a",  # gitleaks:allow

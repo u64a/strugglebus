@@ -3261,9 +3261,11 @@ and what the hosts are doing is something an operator wants to see then.
   The account a host runs as, whether that account is its own, its warnings
   and its channel are left out, and so are the keys it trusts, anything
   about signing it in (`copilot_auth` included), its `limits`, its
-  `problem_detail`, its `tools`, and `task_id`, `worker` and `launched_at` from every row
-  of `workers.running` (`ADMIN_ONLY_IN_EACH_ROW`). The history is samples,
-  which never hold any of these.
+  `problem_detail`, its `tools`, and `task_id` and `launched_at` from every row
+  of `workers.running` (`ADMIN_ONLY_IN_EACH_ROW`). A row's `worker` is shown:
+  the name is public on the bus already, but with the task id and start time
+  it is a stop command's target. The history is samples, which never hold
+  any of these, nor the running rows.
 - `POST /api/mobile/admin/hosts/status`: the whole snapshot, with the device's
   grant. It is a read sent as a POST, like every other use of the grant, so
   the grant travels in the body and never in an address or a header that a

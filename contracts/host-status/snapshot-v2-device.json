@@ -30,13 +30,15 @@
     "slot": "w01",
     "engine": "ghcp",
     "model": "claude-opus-5.5",
-    "minutes": 42
+    "minutes": 42,
+    "worker": "acme-dev1"
    },
    {
     "slot": "w02",
     "engine": "claude",
     "model": "claude-sonnet-5.5",
-    "minutes": 7
+    "minutes": 7,
+    "worker": "acme-dev2"
    }
   ]
  },

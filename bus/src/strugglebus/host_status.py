@@ -50,10 +50,11 @@ ADMIN_ONLY = (
     ("update", "ring"), ("update", "due_at"), ("update", "held_by"), ("update", "held_version"),
 )
 #: Like ``ADMIN_ONLY``, for a key inside every row of a list: the path to the list, then the key.
-#: Which task a worker runs, and the worker's name, are a coordinator's business.
+#: A worker's name is shown to devices: it is already public on the bus, where the worker posts as it.
+#: Which task it runs and when it started stay with the operator: with the name, they are the
+#: target of a stop-worker command.
 ADMIN_ONLY_IN_EACH_ROW = (
-    (("workers", "running"), "task_id"), (("workers", "running"), "worker"),
-    (("workers", "running"), "launched_at"),
+    (("workers", "running"), "task_id"), (("workers", "running"), "launched_at"),
 )
 
 _COUNT = ("int", 0, 2_000_000_000)

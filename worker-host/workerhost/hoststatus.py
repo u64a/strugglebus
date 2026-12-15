@@ -230,10 +230,12 @@ MACHINE = ("cpu_pct", "ram_free_gb", "disk_free_gb", "commit_pct")
 PWSH_RE = re.compile(r"[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,5}(?:[-.][0-9A-Za-z.]{1,16})?")  # at most 32
 
 
-# Per running row, operator-only (B-101, bus B-101a): the exact task, so the App's Stop names it and the host can match
-# it. Each present only when well-formed; for_device takes them out of every row, and a bus that doesn't know them yet
-# gets the rows without them (without_newer).
+# Per running row (B-101, bus B-101a): the exact task, so the App's Stop names it and the host can match it. Each present
+# only when well-formed; a bus that doesn't know them yet gets the rows without them (without_newer). for_device takes
+# out the task id and start time (ROW_DEVICE_HIDDEN): with the worker's name, already public on the bus, they are a stop
+# command's target (bus B-149a).
 ROW_ADMIN_ONLY = ("task_id", "worker", "launched_at")
+ROW_DEVICE_HIDDEN = ("task_id", "launched_at")
 _UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 _WORKER_RE = re.compile(r"[A-Za-z0-9_-]{1,64}")
 
@@ -489,7 +491,7 @@ def for_device(snapshot: dict) -> dict:
             parent = parent.get(key) or {}
         parent.pop(path[-1], None)
     for row in _rows(out):
-        for key in ROW_ADMIN_ONLY:
+        for key in ROW_DEVICE_HIDDEN:
             if isinstance(row, dict):
                 row.pop(key, None)
     return out
