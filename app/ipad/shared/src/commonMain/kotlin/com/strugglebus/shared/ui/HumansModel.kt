@@ -14,6 +14,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -46,6 +48,8 @@ data class PasswordPrompt(val busy: Boolean = false, val error: String? = null)
 data class HumansUiState(
     val grantConfigured: Boolean = false,
     val draft: String = "",
+    /** Bumped when the model sets [draft] itself (a quote, a send), so the composer takes it. */
+    val draftVersion: Int = 0,
     val kind: HumanMessageKind = HumanMessageKind.CHAT,
     val replyTo: ReplyTarget? = null,
     val outbox: List<OutgoingPost> = emptyList(),
@@ -105,20 +109,35 @@ class HumansModel(
     /** What to do once a grant is made: send the draft, or retry this post. */
     private var afterGrant: (() -> Unit)? = null
 
-    val state: StateFlow<HumansUiState> = combine(form, feed.state, history.state) { form, live, kept ->
-        val messages = HumansHistoryLogic.merge(kept.messages, HumanChannel.conversation(live.messages))
-        val threads = HumansLogic.threads(messages)
-        val selected = threads.firstOrNull { it.key == form.selected }
+    /** #humans, worked out only when the feed or the kept history changes: never on a keystroke. */
+    private val conversation = combine(
+        feed.state.map { it.messages to it.agents }.distinctUntilChanged(),
+        history.state,
+    ) { (live, agents), kept ->
+        val messages = HumansHistoryLogic.merge(kept.messages, HumanChannel.conversation(live))
+        Conversation(messages, HumansLogic.threads(messages), FeedLogic.waitingOnOperator(messages), agents, kept)
+    }
+
+    val state: StateFlow<HumansUiState> = combine(form, conversation) { form, talk ->
+        val selected = talk.threads.firstOrNull { it.key == form.selected }
         form.copy(
             selected = selected?.key,
-            threads = threads,
-            shown = selected?.messages ?: messages,
-            waiting = FeedLogic.waitingOnOperator(messages),
-            agents = live.agents,
-            humans = messages,
-            history = kept,
+            threads = talk.threads,
+            shown = selected?.messages ?: talk.messages,
+            waiting = talk.waiting,
+            agents = talk.agents,
+            humans = talk.messages,
+            history = talk.kept,
         )
     }.stateIn(scope, SharingStarted.Eagerly, form.value)
+
+    private class Conversation(
+        val messages: List<BusMessage>,
+        val threads: List<HumanThread>,
+        val waiting: List<BusMessage>,
+        val agents: List<BusAgent>,
+        val kept: HumansHistoryState,
+    )
 
     fun select(thread: Long?) {
         form.update { it.copy(selected = thread) }
@@ -150,7 +169,7 @@ class HumansModel(
             form.update { it.copy(error = "The draft is too long to add that message. Shorten it first.") }
             return
         }
-        form.update { it.copy(draft = merged, error = null) }
+        form.update { it.copy(draft = merged, draftVersion = it.draftVersion + 1, error = null) }
     }
 
     fun cancelReply() {
@@ -175,7 +194,7 @@ class HumansModel(
         }
         val post = OutgoingPost(newRequestId(), body, current.kind, current.replyTo, OutgoingStatus.SENDING)
         form.update {
-            it.copy(draft = "", kind = HumanMessageKind.CHAT, replyTo = null, outbox = it.outbox + post, error = null)
+            it.copy(draft = "", draftVersion = it.draftVersion + 1, kind = HumanMessageKind.CHAT, replyTo = null, outbox = it.outbox + post, error = null)
         }
         deliver(post)
     }

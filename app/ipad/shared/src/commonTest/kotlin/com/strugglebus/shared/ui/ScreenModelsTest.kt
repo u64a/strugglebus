@@ -96,7 +96,7 @@ class EnrolModelTest {
         assertEquals("chris-ipad", credentials.session?.deviceLabel)
         assertNull(grants.grant)
         assertEquals(1, enrolled.size)
-        assertEquals(EnrolUiState(), model.state.value)
+        assertEquals(EnrolUiState(pastedVersion = 1), model.state.value)
     }
 
     @Test
@@ -111,6 +111,9 @@ class EnrolModelTest {
         assertEquals("Already used.", model.state.value.error)
         assertNull(model.state.value.preview)
         assertNull(credentials.session)
+        // The payload box is cleared, which it takes from the version.
+        assertEquals("", model.state.value.pasted)
+        assertEquals(1, model.state.value.pastedVersion)
     }
 
     @Test
@@ -320,10 +323,13 @@ class MonitorModelTest {
         runCurrent()
         assertEquals("agent-b", model.state.value.query.agent)
         assertEquals(listOf(3L, 2L), model.state.value.messages.map { it.sequence })
+        // Picking an agent sets the search box's text; typing in it does not set it back.
+        assertEquals(1, model.state.value.queryVersion)
 
         model.updateQuery(model.state.value.queryText + " build")
         runCurrent()
         assertEquals(listOf(3L), model.state.value.messages.map { it.sequence })
+        assertEquals(1, model.state.value.queryVersion)
 
         model.clearQuery()
         model.toggleAgent("agent-a")
@@ -331,6 +337,7 @@ class MonitorModelTest {
         runCurrent()
         assertNull(model.state.value.query.agent)
         assertEquals(3, model.state.value.messages.size)
+        assertEquals(4, model.state.value.queryVersion)
     }
 
     @Test

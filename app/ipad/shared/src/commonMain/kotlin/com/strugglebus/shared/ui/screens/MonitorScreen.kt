@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -22,9 +21,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.strugglebus.shared.model.BusMessage
+import com.strugglebus.shared.ui.AgentSearch
 import com.strugglebus.shared.ui.MonitorModel
 import com.strugglebus.shared.ui.LiveFeed
 import com.strugglebus.shared.ui.FeedLogic
@@ -50,12 +51,14 @@ fun MonitorScreen(model: MonitorModel, feed: LiveFeed, zone: TimeZone) {
             LazyColumn(Modifier.fillMaxSize()) {
                 item {
                     ScreenTitle("Agents")
-                    OutlinedTextField(
-                        value = state.agentText,
-                        onValueChange = model::updateAgentSearch,
-                        label = { Text("Find an agent") },
+                    ModelTextField(
+                        text = state.agentText,
+                        version = 0,
+                        onChange = model::updateAgentSearch,
+                        label = "Find an agent",
                         singleLine = true,
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                        maxLength = AgentSearch.MAX_TYPED,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).testTag("agent-search"),
                     )
                 }
                 items(state.agents.matches, key = { it.id }) { agent ->
@@ -107,12 +110,13 @@ fun MonitorScreen(model: MonitorModel, feed: LiveFeed, zone: TimeZone) {
             Column(Modifier.fillMaxSize()) {
                 ScreenTitle("Monitor") { StatusPill(connectionDescription(live.connection), connectionTone(live.connection)) }
                 Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(
-                        value = state.queryText,
-                        onValueChange = model::updateQuery,
-                        label = { Text("Search: words, from:agent, in:channel") },
+                    ModelTextField(
+                        text = state.queryText,
+                        version = state.queryVersion,
+                        onChange = model::updateQuery,
+                        label = "Search: words, from:agent, in:channel",
                         singleLine = true,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1f).testTag("monitor-search"),
                     )
                     if (state.queryText.isNotEmpty()) TextButton(onClick = model::clearQuery) { Text("Clear") }
                 }

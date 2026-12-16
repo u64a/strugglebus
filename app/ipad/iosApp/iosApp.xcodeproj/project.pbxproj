@@ -11,6 +11,7 @@
 		A10000000000000000000012 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000002 /* ContentView.swift */; };
 		A10000000000000000000013 /* LaunchScreenshotTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000005 /* LaunchScreenshotTests.swift */; };
 		A10000000000000000000016 /* TlsEndToEndUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000009 /* TlsEndToEndUITests.swift */; };
+				A10000000000000000000017 /* TypingUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000000A /* TypingUITests.swift */; };
 				A10000000000000000000014 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000007 /* Assets.xcassets */; };
 				A10000000000000000000015 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000008 /* PrivacyInfo.xcprivacy */; };
 /* End PBXBuildFile section */
@@ -32,6 +33,7 @@
 		A10000000000000000000004 /* iosApp.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = iosApp.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A10000000000000000000005 /* LaunchScreenshotTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LaunchScreenshotTests.swift; sourceTree = "<group>"; };
 		A10000000000000000000009 /* TlsEndToEndUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TlsEndToEndUITests.swift; sourceTree = "<group>"; };
+				A1000000000000000000000A /* TypingUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TypingUITests.swift; sourceTree = "<group>"; };
 		A10000000000000000000006 /* iosAppUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = iosAppUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 				A10000000000000000000007 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 				A10000000000000000000008 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
@@ -81,6 +83,7 @@
 			children = (
 				A10000000000000000000005 /* LaunchScreenshotTests.swift */,
 				A10000000000000000000009 /* TlsEndToEndUITests.swift */,
+				A1000000000000000000000A /* TypingUITests.swift */,
 			);
 			path = iosAppUITests;
 			sourceTree = "<group>";
@@ -228,6 +231,7 @@
 			files = (
 				A10000000000000000000013 /* LaunchScreenshotTests.swift in Sources */,
 				A10000000000000000000016 /* TlsEndToEndUITests.swift in Sources */,
+				A10000000000000000000017 /* TypingUITests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

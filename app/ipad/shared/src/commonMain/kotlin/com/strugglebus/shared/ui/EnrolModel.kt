@@ -19,6 +19,8 @@ data class EnrolPreview(val deviceLabel: String, val endpoint: String, val caFin
 
 data class EnrolUiState(
     val pasted: String = "",
+    /** Bumped when the model sets [pasted] itself (cleared), so the payload box takes it. */
+    val pastedVersion: Int = 0,
     val scanning: Boolean = false,
     val preview: EnrolPreview? = null,
     val busy: Boolean = false,
@@ -69,7 +71,7 @@ class EnrolModel(
 
     fun reset() {
         payload = null
-        _state.value = EnrolUiState()
+        _state.update { EnrolUiState(pastedVersion = it.pastedVersion + 1) }
     }
 
     fun enrol() {
@@ -89,7 +91,7 @@ class EnrolModel(
             } catch (failure: EnrollmentStrandedException) {
                 // Redemption is single-use: this payload can't be tried again.
                 payload = null
-                _state.update { it.copy(busy = false, preview = null, pasted = "", error = failure.message) }
+                _state.update { it.copy(busy = false, preview = null, pasted = "", pastedVersion = it.pastedVersion + 1, error = failure.message) }
             } catch (failure: Throwable) {
                 _state.update { it.copy(busy = false, error = failure.message ?: "Enrollment failed.") }
             }

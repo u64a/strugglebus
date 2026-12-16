@@ -14,6 +14,8 @@ import kotlin.time.Clock
 data class MonitorUiState(
     /** The feed's search box: words, `from:agent`, `in:channel`. */
     val queryText: String = "",
+    /** Bumped when the model sets [queryText] itself (an agent picked, Clear), so the search box takes it. */
+    val queryVersion: Int = 0,
     val query: FeedQuery = FeedQuery(),
     /** The feed, newest first, filtered by [query]. */
     val messages: List<BusMessage> = emptyList(),
@@ -26,14 +28,15 @@ data class MonitorUiState(
 
 /** Monitor: the live feed across channels, with search and every agent beside it (FeedLogic, AgentSearch). */
 class MonitorModel(feed: LiveFeed, scope: CoroutineScope, private val clock: Clock) {
-    private val queryText = MutableStateFlow("")
+    private val queryText = MutableStateFlow(SearchText())
     private val agentText = MutableStateFlow("")
 
-    val state: StateFlow<MonitorUiState> = combine(feed.state, queryText, agentText) { live, text, typed ->
-        val query = FeedLogic.parseQuery(text)
+    val state: StateFlow<MonitorUiState> = combine(feed.state, queryText, agentText) { live, search, typed ->
+        val query = FeedLogic.parseQuery(search.text)
         val roster = FeedLogic.sortAgents(live.agents)
         MonitorUiState(
-            queryText = text,
+            queryText = search.text,
+            queryVersion = search.version,
             query = query,
             messages = live.messages.filter { FeedLogic.matches(it, query) },
             totalMessages = live.messages.size,
@@ -44,7 +47,7 @@ class MonitorModel(feed: LiveFeed, scope: CoroutineScope, private val clock: Clo
     }.stateIn(scope, SharingStarted.Eagerly, MonitorUiState())
 
     fun updateQuery(text: String) {
-        queryText.value = text
+        queryText.update { it.copy(text = text) }
     }
 
     fun updateAgentSearch(text: String) {
@@ -53,15 +56,17 @@ class MonitorModel(feed: LiveFeed, scope: CoroutineScope, private val clock: Clo
 
     /** Shows only [agent]'s messages, or everyone's again when it is already the one shown. */
     fun toggleAgent(agent: String) {
-        queryText.update { raw ->
-            val current = FeedLogic.parseQuery(raw).agent
-            FeedLogic.withAgent(raw, if (current.equals(agent, ignoreCase = true)) null else agent)
+        queryText.update { search ->
+            val current = FeedLogic.parseQuery(search.text).agent
+            SearchText(FeedLogic.withAgent(search.text, if (current.equals(agent, ignoreCase = true)) null else agent), search.version + 1)
         }
     }
 
     fun clearQuery() {
-        queryText.value = ""
+        queryText.update { SearchText("", it.version + 1) }
     }
+
+    private data class SearchText(val text: String = "", val version: Int = 0)
 
     fun now() = clock.now()
 }

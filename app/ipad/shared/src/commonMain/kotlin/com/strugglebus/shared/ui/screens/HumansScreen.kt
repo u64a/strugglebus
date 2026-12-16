@@ -48,6 +48,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.semantics.heading
@@ -432,14 +433,16 @@ private fun Composer(state: HumansUiState, model: HumansModel) {
             }
         }
         Row(verticalAlignment = Alignment.Bottom) {
-            OutlinedTextField(
-                value = state.draft,
-                onValueChange = model::updateDraft,
-                placeholder = { Text("Message #humans") },
+            ModelTextField(
+                text = state.draft,
+                version = state.draftVersion,
+                onChange = model::updateDraft,
+                placeholder = "Message #humans",
                 minLines = 1,
                 maxLines = 6,
+                maxLength = HumanChannel.MAX_BODY_CHARS,
                 shape = RoundedCornerShape(20.dp),
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).testTag("humans-composer"),
             )
             Spacer(Modifier.width(10.dp))
             Button(onClick = model::send, enabled = state.draft.isNotBlank(), modifier = Modifier.padding(bottom = 4.dp)) { Text("Send") }
