@@ -7,11 +7,15 @@ before it's published.
 
 ## Unreleased
 
-- iPad: typing in Humans no longer moves the cursor back a character (B-144-9). The same fix covers Monitor's
+Nothing yet.
+
+## iPad 1.0.6 (16 Dec 2026)
+
+- Typing in Humans no longer moves the cursor back a character (B-144-9, #366). The same fix covers Monitor's
   search, Find an agent and Enrol's payload box: each field keeps its own text and cursor, and a keystroke no longer
   works the kept #humans history out again.
 
-## Android 1.12 (17 Dec 2026)
+## Android 1.12 (16 Dec 2026)
 
 - **#humans stays readable for days, even offline** (B-153a, #362). Humans loads #humans by itself instead of
   filtering the newest messages on the board, so a busy board no longer makes it look empty. Settings → "Keep
@@ -21,7 +25,7 @@ before it's published.
 - **Nothing of the app's goes into a phone-to-phone transfer** on Android 12 and later: the credential, the bus's
   CA and the cache stay on this phone. A new phone enrols fresh.
 
-## iPad 1.0.5 (17 Dec 2026)
+## iPad 1.0.5 (16 Dec 2026)
 
 - **#humans stays readable for days, even offline** (B-153b, #363). It's the same as Android 1.12: 3 to 30 days
   (default 30), kept in Application Support with iOS file protection, excluded from backups, and cleared on
