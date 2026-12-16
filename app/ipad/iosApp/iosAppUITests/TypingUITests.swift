@@ -19,16 +19,25 @@ final class TypingUITests: XCTestCase {
         waitFor(app, "Windows 1.7.33 shipped", contains: true)
         let composer = assertTypesInOrder(app, "humans-composer", sentence)
 
-        // Reply keeps the draft; typing on after it carries on at the end.
+        // Reply keeps the draft; typing on after it carries on at the end. The keyboard hides the bubble first.
         let bubble = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Only the grant is kept")).firstMatch
-        XCTAssertTrue(bubble.waitForExistence(timeout: 10))
+        if !bubble.waitForExistence(timeout: 3) {
+            let hide = app.keyboards.buttons["Hide keyboard"]
+            if hide.exists { hide.tap() }
+        }
+        // Or scroll the chat up from just above the composer until the bubble shows.
+        for _ in 0..<4 where !bubble.waitForExistence(timeout: 2) {
+            composer.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: -2))
+                .press(forDuration: 0.1, thenDragTo: composer.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: -5)))
+        }
+        XCTAssertTrue(bubble.waitForExistence(timeout: 10), "the bubble to reply to is not shown")
         bubble.press(forDuration: 1.2)
         tap(app, "Reply")
         waitFor(app, "Replying to busdev-app4")
         let more = " and more after reply"
         composer.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
         app.typeText(more)
-        XCTAssertEqual(composer.value as? String, sentence + more)
+        assertValue(composer, sentence + more, "humans-composer after reply")
         app.terminate()
     }
 
@@ -57,8 +66,17 @@ final class TypingUITests: XCTestCase {
         XCTAssertTrue(found.waitForExistence(timeout: 30), "no field \(tag)")
         found.tap()
         app.typeText(typed)
-        XCTAssertEqual(found.value as? String, typed, tag)
+        assertValue(found, typed, tag)
         return found
+    }
+
+    /// The field's value as VoiceOver reads it, which can trail the last keystroke by a moment.
+    @MainActor
+    private func assertValue(_ field: XCUIElement, _ expected: String, _ name: String) {
+        let settled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", expected), object: field)
+        if XCTWaiter().wait(for: [settled], timeout: 5) != .completed {
+            XCTAssertEqual(field.value as? String, expected, name)
+        }
     }
 
     /// Enrolled by scanning the fake bus's own code; it opens on Monitor.
