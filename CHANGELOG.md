@@ -7,7 +7,11 @@ before it's published.
 
 ## Unreleased
 
-- iPad: typing in Humans no longer moves the cursor back a character (B-144-9). The same fix covers Monitor's
+Nothing yet.
+
+## iPad 1.0.6 (16 Dec 2026)
+
+- Typing in Humans no longer moves the cursor back a character (B-144-9, #366). The same fix covers Monitor's
   search, Find an agent and Enrol's payload box: each field keeps its own text and cursor, and a keystroke no longer
   works the kept #humans history out again.
 
